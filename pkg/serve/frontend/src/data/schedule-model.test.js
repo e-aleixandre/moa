@@ -169,6 +169,9 @@ test('sendLaterPreservesDraftUntilCommitted', async () => {
   });
   const long = 'x'.repeat(120);
   expect(sendLaterBody(long, when, DEFAULT_DELIVERY, 'ci', TZ).title).toBe('x'.repeat(90));
+  // A quoted draft is scheduled whole; its title is the comment, not the tag.
+  const quoted = '<quote from="moa" at="10:14" id="a1" scope="message">\nwhole\n</quote>\n\nDo the A today';
+  expect(sendLaterBody(quoted, when, DEFAULT_DELIVERY, 'ci', TZ)).toMatchObject({ title: '1 quote · Do the A today', description: quoted });
   expect(sendLaterBody('short', when, DEFAULT_DELIVERY, 'ci', TZ).description).toBe('');
 
   const cleared = [];

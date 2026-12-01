@@ -205,7 +205,7 @@ export function isStableBlockID(id) {
 // are activity, and the fence inside a prose run comes along with it because
 // it is part of what was said -- the fence's own `copy` button is a different
 // unit with a narrower scope (the code alone), which is why both exist.
-export function turnFinalResponse(blocks) {
+function finalRun(blocks) {
   const list = Array.isArray(blocks) ? blocks : [];
   let lastActivity = -1;
   for (let i = 0; i < list.length; i++) {
@@ -223,7 +223,19 @@ export function turnFinalResponse(blocks) {
       }
       return before;
     })();
-  return run.map((b) => b.text || '').filter(Boolean).join('\n\n');
+  return run;
+}
+
+export function turnFinalResponse(blocks) {
+  return finalRun(blocks).map((b) => b.text || '').filter(Boolean).join('\n\n');
+}
+
+// turnFinalMessageId — the message that holds the end of that same response:
+// what `history read id=…` takes, and what a quote of it points back to. A
+// turn's document spans several messages, so it is not the first one's.
+export function turnFinalMessageId(blocks) {
+  const run = finalRun(blocks).filter((b) => b.text);
+  return run.length ? run[run.length - 1].msgId || '' : '';
 }
 
 function uniqueBy(list, key) {
@@ -522,7 +534,7 @@ export function projectStream(session) {
         const doc = ensureDoc(msg, i);
         closeLedger();
         closeDelegation();
-        doc.blocks.push({ type: 'prose', id: blockID('prose', msg, i), text });
+        doc.blocks.push({ type: 'prose', id: blockID('prose', msg, i), text, msgId: msg._msg_id || msg.msg_id || '' });
       }
       continue;
     }

@@ -4,7 +4,7 @@
 // judgment, so the grouping rules (ledgers, fanout, background,
 // streaming, truncation) are pinned here with plain session fixtures.
 import { test, expect } from 'bun:test';
-import { LIVE_FULL_MAX_CHARS, LIVE_FULL_MAX_LINES, projectStream, liveTrayAgents } from './stream-model.js';
+import { LIVE_FULL_MAX_CHARS, LIVE_FULL_MAX_LINES, projectStream, liveTrayAgents, turnFinalMessageId, turnFinalResponse } from './stream-model.js';
 import { normalizeHistory } from './ws/history.js';
 import { parseUnifiedDiff } from './util/unified-diff.js';
 
@@ -2103,4 +2103,17 @@ test('a finished apply_patch row carries the recorded per-file diffs instead of 
   // A result recorded before diffs existed keeps today's text body.
   expect(rows[2].patchFiles).toBeUndefined();
   expect(rows[2].body).toBe('M a.go\nD b.go');
+});
+
+test('a turn\'s final response is quoted by the message that holds it, not the one that opened the turn', () => {
+  const msgs = [
+    user('why?', { msg_id: 'u1' }),
+    { ...assistant('Looking.'), msg_id: 'a0' },
+    tool('t1', 'read', { path: 'x' }),
+    { ...assistant('Found it.'), msg_id: 'a1' },
+  ];
+  const doc = projectStream(session(msgs)).find((b) => b.kind === 'document');
+  expect(turnFinalResponse(doc.blocks)).toBe('Found it.');
+  expect(turnFinalMessageId(doc.blocks)).toBe('a1');
+  expect(turnFinalMessageId([])).toBe('');
 });

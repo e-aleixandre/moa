@@ -14,6 +14,7 @@ import { setState } from './store.js';
 import { addToast } from './notifications.js';
 import { combineQueueText, droppedImageCount } from './composer-queue.js';
 import { rehydrateMentions } from './util/mentions.js';
+import { rehydrateQuotes } from './quotes.js';
 
 const restoredIDs = new Map(); // sessionId → Set of steer IDs already restored
 const ownOperations = new Set(); // operation IDs this client sent and may still hear about
@@ -63,7 +64,13 @@ function restoreSteers(sessionId, steers) {
   // and its mentions back. Sessions only for the ids the server projected from
   // that steer's own receipt (`session_mentions`): the text alone never
   // reactivates a read.
-  const restored = fresh.map((steer) => ({ ...steer, ...rehydrateMentions(steer.text || '', steer.session_mentions) }));
+  const subagentBox = sessionId.includes(':subagent:');
+  const restored = fresh.map((steer) => {
+    const { comment, mentions } = rehydrateMentions(steer.text || '', steer.session_mentions);
+    // Quotes lead the comment: they come back as rows, not as raw blocks.
+    // A subagent's box has none (its key is not a session id).
+    return { ...steer, mentions, ...(subagentBox ? { comment, quotes: [] } : rehydrateQuotes(comment)) };
+  });
   setState((state) => {
     const prev = state.composerDrops[sessionId];
     return {
@@ -71,9 +78,10 @@ function restoreSteers(sessionId, steers) {
         ...state.composerDrops,
         [sessionId]: {
           id: `restore-${Date.now()}`,
-          text: combineQueueText(prev?.text, restored.map((r) => ({ ...r, text: r.comment }))),
+          text: combineQueueText(prev?.text, restored.filter((r) => r.comment).map((r) => ({ ...r, text: r.comment }))),
           files: prev?.files || [],
           mentions: [...(prev?.mentions || []), ...restored.flatMap((r) => r.mentions)],
+          quotes: [...(prev?.quotes || []), ...restored.flatMap((r) => r.quotes)],
           focus: true,
         },
       },

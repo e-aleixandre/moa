@@ -6,6 +6,7 @@
 // here is how a schedule is WORDED, in the viewer's zone, what the pickers
 // ask the server, and the bodies the editor sends.
 
+import { quoteSummary } from './quotes.js';
 import { projectName, sessionTitle } from './util/format.js';
 
 export const DEFAULT_DELIVERY = Object.freeze({ busy: 'steer', saved: 'wake', late: 'ask' });
@@ -381,7 +382,7 @@ export function scheduleBody(draft, tz) {
 
 export function sendLaterBody(text, when, delivery, sessionId, tz) {
   const full = String(text || '').trim();
-  const title = full.split('\n')[0].trim().slice(0, 90);
+  const title = quoteSummary(full).split('\n')[0].trim().slice(0, 90);
   return {
     title,
     description: full === title ? '' : full,

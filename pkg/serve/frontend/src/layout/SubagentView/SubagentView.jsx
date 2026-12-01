@@ -242,6 +242,7 @@ function SubagentLive({ view, session, jobId, onBack, onStop, confirmCancel }) {
     <>
       <div class="sa-body">
         <Stream
+          quotable={false}
           session={{ id: session.id, messages: [] }}
           blocks={view.blocks}
           waypointAccent={view.accent}
@@ -344,6 +345,7 @@ export function SubagentReport({ view, session, phone = false }) {
   return (
     <>
       <Stream
+        quotable={false}
         session={{ id: `${session?.id}:${view.jobId}`, messages: [] }}
         blocks={view.blocks}
         waypointAccent={view.accent}

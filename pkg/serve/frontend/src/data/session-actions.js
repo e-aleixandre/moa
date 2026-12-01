@@ -18,6 +18,7 @@ import { beginOperation, endOperation, restoreDiscarded } from './steer-restore.
 import { canRedirectSteer } from './composer-queue.js';
 import { setSubagentQueue, subagentComposerKey, subagentQueue } from './subagent-queue.js';
 import { rewoundFiles, placeRewoundMessage } from './rewind-edit.js';
+import { rehydrateQuotes } from './quotes.js';
 import { rehydrateMentions } from './util/mentions.js';
 import { deviceZone } from './schedule-model.js';
 import { normalizeErrorDetail, sameErrorDetail } from './provider-error.js';
@@ -1461,8 +1462,9 @@ export async function rewindBeforeMessage(id, entryId) {
   const missing = [...lost, ...(Array.isArray(message.unavailable) ? message.unavailable : [])];
   // The comment comes back, never the raw block; its mentions come back
   // highlighted. Sessions only on the server's say-so (session_mentions).
-  const { comment, mentions } = rehydrateMentions(message.text, message.session_mentions);
-  placeRewoundMessage(id, { text: comment, files, mentions });
+  const { comment: withQuotes, mentions } = rehydrateMentions(message.text, message.session_mentions);
+  const { comment, quotes } = rehydrateQuotes(withQuotes);
+  placeRewoundMessage(id, { text: comment, files, mentions, quotes });
   if (missing.length > 0) {
     addToast({
       sessionId: id,

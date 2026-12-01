@@ -1,4 +1,4 @@
-import { useRef, useLayoutEffect, useCallback } from "preact/hooks";
+import { useRef, useLayoutEffect, useCallback, useState } from "preact/hooks";
 import { ArrowDown, ListRestart, Scissors } from "lucide-preact";
 import {
   UserWaypoint,
@@ -21,13 +21,16 @@ import { VoiceMinutesForSession } from "../../components/VoiceCallBlock/VoiceMin
 import { SkillInvocation } from "../../components/SkillInvocation/SkillInvocation.jsx";
 import { SecretBatchCard } from "../../components/SecretBatchCard/SecretBatchCard.jsx";
 import { ProviderErrorAction } from "../../components/ProviderErrorAction/ProviderErrorAction.jsx";
-import { turnFinalResponse } from "../../data/stream-model.js";
+import { turnFinalResponse, turnFinalMessageId } from "../../data/stream-model.js";
 import { fuseLedgerDetails } from "../../data/util/ledger-details.jsx";
 import { parsePreviewReference } from "../../data/util/preview-reference.js";
 import { parseDocNotes } from "../../data/doc-notes.js";
 import { DocNotesMessage } from "../../components/DocNotes/DocNotesMessage.jsx";
 import { parseMentions } from "../../data/util/mentions.js";
 import { MentionedText } from "../../components/UserWaypoint/MentionedText.jsx";
+import { parseQuotes } from "../../data/quotes.js";
+import { SelectionQuote, quoteOrToast } from "../../components/Quote/Quote.jsx";
+import { clockHHMM } from "../../data/util/clock.js";
 import { renderMarkdown, renderMarkdownWithCaret, renderUserMarkdown } from "../../data/util/markdown.js";
 import { retryHistoryHydration } from "../../data/api.js";
 import { openSession } from "../../data/tile-actions.js";
@@ -72,6 +75,7 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
             key={b.id}
             streaming={!!b.caret}
             live={!!b.caret}
+            data-q-id={b.msgId || undefined}
             html={b.caret ? renderMarkdownWithCaret(b.text) : renderMarkdown(b.text)}
             onOpenSession={openSession}
           />
@@ -136,7 +140,7 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
   return out;
 }
 
-function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock }) {
+function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable }) {
   switch (block.kind) {
     case "system":
       if (block.systemType === "trim_marker") {
@@ -190,7 +194,8 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
       // The @mentions block (util/mentions.js) is last, so it comes off first;
       // its comment may still carry a preview reference. Neither is shown raw.
       const mentioned = parseMentions(block.text);
-      const body = mentioned ? mentioned.comment : block.text;
+      const quoted = parseQuotes(mentioned ? mentioned.comment : block.text);
+      const body = quoted ? quoted.comment : mentioned ? mentioned.comment : block.text;
       const parsed = parsePreviewReference(body);
       const docNotes = parseDocNotes(body);
       const text = docNotes ? "" : parsed ? parsed.comment : body;
@@ -206,6 +211,13 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
           attachments={block.attachments}
           sessionId={sessionId}
           reference={parsed?.reference}
+          quotes={quoted?.quotes}
+          // Quoting your message quotes what you wrote, never the quotes it
+          // carried: no nesting. A message that is only quotes offers nothing.
+          onQuote={quotable && sessionId && text ? () => quoteOrToast(sessionId, {
+            kind: "message", author: block.fromOwner ? block.fromOwner.name : "you", time: clockHHMM(block.time), msgId: block.msgId,
+            text,
+          }) : undefined}
           // The waypoint's own rewind mark, offered only when the block carries
           // the message id the branch API needs (see stream-model.js).
           onRewind={rewind && block.msgId ? () => rewind.to(block.msgId, { edit: rewindEditable }) : undefined}
@@ -243,7 +255,14 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
               It lands under the last line rather than inside it, so nothing
               shifts on the frame it appears. */}
           {block.kind === "document" && (
-            <TurnFoot time={block.time} text={turnFinalResponse(block.blocks)} />
+            <TurnFoot
+              time={block.time}
+              text={turnFinalResponse(block.blocks)}
+              onQuote={quotable && sessionId ? () => quoteOrToast(sessionId, {
+                kind: "message", author: "moa", time: clockHHMM(block.time), msgId: turnFinalMessageId(block.blocks),
+                text: turnFinalResponse(block.blocks),
+              }) : undefined}
+            />
           )}
         </AssistantDocument>
       );
@@ -252,11 +271,25 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
   }
 }
 
+// Who said a block, for a selection inside it to be quoted.
+function quoteSource(block) {
+  if (block.kind === "waypoint") {
+    return { "data-q-author": block.fromOwner ? block.fromOwner.name : "you", "data-q-time": clockHHMM(block.time) || "", "data-q-id": block.msgId || undefined };
+  }
+  if (block.kind === "document") {
+    return { "data-q-author": "moa", "data-q-time": clockHHMM(block.time) || ""};
+  }
+  return {};
+}
+
 // Shared so the fragile hydration and read-anchor behavior cannot silently
 // drift between desktop and mobile implementations.
 export function ConversationStream({
   session, blocks = [], lead = null, tail = null, onOpenSubagent, onScrollEl, rewind, waypointAccent,
   visibleDone, dense = false,
+  // A subagent's view is not the session's conversation: nothing in it can be
+  // quoted into the session's draft.
+  quotable = true,
 }) {
   const hydrationAnchor = useRef(null);
   // Length of the in-flight tool's streaming output (a tool_update grows this
@@ -316,9 +349,13 @@ export function ConversationStream({
   // opened. The disclosure keeps the place it had instead — the same primitive
   // the read anchor uses, with no margin: the reader chose this line.
   const placeOpenedBlock = useCallback((node) => placeReadAnchor(node, 0), [placeReadAnchor]);
+  const frameRef = useRef(null);
+  const [phone, setPhone] = useState(false);
+  useLayoutEffect(() => { setPhone(!!frameRef.current?.closest(".mconv")); }, []);
 
   return (
-    <div class="zl-transcript-frame">
+    <div class="zl-transcript-frame" ref={frameRef}>
+      {quotable && <SelectionQuote frameRef={frameRef} sessionId={session?.id} phone={phone} />}
       <div
         class={`zl-transcript${dense ? " is-dense" : ""}`}
         ref={setScrollEl}
@@ -327,8 +364,8 @@ export function ConversationStream({
         <div ref={contentRef}>
           {lead}
           {blocks.map((block) => (
-            <div key={block.id} data-stream-anchor={block.id}>
-              <StreamBlock block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id} rewind={rewind} waypointAccent={waypointAccent} visibleDone={visibleDone} onExpandBlock={placeOpenedBlock} />
+            <div key={block.id} data-stream-anchor={block.id} {...(quotable ? quoteSource(block) : {})}>
+              <StreamBlock block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id} rewind={rewind} waypointAccent={waypointAccent} visibleDone={visibleDone} onExpandBlock={placeOpenedBlock} quotable={quotable} />
             </div>
           ))}
           <ProviderErrorAction session={session} />

@@ -4,6 +4,7 @@ import { addToast } from "../../data/notifications.js";
 import { createTask } from "../../data/tasks.js";
 import { errorText } from "../../data/tasks-model.js";
 import { DEFAULT_DELIVERY, deviceZone, submitSendLater, whenButton } from "../../data/schedule-model.js";
+import { quoteSummary } from "../../data/quotes.js";
 import { formatShortcut } from "../../data/util/shortcut.js";
 import { CloseIcon, Keycap, MOD_ENTER, useEscape } from "./parts.jsx";
 import { Delivery, WhenEditor, useNow } from "./Scheduled.jsx";
@@ -70,7 +71,7 @@ export function SendLater({ sessionId, text, phone, onClose, onScheduled }) {
     <div class="sch-later-pop" role="dialog" aria-label="Send later">
       <div class="sch-later-head">
         <span class="sch-later-title">Send later</span>
-        <span class="sch-later-draft">{String(text || "").split("\n")[0]}</span>
+        <span class="sch-later-draft">{quoteSummary(String(text || "")).split("\n")[0]}</span>
         <button type="button" class="tk-icon is-quiet" aria-label="Close" onClick={onClose}><CloseIcon /></button>
       </div>
       {body}

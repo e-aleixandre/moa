@@ -1,10 +1,11 @@
 import { useRef, useState, useLayoutEffect } from "preact/hooks";
-import { Rewind as RewindIcon, ChevronRight } from "lucide-preact";
+import { Rewind as RewindIcon, ChevronRight, Quote as QuoteIcon } from "lucide-preact";
 import { sanitizeHtml } from "../../util/sanitize.js";
 import { clockHHMM, clockFull } from "../../data/util/clock.js";
 import { Sheet } from "../Sheet/Sheet.jsx";
 import { WaypointAttachments, attachmentImageSrc, attachmentLabel } from "./WaypointAttachments.jsx";
 import { PreviewReference } from "./PreviewReference.jsx";
+import { QuoteInMessage } from "../Quote/Quote.jsx";
 import "./UserWaypoint.css";
 
 // UserWaypoint — the user's message. Markup and CSS are the catalogue's
@@ -136,6 +137,8 @@ export function UserWaypoint({
   // the message's spine instead of the raw block.
   reference,
   onRewind,
+  onQuote,
+  quotes,
   // Rewinding this message returns it to the composer (your own messages), and
   // whether it was sent mid-turn (so the way back also drops unfinished work).
   rewindEdit = false,
@@ -217,6 +220,7 @@ export function UserWaypoint({
           {!folded && (
             <>
               <div class="zl-user-body">
+                {quotes?.map((q, i) => <QuoteInMessage key={i} quote={q} />)}
                 {reference && <PreviewReference reference={reference} />}
                 {html != null ? <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(html) }} /> : children}
               </div>
@@ -230,8 +234,14 @@ export function UserWaypoint({
               {hhmm}
             </time>
           )}
-          {onRewind && (
+          {(onRewind || onQuote) && (
             <span class="zl-user-rail">
+              {onQuote && (
+                <button type="button" class="wp-rewind" onClick={onQuote} aria-label="Quote this message" title="Quote">
+                  <QuoteIcon size={12} aria-hidden="true" />
+                </button>
+              )}
+              {onRewind && (
               <button
                 type="button"
                 class="wp-rewind"
@@ -242,6 +252,7 @@ export function UserWaypoint({
               >
                 <RewindIcon size={12} aria-hidden="true" />
               </button>
+              )}
             </span>
           )}
         </div>

@@ -4,6 +4,8 @@ export const DRAFT_PREFIX = "moa-next-draft-";
 
 export const MENTIONS_PREFIX = "moa-next-draft-mentions:";
 
+export const QUOTES_PREFIX = "moa-next-draft-quotes:";
+
 export function loadDraft(id, storage = globalThis.localStorage) {
   if (!id) return "";
   try { return storage.getItem(DRAFT_PREFIX + id) || ""; } catch (_) { return ""; }
@@ -42,5 +44,31 @@ export function saveDraftMentions(id, mentions, storage = globalThis.localStorag
   try {
     if (!mentions || mentions.length === 0) storage.removeItem(MENTIONS_PREFIX + id);
     else storage.setItem(MENTIONS_PREFIX + id, JSON.stringify(mentions));
+  } catch (_) { /* localStorage can be unavailable or full */ }
+}
+
+// The draft's quotes (data/quotes.js) live beside its text too.
+export function loadDraftQuotes(id, storage = globalThis.localStorage) {
+  if (!id) return [];
+  try {
+    const list = JSON.parse(storage.getItem(QUOTES_PREFIX + id) || "[]");
+    return Array.isArray(list)
+      ? list.filter((q) => q && typeof q.text === "string" && q.text.trim()).map((q) => ({
+        kind: q.kind === "selection" ? "selection" : "message",
+        author: String(q.author || ""),
+        time: String(q.time || ""),
+        msgId: String(q.msgId || ""),
+        truncated: String(q.truncated || ""),
+        text: q.text,
+      }))
+      : [];
+  } catch (_) { return []; }
+}
+
+export function saveDraftQuotes(id, quotes, storage = globalThis.localStorage) {
+  if (!id) return;
+  try {
+    if (!quotes || quotes.length === 0) storage.removeItem(QUOTES_PREFIX + id);
+    else storage.setItem(QUOTES_PREFIX + id, JSON.stringify(quotes.map(({ key, ...q }) => q)));
   } catch (_) { /* localStorage can be unavailable or full */ }
 }

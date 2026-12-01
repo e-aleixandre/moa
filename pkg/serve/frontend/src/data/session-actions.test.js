@@ -2000,6 +2000,67 @@ test('rewinding your message restores the comment and mentions, sessions only if
   expect(drop.mentions.map((m) => m.id)).toEqual(['o1']);
 });
 
+// --- quotes come back as rows, never as raw blocks ---------------------------
+
+const quotedText = '<quote from="moa" at="10:14" id="a1" scope="selection">\npiece\n</quote>\n\nmy comment';
+const quotedRow = { kind: 'selection', author: 'moa', time: '10:14', msgId: 'a1', text: 'piece' };
+
+test('rewinding a message with quotes returns them as rows and the comment alone', async () => {
+  setState({ composerDrops: {} });
+  const { rewindBeforeMessage } = await import('./session-actions.js');
+  globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify({
+    ok: true, message: { text: quotedText, attachments: [] },
+  }), { status: 200 }));
+  await rewindBeforeMessage('s1', 'entry');
+  const drop = store.get().composerDrops.s1;
+  expect(drop.text).toBe('my comment');
+  expect(drop.quotes).toMatchObject([quotedRow]);
+});
+
+test('rewinding a message that is only quotes leaves no text', async () => {
+  setState({ composerDrops: {} });
+  const { rewindBeforeMessage } = await import('./session-actions.js');
+  globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify({
+    ok: true, message: { text: '<quote from="moa" scope="message">\nwhole\n</quote>', attachments: [] },
+  }), { status: 200 }));
+  await rewindBeforeMessage('s1', 'entry');
+  const drop = store.get().composerDrops.s1;
+  expect(drop.text).toBe('');
+  expect(drop.quotes).toHaveLength(1);
+});
+
+test('Bring back returns queued quotes as rows, with the quotes under the mentions block too', async () => {
+  setState({ composerDrops: {} });
+  const queued = `${quotedText}\n\n[Mentions · moa]\n@Infra = owner/o1 · project infra (/x/infra) · x`;
+  const only = '<quote from="You" scope="message">\nmine\n</quote>';
+  globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify({
+    discarded_steer_ids: ['recall-q1', 'recall-q2', 'recall-q3'],
+    discarded_steers: [
+      { id: 'recall-q1', text: quotedText },
+      { id: 'recall-q2', text: only },
+      { id: 'recall-q3', text: 'plain' },
+    ],
+  }), { status: 200 }));
+  setState({ sessions: { s1: { id: 's1', state: 'running', pendingSteers: [
+    { id: 'recall-q1', text: queued }, { id: 'recall-q2', text: only }, { id: 'recall-q3', text: 'plain' },
+  ] } } });
+  recallQueuedSteers('s1');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const drop = store.get().composerDrops.s1;
+  // No stray blank line for the message that was only a quote.
+  expect(drop.text).toBe('my comment\nplain');
+  expect(drop.quotes.map((x) => x.text)).toEqual(['piece', 'mine']);
+});
+
+test('a subagent box never gets quote rows: its text comes back as written', async () => {
+  const { restoreDiscarded } = await import('./steer-restore.js');
+  setState({ composerDrops: {} });
+  restoreDiscarded('s1:subagent:j1', ['x1'], [{ id: 'x1', text: quotedText }]);
+  const drop = store.get().composerDrops['s1:subagent:j1'];
+  expect(drop.text).toBe(quotedText);
+  expect(drop.quotes).toEqual([]);
+});
+
 // --- recalled queue keeps the session selection (server-vouched) ------------
 
 const mentionedQueue = 'ask @Infra, read @Bench cache\n\n[Mentions · moa]\n@Infra = owner/o1 · project infra (/x/infra) · x\n@Bench cache = session/s9 · "Bench cache" · saved · read it with read_session session_id=s9';

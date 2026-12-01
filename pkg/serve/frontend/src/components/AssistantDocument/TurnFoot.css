@@ -42,6 +42,10 @@
 }
 
 .zl-foot-acts { display: flex; align-items: center; gap: 8px; }
+/* Touch: 44px halos on marks 8px apart would overlap, so they sit 24px apart. */
+@media (hover: none) {
+  .zl-foot-acts .zl-foot-act + .zl-foot-act { margin-left: 16px; }
+}
 
 .zl-foot-act {
   position: relative;
