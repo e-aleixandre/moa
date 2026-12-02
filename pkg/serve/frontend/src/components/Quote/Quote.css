@@ -1,0 +1,151 @@
+/* Quotes. Neutral on purpose: peach is the user's identity
+   (UserWaypoint.css), so a quote inside your message wears no colour of its
+   own; the author is said with a word, not a hue. */
+
+.qt-meta {
+  font-family: var(--mono);
+  font-size: var(--zl-fs-micro);
+  color: var(--zl-t4);
+  white-space: nowrap;
+}
+
+/* --- in the ledger --- */
+
+.qt-msg {
+  display: block;
+  width: 100%;
+  margin: 2px 0 8px;
+  padding: 2px 0 2px 10px;
+  border: 0;
+  border-left: 2px solid var(--zl-t4);
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  white-space: normal;
+}
+.qt-msg-head { display: flex; align-items: baseline; gap: 6px; }
+.qt-msg-who {
+  font-size: var(--zl-fs-meta);
+  font-weight: 600;
+  color: var(--zl-t3);
+}
+.qt-msg-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--zl-fs-body);
+  line-height: 1.5;
+  color: var(--zl-t2);
+  white-space: pre-wrap;
+}
+@media (hover: hover) {
+  .qt-msg:hover { border-left-color: var(--zl-t3); }
+  .qt-msg:hover .qt-msg-text { color: var(--zl-t1); }
+}
+.qt-msg:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: 2px; }
+
+/* the quoted message flashes once when a quote takes you to it */
+.qt-flash > * { animation: qt-flash 1.2s var(--motion-ease, ease) 1; border-radius: var(--zl-r-md); }
+@keyframes qt-flash {
+  0%, 40% { box-shadow: 0 0 0 2px var(--zl-accent-line); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
+
+/* --- in the composer --- */
+
+.zl-composer .qt-tray {
+  flex: 1 0 100%;
+  order: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 0;
+}
+.qt-chip {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 32px;
+  align-items: start;
+  gap: 8px;
+  padding: 6px 4px 6px 10px;
+  border-radius: var(--zl-r-md);
+  background: var(--zl-control);
+}
+.qt-chip-icon { margin-top: 3px; color: var(--zl-t4); }
+.qt-chip-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.qt-chip-jump {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.qt-chip-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.qt-chip-who { font-size: var(--zl-fs-meta); font-weight: 600; color: var(--zl-t2); }
+.qt-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--zl-fs-body);
+  color: var(--zl-t3);
+}
+.qt-chip-x {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--zl-t4);
+  cursor: pointer;
+}
+.qt-chip-x::before { content: ""; position: absolute; inset: -8px; }
+.qt-chip-x:hover { color: var(--zl-t1); background: var(--zl-hi); }
+
+/* --- the action that follows a selection --- */
+
+.qt-pill {
+  position: absolute;
+  z-index: 20;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--zl-t1);
+  color: var(--zl-accent-ink, #111);
+  font: inherit;
+  font-size: var(--zl-fs-meta);
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.qt-pill.is-phone {
+  top: auto;
+  bottom: 12px;
+  left: 50%;
+  height: 44px;
+  padding: 0 18px;
+  font-size: var(--zl-fs-body);
+}
+
+/* the waypoint's foot now carries two marks: quote, then rewind */
+.zl-user-rail { gap: 8px; }
+.zl-user .zl-user-rail .wp-rewind { position: relative; }

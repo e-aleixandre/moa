@@ -112,7 +112,7 @@ function useCatalogBootstrap() {
   useEffect(() => {
     const t = setTimeout(() => {
       const pending = store.get().events.find((e) => (e.state || "new") === "new");
-      if (pending) announceArrivals([pending], { visible: [] });
+      if (pending && !new URLSearchParams(location.search).has("quote")) announceArrivals([pending], { visible: [] });
     }, 700);
     return () => clearTimeout(t);
   }, []);

@@ -72,6 +72,40 @@ const specimen = {
   subagents: {},
 };
 
+
+// Catalogue only (quotes): ?quote=1 swaps the specimen's conversation for one with
+// something worth quoting; ?quote=sent adds the two messages already sent.
+import { serializeQuotes } from "../data/quotes.js";
+const QUOTE_PARAM = typeof location !== "undefined" ? new URLSearchParams(location.search).get("quote") : null;
+const at = (h, m) => { const d = new Date(now); d.setHours(h, m, 0, 0); return d.getTime(); };
+const A1 = `El deploy falla porque el chart sigue apuntando a la imagen \`pulse-api:1.8\`, que ya no existe en el registry: la limpieza nocturna borró las etiquetas de más de 30 días.
+
+Hay dos formas de arreglarlo:
+
+**A.** Fijar la imagen a \`1.9.2\` en \`values-staging.yaml\` y volver a desplegar. Es un cambio de una línea y no toca producción.
+
+**B.** Excluir de la limpieza las etiquetas que siga usando algún chart. Evita que vuelva a pasar, pero hay que tocar el job de limpieza y probarlo.
+
+Recomiendo hacer la A ahora y abrir una tarea para la B.`;
+const quoteMessages = [
+  { ...user("u1", "¿Por qué falla el deploy de pulse-api en staging?", 0), timestamp: at(10, 12) },
+  { role: "assistant", msg_id: "a0", timestamp: at(10, 12), content: [{ type: "text", text: "Miro el chart y lo que hay en el registry." }] },
+  tool("q-read", "read", { path: "deploy/charts/pulse-api/values-staging.yaml" }, "done", "41 lines"),
+  tool("q-bash", "bash", { command: "crane ls registry.local/pulse-api | tail -5" }, "done", "1.9.0\n1.9.1\n1.9.2"),
+  { role: "assistant", msg_id: "a1", timestamp: at(10, 14), content: [{ type: "text", text: A1 }] },
+];
+if (QUOTE_PARAM === "sent") {
+  quoteMessages.push(
+    { ...user("u2", serializeQuotes([{ kind: "selection", author: "moa", time: "10:14", msgId: "a1", text: "B. Excluir de la limpieza las etiquetas que siga usando algún chart. Evita que vuelva a pasar, pero hay que tocar el job de limpieza y probarlo." }], "Haz la A ya. Esto también, pero después: ¿cuánto te llevaría?"), 0), timestamp: at(10, 16) },
+    { role: "assistant", msg_id: "a2", timestamp: at(10, 17), content: [{ type: "text", text: "Hecho: staging ya usa `1.9.2` y el deploy ha pasado. La B me llevaría una hora con la prueba; la dejo como tarea." }] },
+    { ...user("u3", serializeQuotes([
+      { kind: "message", author: "moa", time: "10:17", msgId: "a2", text: "Hecho: staging ya usa 1.9.2 y el deploy ha pasado. La B me llevaría una hora con la prueba; la dejo como tarea." },
+      { kind: "selection", author: "moa", time: "10:14", msgId: "a1", text: "la limpieza nocturna borró las etiquetas de más de 30 días" },
+    ], "Antes de la tarea: ¿qué otros charts apuntan a etiquetas de más de 30 días?"), 0), timestamp: at(10, 19) },
+  );
+}
+if (QUOTE_PARAM) { specimen.messages = quoteMessages; specimen.title = "Deploy de pulse-api en staging"; specimen.cwd = "/home/ealeixandre/dev/infra"; }
+
 const deploy = {
   id: "deploy",
   title: "deploy pulse api",

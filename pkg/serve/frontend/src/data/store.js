@@ -258,6 +258,7 @@ let state = {
   // session and may not exist yet when the choice is made — picking a saved
   // session resumes it first, and its composer mounts a beat later.
   composerDrops: {},
+  quoteDrafts: {},
 };
 
 let listeners = new Set();

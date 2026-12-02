@@ -560,3 +560,45 @@ func TestQuery_GetBranchPoints_LongSessionIsLinear(t *testing.T) {
 		t.Fatalf("took %s for 30000 entries", d)
 	}
 }
+
+// A message that starts with quote blocks is labelled by what the user wrote,
+// never by the tag.
+func TestBranchLabelSkipsLeadingQuotes(t *testing.T) {
+	q := func(body string) string {
+		return "<quote from=\"moa\" at=\"10:14\" id=\"a1\" scope=\"selection\">\n" + body + "\n</quote>"
+	}
+	for name, tc := range map[string]struct{ in, want string }{
+		"plain":          {"hello\nworld", "hello"},
+		"quote+comment":  {q("piece") + "\n\nDo it now\nmore", "Do it now"},
+		"two quotes":     {q("a") + "\n\n" + q("b\n\nc") + "\n\nGo", "Go"},
+		"only one quote": {q("piece"), "1 quote"},
+		"only two":       {q("a") + "\n\n" + q("b"), "2 quotes"},
+		"in the middle":  {"before\n\n" + q("x"), "before"},
+		"unterminated":   {"<quote from=\"x\">\nno end", "<quote from=\"x\">"},
+	} {
+		if got := branchLabel(tc.in); got != tc.want {
+			t.Errorf("%s: branchLabel = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestQuery_GetBranchPoints_LabelsQuotedMessagesByTheirComment(t *testing.T) {
+	b := NewLocalBus()
+	defer b.Close()
+	sctx := newTestSessionContextWithState(b, &fakeAgent{})
+	tree := session.NewTree()
+	id := tree.Append(session.Entry{Type: session.EntryMessage, Message: core.WrapMessage(core.Message{Role: "user", Content: []core.Content{
+		core.TextContent("<quote from=\"moa\" scope=\"message\">\nwhole\n</quote>\n\nmy comment"),
+	}})})
+	sctx.Tree = tree
+	RegisterHandlers(sctx)
+	points, err := QueryTyped[GetBranchPoints, []BranchPoint](b, GetBranchPoints{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range points {
+		if p.EntryID == id && p.Label != "my comment" {
+			t.Fatalf("label = %q", p.Label)
+		}
+	}
+}

@@ -167,6 +167,7 @@
   bottom: 0;
   left: 46px;
   display: flex;
+  gap: 8px;
   height: 20px;
   align-items: center;
 }
@@ -204,8 +205,10 @@
     background: var(--zl-hi);
   }
 }
-/* A coarse pointer never gets the hover lift, so the mark starts legible. */
+/* A coarse pointer never gets the hover lift, so the mark starts legible. The
+   rail's marks sit 24px apart there so their 44px halos do not overlap. */
 @media (hover: none) {
+  .zl-user-rail { gap: 24px; }
   .zl-user .wp-rewind { color: var(--zl-t4); }
 }
 .zl-user:focus-within .wp-rewind:not(:disabled) { color: var(--zl-t4); }

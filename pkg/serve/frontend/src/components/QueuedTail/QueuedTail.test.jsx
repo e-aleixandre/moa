@@ -182,3 +182,11 @@ test("a tap recalls, an inherited click does not, the keyboard always does", () 
   line.props.onClick({ detail: 0 });
   expect(calls).toHaveLength(3);
 });
+
+test("a queued message with quotes shows a count, not the raw blocks", () => {
+  const text = '<quote from="moa" at="10:14" id="a1" scope="selection">\npiece\n</quote>\n\nmy comment';
+  const tree = QueuedTail({ queue: [{ id: "a", text }, { id: "b", text: '<quote from="moa" scope="message">\nx\n</quote>' }], onBringBack() {}, onRedirect() {} });
+  const traces = descendants(tree).filter((n) => String(n.props?.class || "").startsWith("queued-trace"));
+  expect(traces.map((t) => descendants(t).find((n) => n.props?.class === "queued-text").props.children))
+    .toEqual(["1 quote · my comment", "1 quote"]);
+});

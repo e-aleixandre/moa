@@ -282,6 +282,42 @@ test("a steer composer's transcript lands in its own box, never in the parent's"
 // the text so the user can resend it, instead of silently emptying the box on
 // any HTTP 200. This is the case that made a lost message indistinguishable
 // from a delivered one.
+async function pressEnter(value, props) {
+  refs.length = 0;
+  const tree = Composer(props);
+  const textarea = descendants(tree).find((node) => node.type === "textarea");
+  refs[0].current = { value, style: {}, scrollHeight: 24 };
+  textarea.props.onKeyDown({
+    key: "Enter", shiftKey: false, altKey: false, metaKey: false,
+    isComposing: false, preventDefault() {},
+  });
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+}
+
+test("drafted quotes lead the sent text, and an empty box can still send them", async () => {
+  sent.length = 0;
+  setState({ quoteDrafts: { s1: [{ key: "q1", kind: "selection", author: "moa", time: "10:14", msgId: "a1", text: "piece" }] } });
+  await pressEnter("my comment", { sessionId: "s1", session: { state: "idle" } });
+  expect(sent[0][1]).toBe('<quote from="moa" at="10:14" id="a1" scope="selection">\npiece\n</quote>\n\nmy comment');
+  expect(store.get().quoteDrafts.s1).toEqual([]);
+
+  sent.length = 0;
+  setState({ quoteDrafts: { s1: [{ key: "q2", kind: "message", author: "moa", time: "10:14", msgId: "a1", text: "whole" }] } });
+  await pressEnter("", { sessionId: "s1", session: { state: "idle" } });
+  expect(sent[0][1]).toBe('<quote from="moa" at="10:14" id="a1" scope="message">\nwhole\n</quote>');
+});
+
+test("a subagent steer never carries the session's drafted quotes", async () => {
+  steered.length = 0;
+  steerResult = { queued: true };
+  setState({ quoteDrafts: { s1: [{ key: "q1", kind: "message", author: "moa", time: "10:14", msgId: "a1", text: "whole" }] } });
+  await pressEnter("look here", { sessionId: "s1", session: { state: "running" }, steer: { jobId: "sa-1", name: "child" } });
+  expect(steered).toHaveLength(1);
+  expect(JSON.stringify(steered[0])).not.toContain("<quote");
+  expect(store.get().quoteDrafts.s1).toHaveLength(1);
+  setState({ quoteDrafts: {} });
+});
+
 test("a refused subagent steer keeps the user's text in the composer", async () => {
   refs.length = 0;
   steered.length = 0;

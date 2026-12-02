@@ -693,7 +693,7 @@ func registerTreeHandlers(sctx *SessionContext) {
 				continue
 			}
 			source, _ := e.Message.Custom["source"].(string)
-			label := firstLine(messageText(e.Message))
+			label := branchLabel(messageText(e.Message))
 			if command, ok := core.SkillInvocation(e.Message.Custom); ok {
 				source, label = "skill", command
 			}

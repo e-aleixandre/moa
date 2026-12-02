@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { Copy as CopyIcon, Check as CheckIcon } from "lucide-preact";
+import { Copy as CopyIcon, Check as CheckIcon, Quote as QuoteIcon } from "lucide-preact";
 import { clockHHMM } from "../../data/util/clock.js";
 import { copyToClipboard } from "../../data/util/format.js";
 import "./TurnFoot.css";
@@ -32,7 +32,7 @@ import "./TurnFoot.css";
 //   · replace the `copy` in a code block's header. That one copies the code
 //     alone. Two units, two scopes, and they look nothing alike.
 
-export function TurnFoot({ time, text = "" }) {
+export function TurnFoot({ time, text = "", onQuote }) {
   const [done, setDone] = useState(false);
   const hhmm = typeof time === "string" && !/^\d+$/.test(time) ? time : clockHHMM(time);
   // Nothing to stamp and nothing to copy is not a foot.
@@ -56,6 +56,11 @@ export function TurnFoot({ time, text = "" }) {
           >
             {done ? <CheckIcon aria-hidden="true" /> : <CopyIcon aria-hidden="true" />}
           </button>
+          {onQuote && (
+            <button type="button" class="zl-foot-act" aria-label="Quote this response" title="Quote" onClick={onQuote}>
+              <QuoteIcon aria-hidden="true" />
+            </button>
+          )}
         </span>
       )}
     </div>

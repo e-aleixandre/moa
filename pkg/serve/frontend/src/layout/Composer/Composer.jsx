@@ -45,6 +45,8 @@ import {
 import { createPortal } from "preact/compat";
 import { SendLater, SendLaterButton } from "../../components/Tasks/SendLater.jsx";
 import { MobileSheet } from "../mobile/MobileSheet/MobileSheet.jsx";
+import { QuoteTray } from "../../components/Quote/Quote.jsx";
+import { serializeQuotes, clearQuotes, removeQuotes, addQuote, hydrateQuotes } from "../../data/quotes.js";
 import "./Composer.css";
 
 // Composer — the conversation input. Markup and CSS are the catalogue's
@@ -237,10 +239,13 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   const [later, setLater] = useState(null); // null | { text }
   const canLater = !!sessionId && !steer;
   const openLater = useCallback(() => {
-    const text = textareaRef.current?.value || "";
+    // The quotes go with the text: the scheduled message is what Send would
+    // have sent.
+    const quotes = store.get().quoteDrafts?.[sessionId] || [];
+    const text = serializeQuotes(quotes, (textareaRef.current?.value || "").trim());
     if (!canLater || !text.trim()) return;
     setLater((cur) => (cur ? null : { text }));
-  }, [canLater]);
+  }, [canLater, sessionId]);
 
   // --- Attachments ---
   const [attachments, setAttachments] = useState([]);
@@ -274,7 +279,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   // box still holds exactly what was scheduled: anything typed since stays.
   const clearScheduled = useCallback((text) => {
     const el = textareaRef.current;
-    if (!el || el.value.trim() !== String(text || "").trim()) return;
+    const quotes = store.get().quoteDrafts?.[sessionId] || [];
+    if (!el || serializeQuotes(quotes, el.value.trim()).trim() !== String(text || "").trim()) return;
+    clearQuotes(sessionId);
     writeComposer(el, "");
     inputValueRef.current = "";
     saveDraft(sessionId, "");
@@ -292,6 +299,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     el.value = loadDraft(sessionId);
     inputValueRef.current = el.value;
     setMirrorText(el.value);
+    if (!steer) hydrateQuotes(sessionId);
     const mentions = steer ? [] : loadDraftMentions(sessionId);
     draftMentionsRef.current = mentions;
     setDraftMentionsState(mentions);
@@ -554,6 +562,13 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       }
     }
     if (drop.files?.length && !steer) addFiles(drop.files);
+    if (drop.quotes?.length && !steer) {
+      // A rewound or recalled message gets its quotes back as rows. The box
+      // holds six; say so rather than drop the rest silently.
+      const lost = drop.quotes.filter((q) => !addQuote(sessionId, q)).length;
+      if (lost > 0) addToast({ sessionId, title: "Some quotes did not fit", detail: `${lost} more than the 6 a message can carry.`, type: "info" });
+      if (drop.focus) textareaRef.current?.focus();
+    }
   }, [drop, dropKey, sessionId, steer, addFiles, autoResize, writeComposer, setDraftMentions]);
 
   const handlePaste = useCallback((e) => {
@@ -590,7 +605,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     if (!el || !sessionId) return;
     const text = el.value.trim();
     const atts = attachments;
-    if (!text && atts.length === 0) return;
+    const hasQuotes = !steer && (store.get().quoteDrafts?.[sessionId] || []).length > 0;
+    if (!text && atts.length === 0 && !hasQuotes) return;
 
     // This client-only command is deliberately intercepted before generic
     // slash handling. It carries aliases only; values are typed exclusively in
@@ -822,7 +838,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     // is, built from what is STILL written (a hand-edited label is dropped) and
     // with the roster's current title/state. Queue and steer carry the same
     // text. Nothing mentioned, nothing appended: the text is what was typed.
-    const body = transformMessage ? transformMessage(text) : text;
+    const quotes = steer ? [] : store.get().quoteDrafts?.[sessionId] || [];
+    const typed = transformMessage ? transformMessage(text) : text;
+    const body = serializeQuotes(quotes, typed);
     const mentions = withLiveMeta(draftMentionsRef.current, {
       owners: store.get().owners?.list,
       sessions: store.get().sessions,
@@ -845,6 +863,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       );
       if (text) pushHistory(text);
       clearSentComposer();
+      if (!steer) removeQuotes(sessionId, quotes.map((x) => x.key));
       onSent?.();
     } catch (e) {
       console.error('Send failed:', e);
@@ -1283,7 +1302,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       control until then, so the accent marks a real action rather than
       decorating an empty box. Attachments count: a photo with no caption is
       as sendable as a sentence. */
-  const armed = hasText || attachments.length > 0;
+  const quoteCount = useStore((s) => (steer ? 0 : s.quoteDrafts?.[sessionId]?.length || 0));
+  const armed = hasText || attachments.length > 0 || quoteCount > 0;
   const callLive = callHere?.phase === 'listening' || callHere?.phase === 'speaking' || callHere?.phase === 'consulting';
   const voiceLit = auroraActive({ recording, callPhase: callLive ? 'live' : '' });
 
@@ -1329,6 +1349,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
           call={callHere}
           onOpenScreen={phoneLayout ? () => showVoiceCallScreen(true) : undefined}
         />
+      )}
+      {!steer && (
+        <QuoteTray sessionId={sessionId} disabled={contentSendPending} />
       )}
       {attachments.length > 0 && (
         <div class="attach-preview-strip">
@@ -1383,6 +1406,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
         ref={textareaRef}
         rows={1}
         class="zl-ta"
+        data-composer={steer ? undefined : sessionId}
         aria-label="Message moa"
         placeholder={placeholder}
         onInput={handleInput}
@@ -1460,7 +1484,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
               : callHere?.active ? <PhoneOff size={15} /> : <PhoneCall size={15} />}
           </button>
         )}
-        {canLater && (hasText || later) && (
+        {canLater && (hasText || quoteCount > 0 || later) && (
           <SendLaterButton on={!!later} disabled={contentSendPending} onClick={openLater} />
         )}
         {/* Send is always Send now. It no longer has to ask whose turn it is:
