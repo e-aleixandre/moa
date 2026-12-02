@@ -3,7 +3,7 @@ import { store, setState } from "./store.js";
 import { QUOTES_PREFIX } from "./composer-draft.js";
 import {
   MAX_QUOTES, SELECTION_MAX, WHOLE_MAX, addQuote, clearQuotes, hydrateQuotes, parseQuotes,
-  quoteBlock, quoteSummary, removeQuote, rehydrateQuotes, serializeQuotes,
+  quoteBlock, quoteSummary, removeQuote, removeQuotes, rehydrateQuotes, serializeQuotes, waypointPreview,
 } from "./quotes.js";
 
 const mem = () => {
@@ -70,7 +70,7 @@ test("a selection is sent whole up to 4000 chars, cut above", () => {
   expect(ok).not.toContain("truncated");
   expect(parseQuotes(ok).quotes[0].text).toHaveLength(SELECTION_MAX);
   const cut = quoteBlock(q({ kind: "selection", text: "s".repeat(SELECTION_MAX + 1) }));
-  expect(cut).toContain(`first 1000 of ${SELECTION_MAX + 1} chars`);
+  expect(cut).toContain(`first ${SELECTION_MAX} of ${SELECTION_MAX + 1} chars`);
 });
 
 test("a quote read back keeps its truncation note when sent again", () => {
@@ -135,4 +135,33 @@ test("a corrupt saved draft is ignored", () => {
   storage.setItem(QUOTES_PREFIX + "s1", "{nope");
   hydrateQuotes("s1");
   expect(store.get().quoteDrafts.s1).toBeUndefined();
+});
+
+test("a selection over 4000 chars keeps 4000 of them, and says so about the selection", () => {
+  const sel = "s".repeat(SELECTION_MAX + 1000);
+  const block = quoteBlock(q({ kind: "selection", text: sel }));
+  expect(block).toContain(`first ${SELECTION_MAX} of ${SELECTION_MAX + 1000} chars; whole message: history read id=m1`);
+  const parsed = parseQuotes(block).quotes[0];
+  expect(parsed.text).toBe(`${"s".repeat(SELECTION_MAX)}…`);
+  // Sent again after a rewind it is not cut a second time.
+  const again = parseQuotes(quoteBlock(parsed)).quotes[0];
+  expect(again.text).toBe(parsed.text);
+  expect(again.truncated).toBe(parsed.truncated);
+});
+
+test("removeQuotes drops only the quotes that were sent", () => {
+  addQuote("s1", q({ msgId: "a" }));
+  const sent = [...store.get().quoteDrafts.s1];
+  addQuote("s1", q({ msgId: "b" })); // added while the send was in flight
+  removeQuotes("s1", sent.map((x) => x.key));
+  expect(store.get().quoteDrafts.s1.map((x) => x.msgId)).toEqual(["b"]);
+  setState({ quoteDrafts: {} });
+  hydrateQuotes("s1");
+  expect(store.get().quoteDrafts.s1.map((x) => x.msgId)).toEqual(["b"]);
+});
+
+test("the rewind picker shows the comment, or the quote count, never the tag", () => {
+  expect(waypointPreview("my comment", "<quote …>")).toBe("my comment");
+  expect(waypointPreview("", serializeQuotes([q()], ""))).toBe("1 quote");
+  expect(waypointPreview("", "")).toBe("");
 });

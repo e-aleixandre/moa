@@ -2,6 +2,8 @@ package bus
 
 import (
 	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/e-aleixandre/moa/pkg/agent"
@@ -84,6 +86,35 @@ func firstLine(s string) string {
 		s = s[:80] + "…"
 	}
 	return s
+}
+
+// leadingQuote matches one <quote …> block at the very start of a user message
+// (the frontend's data/quotes.js writes and reads the same shape).
+var leadingQuote = regexp.MustCompile(`^<quote((?:\s+[\w-]+="[^"]*")*)>\n(?s:.*?)\n</quote>(?:\n\n|\s*$)`)
+
+// branchLabel is the timeline label of a message: its first line, but with the
+// quote blocks a message may start with skipped, so the timeline reads what
+// the user wrote. A message that is only quotes reads "1 quote".
+func branchLabel(text string) string {
+	rest, n := text, 0
+	for {
+		loc := leadingQuote.FindStringIndex(rest)
+		if loc == nil {
+			break
+		}
+		rest = rest[loc[1]:]
+		n++
+	}
+	if n == 0 {
+		return firstLine(text)
+	}
+	if rest = strings.TrimSpace(rest); rest != "" {
+		return firstLine(rest)
+	}
+	if n == 1 {
+		return "1 quote"
+	}
+	return strconv.Itoa(n) + " quotes"
 }
 
 // messageText extracts the concatenated text content from an AgentMessage.

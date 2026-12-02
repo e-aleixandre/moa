@@ -12,7 +12,7 @@ import "./Quote.css";
 
 const authorLabel = (a) => (a === "you" ? "You" : a || "moa");
 
-function excerpt(text, max = 140) {
+export function excerpt(text, max = 140) {
   const one = String(text || "").replace(/\s+/g, " ").trim();
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 }
@@ -43,7 +43,7 @@ export function QuoteInMessage({ quote }) {
         {quote.time && <span class="qt-meta">{quote.time}</span>}
         {quote.truncated && <span class="qt-meta">· start of a long message</span>}
       </span>
-      <span class="qt-msg-text">{quote.text}</span>
+      <span class="qt-msg-text">{excerpt(quote.text, 600)}</span>
     </button>
   );
 }
@@ -94,31 +94,65 @@ export function quoteOrToast(sessionId, quote) {
 const sourceOf = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.("[data-q-author]");
 
 const elementOf = (node) => (node?.nodeType === 1 ? node : node?.parentElement);
-const inWords = (node) => {
+
+// Only words said in the chat can be quoted: the prose of a turn that carries
+// its message id, or the body of your own message. Tool rows, session
+// messages and a quote already shown also use these classes but have no id.
+export const inWords = (node) => {
   const el = elementOf(node);
-  return !!el?.closest?.(".zl-prose, .zl-user-body") && !el.closest(".qt-msg");
+  return !!el?.closest?.(".zl-prose[data-q-id], .zl-user-body") && !el.closest(".qt-msg");
 };
+
 // A turn spans several messages: the id is that of the text the selection starts in.
 const idAt = (node) => elementOf(node)?.closest?.("[data-q-id]")?.dataset.qId || "";
+
+// Where the "Quote selection" pill sits on a touch screen: a fixed band over
+// the composer. How far the transcript must scroll so a selection that reaches
+// into that band ends above it (0 when it already does).
+const PILL_BAND = 12 + 44 + 8;
+export function scrollToClearPill(selectionBottom, frameHeight) {
+  return Math.max(0, Math.ceil(selectionBottom - (frameHeight - PILL_BAND)));
+}
+
+// Touch screens get the pill docked over the composer, out of the way of the
+// system's own selection menu; a mouse gets it floating at the selection.
+export const dockPill = () => !!globalThis.matchMedia?.("(pointer: coarse)").matches;
+
+// How long the pill outlives the selection it was offered for: a tap on it
+// first collapses the selection on some touch engines.
+const GRACE_MS = 400;
 
 export function SelectionQuote({ frameRef, sessionId, phone = false, onQuoted }) {
   const [sel, setSel] = useState(null);
   const last = useRef(null);
+  const hideTimer = useRef(0);
+  // Between pressing the pill and its click: the selection may vanish now, the
+  // pill must not.
+  const pressed = useRef(false);
 
   useEffect(() => {
+    const hideLater = () => {
+      if (hideTimer.current) return;
+      hideTimer.current = setTimeout(() => {
+        hideTimer.current = 0;
+        if (!pressed.current) setSel(null);
+      }, GRACE_MS);
+    };
     const read = () => {
       const s = document.getSelection();
       const frame = frameRef.current;
-      if (!s || s.isCollapsed || !s.rangeCount || !frame) return setSel(null);
+      if (!s || s.isCollapsed || !s.rangeCount || !frame) return hideLater();
       const a = sourceOf(s.anchorNode);
       const b = sourceOf(s.focusNode);
       // Words only: not a tool row, a diff, or a quote already shown.
-      if (![s.anchorNode, s.focusNode].every(inWords)) return setSel(null);
+      if (![s.anchorNode, s.focusNode].every(inWords)) return hideLater();
       // One message at a time: a selection across two messages has no single
       // author to name, so it offers nothing.
-      if (!a || a !== b || !frame.contains(a)) return setSel(null);
+      if (!a || a !== b || !frame.contains(a)) return hideLater();
       const text = s.toString().trim();
-      if (!text) return setSel(null);
+      if (!text) return hideLater();
+      clearTimeout(hideTimer.current);
+      hideTimer.current = 0;
       const r = s.getRangeAt(0).getBoundingClientRect();
       const f = frame.getBoundingClientRect();
       const k = f.width / frame.offsetWidth || 1;
@@ -132,25 +166,33 @@ export function SelectionQuote({ frameRef, sessionId, phone = false, onQuoted })
       };
       last.current = next;
       setSel(next);
+      // The pill must not cover what it quotes: bring the selection up.
+      const over = phone ? scrollToClearPill((r.bottom - f.top) / k, f.height / k) : 0;
+      if (over > 0) frame.querySelector(".zl-transcript")?.scrollBy({ top: over });
     };
     document.addEventListener("selectionchange", read);
     const scroller = frameRef.current?.querySelector(".zl-transcript");
     scroller?.addEventListener("scroll", read, { passive: true });
     return () => {
+      clearTimeout(hideTimer.current);
+      hideTimer.current = 0;
       document.removeEventListener("selectionchange", read);
       scroller?.removeEventListener("scroll", read);
     };
-  }, [frameRef.current]);
+  }, [frameRef.current, phone]);
 
   if (!sel) return null;
-  const quote = () => {
+  const take = () => {
     const q = last.current;
-    if (!q) return;
-    if (quoteOrToast(sessionId, { kind: "selection", author: q.author, time: q.time, msgId: q.msgId, text: q.text })) {
-      document.getSelection()?.removeAllRanges();
-      setSel(null);
-      onQuoted?.();
-    }
+    if (!q || pressed.current) return;
+    pressed.current = true;
+    quoteOrToast(sessionId, { kind: "selection", author: q.author, time: q.time, msgId: q.msgId, text: q.text });
+  };
+  const finish = () => {
+    pressed.current = false;
+    document.getSelection()?.removeAllRanges();
+    setSel(null);
+    onQuoted?.();
   };
   // Desktop: right above the selection, where the pointer already is.
   // Phone: docked over the composer — the system's own Copy/Look Up menu sits
@@ -161,8 +203,14 @@ export function SelectionQuote({ frameRef, sessionId, phone = false, onQuoted })
       type="button"
       class={`qt-pill${phone ? " is-phone" : ""}`}
       style={style}
+      // The quote is taken on press, from the last selection seen: whether the
+      // engine collapses the selection before or after the click is no longer
+      // a matter. The click only closes the pill (and serves the keyboard).
+      onPointerDown={(e) => { e.preventDefault(); take(); }}
       onMouseDown={(e) => e.preventDefault()}
-      onClick={quote}
+      onPointerLeave={() => { pressed.current = false; }}
+      onPointerCancel={() => { pressed.current = false; }}
+      onClick={() => { take(); finish(); }}
     >
       <QuoteIcon size={14} aria-hidden="true" />
       {phone ? "Quote selection" : "Quote"}

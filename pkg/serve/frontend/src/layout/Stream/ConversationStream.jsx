@@ -26,10 +26,10 @@ import { fuseLedgerDetails } from "../../data/util/ledger-details.jsx";
 import { parsePreviewReference } from "../../data/util/preview-reference.js";
 import { parseDocNotes } from "../../data/doc-notes.js";
 import { DocNotesMessage } from "../../components/DocNotes/DocNotesMessage.jsx";
-import { parseMentions } from "../../data/util/mentions.js";
+import { parseMentions, plainMessageText } from "../../data/util/mentions.js";
 import { MentionedText } from "../../components/UserWaypoint/MentionedText.jsx";
-import { parseQuotes } from "../../data/quotes.js";
-import { SelectionQuote, quoteOrToast } from "../../components/Quote/Quote.jsx";
+import { parseQuotes, waypointPreview } from "../../data/quotes.js";
+import { SelectionQuote, quoteOrToast, dockPill } from "../../components/Quote/Quote.jsx";
 import { clockHHMM } from "../../data/util/clock.js";
 import { renderMarkdown, renderMarkdownWithCaret, renderUserMarkdown } from "../../data/util/markdown.js";
 import { retryHistoryHydration } from "../../data/api.js";
@@ -225,7 +225,7 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
           rewindMidTurn={!!block.midTurn}
           onOpenTimeline={rewind?.openTimeline}
           rewindDisabled={rewind?.disabled}
-          rewindPreview={text || block.text}
+          rewindPreview={waypointPreview(text, plainMessageText(block.text))}
           // The owner's messages are assignments, and an assignment is long
           // enough to bury the conversation it arrived in — on a phone it is
           // the whole screen. It arrives folded, with a line saying what it
@@ -351,7 +351,15 @@ export function ConversationStream({
   const placeOpenedBlock = useCallback((node) => placeReadAnchor(node, 0), [placeReadAnchor]);
   const frameRef = useRef(null);
   const [phone, setPhone] = useState(false);
-  useLayoutEffect(() => { setPhone(!!frameRef.current?.closest(".mconv")); }, []);
+  useLayoutEffect(() => {
+    // Whether the system's own selection menu is what the hand reaches for:
+    // a touch screen, whatever the layout.
+    const mq = globalThis.matchMedia?.("(pointer: coarse)");
+    const sync = () => setPhone(dockPill());
+    sync();
+    mq?.addEventListener?.("change", sync);
+    return () => mq?.removeEventListener?.("change", sync);
+  }, []);
 
   return (
     <div class="zl-transcript-frame" ref={frameRef}>

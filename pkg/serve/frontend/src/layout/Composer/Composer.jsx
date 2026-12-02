@@ -46,7 +46,7 @@ import { createPortal } from "preact/compat";
 import { SendLater, SendLaterButton } from "../../components/Tasks/SendLater.jsx";
 import { MobileSheet } from "../mobile/MobileSheet/MobileSheet.jsx";
 import { QuoteTray } from "../../components/Quote/Quote.jsx";
-import { serializeQuotes, clearQuotes, addQuote, hydrateQuotes } from "../../data/quotes.js";
+import { serializeQuotes, clearQuotes, removeQuotes, addQuote, hydrateQuotes } from "../../data/quotes.js";
 import "./Composer.css";
 
 // Composer — the conversation input. Markup and CSS are the catalogue's
@@ -863,7 +863,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       );
       if (text) pushHistory(text);
       clearSentComposer();
-      if (!steer) clearQuotes(sessionId);
+      if (!steer) removeQuotes(sessionId, quotes.map((x) => x.key));
       onSent?.();
     } catch (e) {
       console.error('Send failed:', e);

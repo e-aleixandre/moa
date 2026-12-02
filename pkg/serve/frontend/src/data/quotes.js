@@ -29,17 +29,21 @@ const unattr = (v) => v.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 const escBody = (text, tag) => text.replace(new RegExp(`<(\\\\*)/${tag}>`, 'g'), `<$1\\/${tag}>`);
 const unescBody = (text, tag) => text.replace(new RegExp(`<(\\\\+)/${tag}>`, 'g'), (_, b) => `<${b.slice(1)}/${tag}>`);
 
-function clipped(text, max, msgId, already) {
-  if (text.length <= max) return { body: text, truncated: already || '' };
-  const note = `first ${HEAD_KEEP} of ${text.length} chars${msgId ? `; full text: history read id=${msgId}` : ''}`;
-  return { body: `${text.slice(0, HEAD_KEEP).trimEnd()}…`, truncated: note };
+// A whole message keeps its head and says where the rest is. A selection is
+// what the user chose, so it keeps everything up to its own cap and is cut
+// there. A quote read back keeps the note it came with and is never cut again.
+function clipped(text, max, msgId, already, selection) {
+  if (already || text.length <= max) return { body: text, truncated: already || '' };
+  const keep = selection ? SELECTION_MAX : HEAD_KEEP;
+  const where = msgId ? `; ${selection ? 'whole message' : 'full text'}: history read id=${msgId}` : '';
+  return { body: `${text.slice(0, keep).trimEnd()}…`, truncated: `first ${keep} of ${text.length} chars${where}` };
 }
 
 // quoteBlock — the text one quote becomes. A quote read back from an earlier
 // message keeps the note it already carried.
 export function quoteBlock(q) {
   const max = q.kind === 'selection' ? SELECTION_MAX : WHOLE_MAX;
-  const { body, truncated } = clipped(q.text, max, q.msgId, q.truncated);
+  const { body, truncated } = clipped(q.text, max, q.msgId, q.truncated, q.kind === 'selection');
   const attrs = [
     `from="${attr(q.author)}"`,
     q.time ? `at="${attr(q.time)}"` : '',
@@ -93,6 +97,12 @@ export function rehydrateQuotes(text) {
   return parsed ? { comment: parsed.comment, quotes: parsed.quotes } : { comment: text, quotes: [] };
 }
 
+// waypointPreview — the line that stands for a message in the rewind picker:
+// its comment, or the quote count when it is only quotes, never the raw tag.
+export function waypointPreview(comment, raw) {
+  return comment || quoteSummary(raw || '');
+}
+
 // quoteSummary — what a message with quotes reads as in one line (the queue
 // marker): "1 quote · the comment". Text without quotes comes back unchanged.
 export function quoteSummary(text) {
@@ -134,6 +144,13 @@ export function addQuote(sessionId, quote) {
 
 export function removeQuote(sessionId, key) {
   put(sessionId, (store.get().quoteDrafts?.[sessionId] || []).filter((q) => q.key !== key));
+}
+
+// removeQuotes drops only the given quotes: one added while a send was in
+// flight stays in the draft.
+export function removeQuotes(sessionId, keys) {
+  const gone = new Set(keys);
+  put(sessionId, (store.get().quoteDrafts?.[sessionId] || []).filter((q) => !gone.has(q.key)));
 }
 
 export function clearQuotes(sessionId) {
