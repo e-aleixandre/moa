@@ -224,10 +224,27 @@ func launchQueuedSteers(sctx *SessionContext, items []core.SteerItem) {
 		}
 	}
 	sctx.setPendingRunOrigin(originFromItems(items))
+	excluded := excludesAPIBackup(items)
 	launchRun(sctx, items[0].Text, func(ctx context.Context) ([]core.AgentMessage, error) {
+		if excluded {
+			ctx = core.WithoutAPIBackup(ctx)
+		}
 		msgs, _, e := sctx.Agent.SendItems(ctx, items, msgIDs, announce)
 		return msgs, e
 	})
+}
+
+// excludesAPIBackup reports whether a drained batch is only prompts moa sent
+// on its own after a restart: then, as when the prompt starts the run itself,
+// nothing the run does may be paid with the backup API key. Anything else in
+// the batch is a turn someone asked for, paid as usual.
+func excludesAPIBackup(items []core.SteerItem) bool {
+	for _, it := range items {
+		if excluded, _ := it.Custom[core.CustomNoAPIBackup].(bool); !excluded {
+			return false
+		}
+	}
+	return len(items) > 0
 }
 
 // originFromItems aggregates the provenance of a drained queue batch. One

@@ -481,6 +481,9 @@ func newSubagent(cfg Config, jobs *jobStore) core.Tool {
 				// its job ID so every child tool execution, including async bash,
 				// carries its owner. runJob drops the snapshot when it finishes.
 				jobCtx = core.WithAgentID(jobCtx, job.id)
+				if core.APIBackupExcluded(ctx) {
+					jobCtx = core.WithoutAPIBackup(jobCtx)
+				}
 				if cfg.BashState != nil {
 					cfg.BashState.Seed(job.id, core.AgentIDFromContext(ctx))
 				}
@@ -514,6 +517,11 @@ func newSubagent(cfg Config, jobs *jobStore) core.Tool {
 			// their owner. runJob drops the
 			// snapshot when it finishes.
 			jobCtx = core.WithAgentID(jobCtx, job.id)
+			// A run that must not be paid with the API key (woken after a
+			// restart) keeps that rule in what it launches.
+			if core.APIBackupExcluded(ctx) {
+				jobCtx = core.WithoutAPIBackup(jobCtx)
+			}
 			if cfg.BashState != nil {
 				cfg.BashState.Seed(job.id, core.AgentIDFromContext(ctx))
 			}

@@ -508,3 +508,17 @@ func TestPump_SteeredAnnouncedOnlyAfterAppend(t *testing.T) {
 		t.Fatal("the trailing steer was never announced")
 	}
 }
+
+func TestPump_RestartPromptBatchExcludesAPIBackup(t *testing.T) {
+	marked := core.SteerItem{Text: "moa restarted", Custom: map[string]any{core.CustomNoAPIBackup: true}}
+	typed := core.SteerItem{Text: "use the key"}
+	if !excludesAPIBackup([]core.SteerItem{marked}) {
+		t.Fatal("a queued restart note started a run that may be paid with the API key")
+	}
+	if excludesAPIBackup([]core.SteerItem{marked, typed}) {
+		t.Fatal("a batch with a message someone typed must be paid as usual")
+	}
+	if excludesAPIBackup(nil) {
+		t.Fatal("an empty batch excludes nothing")
+	}
+}

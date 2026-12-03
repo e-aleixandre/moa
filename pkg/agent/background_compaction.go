@@ -283,6 +283,10 @@ func (a *Agent) startBackgroundCompaction(ctx context.Context, cfg *loopConfig, 
 		return nil, false
 	}
 	jobCtx, cancel := context.WithCancel(a.bgLifetime)
+	if core.APIBackupExcluded(ctx) {
+		// Summarizing a run that must not touch the API key is part of it.
+		jobCtx = core.WithoutAPIBackup(jobCtx)
+	}
 	a.bgNextID++
 	job := &backgroundCompactionJob{
 		id: a.bgNextID, epoch: epoch, model: cfg.model, prefix: prefix, sigs: sigs,
