@@ -430,6 +430,7 @@ func (p *Provider) watch(ctx context.Context, id string) (core.Result, error) {
 		s.mu.Lock()
 		status, changed := t.status, t.changed
 		asking := t.perm != nil && !t.perm.answered
+		orphaned, question := t.orphaned, t.title == "Run ask_question"
 		var text string
 		if status == "completed" || status == "failed" {
 			text = t.resultText()
@@ -445,6 +446,11 @@ func (p *Provider) watch(ctx context.Context, id string) (core.Result, error) {
 		case asking:
 			// agy now asks about this call: the approval card comes next.
 			return core.TextResult("Antigravity asks for your approval."), nil
+		case orphaned && question:
+			// The card shows the question; the answer is the next message.
+			return core.TextResult("Gemini is waiting for your answer: reply in a message."), nil
+		case orphaned:
+			return core.TextResult("Antigravity ended its turn before this call finished."), nil
 		}
 		select {
 		case <-changed:

@@ -43,7 +43,9 @@ func TestWatchEndsWhenAgyEndsTheTurnOnAnOpenCall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("watch still waits on a call of an ended turn (the reaper's case): %v", err)
 	}
-	t.Logf("result: %+v", res)
+	if res.IsError || res.Content[0].Text != "Gemini is waiting for your answer: reply in a message." {
+		t.Fatalf("result = %+v", res)
+	}
 
 	ch, err = p.Stream(context.Background(), request("sessq", user, *msg, core.NewToolResultMessage(call.ToolCallID, MirrorTool, res.Content, res.IsError)))
 	if err != nil {

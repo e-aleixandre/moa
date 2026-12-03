@@ -67,6 +67,10 @@ type toolState struct {
 	rawOut   json.RawMessage
 	perm     *permRequest
 	emitted  bool // mirrored as a card
+	gen      int  // the turn the call belongs to
+	// orphaned: agy ended the call's turn with the call still open (its
+	// ask_question does); it will never finish.
+	orphaned bool
 	changed  chan struct{}
 }
 
@@ -140,7 +144,7 @@ func (s *agySession) next(ctx context.Context) (turnEvent, error) {
 func (s *agySession) tool(id string) *toolState {
 	t := s.tools[id]
 	if t == nil {
-		t = &toolState{id: id, changed: make(chan struct{})}
+		t = &toolState{id: id, gen: s.gen, changed: make(chan struct{})}
 		s.tools[id] = t
 	}
 	return t
@@ -306,6 +310,7 @@ func (s *agySession) startPrompt(p prompt) {
 		s.waiting = nil
 		if next != nil && err == nil {
 			s.startPrompt(*next)
+			s.orphanOpenCalls(gen)
 			s.mu.Unlock()
 			return
 		}
@@ -314,11 +319,26 @@ func (s *agySession) startPrompt(p prompt) {
 		// on ends silently.
 		stopped := gen <= s.dropGen
 		s.mu.Unlock()
-		if stopped && next == nil {
-			return
+		if !stopped || next != nil {
+			s.push(turnEvent{kind: "done", stop: res.StopReason, err: err})
 		}
-		s.push(turnEvent{kind: "done", stop: res.StopReason, err: err})
+		// After the push: a watch released here lets the loop ask for the
+		// rest of the message, which must find the turn's end queued.
+		s.mu.Lock()
+		s.orphanOpenCalls(gen)
+		s.mu.Unlock()
 	}()
+}
+
+// orphanOpenCalls releases whoever watches a call of turn gen that agy left
+// open. Caller holds s.mu.
+func (s *agySession) orphanOpenCalls(gen int) {
+	for _, t := range s.tools {
+		if t.gen == gen && t.status != "completed" && t.status != "failed" && !t.orphaned {
+			t.orphaned = true
+			t.touch()
+		}
+	}
 }
 
 // stop ends what moa waits on (Stop): it cancels agy's turn, answers its
