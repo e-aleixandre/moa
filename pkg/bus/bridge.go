@@ -197,6 +197,10 @@ type SessionContext struct {
 	// completion text in serve). If nil, all steers are published.
 	SteerFilter func(text string) bool
 
+	// Observe, when set, sees every agent event synchronously on the emitting
+	// goroutine, before it is published. It must be cheap and must not block.
+	Observe func(core.AgentEvent)
+
 	// Gate is swapped atomically by SetPermissionMode command.
 	// The Gate object itself is immutable between swaps — only the pointer changes.
 	gate atomic.Pointer[permission.Gate]
@@ -1226,6 +1230,9 @@ func Bridge(sctx *SessionContext, subscriber AgentSubscriber) func() {
 // cancellations and the steer filter (which needs sctx.SteerFilter, not just
 // data) — everything else defers to TranslateAgentEvent.
 func bridgeEvent(sctx *SessionContext, e core.AgentEvent) {
+	if sctx.Observe != nil {
+		sctx.Observe(e)
+	}
 	// A report that woke an interruptible wait has no user-owned queue chip.
 	// Announce its appended message like a direct machine prompt, not a steer.
 	if e.Type == core.AgentEventSteer && e.Message.Custom["source"] == "report" {

@@ -52,6 +52,8 @@ const (
 
 // ManagedSession wraps a bus.SessionRuntime with metadata for the web dashboard.
 type ManagedSession struct {
+	// ttft times the first human send's path to the first streamed content.
+	ttft *ttftTracker
 	// askAsync: this session posts durable questions instead of blocking on
 	// them. Fixed when the session is built.
 	askAsync       bool
@@ -1587,6 +1589,16 @@ retryAfterTerminalRun:
 	// action the prompt was ACTUALLY accepted under — reporting a chip ID as a
 	// msg_id makes the client reconcile the wrong rail.
 	acceptedSteer := ""
+	if custom == nil {
+		model, _ := bus.QueryTyped[bus.GetModel, core.Model](sess.runtime.Bus, bus.GetModel{})
+		sess.ttft.arm(model.ID)
+		// Only a send accepted as a new run keeps its measurement.
+		defer func() {
+			if err != nil || action != "send" {
+				sess.ttft.disarm()
+			}
+		}()
+	}
 	if len(atts) == 0 {
 		if err := sess.runtime.Bus.Execute(bus.SendPrompt{
 			Text: text, MsgID: msgID, AcceptedMsgID: &accepted,

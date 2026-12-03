@@ -674,6 +674,8 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	rcfg.ProviderFactory = m.providerFactory
 	// Keep the full base system prompt (identity + tool guidance + Persistence).
 	// RuntimeConfig() already set it from the agent's prompt; do NOT wipe it.
+	ttft := &ttftTracker{sessionID: id}
+	rcfg.Observe = ttft.observe
 	rcfg.SteerFilter = func(text string) bool {
 		_, was := subagentTexts.LoadAndDelete(text)
 		return !was
@@ -771,6 +773,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 		sessionBriefModel:   briefModel,
 		sessionBriefEnabled: briefEnabled,
 		runtime:             rt,
+		ttft:                ttft,
 		work:                work,
 		subagents:           bs.Subagents,
 		bashJobs:            bs.BashJobs,
@@ -790,6 +793,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 		attachmentScope: attachScope,
 		askAsync:        askAsync,
 	}
+	ttft.viewers = &sess.wsConns
 	sess.mcpCtrl.Store(bs.MCPController)
 	if askAsync {
 		m.questions.attach(sess)

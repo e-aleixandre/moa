@@ -41,6 +41,7 @@ type RuntimeConfig struct {
 	DaybreakCatalog   func() core.DaybreakAvailability
 	Persister         SessionPersister
 	SteerFilter       func(text string) bool
+	Observe           func(core.AgentEvent)
 	// BeforeFirstRun runs after the first run is admitted and has a cancellable
 	// run context, but before the prompt reaches the agent. A cancellation keeps
 	// it armed for the next run; a nil result consumes it.
@@ -138,6 +139,7 @@ func NewSessionRuntime(cfg RuntimeConfig) (*SessionRuntime, error) {
 		CWD:               cfg.CWD,
 		AutoVerify:        cfg.AutoVerify,
 		SteerFilter:       cfg.SteerFilter,
+		Observe:           cfg.Observe,
 		BeforeFirstRun:    cfg.BeforeFirstRun,
 		GateConfig:        cfg.GateConfig,
 	}

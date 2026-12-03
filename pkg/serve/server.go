@@ -1074,7 +1074,11 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 			if streamV2 {
 				evt = streamV2Event(evt)
 			}
-			return wsWriteJSON(ctx, conn, evt) == nil
+			if wsWriteJSON(ctx, conn, evt) != nil {
+				return false
+			}
+			sess.ttft.wsWritten(evt.Type)
+			return true
 		}
 		// Deltas are coalesced on a trailing window: the first one after a
 		// quiet spell goes out at once, those arriving within wsDeltaWindow
