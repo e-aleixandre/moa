@@ -34,6 +34,19 @@ export const HARD_CASES = [
   ['trailing blank lines and spaces', 'para\n\n\n   \n\nnext  \nline\n\n'],
   ['carriage returns', 'one\r\n\r\n- a\r\n- b\r\n\r\nthree\r\n'],
   ['hr and list markers', 'a\n\n* * *\n\n- b\n\n---\n\n+ c\n\n___\n'],
+  // The closing prose wraps a final `## Book delta` section, which depends on
+  // the rest of the document (renderAssistantMarkdown).
+  ['book delta at the end', 'Done in `main`.\n\n## Book delta\n- `work/a.md`: updated.\n- `decisions/x.md`: new.\n'],
+  ['book delta with paragraphs, a table and code', 'Done.\n\n### Book delta\n\nFirst note.\n\n| file | change |\n|---|---|\n| a.md | new |\n\n```go\nx := 1\n```\n\nLast note.\n'],
+  ['book delta cancelled by a later heading', 'Intro.\n\n## Book delta\n\n- a\n\nPara.\n\n## Next\n\nMore text.\n\n### Then\n'],
+  ['book delta followed by a level 4 heading', 'Intro.\n\n## Book delta\n\nPara.\n\n#### Detail\n\nMore.\n\n# Title\n'],
+  ['book delta several times', '## Book delta\n\n- first\n\n# Title\n\nBody.\n\n### BOOK DELTA\n\nSecond.\n\n## Book delta ##\n\n- third\n\nEnd.'],
+  ['book delta inside a list, a quote and a fence', '- item\n\n  ## Book delta\n  - x\n\n> ## Book delta\n> - y\n\n```md\n## Book delta\n- z\n```\n\nend\n'],
+  ['book delta setext and near misses', 'Book delta\n---\n\nnote\n\n## Book deltas\n\n## Book delta\nnext para\n\nBook delta\n===\n\ntext'],
+  ['book delta right under a paragraph', 'Para line\n## Book delta\n- a\n\nb\n'],
+  ['book delta after details in code', 'Use `<details>` here.\n\n## Book delta\n\n- x\n\ny\n'],
+  ['book delta inside raw details', '<details>\n<summary>More</summary>\n\n## Book delta\n- inner\n</details>\n\n## Book delta\n\n- outer\n'],
+  ['book delta with a session id', `Done.\n\n## Book delta\n\n- \`${SESSION_ID}\` reviewed.\n\nNext \`${SESSION_ID}\`.\n`],
 ];
 
 // Deterministic PRNG (mulberry32), so a failing seed can be replayed.
@@ -137,6 +150,7 @@ const BLOCKS = [
     return body.join('\n');
   },
   (r) => pick(r, ['---', '***', '___', '* * *']),
+  (r) => `${pick(r, ['##', '###', '####', '#', '##'])} ${pick(r, ['Book delta', 'book DELTA', 'Book delta ##', 'Book deltas', 'Book  delta'])}`,
   (r) => pick(r, [
     '<details>\n<summary>More</summary>\n\nhidden **body**\n\n</details>',
     '<!--\nnote\n\nstill note\n-->',
@@ -146,6 +160,8 @@ const BLOCKS = [
   ]),
   (r) => `[r${Math.floor(r() * 3)}]: https://ref.example/${word(r)}${r() < 0.5 ? ' "T"' : ''}`,
 ];
+
+const [LIST_BLOCK, FENCE_BLOCK, , TABLE_BLOCK] = BLOCKS.slice(4);
 
 const SEPARATORS = ['\n\n', '\n\n', '\n\n', '\n', '\n\n\n', '\n  \n'];
 
@@ -160,8 +176,21 @@ export function generateMarkdown(r, blocks = 4 + Math.floor(r() * 14)) {
     if ((gen === BLOCKS[BLOCKS.length - 1] || gen === BLOCKS[BLOCKS.length - 2]) && (!rawHtml || r() < 0.5)) gen = BLOCKS[0];
     out += (i ? pick(r, SEPARATORS) : '') + gen(r);
   }
+  if (r() < 0.4) out += bookDeltaSection(r);
   if (r() < 0.1) out += `\n\n\`\`\`${pick(r, FENCE_LANGS)}\n${code(r)}`; // unclosed
   if (r() < 0.03) out = out.replace(/\n/g, '\r\n');
+  return out;
+}
+
+// The closing section an assistant turn usually ends with, sometimes followed
+// by more text that keeps it from being the last section.
+function bookDeltaSection(r) {
+  let out = `\n\n${pick(r, ['## Book delta', '### Book delta', '## book delta', '## Book delta'])}${pick(r, ['\n', '\n\n'])}`;
+  const blocks = 1 + Math.floor(r() * 4);
+  for (let i = 0; i < blocks; i++) {
+    out += (i ? pick(r, SEPARATORS) : '') + pick(r, [BLOCKS[0], LIST_BLOCK, LIST_BLOCK, FENCE_BLOCK, TABLE_BLOCK])(r);
+  }
+  if (r() < 0.25) out += `\n\n${pick(r, ['## Next', '### Next', '#### Detail', '# Title'])}\n\n${lines(r, 2)}`;
   return out;
 }
 

@@ -68,12 +68,12 @@ if (!skip) before(async () => {
       contents:
         "import './src/util/sanitize.js';" +
         "import { renderMarkdown, renderMarkdownWithCaret } from './src/data/util/markdown.js';" +
-        "import { renderStreamingMarkdown } from './src/data/util/markdown.js';" +
+        "import { renderStreamingMarkdown, renderStreamingAssistantMarkdown, renderAssistantMarkdownWithCaret, streamingHtml } from './src/data/util/markdown.js';" +
         "import * as corpus from './src/data/util/markdown-stream-corpus.js';" +
         "import { h, render as mount } from 'preact';" +
         "import { Prose } from './src/components/AssistantDocument/AssistantDocument.jsx';" +
         "import { mountSessionMentions } from './src/components/SessionChip/SessionMention.jsx';" +
-        "window.md = { renderMarkdown, renderMarkdownWithCaret, renderStreamingMarkdown, corpus, h, mount, Prose, mountSessionMentions };",
+        "window.md = { renderMarkdown, renderMarkdownWithCaret, renderStreamingMarkdown, renderStreamingAssistantMarkdown, renderAssistantMarkdownWithCaret, streamingHtml, corpus, h, mount, Prose, mountSessionMentions };",
       resolveDir: frontend,
     },
     bundle: true, write: false, format: "iife", platform: "browser", logLevel: "silent",
@@ -338,7 +338,7 @@ run("image allowlist keeps same-origin and data images, including SVG", async ()
 // HTML (bun tests only cover the unsanitized parse).
 run("every streaming frame equals the full render after the real sanitizer", async () => {
   const r = await page.evaluate(() => {
-    const { renderMarkdown, renderMarkdownWithCaret, corpus } = window.md;
+    const { renderMarkdown, renderMarkdownWithCaret, renderStreamingAssistantMarkdown, renderAssistantMarkdownWithCaret, streamingHtml, corpus } = window.md;
     const CARET = '<span class="zl-caret"></span>';
     const docs = corpus.HARD_CASES.map(([, doc]) => [...doc].map((_, i) => doc.slice(0, i + 1)));
     for (let seed = 1; seed <= 150; seed++) {
@@ -346,18 +346,26 @@ run("every streaming frame equals the full render after the real sanitizer", asy
       docs.push(corpus.chunkPrefixes(rand, corpus.generateMarkdown(rand)));
     }
     let frames = 0;
+    let wrapped = 0;
     for (const prefixes of docs) {
       for (const p of prefixes) {
         frames++;
         const got = renderMarkdownWithCaret(p);
         const want = renderMarkdown(p + CARET);
         if (got !== want) return { prefix: p, got, want };
+        // The closing prose's render, with its Book delta wrapper.
+        const gotAssistant = streamingHtml(renderStreamingAssistantMarkdown(p));
+        const wantAssistant = renderAssistantMarkdownWithCaret(p);
+        if (gotAssistant !== wantAssistant) return { assistant: true, prefix: p, got: gotAssistant, want: wantAssistant };
+        if (wantAssistant.includes('<div class="zl-book-delta">')) wrapped++;
       }
     }
-    return { docs: docs.length, frames };
+    return { docs: docs.length, frames, wrapped };
   });
   assert.equal(r.prefix, undefined, JSON.stringify(r, null, 1));
   assert.ok(r.frames > 10000, JSON.stringify(r));
+  assert.ok(r.wrapped > 500, JSON.stringify(r));
+  console.log(`# sanitized equivalence: ${JSON.stringify(r)}`);
 });
 
 // The streaming prose keeps the nodes of the finished blocks and replaces only
@@ -400,4 +408,51 @@ run("the streaming prose DOM equals the full render on every frame", async () =>
   assert.ok(r.frames > 5000, JSON.stringify(r));
   // Most frames must reuse the first block's node rather than rebuild it.
   assert.ok(r.kept > r.frames / 2, JSON.stringify(r));
+});
+
+// The closing prose streams with its Book delta wrapper. While the section
+// streams the wrapper node is kept and only its tail is replaced; the DOM must
+// still be what setting the full assistant render as innerHTML gives.
+run("the streaming closing prose DOM equals the full render, Book delta included", async () => {
+  const r = await page.evaluate(() => {
+    const { renderAssistantMarkdownWithCaret, renderStreamingAssistantMarkdown, corpus, h, mount, Prose, mountSessionMentions } = window.md;
+    const root = document.getElementById("root");
+    root.textContent = "";
+    const want = document.createElement("div");
+    const onOpen = () => {};
+    const docs = corpus.HARD_CASES.map(([, doc]) => [...doc].map((_, i) => doc.slice(0, i + 1)));
+    for (let seed = 1; seed <= 60; seed++) {
+      const rand = corpus.rng(seed);
+      docs.push(corpus.chunkPrefixes(rand, corpus.generateMarkdown(rand)));
+    }
+    let frames = 0;
+    let wrapped = 0;
+    let keptWrapper = 0;
+    for (const prefixes of docs) {
+      mount(null, root);
+      let wrapper = null;
+      for (const p of prefixes) {
+        frames++;
+        mount(h(Prose, { stream: renderStreamingAssistantMarkdown(p), streaming: true, live: true, onOpenSession: onOpen }), root);
+        want.innerHTML = renderAssistantMarkdownWithCaret(p);
+        const unmount = mountSessionMentions(want, onOpen);
+        const got = root.firstChild.innerHTML;
+        const expected = want.innerHTML;
+        unmount();
+        if (got !== expected) return { prefix: p, got, expected };
+        const now = root.firstChild.querySelector(":scope > .zl-book-delta");
+        if (now) wrapped++;
+        if (now && now === wrapper) keptWrapper++;
+        wrapper = now;
+      }
+    }
+    mount(null, root);
+    return { docs: docs.length, frames, wrapped, keptWrapper };
+  });
+  assert.equal(r.prefix, undefined, JSON.stringify(r, null, 1));
+  assert.ok(r.frames > 5000, JSON.stringify(r));
+  assert.ok(r.wrapped > 200, JSON.stringify(r));
+  // Frames inside a committed section keep the wrapper node.
+  assert.ok(r.keptWrapper > 0, JSON.stringify(r));
+  console.log(`# closing prose DOM: ${JSON.stringify(r)}`);
 });

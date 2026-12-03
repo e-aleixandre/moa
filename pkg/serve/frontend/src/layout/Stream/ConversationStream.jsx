@@ -35,6 +35,7 @@ import {
   renderMarkdown,
   renderAssistantMarkdown,
   renderStreamingMarkdown,
+  renderStreamingAssistantMarkdown,
   renderUserMarkdown,
 } from "../../data/util/markdown.js";
 import { retryHistoryHydration } from "../../data/api.js";
@@ -77,7 +78,9 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
       case "prose": {
         const isClosingProse = i === blocks.length - 1;
         const html = b.caret ? undefined : (isClosingProse ? renderAssistantMarkdown(b.text) : renderMarkdown(b.text));
-        const stream = b.caret ? renderStreamingMarkdown(b.text) : undefined;
+        const stream = b.caret
+          ? (isClosingProse ? renderStreamingAssistantMarkdown(b.text) : renderStreamingMarkdown(b.text))
+          : undefined;
         out.push(
           <Prose
             key={b.id}

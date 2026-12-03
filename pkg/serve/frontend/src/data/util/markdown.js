@@ -241,20 +241,12 @@ export function splitBookDeltaTokens(text) {
   if (typeof text !== 'string' || !text) return null;
   const tokens = marked.lexer(text);
   let matchIndex = -1;
-  let detailsDepth = 0;
+  const scan = { detailsDepth: 0 };
   for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (tok.type === 'html' || typeof tok.raw === 'string') {
-      const opens = (tok.raw.match(/<details\b[^>]*>/gi) || []).length;
-      const closes = (tok.raw.match(/<\/details>/gi) || []).length;
-      if (opens || closes) {
-        detailsDepth = Math.max(0, detailsDepth + opens - closes);
-      }
-    }
-    if (detailsDepth > 0 || tok.type !== 'heading') continue;
-    if ((tok.depth === 2 || tok.depth === 3) && tok.text.trim().toLowerCase() === 'book delta') {
+    const step = bookDeltaStep(scan, tokens[i]);
+    if (step === BOOK_DELTA_MATCH) {
       matchIndex = i;
-    } else if (matchIndex !== -1 && tok.depth <= 3) {
+    } else if (step === BOOK_DELTA_CANCEL) {
       matchIndex = -1;
     }
   }
@@ -267,6 +259,30 @@ export function splitBookDeltaTokens(text) {
   return { bodyTokens, deltaTokens };
 }
 
+const BOOK_DELTA_MATCH = 1;
+const BOOK_DELTA_CANCEL = 2;
+
+// One top-level token of the Book delta scan. The streaming render runs the
+// same steps over its committed and active tokens, so both detect exactly the
+// same section: a level 2-3 "Book delta" heading outside <details>, which a
+// later heading of level 3 or less cancels.
+function bookDeltaStep(scan, tok) {
+  if (tok.type === 'html' || typeof tok.raw === 'string') {
+    const opens = (tok.raw.match(/<details\b[^>]*>/gi) || []).length;
+    const closes = (tok.raw.match(/<\/details>/gi) || []).length;
+    if (opens || closes) {
+      scan.detailsDepth = Math.max(0, scan.detailsDepth + opens - closes);
+    }
+  }
+  if (scan.detailsDepth > 0 || tok.type !== 'heading') return 0;
+  if ((tok.depth === 2 || tok.depth === 3) && tok.text.trim().toLowerCase() === 'book delta') return BOOK_DELTA_MATCH;
+  return tok.depth <= 3 ? BOOK_DELTA_CANCEL : 0;
+}
+
+const BOOK_DELTA_OPEN = '<div class="zl-book-delta">';
+const BOOK_DELTA_LABEL = '<h2 class="zl-book-delta-label">Book delta</h2>';
+const BOOK_DELTA_CLOSE = '</div>';
+
 // parseAssistantMarkdown is ONLY for the closing prose block of an assistant
 // turn in the conversation transcript; generic markdown viewers (FileViewer,
 // Artifacts, LivePreview, ToolMessage) keep parseMarkdown/renderMarkdown untouched.
@@ -275,7 +291,7 @@ export function parseAssistantMarkdown(text) {
   if (!split) return marked.parse(text);
   const bodyHtml = split.bodyTokens.length ? marked.parser(split.bodyTokens) : '';
   const deltaHtml = marked.parser(split.deltaTokens);
-  return `${bodyHtml}<div class="zl-book-delta"><h2 class="zl-book-delta-label">Book delta</h2>${deltaHtml}</div>`;
+  return `${bodyHtml}${BOOK_DELTA_OPEN}${BOOK_DELTA_LABEL}${deltaHtml}${BOOK_DELTA_CLOSE}`;
 }
 
 export function parseUserMarkdown(text) {
@@ -480,18 +496,27 @@ function hasRawHtml(tokens) {
   return false;
 }
 
-function streamStateFor(text) {
+function streamStateFor(text, assistant) {
   let best = -1;
   for (let i = 0; i < streamStates.length; i++) {
     const { source } = streamStates[i];
-    if ((best < 0 || source.length > streamStates[best].source.length)
+    if (streamStates[i].assistant === assistant
+      && (best < 0 || source.length > streamStates[best].source.length)
       && text.startsWith(source)
       && (!source || startsNewBlock(text, source.length))) best = i;
   }
-  const state = best < 0 ? { source: '', html: '' } : streamStates.splice(best, 1)[0];
+  const state = best < 0 ? newStreamState(assistant) : streamStates.splice(best, 1)[0];
   streamStates.unshift(state);
   streamStates.length = Math.min(streamStates.length, STREAM_STATES_MAX);
   return state;
+}
+
+function newStreamState(assistant) {
+  if (!assistant) return { assistant, source: '', html: '' };
+  // `heading` is the plain HTML of the last committed Book delta heading still
+  // in force, and `delta` the committed HTML after it: both stay apart from
+  // `html` until the document ends or a later heading cancels the section.
+  return { assistant, source: '', html: '', scan: { detailsDepth: 0 }, heading: null, delta: '', deltaFilled: false };
 }
 
 // Append the caret to the markdown source so marked keeps it in the final
@@ -505,15 +530,32 @@ export function renderMarkdownWithCaret(text) {
 // final, which only ever grows by appending, and `tail` the rest, so the
 // streaming prose can keep the DOM of the first and replace only the second.
 export function renderStreamingMarkdown(text) {
+  return renderStream(text, false);
+}
+
+// renderAssistantMarkdownWithCaret, incrementally: streamingHtml() of the
+// result is byte-identical to it. While a committed Book delta section is in
+// force the result also carries `book`, the { stable, tail } of the wrapper's
+// content, so the active block streams inside the wrapper.
+export function renderStreamingAssistantMarkdown(text) {
+  return renderStream(text, true);
+}
+
+export function streamingHtml({ stable, tail, book }) {
+  return book ? `${stable}${tail}${BOOK_DELTA_OPEN}${book.stable}${book.tail}${BOOK_DELTA_CLOSE}` : stable + tail;
+}
+
+function renderStream(text, assistant) {
   if (!text) return { stable: '', tail: CARET };
-  const state = streamStateFor(text);
+  const state = streamStateFor(text, assistant);
   const tail = `${text.slice(state.source.length)}${CARET}`;
   const tokens = marked.lexer(tail);
   let length = 0;
   for (const t of tokens) length += t.raw.length;
   // marked normalizes line endings, so offsets would no longer map to text.
   if (length !== tail.length || Object.keys(tokens.links).length || hasRawHtml(tokens)) {
-    return { stable: '', tail: renderAndSanitizeMarkdown(text + CARET) };
+    const render = assistant ? renderAndSanitizeAssistantMarkdown : renderAndSanitizeMarkdown;
+    return { stable: '', tail: render(text + CARET) };
   }
   let split = 0;
   let splitAt = 0;
@@ -525,10 +567,80 @@ export function renderStreamingMarkdown(text) {
     }
   }
   if (split) {
-    state.html += sanitizeRendered(marked.parser(tokens.slice(0, split)));
+    if (assistant) commitAssistant(state, tokens.slice(0, split));
+    else state.html += renderTokens(tokens.slice(0, split));
     state.source += tail.slice(0, splitAt);
   }
-  return { stable: state.html, tail: sanitizeRendered(marked.parser(tokens.slice(split))) };
+  const active = tokens.slice(split);
+  return assistant ? assistantFrame(state, active) : { stable: state.html, tail: renderTokens(active) };
+}
+
+function renderTokens(tokens) {
+  return sanitizeRendered(marked.parser(tokens));
+}
+
+// Commits finished blocks of the closing prose. A Book delta heading and what
+// follows it are kept apart from the body: whether they are wrapped depends on
+// the rest of the document.
+function commitAssistant(state, tokens) {
+  let from = 0;
+  const flush = (to) => {
+    if (to <= from) return;
+    const segment = tokens.slice(from, to);
+    const html = renderTokens(segment);
+    if (state.heading == null) {
+      state.html += html;
+      return;
+    }
+    state.delta += html;
+    if (segment.some((t) => t.type !== 'space')) state.deltaFilled = true;
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const step = bookDeltaStep(state.scan, tokens[i]);
+    if (!step || (step === BOOK_DELTA_CANCEL && state.heading == null)) continue;
+    flush(i);
+    if (state.heading != null) {
+      state.html += state.heading + state.delta;
+      state.heading = null;
+      state.delta = '';
+      state.deltaFilled = false;
+    }
+    if (step === BOOK_DELTA_MATCH) {
+      state.heading = renderTokens([tokens[i]]);
+      from = i + 1;
+    } else {
+      from = i;
+    }
+  }
+  flush(tokens.length);
+}
+
+// Finishes the Book delta scan over the active tokens, as splitBookDeltaTokens
+// does over the whole document. Only the transitions (a heading in the active
+// tail opens or cancels the section) render anything committed differently.
+function assistantFrame(state, tokens) {
+  const scan = { ...state.scan };
+  let match = state.heading == null ? null : -1;
+  let filled = state.deltaFilled;
+  for (let i = 0; i < tokens.length; i++) {
+    const step = bookDeltaStep(scan, tokens[i]);
+    if (step === BOOK_DELTA_MATCH) {
+      match = i;
+      filled = false;
+    } else if (step === BOOK_DELTA_CANCEL) {
+      match = null;
+    } else if (match !== null && tokens[i].type !== 'space') {
+      filled = true;
+    }
+  }
+  if (match === -1 && filled) {
+    return { stable: state.html, tail: '', book: { stable: BOOK_DELTA_LABEL + state.delta, tail: renderTokens(tokens) } };
+  }
+  const stable = state.heading == null ? state.html : state.html + state.heading + state.delta;
+  if (match === null || match === -1 || !filled) return { stable, tail: renderTokens(tokens) };
+  const body = marked.parser(tokens.slice(0, match));
+  const delta = marked.parser(tokens.slice(match + 1));
+  return { stable, tail: sanitizeRendered(`${body}${BOOK_DELTA_OPEN}${BOOK_DELTA_LABEL}${delta}${BOOK_DELTA_CLOSE}`) };
 }
 
 export function renderAssistantMarkdownWithCaret(text) {

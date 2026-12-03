@@ -11,8 +11,9 @@ import "./AssistantDocument.css";
 // than two.
 //
 // `Prose` is the reading text inside a turn. Production feeds it sanitized
-// markdown (renderMarkdown, or renderStreamingMarkdown while it streams); the catalogue's
-// streaming lab feeds it burst spans. Same class, two sources.
+// markdown (renderMarkdown, or renderStreaming[Assistant]Markdown while it
+// streams); the catalogue's streaming lab feeds it burst spans. Same class,
+// two sources.
 //
 // What is NOT the catalogue's is everything markdown can emit that the lab
 // never drew by hand: fenced code, tables, headings other than h3, links,
@@ -65,9 +66,10 @@ export function Prose({
   );
 }
 
-// `stream` is renderStreamingMarkdown's { stable, tail }. The stable blocks
-// only grow by appending, so their nodes, and the session chips mounted in
-// them, are kept from frame to frame and only the tail's nodes are replaced.
+// `stream` is renderStreaming[Assistant]Markdown's { stable, tail, book? }.
+// The stable blocks only grow by appending, so their nodes, and the session
+// chips mounted in them, are kept from frame to frame and only the tail's
+// nodes are replaced.
 // Setting innerHTML instead recreated, and laid out again, the whole message
 // on every frame: most of a frame's cost once the markdown itself is
 // incremental. insertAdjacentHTML parses like innerHTML in this element.
@@ -81,28 +83,54 @@ function useStreamingHtml(ref, stream, onOpenSession) {
     }
     const el = ref.current;
     let k = kept.current;
-    if (!k || k.el !== el || k.onOpen !== onOpenSession || el.childNodes.length < k.count
-      || !stream.stable.startsWith(k.stable)) {
+    if (k && (k.el !== el || k.onOpen !== onOpenSession)) {
       unmountKept(k);
       el.textContent = "";
-      k = kept.current = { el, onOpen: onOpenSession, stable: "", count: 0, mentions: [], tailMentions: [] };
+      k = null;
     }
-    for (const unmount of k.tailMentions) unmount();
-    k.tailMentions = [];
-    while (el.childNodes.length > k.count) el.lastChild.remove();
-    if (stream.stable.length > k.stable.length) {
-      appendHtml(el, stream.stable.slice(k.stable.length), onOpenSession, k.mentions);
-      k.stable = stream.stable;
-      k.count = el.childNodes.length;
-    }
-    appendHtml(el, stream.tail, onOpenSession, k.tailMentions);
-  }, [stream?.stable, stream?.tail, onOpenSession]);
+    kept.current = syncStreamingRegion(el, k, stream, onOpenSession);
+  }, [stream?.stable, stream?.tail, stream?.book?.stable, stream?.book?.tail, onOpenSession]);
   useLayoutEffect(() => () => unmountKept(kept.current), []);
+}
+
+// A streaming Book delta section (renderStreamingAssistantMarkdown's `book`)
+// is a wrapper after the tail whose content is a region of its own: while the
+// section streams, frames keep the wrapper and replace only its tail.
+function syncStreamingRegion(el, k, stream, onOpen) {
+  if (!k || el.childNodes.length < k.count || !stream.stable.startsWith(k.stable)) {
+    unmountKept(k);
+    el.textContent = "";
+    k = { el, onOpen, stable: "", count: 0, tail: "", mentions: [], tailMentions: [], book: null };
+  }
+  if (stream.book && k.book && stream.stable === k.stable && stream.tail === k.tail) {
+    k.book = syncStreamingRegion(k.book.el, k.book, stream.book, onOpen);
+    return k;
+  }
+  for (const unmount of k.tailMentions) unmount();
+  k.tailMentions = [];
+  unmountKept(k.book);
+  k.book = null;
+  while (el.childNodes.length > k.count) el.lastChild.remove();
+  if (stream.stable.length > k.stable.length) {
+    appendHtml(el, stream.stable.slice(k.stable.length), onOpen, k.mentions);
+    k.stable = stream.stable;
+    k.count = el.childNodes.length;
+  }
+  appendHtml(el, stream.tail, onOpen, k.tailMentions);
+  k.tail = stream.tail;
+  if (stream.book) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "zl-book-delta";
+    el.append(wrapper);
+    k.book = syncStreamingRegion(wrapper, null, stream.book, onOpen);
+  }
+  return k;
 }
 
 function unmountKept(k) {
   if (!k) return;
   for (const unmount of [...k.mentions, ...k.tailMentions]) unmount();
+  unmountKept(k.book);
 }
 
 function appendHtml(el, html, onOpenSession, mentions) {
