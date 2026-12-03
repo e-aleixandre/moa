@@ -148,6 +148,12 @@ func Serve() {
 				update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "partial"}})
 				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": 429, "message": "Resource exhausted"}})
 				continue
+			case mode == "question" && prompts == 1:
+				// agy's ask_question: the call stays open for an answer
+				// that never comes over ACP, and the turn ends.
+				update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "q1", "title": "Run ask_question", "kind": "other", "status": "in_progress", "rawInput": map[string]any{"questions": []any{map[string]any{"question": "Does this direction work?", "options": []any{"Yes", "No"}}}}})
+				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"stopReason": "end_turn"}})
+				continue
 			case mode == "repeat" && prompts == 1:
 				for i := 0; i < 4; i++ {
 					id := fmt.Sprintf("r%d", i)
