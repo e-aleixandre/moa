@@ -166,15 +166,21 @@ export function startCallRequestsSync() {
   connect();
 }
 
-// Back in the foreground: a backgrounded PWA loses its socket, and a request
-// may have rung meanwhile.
-export function resumeCallRequestsSync() {
+// Back in the foreground or on the network: dial a new socket at once. The
+// old one may be closed or silently half-open, and the server greets the new
+// one with every live request, so one that rang meanwhile shows.
+// keep: the session sockets just proved the link is alive after a short
+// absence, so only a socket that closed meanwhile is replaced.
+export function resumeCallRequestsSync({ keep = false } = {}) {
   if (!started) return;
-  loadCallRequests();
-  if (!socket || socket.readyState > 1) {
-    backoff = 1000;
-    connect();
-  }
+  if (keep && socket && socket.readyState <= 1) return;
+  const old = socket;
+  socket = null; // its late onclose must not schedule a competing retry
+  stopPresence();
+  stopPresence = () => {};
+  try { old?.close(); } catch { /* already gone */ }
+  backoff = 1000;
+  connect();
 }
 
 export function currentCallRequests() {

@@ -29,7 +29,8 @@ import { requestIdFromSearch } from "./data/call-requests-model.js";
 import { VoiceCallScreen } from "./components/VoiceCall/VoiceCall.jsx";
 import { adoptNativeCall } from "./data/voice-call-session.js";
 import { loadModelCatalog, ensureModelCatalog } from "./data/model-catalog.js";
-import { afterPendingInits, getVersion, reconnectAll, syncConnections } from "./data/api.js";
+import { afterPendingInits, getVersion, probeConnections, reconnectAll, syncConnections } from "./data/api.js";
+import { watchForeground } from "./data/foreground.js";
 import { adoptBuild } from "./data/stale-build.js";
 import { addToast } from "./data/notifications.js";
 import { watchSecretSignal } from "./data/secret-signal.js";
@@ -212,46 +213,73 @@ function useBootstrap() {
     };
   }, []);
 
-  // Foreground/background + online lifecycle: reconnect + refresh on return,
-  // pause polling while hidden.
+  // Foreground/background + online lifecycle: pause polling while away; on
+  // return, keep what still works after a short absence and rebuild the rest.
   useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        afterVisibilityChange();
-        reconnectAll();
-        startPolling();
-        // A call started while the page was away (from CarPlay) shows here
-        // too; one already shown is left alone.
-        adoptNativeCall();
-        // On a weak link these refreshes would share its bandwidth with the
-        // open conversation's init — the one thing the user is waiting for —
-        // so they wait until it lands (or fails).
-        afterPendingInits("foreground", () => {
-          if (document.visibilityState !== "visible") return;
-          loadSessions();
-          loadForYou();
-          loadEvents(); // wake-on-event: an event may have arrived while away
-          loadProviderStatus();
-          resumeTasksSync();
-          resumeCallRequestsSync();
-          loadOwners();
-          // Also restarts the usage timer, and refreshes immediately so the
-          // status line is not showing a number from before the app was hidden.
-          startUsagePolling();
-          // Retry a catalog that never arrived; a ready one costs nothing.
-          ensureModelCatalog();
-          // Returning to a backgrounded PWA is when a user expects to see the
-          // interface that was deployed meanwhile, and on iOS it is the only
-          // moment an installed app re-reads anything at all.
-          getVersion().then(checkBuild).catch(() => {});
-        });
-      } else {
+    // Everything after a long absence (or when a short one turns out to have
+    // broken the link): every socket may be dead, nothing on screen is fresh.
+    const rebuild = () => {
+      reconnectAll();
+      startPolling();
+      // On a weak link these refreshes would share its bandwidth with the
+      // open conversation's init — the one thing the user is waiting for —
+      // so they wait until it lands (or fails).
+      afterPendingInits("foreground", () => {
+        if (document.visibilityState !== "visible") return;
+        loadSessions();
+        loadForYou();
+        loadEvents(); // wake-on-event: an event may have arrived while away
+        loadProviderStatus();
+        resumeTasksSync();
+        resumeCallRequestsSync();
+        loadOwners();
+        // Also restarts the usage timer, and refreshes immediately so the
+        // status line is not showing a number from before the app was hidden.
+        startUsagePolling();
+        // Retry a catalog that never arrived; a ready one costs nothing.
+        ensureModelCatalog();
+        // Returning to a backgrounded PWA is when a user expects to see the
+        // interface that was deployed meanwhile, and on iOS it is the only
+        // moment an installed app re-reads anything at all. A deploy restarts
+        // the server and closes every socket, so a short absence across one
+        // fails its probe and lands here too.
+        getVersion().then(checkBuild).catch(() => {});
+      });
+    };
+    let returns = 0;
+    const stopWatching = watchForeground({
+      onHide: () => {
         stopPolling();
         // Without this the usage timer kept polling every minute in the
         // background: battery and data spent on a screen nobody is looking at.
         stopUsagePolling();
-      }
-    };
+      },
+      onReturn: ({ short }) => {
+        const current = ++returns;
+        afterVisibilityChange();
+        // A call started while the page was away (from CarPlay) shows here
+        // too; one already shown is left alone.
+        adoptNativeCall();
+        if (!short) {
+          rebuild();
+          return;
+        }
+        // A few seconds away: the sockets delivered whatever changed, if they
+        // still work. The polled lists were read under one period ago, so
+        // their cadence simply resumes.
+        probeConnections().then((alive) => {
+          if (current !== returns || document.visibilityState !== "visible") return;
+          if (!alive) {
+            rebuild();
+            return;
+          }
+          startPolling({ resume: true });
+          startUsagePolling({ resume: true });
+          resumeTasksSync({ keep: true });
+          resumeCallRequestsSync({ keep: true });
+        });
+      },
+    });
     const onOnline = () => {
       if (document.visibilityState !== "visible") return;
       reconnectAll();
@@ -260,13 +288,13 @@ function useBootstrap() {
         loadSessions();
         loadForYou();
         resumeTasksSync();
+        resumeCallRequestsSync();
         ensureModelCatalog();
       });
     };
-    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
     return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
+      stopWatching();
       window.removeEventListener("online", onOnline);
     };
   }, []);

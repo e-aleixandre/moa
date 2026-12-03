@@ -206,15 +206,19 @@ export function startTasksSync() {
   connect();
 }
 
-// Back in the foreground: re-read, and redial at once if the socket died
-// while the app was away (a backgrounded PWA loses it).
-export function resumeTasksSync() {
+// Back in the foreground or on the network: dial a new socket at once. The
+// old one may be closed, or silently half-open (iOS keeps a dead socket OPEN
+// after a network switch), and the new socket's greeting re-reads the list.
+// keep: the session sockets just proved the link is alive after a short
+// absence, so only a socket that closed meanwhile is replaced.
+export function resumeTasksSync({ keep = false } = {}) {
   if (!started) return;
-  refreshTasks();
-  if (!socket || socket.readyState > 1) {
-    backoff = 1000;
-    connect();
-  }
+  if (keep && socket && socket.readyState <= 1) return;
+  const old = socket;
+  socket = null; // its late onclose must not schedule a competing retry
+  try { old?.close(); } catch (_) { /* already gone */ }
+  backoff = 1000;
+  connect();
 }
 
 // ── Writes ────────────────────────────────────────────────────────────────

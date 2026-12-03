@@ -983,9 +983,12 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 
 		// The client speaks on this socket only to report presence. Reading is
 		// also what answers the keepalive pings, as CloseRead used to.
+		// It may also probe the socket (see wsProbe); the answer goes out from
+		// the writer loop below, behind anything already queued.
 		ctx, stopReading := context.WithCancel(r.Context())
 		defer stopReading()
 		conn.SetReadLimit(presenceMaxMessage)
+		probes := make(chan struct{}, 1)
 		go func() {
 			defer stopReading()
 			for {
@@ -993,9 +996,17 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 				if err != nil {
 					return
 				}
-				if kind == websocket.MessageText {
-					viewer.apply(data)
+				if kind != websocket.MessageText {
+					continue
 				}
+				if isWSProbe(data) {
+					select {
+					case probes <- struct{}{}:
+					default: // one answer already pending covers this probe too
+					}
+					continue
+				}
+				viewer.apply(data)
 			}
 		}()
 		query := r.URL.Query()
@@ -1143,6 +1154,17 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 					held = nil
 					window.Reset(wsDeltaWindow)
 					windowOpen = true
+				}
+			case <-probes:
+				// Behind anything already queued, including a held delta.
+				if held != nil {
+					if !write(*held) {
+						return
+					}
+					held = nil
+				}
+				if err := wsWriteJSON(ctx, conn, wsProbeAck); err != nil {
+					return
 				}
 			case <-reactor.Done():
 				conn.Close(websocket.StatusGoingAway, "session closed") //nolint:errcheck
@@ -2180,6 +2202,20 @@ func wsKeepalive(ctx context.Context, conn *websocket.Conn, interval, timeout ti
 			return
 		}
 	}
+}
+
+// A protocol ping is answered by the browser itself, so page code never learns
+// whether its socket is alive: after a network switch iOS can keep a dead socket
+// OPEN indefinitely. A client back from a short time in the background sends
+// {"type":"probe"} and keeps the socket only if probe_ack (or anything) arrives.
+// Older servers ignore the probe, so that client falls back to reconnecting.
+var wsProbeAck = map[string]string{"type": "probe_ack"}
+
+func isWSProbe(data []byte) bool {
+	var msg struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(data, &msg) == nil && msg.Type == "probe"
 }
 
 // wsWriteTimeout bounds a single WebSocket message write. A stalled client (its

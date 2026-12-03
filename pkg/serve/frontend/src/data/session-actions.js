@@ -26,7 +26,6 @@ import { claimProviderToast, loadProviderStatus } from './providers.js';
 import { newerProviderExecution } from './provider-wait.js';
 import { secretIdsOf, withoutSecret } from './secret-action.js';
 
-let pollTimer = null;
 let nextRosterRequest = 0;
 let lastAppliedRosterRequest = 0;
 
@@ -381,37 +380,72 @@ export async function loadSessions() {
   }
 }
 
-export function startPolling() {
-  stopPolling();
-  // The inbox is discovered through this poll, so keep both layouts on the
-  // same 15 s cadence. WebSockets still own visible-session updates.
-  const interval = 15000;
-  // wake-on-event: the inbox rides this tick. The inbox names the sessions an
-  // event can be sent to, so refreshing it on a timer of its own would let the
-  // two disagree about what is open; it is also where an arrival is noticed
-  // and toasted (loadEvents diffs the ids it already knew).
-  // A tick that lands while a visible conversation is still receiving its
-  // init waits for it, like the foreground refresh does.
-  pollTimer = setInterval(() => afterPendingInits('poll', () => {
-    if (!pollTimer) return; // stopped (hidden) while it waited
-    loadSessions();
-    loadEvents();
-    // The providers badge rides the same tick: a credential that failed in a
-    // session nobody is watching still shows on the Settings gear.
-    loadProviderStatus();
-    // An event or a report can wake a closed owner; the owners roster is the
-    // only place the client learns it.
-    import('./owners.js').then((m) => m.loadOwners()).catch(() => {});
-    // For you rides the same tick: what waits on the user, across sessions.
-    import('./for-you.js').then((m) => m.loadForYou()).catch(() => {});
-  }), interval);
+// cadence runs fn every `ms`. start() begins a full period from now, for a
+// caller that has just refreshed; start({ resume: true }) keeps the cadence it
+// had before a pause, so a short trip to the background neither refreshes
+// early nor lets the data age past one period.
+function cadence(ms, fn) {
+  let wait = null;
+  let interval = null;
+  let last = -Infinity;
+  const fire = () => {
+    last = Date.now();
+    fn();
+  };
+  const stop = () => {
+    if (wait) clearTimeout(wait);
+    if (interval) clearInterval(interval);
+    wait = null;
+    interval = null;
+  };
+  return {
+    start({ resume = false } = {}) {
+      stop();
+      if (!resume) {
+        last = Date.now();
+        interval = setInterval(fire, ms);
+        return;
+      }
+      wait = setTimeout(() => {
+        wait = null;
+        interval = setInterval(fire, ms);
+        fire();
+      }, Math.max(0, last + ms - Date.now()));
+    },
+    stop,
+    running: () => wait !== null || interval !== null,
+  };
+}
+
+// The inbox is discovered through this poll, so keep both layouts on the
+// same 15 s cadence. WebSockets still own visible-session updates.
+// wake-on-event: the inbox rides this tick. The inbox names the sessions an
+// event can be sent to, so refreshing it on a timer of its own would let the
+// two disagree about what is open; it is also where an arrival is noticed
+// and toasted (loadEvents diffs the ids it already knew).
+// A tick that lands while a visible conversation is still receiving its
+// init waits for it, like the foreground refresh does.
+const poll = cadence(15000, () => afterPendingInits('poll', () => {
+  if (!poll.running()) return; // stopped (hidden) while it waited
+  loadSessions();
+  loadEvents();
+  // The providers badge rides the same tick: a credential that failed in a
+  // session nobody is watching still shows on the Settings gear.
+  loadProviderStatus();
+  // An event or a report can wake a closed owner; the owners roster is the
+  // only place the client learns it.
+  import('./owners.js').then((m) => m.loadOwners()).catch(() => {});
+  // For you rides the same tick: what waits on the user, across sessions.
+  import('./for-you.js').then((m) => m.loadForYou()).catch(() => {});
+}));
+
+export function startPolling({ resume = false } = {}) {
+  poll.start({ resume });
 }
 
 export function stopPolling() {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  poll.stop();
 }
-
-let usageTimer = null;
 
 // loadUsage refreshes the global plan usage snapshot. Failures keep the
 // previous snapshot rather than clearing the widget.
@@ -440,14 +474,17 @@ function usageUnchanged(prev, next) {
   }
 }
 
-export function startUsagePolling() {
-  stopUsagePolling();
-  loadUsage();
-  usageTimer = setInterval(loadUsage, 60000);
+const usagePoll = cadence(60000, () => loadUsage());
+
+// resume: back from a short absence, keep the minute's cadence instead of
+// reading at once.
+export function startUsagePolling({ resume = false } = {}) {
+  if (!resume) loadUsage();
+  usagePoll.start({ resume });
 }
 
 export function stopUsagePolling() {
-  if (usageTimer) { clearInterval(usageTimer); usageTimer = null; }
+  usagePoll.stop();
 }
 
 export async function createSession(opts) {

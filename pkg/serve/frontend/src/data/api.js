@@ -231,6 +231,38 @@ export function reconnectAll() {
   for (const id of ids) openWs(id);
 }
 
+// How long a probed socket has to show it still carries traffic. A live one
+// answers within a round trip, or sooner with whatever was queued for it.
+export const PROBE_TIMEOUT_MS = 3000;
+const PROBE_FRAME = JSON.stringify({ type: 'probe' });
+
+// probeConnections checks, without reopening anything, that every wanted
+// session socket still carries traffic: page code never sees protocol pings,
+// and after a network switch iOS can keep a dead socket OPEN indefinitely.
+// Resolves true only if each one is open, past its init, and something arrives
+// on it within the deadline. Anything else — nothing wanted, a socket closed,
+// connecting or waiting for a retry, a server too old to answer — resolves
+// false, and the caller reconnects as before.
+export function probeConnections(timeoutMs = PROBE_TIMEOUT_MS) {
+  if (wantedIds.size === 0 || pendingTimers.size > 0) return Promise.resolve(false);
+  const probes = [];
+  for (const id of wantedIds) {
+    const entry = connections.get(id);
+    if (!entry || !entry.initDone || entry.ws.readyState !== 1) return Promise.resolve(false);
+    probes.push(new Promise((resolve) => {
+      const settle = (alive) => {
+        clearTimeout(timer);
+        if (entry.onTraffic === settle) entry.onTraffic = null;
+        resolve(alive);
+      };
+      const timer = setTimeout(() => settle(false), timeoutMs);
+      entry.onTraffic = settle;
+      try { entry.ws.send(PROBE_FRAME); } catch (_) { settle(false); }
+    }));
+  }
+  return Promise.all(probes).then((answers) => answers.every(Boolean));
+}
+
 export function acknowledgeVisibleAttentionThrough(sessionId, throughSeq, namespace = '') {
   const session = store.get().sessions[sessionId];
   const hidden = typeof document !== 'undefined' && document.hidden;
@@ -425,6 +457,7 @@ function openWs(sessionId) {
 
   ws.onmessage = (e) => {
     if (connections.get(sessionId)?.ws !== ws) return;
+    entry.onTraffic?.(true);
     let evt;
     if (entry.initDone) {
       if (typeof e.data !== 'string') {
@@ -432,6 +465,7 @@ function openWs(sessionId) {
         return;
       }
       evt = JSON.parse(e.data);
+      if (evt.type === 'probe_ack') return;
     } else {
       evt = readInitTransport(sessionId, entry, e.data);
       if (!evt) return;

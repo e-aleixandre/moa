@@ -36,7 +36,7 @@ describe("Settings → Providers", () => {
     const app = read("../../app.jsx");
     expect(app.match(/loadProviderStatus\(\)/g).length).toBeGreaterThanOrEqual(2);
     const actions = read("../../data/session-actions.js");
-    const tick = actions.slice(actions.indexOf("export function startPolling"), actions.indexOf("export function stopPolling"));
+    const tick = actions.slice(actions.indexOf("const poll = cadence("), actions.indexOf("export function stopPolling"));
     expect(tick).toMatch(/loadProviderStatus\(\)/);
   });
 });
