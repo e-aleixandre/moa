@@ -29,6 +29,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/owner"
 	"github.com/e-aleixandre/moa/pkg/permission"
 	"github.com/e-aleixandre/moa/pkg/push"
+	"github.com/e-aleixandre/moa/pkg/recall"
 	"github.com/e-aleixandre/moa/pkg/release"
 	"github.com/e-aleixandre/moa/pkg/secretaction"
 	"github.com/e-aleixandre/moa/pkg/secrets"
@@ -1123,6 +1124,9 @@ type ManagerConfig struct {
 	ReleaseInfo        release.Info
 	UpdateChecker      *release.Checker
 	UpdateCheckEnabled bool
+	// Recall is the per-project transcript index behind the recall tool. nil
+	// leaves the tool out: tests and embedders that do not run the indexer.
+	Recall *recall.Service
 
 	// clock replaces the scheduler's (and the task repository's) time
 	// source; schedulerHooks are its test seams. Tests only.
