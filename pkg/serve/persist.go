@@ -63,6 +63,13 @@ type servePersister struct {
 	// entries that are not a revision of the live tree.
 	savedTree *session.Tree
 	savedRev  uint64
+	// walCount, walLeaf and walRev are where the conversation on disk ends:
+	// the saved file plus what an acknowledged save journaled after it
+	// (session.FileStore.AppendJournal). Equal to the file's own when nothing
+	// was journaled since it was published.
+	walCount int
+	walLeaf  string
+	walRev   uint64
 	// promptContext returns the session's frozen prompt, nil while it has
 	// none. Nil (or a nil result) leaves whatever the session file held.
 	promptContext func() *session.PromptContext
@@ -89,10 +96,24 @@ func (sp *servePersister) recordSavedLocked(s *session.Session) {
 	sp.savedFlat = len(s.Messages) != 0
 	sp.savedReceipts = admissionReceiptIDs(s)
 	sp.savedVoice, sp.savedWakeOwed = voiceSaved(s)
+	sp.walCount, sp.walLeaf = sp.savedCount, s.LeafID
+}
+
+// recordRewrittenLocked records a header-only save of the conversation on
+// disk: when a journal had grown it past the saved file, the file now holds
+// what the journal held, at the revision the journal had reached.
+func (sp *servePersister) recordRewrittenLocked(s *session.Session) {
+	if sp.walCount == sp.savedCount && sp.walLeaf == sp.persisted.LeafID {
+		return
+	}
+	rev := sp.walRev
+	sp.recordSavedLocked(s)
+	sp.savedRev = rev
 }
 
 // savedSessionLocked is the last saved file whole: the header kept in
-// persisted and the conversation read back from the file. A header-only save
+// persisted and the conversation read back from the file (with what the
+// journal added, which Load merges). A header-only save
 // writes it, so it holds exactly the entries already on disk. A file that is
 // not the one this persister saved (another count or leaf) is refused: it
 // must never become the conversation of a save. Called under sp.mu.
@@ -108,10 +129,10 @@ func (sp *servePersister) savedSessionLocked() (session.Session, error) {
 	if err != nil {
 		return session.Session{}, err
 	}
-	if len(disk.Entries)+len(disk.Messages) != sp.savedCount || disk.LeafID != snapshot.LeafID {
+	if len(disk.Entries)+len(disk.Messages) != sp.walCount || disk.LeafID != sp.walLeaf {
 		return session.Session{}, fmt.Errorf("session %s: the file on disk is not the last one saved", snapshot.ID)
 	}
-	snapshot.Entries, snapshot.Messages = disk.Entries, disk.Messages
+	snapshot.Entries, snapshot.Messages, snapshot.LeafID = disk.Entries, disk.Messages, disk.LeafID
 	return snapshot, nil
 }
 
@@ -231,6 +252,16 @@ func (sp *servePersister) SnapshotTreeRevision(tree *session.Tree, metadata map[
 		}
 		return nil
 	}
+	if acknowledged {
+		if done, err := sp.journalLocked(tree); done {
+			sp.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			sp.saved()
+			return nil
+		}
+	}
 	if sp.treeSavedLocked(tree, rev) {
 		// The entries on disk are this revision's: compare the header alone,
 		// derived from what the saved file holds.
@@ -270,7 +301,7 @@ func (sp *servePersister) SnapshotTreeRevision(tree *session.Tree, metadata map[
 	}
 	if err == nil {
 		sp.recordSavedLocked(&snapshot)
-		sp.savedTree, sp.savedRev = tree, rev
+		sp.savedTree, sp.savedRev, sp.walRev = tree, rev, rev
 	} else {
 		sp.savedTree = nil
 	}
@@ -282,6 +313,42 @@ func (sp *servePersister) SnapshotTreeRevision(tree *session.Tree, metadata map[
 	}
 	sp.saved()
 	return nil
+}
+
+// journalLocked is an acknowledged save of a tree that only grew (or moved
+// its leaf) since the saved file was published: what it gained is appended to
+// the session's journal, a few kilobytes synced instead of the whole
+// transcript rewritten. Acknowledged means the conversation is on disk; the
+// header waits for the next full save, which also retires the journal.
+// done is false when the journal cannot be used (another tree, a Clear or
+// compaction since, a v1 session, a journal that is not this persister's) and
+// the caller saves the whole session instead. Called under sp.mu.
+func (sp *servePersister) journalLocked(tree *session.Tree) (done bool, err error) {
+	if sp.savedTree == nil || sp.savedTree != tree || sp.savedFlat {
+		return false, nil
+	}
+	tail, leaf, rev, ok := tree.TailSince(sp.walCount, sp.savedRev)
+	if !ok {
+		return false, nil
+	}
+	if len(tail) == 0 && leaf == sp.walLeaf {
+		return true, nil
+	}
+	if err := sp.store.AppendJournal(sp.persisted.ID, sp.walCount, sp.walLeaf, tail, leaf); err != nil {
+		slog.Warn("session journal append failed; saving the whole session", "session", sp.persisted.ID, "error", err)
+		return false, nil
+	}
+	sp.walCount += len(tail)
+	sp.walLeaf, sp.walRev = leaf, rev
+	if ids := admissionReceiptIDs(&session.Session{Entries: tail}); len(ids) > 0 {
+		if sp.savedReceipts == nil {
+			sp.savedReceipts = map[string]bool{}
+		}
+		for id := range ids {
+			sp.savedReceipts[id] = true
+		}
+	}
+	return true, nil
 }
 
 // treeSnapshotLocked is the session file a tree save writes, with voice what
@@ -323,8 +390,9 @@ func (sp *servePersister) trustLoadedTree(tree *session.Tree) {
 		return
 	}
 	// Read last: the revision only grows, so 0 here means no mutation came
-	// before the reads above either.
-	if tree.Rev() == 0 {
+	// before the reads above either. A journal on disk (a crash before the
+	// end of a turn) is retired by a full save, so the first save is one.
+	if tree.Rev() == 0 && !sp.store.HasJournal(sp.persisted.ID) {
 		sp.savedTree, sp.savedRev = tree, 0
 	}
 }
@@ -462,6 +530,9 @@ func (sp *servePersister) saveTitle() {
 	if err == nil {
 		err = sp.store.Save(&snapshot)
 	}
+	if err == nil {
+		sp.recordRewrittenLocked(&snapshot)
+	}
 	if err != nil {
 		sp.savedTree = nil // persisted now holds a title the disk may lack
 		slog.Warn("session title save failed", "error", err)
@@ -490,6 +561,9 @@ func (sp *servePersister) recordIdempotencyKey(key string) error {
 	snapshot, err := sp.savedSessionLocked()
 	if err == nil {
 		err = sp.store.Save(&snapshot)
+	}
+	if err == nil {
+		sp.recordRewrittenLocked(&snapshot)
 	}
 	if err != nil {
 		sp.savedTree = nil // persisted now holds a key the disk may lack
@@ -523,6 +597,9 @@ func (sp *servePersister) recordOwnerDetached(detached bool) error {
 	snapshot, err := sp.savedSessionLocked()
 	if err == nil {
 		err = sp.store.Save(&snapshot)
+	}
+	if err == nil {
+		sp.recordRewrittenLocked(&snapshot)
 	}
 	if err != nil {
 		sp.savedTree = nil // a failed write may or may not have replaced the file
@@ -752,3 +829,7 @@ func (sp *servePersister) sessionDir() string {
 	}
 	return sp.store.Dir()
 }
+
+// JournalsAcknowledgedSaves implements bus.JournalPersister: an acknowledged
+// save of a session that only grew appends to its journal (journalLocked).
+func (sp *servePersister) JournalsAcknowledgedSaves() {}

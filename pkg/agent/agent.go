@@ -446,6 +446,11 @@ type Agent struct {
 	providerWaitSave        func(context.Context) error
 	beforeProviderAdmission func() // deterministic wake/admission barrier; nil in production
 
+	// durablePrompts makes every message the user side admits (a prompt, a
+	// steer, a report) a durable admission: saveAdmissions puts it on disk
+	// before the request that carries it (SetDurablePrompts).
+	durablePrompts bool
+
 	steers     steerQueue          // inspectable queue, drained by agentLoop between steps
 	waitSteers steerWaitInterrupts // wakes an active wait when a user steer arrives
 	// Nested locking always starts with steerMu, then takes mu or the queue

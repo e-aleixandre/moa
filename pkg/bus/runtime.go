@@ -314,7 +314,18 @@ func (r *SessionRuntime) AttachPersister(p SessionPersister) {
 			return r.flush(true)
 		})
 	}
+	if a, ok := r.sctx.Agent.(interface{ SetDurablePrompts(bool) }); ok {
+		_, journaled := p.(JournalPersister)
+		a.SetDurablePrompts(journaled)
+	}
 	RegisterPersistenceReactor(r.Bus, r.sctx, p)
+}
+
+// JournalPersister is a persister whose acknowledged save of a tree that only
+// grew appends the new entries to a journal instead of rewriting the session:
+// cheap enough to put every user prompt on disk before the provider reads it.
+type JournalPersister interface {
+	JournalsAcknowledgedSaves()
 }
 
 // CheckpointAcknowledged saves the session, in-flight turn included, and

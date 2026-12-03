@@ -239,10 +239,19 @@ func (cfg *loopConfig) rememberShape(s requestShape) {
 var ErrAdmissionNotSaved = errors.New("an admitted message could not be saved; no request was made")
 
 // saveAdmissions makes durable, before the request that would carry them, the
-// messages admitted since the last assistant reply that ask for a receipt. The
+// messages admitted since the last assistant reply that ask for a receipt
+// (and, with durable prompts, every user-side message but a For you snapshot). The
 // save is the agent's acknowledged one, so success means the transcript on
 // disk holds them; failure means the model must not read them yet.
 func (cfg *loopConfig) saveAdmissions(ctx context.Context) error {
+	var save func(context.Context) error
+	var prompts bool
+	if cfg.agent != nil {
+		cfg.agent.mu.Lock()
+		save = cfg.agent.providerWaitSave
+		prompts = cfg.agent.durablePrompts && save != nil
+		cfg.agent.mu.Unlock()
+	}
 	cfg.stateMu.Lock()
 	var pending []string
 	for i := len(cfg.state.Messages) - 1; i >= 0; i-- {
@@ -250,19 +259,17 @@ func (cfg *loopConfig) saveAdmissions(ctx context.Context) error {
 		if m.Role == "assistant" {
 			break
 		}
-		if durable, _ := m.Custom[core.CustomDurableAdmission].(bool); durable && (m.MsgID == "" || !cfg.admissionSaved[m.MsgID]) {
+		durable, _ := m.Custom[core.CustomDurableAdmission].(bool)
+		if !durable && prompts {
+			durable = m.Role == "user" && !core.IsForYouSnapshot(m)
+		}
+		if durable && (m.MsgID == "" || !cfg.admissionSaved[m.MsgID]) {
 			pending = append(pending, m.MsgID)
 		}
 	}
 	cfg.stateMu.Unlock()
 	if len(pending) == 0 {
 		return nil
-	}
-	var save func(context.Context) error
-	if cfg.agent != nil {
-		cfg.agent.mu.Lock()
-		save = cfg.agent.providerWaitSave
-		cfg.agent.mu.Unlock()
 	}
 	if save == nil {
 		return fmt.Errorf("%w: %w", ErrAdmissionNotSaved, core.ErrProviderWaitNotSaved)

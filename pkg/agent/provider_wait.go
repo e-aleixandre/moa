@@ -25,6 +25,17 @@ func (a *Agent) SetProviderWaitSave(save func(context.Context) error) {
 	a.mu.Unlock()
 }
 
+// SetDurablePrompts makes every user-side message admitted to the
+// conversation (except a For you snapshot, which is derived state) wait for
+// the acknowledged save before the request that carries it, as a
+// core.CustomDurableAdmission message does. Without a save installed there is
+// nothing to make durable and the request proceeds.
+func (a *Agent) SetDurablePrompts(on bool) {
+	a.mu.Lock()
+	a.durablePrompts = on
+	a.mu.Unlock()
+}
+
 func (a *Agent) ProviderExecution() core.ProviderExecution {
 	state, _, _ := a.ProviderSnapshot()
 	return state
