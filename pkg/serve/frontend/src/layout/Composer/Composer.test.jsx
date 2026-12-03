@@ -135,18 +135,19 @@ test("confirmed weekly wait selects suspended copy in the real composer at every
   }
 });
 
-test("ordinary and unconfirmed waits retain the existing composer copy", () => {
+test("a busy run says Enter queues and names the redirect chord; only the child composer says Steer", () => {
   for (const execution of [undefined, { phase: "awaiting_provider" }, { ...weeklyExecution, phase: "working" },
     { ...weeklyExecution, wait: { kind: "transport_retry", scope: "seven_day" } },
     { ...weeklyExecution, wait: { kind: "quota_confirmed", scope: "five_hour" } }]) {
     for (const shortPlaceholder of [false, true]) {
       const tree = Composer({ sessionId: "s1", session: { state: "running", providerExecution: execution }, shortPlaceholder });
       const textarea = descendants(tree).find((node) => node.type === "textarea");
-      expect(textarea.props.placeholder).toBe(shortPlaceholder
-        ? "Steer — it keeps working…"
-        : "Steer the agent — ⏎ sends while it works, it won't stop it…");
+      if (shortPlaceholder) expect(textarea.props.placeholder).toBe("Queue for next turn…");
+      else expect(textarea.props.placeholder).toMatch(/^Queue for next turn \((⌘⏎|Ctrl\+⏎) to redirect now\)…$/);
     }
   }
+  const child = Composer({ sessionId: "s1", steer: { jobId: "J1", name: "child" }, compact: true, session: { state: "running" } });
+  expect(descendants(child).find((node) => node.type === "textarea").props.placeholder).toBe("Steer — it keeps working…");
   const idle = Composer({ sessionId: "s1", session: { state: "idle", providerExecution: weeklyExecution } });
   expect(descendants(idle).find((node) => node.type === "textarea").props.placeholder).toBe("Message moa");
 });

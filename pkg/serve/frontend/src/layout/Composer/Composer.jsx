@@ -1285,10 +1285,10 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   // the product to teach a shortcut and the one the eye returns to most. The
   // shortcuts themselves are unchanged; only their advertisement is gone.
   const idlePlaceholder = "Message moa";
-  // Steer mode uses the standard busy placeholder because its header identifies
-  // the subagent. Busy (parent run) copy states that Enter STEERS without stopping —
-  // the persistent Send button already signals "you can always talk to it", so
-  // the copy names the consequence. Mobile's pill has no room for the long form.
+  // Steer mode (the subagent's own composer) keeps the verb: its header names
+  // the child. A busy parent run QUEUES on Enter and redirects only on the
+  // explicit chord (decisions/encolar-por-defecto-redirigir-explicito), so
+  // the copy says that, not "steer". Mobile's pill has no room for the chord.
   const execution = steer
     ? session?.subagents?.[steer.jobId]?.providerExecution
     : session?.providerExecution;
@@ -1296,9 +1296,11 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     && execution.wait?.kind === "quota_confirmed" && execution.wait?.scope === "seven_day";
   const busyPlaceholder = weeklyWait
     ? "Add instructions for when it resumes…"
-    : short
+    : steer
       ? "Steer — it keeps working…"
-      : "Steer the agent — ⏎ sends while it works, it won't stop it…";
+      : short
+        ? "Queue for next turn…"
+        : `Queue for next turn (${REDIRECT_KEY} to redirect now)…`;
   const placeholder = (steer || busy) ? busyPlaceholder : idlePlaceholder;
 
   /* `is-armed` — there is something to send. The send button is a quiet
