@@ -16,10 +16,9 @@
 .zl-foot {
   display: flex;
   align-items: center;
-  /* Racimo: the hour and the actions in one cluster, the hour keeping a wider
-     gap than the actions keep between themselves, so the line reads as
-     `hour · tools` rather than as three equal things. */
-  gap: 12px;
+  /* Racimo: the hour and the actions in one cluster, separated by a quiet dot
+     so the line reads as `hour · tools` and aligns identically with UserWaypoint. */
+  gap: 10px;
   height: 20px;
   margin-top: 6px;
 }
@@ -31,7 +30,7 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   line-height: 1;
-  color: var(--surface1);
+  color: var(--zl-t4);
   white-space: nowrap;
   transition: color var(--motion-hover) var(--motion-ease);
 }
@@ -41,10 +40,24 @@
   font-weight: 400;
 }
 
-.zl-foot-acts { display: flex; align-items: center; gap: 8px; }
-/* Touch: 44px halos on marks 8px apart would overlap, so they sit 24px apart. */
+.zl-foot-sep {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--surface1);
+  transition: opacity var(--motion-hover) var(--motion-ease);
+}
+
+.zl-foot-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: opacity var(--motion-hover) var(--motion-ease);
+}
+/* Touch: balanced spacing so 44px halos sit comfortably without crowding. */
 @media (hover: none) {
-  .zl-foot-acts .zl-foot-act + .zl-foot-act { margin-left: 16px; }
+  .zl-foot-acts { gap: 20px; }
 }
 
 .zl-foot-act {
@@ -59,7 +72,7 @@
   border: 0;
   border-radius: var(--radius-full);
   background: none;
-  color: var(--surface1);
+  color: var(--zl-t4);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: color var(--motion-hover) var(--motion-ease), background var(--motion-hover) var(--motion-ease);
@@ -76,23 +89,24 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-/* Both groups lift together under the pointer or on focus: the line is one
-   object, not two. */
+/* Desktop: the hour stays steady and quiet; the actions appear on hover or
+   focus so long transcripts stay uncluttered. */
 @media (hover: hover) {
+  .zl-foot-sep,
+  .zl-foot-acts { opacity: 0; }
+  .zl-turn:hover .zl-foot-sep,
+  .zl-turn:hover .zl-foot-acts,
+  .zl-turn:focus-within .zl-foot-sep,
+  .zl-turn:focus-within .zl-foot-acts,
+  .zl-foot-acts:has(.is-done) { opacity: 1; }
   .zl-turn:hover .zl-foot-time,
-  .zl-turn:hover .zl-foot-act { color: var(--zl-t4); }
+  .zl-turn:focus-within .zl-foot-time { color: var(--zl-t3); }
   .zl-foot-act:hover { color: var(--zl-t1); background: var(--zl-hi); }
-}
-.zl-turn:focus-within .zl-foot-time,
-.zl-turn:focus-within .zl-foot-act { color: var(--zl-t4); }
-
-/* A coarse pointer never gets the lift, so it starts one step brighter. */
-@media (hover: none) {
-  .zl-foot-time,
-  .zl-foot-act { color: var(--zl-t4); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .zl-foot-time,
+  .zl-foot-sep,
+  .zl-foot-acts,
   .zl-foot-act { transition: none; }
 }

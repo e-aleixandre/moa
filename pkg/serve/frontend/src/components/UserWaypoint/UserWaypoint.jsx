@@ -234,11 +234,12 @@ export function UserWaypoint({
               {hhmm}
             </time>
           )}
+          {hhmm && (onRewind || onQuote) && <span class="zl-user-sep" aria-hidden="true" />}
           {(onRewind || onQuote) && (
             <span class="zl-user-rail">
               {onQuote && (
                 <button type="button" class="wp-rewind" onClick={onQuote} aria-label="Quote this message" title="Quote">
-                  <QuoteIcon size={12} aria-hidden="true" />
+                  <QuoteIcon size={14} aria-hidden="true" />
                 </button>
               )}
               {onRewind && (
@@ -250,7 +251,7 @@ export function UserWaypoint({
                 aria-label="Rewind the conversation to this message"
                 title="Rewind here"
               >
-                <RewindIcon size={12} aria-hidden="true" />
+                <RewindIcon size={14} aria-hidden="true" />
               </button>
               )}
             </span>

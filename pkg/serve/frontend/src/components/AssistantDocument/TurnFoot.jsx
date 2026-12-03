@@ -41,8 +41,14 @@ export function TurnFoot({ time, text = "", onQuote }) {
   return (
     <div class="zl-foot">
       {hhmm && <time class="zl-foot-time zl-data">{hhmm}</time>}
+      {hhmm && text && <span class="zl-foot-sep" aria-hidden="true" />}
       {text && (
         <span class="zl-foot-acts">
+          {onQuote && (
+            <button type="button" class="zl-foot-act" aria-label="Quote this response" title="Quote" onClick={onQuote}>
+              <QuoteIcon aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             class={`zl-foot-act${done ? " is-done" : ""}`}
@@ -56,11 +62,6 @@ export function TurnFoot({ time, text = "", onQuote }) {
           >
             {done ? <CheckIcon aria-hidden="true" /> : <CopyIcon aria-hidden="true" />}
           </button>
-          {onQuote && (
-            <button type="button" class="zl-foot-act" aria-label="Quote this response" title="Quote" onClick={onQuote}>
-              <QuoteIcon aria-hidden="true" />
-            </button>
-          )}
         </span>
       )}
     </div>

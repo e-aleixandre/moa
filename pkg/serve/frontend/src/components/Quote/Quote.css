@@ -146,6 +146,3 @@
   font-size: var(--zl-fs-body);
 }
 
-/* the waypoint's foot now carries two marks: quote, then rewind */
-.zl-user-rail { gap: 8px; }
-.zl-user .zl-user-rail .wp-rewind { position: relative; }

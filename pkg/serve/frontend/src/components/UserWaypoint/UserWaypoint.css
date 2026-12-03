@@ -41,12 +41,14 @@
   grid-row: 2;
   display: flex;
   align-items: center;
+  gap: 10px;
   height: 20px;
   margin-top: 6px;
 }
 .zl-user-hhmm {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
+  line-height: 1;
   color: var(--zl-t4);
   white-space: nowrap;
   /* The hour carries the full date as its title, so it is focusable: a
@@ -54,6 +56,14 @@
   cursor: default;
   border-radius: var(--radius-sm);
   transition: color var(--duration) var(--ease);
+}
+.zl-user-sep {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--surface1);
+  transition: opacity var(--duration) var(--ease);
 }
 .zl-user-hhmm:hover,
 .zl-user-hhmm:focus-visible { color: var(--zl-t2); }
@@ -107,7 +117,7 @@
   font-family: var(--mono);
   font-size: var(--zl-fs-meta);
   font-weight: 400;
-  letter-spacing: 0;
+  letter-spacing: 0.01em;
   font-variant-numeric: tabular-nums;
 }
 
@@ -158,20 +168,17 @@
 }
 .zl-transcript.is-dense .zl-user-cell { padding: 8px 12px; }
 
-/* The rewind shares the foot with the hour. `tabular-nums` keeps the 46px
-   offset stable for every timestamp, so it stays close to its own message. */
+/* The actions share the foot's flex cluster with the hour — identical geometry
+   to TurnFoot so Quote and the secondary action line up vertically across turns. */
 .zl-user-rail {
-  position: absolute;
-  top: auto;
-  right: auto;
-  bottom: 0;
-  left: 46px;
   display: flex;
-  gap: 8px;
+  gap: 6px;
   height: 20px;
   align-items: center;
+  transition: opacity var(--duration) var(--ease);
 }
 .zl-user .wp-rewind {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -184,7 +191,7 @@
   border: 0;
   border-radius: var(--radius-full);
   background: none;
-  color: var(--surface1);
+  color: var(--zl-t4);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: color var(--duration) var(--ease), background var(--duration) var(--ease);
@@ -199,19 +206,23 @@
   background: var(--zl-hi);
 }
 @media (hover: hover) {
-  .zl-user:hover .wp-rewind:not(:disabled) { color: var(--zl-t4); }
+  .zl-user-sep,
+  .zl-user-rail { opacity: 0; }
+  .zl-user:hover .zl-user-sep,
+  .zl-user:hover .zl-user-rail,
+  .zl-user:focus-within .zl-user-sep,
+  .zl-user:focus-within .zl-user-rail { opacity: 1; }
+  .zl-user:hover .zl-user-hhmm,
+  .zl-user:focus-within .zl-user-hhmm { color: var(--zl-t3); }
   .zl-user .wp-rewind:hover:not(:disabled) {
     color: var(--zl-t1);
     background: var(--zl-hi);
   }
 }
-/* A coarse pointer never gets the hover lift, so the mark starts legible. The
-   rail's marks sit 24px apart there so their 44px halos do not overlap. */
+/* Touch: always legible, matching TurnFoot's 20px action spacing. */
 @media (hover: none) {
-  .zl-user-rail { gap: 24px; }
-  .zl-user .wp-rewind { color: var(--zl-t4); }
+  .zl-user-rail { gap: 20px; }
 }
-.zl-user:focus-within .wp-rewind:not(:disabled) { color: var(--zl-t4); }
 
 .zl-user .wp-rewind:disabled {
   opacity: 0.35;

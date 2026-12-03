@@ -100,3 +100,10 @@ test("the foot reserves no horizontal space on the turn", () => {
   expect(css).not.toMatch(/margin-left:\s*auto/);
   expect(css).not.toMatch(/\.zl-turn\s*\{[^}]*padding-right/s);
 });
+
+test("Quote comes first so it aligns vertically with UserWaypoint's foot", () => {
+  const quoteIdx = jsx.indexOf('aria-label="Quote this response"');
+  const copyIdx = jsx.indexOf('aria-label="Copy the final response"');
+  expect(quoteIdx).toBeGreaterThan(-1);
+  expect(copyIdx).toBeGreaterThan(quoteIdx);
+});

@@ -12,9 +12,15 @@ const jsx = await Bun.file(new URL("./UserWaypoint.jsx", import.meta.url)).text(
 // on the desktop, and a 27px OVERLAP with the text on the phone. Sharing the
 // timestamp's foot keeps it a fixed short distance from its own message.
 
-test("rewind is positioned on the timestamp foot, not on a full-measure row", () => {
-  expect(css).toMatch(/\.zl-user-rail\s*\{[^}]*position:\s*absolute\s*;/s);
-  expect(css).toMatch(/\.zl-user-rail\s*\{[^}]*left:\s*46px\s*;/s);
+test("rewind sits in the timestamp foot's flex cluster, matching TurnFoot", () => {
+  expect(css).toMatch(/\.zl-user-foot\s*\{[^}]*display:\s*flex\s*;[^}]*gap:\s*10px\s*;/s);
+  expect(css).not.toMatch(/\.zl-user-rail\s*\{[^}]*position:\s*absolute/s);
+  expect(css).not.toMatch(/\.zl-user-rail\s*\{[^}]*left:\s*46px/s);
+  // Quote comes first in both TurnFoot and UserWaypoint so Quote aligns vertically.
+  const quoteIdx = jsx.indexOf('aria-label="Quote this message"');
+  const rewindIdx = jsx.indexOf('aria-label="Rewind the conversation to this message"');
+  expect(quoteIdx).toBeGreaterThan(-1);
+  expect(rewindIdx).toBeGreaterThan(quoteIdx);
 });
 
 test("the rewind button lives beside the hour in the foot markup", () => {
