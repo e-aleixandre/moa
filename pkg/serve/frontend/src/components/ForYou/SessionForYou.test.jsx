@@ -39,3 +39,9 @@ test("the amber, the violet dot and the quiet state are styled", () => {
   expect(css).toMatch(/\.zl-cap-foryou:not\(:has\(\.zl-cap-foryou-n\)\)\s*\{\s*color:\s*var\(--zl-t2\)/);
   expect(read("./ForYou.css")).toContain(".zl-desk-act.fy-hd.has-items");
 });
+
+test("an open News row renders its Markdown through the shared renderer", () => {
+  const src = read("./ForYou.jsx");
+  expect(src).toContain("renderMarkdown(n.body)");
+  expect(src).toContain("newsExcerpt(n.body)");
+});

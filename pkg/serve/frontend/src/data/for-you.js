@@ -199,3 +199,20 @@ export function callInfoFor(state, ask) {
   if (!it) return ask;
   return { ...ask, call_at: it.call_at, call_state: it.call_state };
 }
+
+// newsExcerpt — the folded line of a News row: the body as plain words. The
+// body is Markdown (the expanded row renders it); in two clamped lines its
+// marks are noise, so list bullets, emphasis, backticks, headings and link
+// syntax are dropped and the lines are joined.
+export function newsExcerpt(body) {
+  return String(body || '')
+    .replace(/```[a-z]*\n?/gi, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s+/, ''))
+    .join(' ')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/(^|[\s(])[*_]([^*_\s][^*_]*?)[*_](?=[\s).,;:!?]|$)/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

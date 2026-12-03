@@ -3,10 +3,11 @@ import { RememberedBlock } from "../RememberedSecrets/RememberedSecrets.jsx";
 import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, UserCheck } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
-import { forYouSlice, forgetForYouItem, isWaitingItem, loadForYou, markNewsRead, orderWaiting } from "../../data/for-you.js";
+import { forYouSlice, forgetForYouItem, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, orderWaiting } from "../../data/for-you.js";
 import { forYouScopeIds } from "../../data/for-you-session.js";
 import { ownersSlice } from "../../data/owners.js";
 import { navigate } from "../../data/router.js";
+import { renderMarkdown } from "../../data/util/markdown.js";
 import { resolvePermission } from "../../data/session-actions.js";
 import { addToast } from "../../data/notifications.js";
 import { openTaskSession, BackIcon } from "../Tasks/parts.jsx";
@@ -198,7 +199,7 @@ function NewsRow({ n, open, phone, onToggle, onLeave }) {
         <span class={`fy-ico is-news-${n.kind}`}><Icon size={15} aria-hidden="true" /></span>
         <span class="fy-main">
           <span class="fy-title">{n.title}</span>
-          {!open && n.body && <span class="fy-ctx">{n.body}</span>}
+          {!open && n.body && <span class="fy-ctx">{newsExcerpt(n.body)}</span>}
           <span class="fy-meta">
             <span class="fy-mi fy-mi-who">
               {owner && <OwnerAvatarFor owner={owner} size={16} />}
@@ -212,7 +213,7 @@ function NewsRow({ n, open, phone, onToggle, onLeave }) {
       </button>
       {open && (
         <div class="fy-body">
-          {n.body && <p class="fy-news-body">{n.body}</p>}
+          {n.body && <div class="fy-news-body zl-prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(n.body) }} />}
           <button type="button" class="fy-open" onClick={() => openConversation(n.session_id, onLeave)}>
             Open conversation<ArrowUpRight size={14} aria-hidden="true" />
           </button>

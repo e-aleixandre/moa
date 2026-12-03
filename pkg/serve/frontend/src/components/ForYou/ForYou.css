@@ -125,7 +125,9 @@
 .fy-ico.is-news-done { color: var(--zl-green, #a6e3a1); }
 .fy-ico.is-news-deployed { color: var(--zl-blue, #89b4fa); }
 .fy-ico.is-news-problem { color: var(--zl-red, #f38ba8); }
-.fy-news-body { margin: 0; color: var(--zl-t2); font-size: var(--zl-fs-body); line-height: 1.55; white-space: pre-line; max-width: 620px; }
+.fy-news-body { margin: 0; color: var(--zl-t2); font-size: var(--zl-fs-body); line-height: 1.55; max-width: 620px; }
+.fy-news-body > :first-child { margin-top: 0; }
+.fy-news-body > :last-child { margin-bottom: 0; }
 .fy-earlier { display: inline-flex; align-items: center; gap: 4px; margin: 10px 4px 0; padding: 6px 0; border: 0; background: none; color: var(--zl-t3); font-family: inherit; font-size: var(--zl-fs-meta); cursor: pointer; }
 .fy-phone .fy-earlier { margin: 10px 16px 0; min-height: 44px; }
 .fy-earlier .is-open { transform: rotate(90deg); }

@@ -108,3 +108,13 @@ test('orderWaiting puts blocking items before task requests, newest first in eac
   ]).map((i) => i.id);
   expect(out).toEqual(['s-new', 'q-old', 't-new', 't-old']);
 });
+
+test('newsExcerpt: the folded line is plain words, not Markdown marks', async () => {
+  const { newsExcerpt } = await import('./for-you.js');
+  expect(newsExcerpt('- 2 hojas consolidadas; literales a `archivo/`.\n- Plan **rechazado** por las comprobaciones'))
+    .toBe('2 hojas consolidadas; literales a archivo/. Plan rechazado por las comprobaciones');
+  expect(newsExcerpt('See [the PR](https://x.y/1) and _this_ one')).toBe('See the PR and this one');
+  expect(newsExcerpt('snake_case_name stays')).toBe('snake_case_name stays');
+  expect(newsExcerpt('## Title\n1. first\n2. second')).toBe('Title first second');
+  expect(newsExcerpt(undefined)).toBe('');
+});
