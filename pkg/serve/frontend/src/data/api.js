@@ -239,8 +239,8 @@ const PROBE_FRAME = JSON.stringify({ type: 'probe' });
 // probeConnections checks, without reopening anything, that every wanted
 // session socket still carries traffic: page code never sees protocol pings,
 // and after a network switch iOS can keep a dead socket OPEN indefinitely.
-// Resolves true only if each one is open, past its init, and something arrives
-// on it within the deadline. Anything else — nothing wanted, a socket closed,
+// Resolves true only if each one is open, past its init, and its probe_ack arrives
+// within the deadline. Anything else — nothing wanted, a socket closed,
 // connecting or waiting for a retry, a server too old to answer — resolves
 // false, and the caller reconnects as before.
 export function probeConnections(timeoutMs = PROBE_TIMEOUT_MS) {
@@ -457,7 +457,6 @@ function openWs(sessionId) {
 
   ws.onmessage = (e) => {
     if (connections.get(sessionId)?.ws !== ws) return;
-    entry.onTraffic?.(true);
     let evt;
     if (entry.initDone) {
       if (typeof e.data !== 'string') {
@@ -465,7 +464,9 @@ function openWs(sessionId) {
         return;
       }
       evt = JSON.parse(e.data);
-      if (evt.type === 'probe_ack') return;
+      // Only the answer proves the link: a frame received before it died can
+      // still be dispatched after the probe went out.
+      if (evt.type === 'probe_ack') { entry.onTraffic?.(true); return; }
     } else {
       evt = readInitTransport(sessionId, entry, e.data);
       if (!evt) return;

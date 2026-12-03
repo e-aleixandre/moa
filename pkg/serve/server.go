@@ -2207,7 +2207,7 @@ func wsKeepalive(ctx context.Context, conn *websocket.Conn, interval, timeout ti
 // A protocol ping is answered by the browser itself, so page code never learns
 // whether its socket is alive: after a network switch iOS can keep a dead socket
 // OPEN indefinitely. A client back from a short time in the background sends
-// {"type":"probe"} and keeps the socket only if probe_ack (or anything) arrives.
+// {"type":"probe"} and keeps the socket only if probe_ack arrives.
 // Older servers ignore the probe, so that client falls back to reconnecting.
 var wsProbeAck = map[string]string{"type": "probe_ack"}
 
