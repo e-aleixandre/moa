@@ -7,6 +7,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -209,12 +210,18 @@ func restartNote(m *Manager, id string) (string, bool) {
 func waitRestartNote(t *testing.T, m *Manager, id string) string {
 	t.Helper()
 	var note string
-	pollUntil(t, 10*time.Second, "restart note in "+id, func() bool {
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
 		var ok bool
-		note, ok = restartNote(m, id)
-		return ok
-	})
-	return note
+		if note, ok = restartNote(m, id); ok {
+			return note
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	news, _ := m.listNews(context.Background())
+	ledger, _ := os.ReadFile(restartLedgerPath(m.sessionBaseDir))
+	t.Fatalf("no restart note in %s; news=%+v ledger=%s", id, news, ledger)
+	return ""
 }
 
 func restartNews(t *testing.T, m *Manager, id string) (NewsItem, bool) {

@@ -1571,15 +1571,15 @@ const shutdownDrainBudget = 5 * time.Second
 // captures the complete final turn rather than a partial one. If the budget
 // expires we flush regardless (best effort beats losing the turn entirely).
 func (m *Manager) Shutdown() {
+	m.secretMemory.Shutdown()
+	// Voice calls first: their minutes are written into sessions that are
+	// still alive, and no call keeps a provider open past shutdown.
+	m.closeVoiceCalls()
 	// Nothing is woken any more, and the sessions woken so far are loaded
 	// before the snapshot below; then what the stop cuts is recorded, while
 	// the calls in flight and the queues still exist.
 	m.stopRestartWake()
 	m.captureRestart()
-	m.secretMemory.Shutdown()
-	// Voice calls first: their minutes are written into sessions that are
-	// still alive, and no call keeps a provider open past shutdown.
-	m.closeVoiceCalls()
 	// Close News admission and wait for reads in flight, including those of
 	// runs whose session Delete already removed from the map.
 	m.newsGate.Lock()
