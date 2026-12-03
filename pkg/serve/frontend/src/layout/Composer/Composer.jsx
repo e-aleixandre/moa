@@ -29,6 +29,7 @@ import {
   backspaceMention, mentionsBlock, sessionMentionIds, withLiveMeta,
 } from "../../data/util/mentions.js";
 import { useSessionSkills } from '../../hooks/useSessionSkills.js';
+import { loadCapabilities } from "../../hooks/useCanTranscribe.js";
 import { interceptSecretCommand } from "../../data/secrets.js";
 import { loadDraft, saveDraft, loadDraftMentions, saveDraftMentions } from "../../data/composer-draft.js";
 import { classifyCommand, POLICY_QUEUE, POLICY_REJECT } from "../../data/util/command-policy.js";
@@ -253,18 +254,20 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   // paste + picker) can't each independently reserve up to MAX and overshoot.
   const attachInFlightRef = useRef(0);
 
-  // Fetch /goal flag metadata + transcription capability once on mount (mirrors
-  // InputBar's capabilities check). `transcribe` drives whether the send button
-  // doubles as a push-to-talk mic.
+  // Fetch /goal flag metadata + transcription capability once (shared across
+  // sessions and mounts via loadCapabilities). `transcribe` drives whether the
+  // send button doubles as a push-to-talk mic.
   useEffect(() => {
-    if (!sessionId) return;
-    fetch('/api/capabilities', { headers: { 'X-Moa-Request': '1' } })
-      .then(r => r.json())
-      .then(caps => {
+    if (!sessionId) return undefined;
+    let live = true;
+    loadCapabilities()
+      .then((caps) => {
+        if (!live) return;
         setGoalFlags(Array.isArray(caps.goal_flags) ? caps.goal_flags : []);
         setCanTranscribe(!!caps.transcribe);
       })
       .catch(() => {});
+    return () => { live = false; };
   }, [sessionId]);
 
   const autoResize = useCallback(() => {

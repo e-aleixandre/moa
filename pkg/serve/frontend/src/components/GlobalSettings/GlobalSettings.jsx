@@ -9,7 +9,7 @@ import { toggleSound } from "../../data/tile-actions.js";
 import { registerOverlay } from "../../data/overlays.js";
 import { openPulsePairing } from "../../data/pulse-pairing-panel.js";
 import { getPushState, subscribePushState, enablePush, disablePush } from "../../data/push-client.js";
-import { deriveModelSpecs } from "../../data/selectors.js";
+import { loadModelCatalog } from "../../data/model-catalog.js";
 import { groupByProvider, specMatches } from "../ModelSelector/model-selector-model.js";
 import {
   TOKENS_PER_UNIT, clampToFloor, floorUnits, formatTokens, modeForCompactAt, parseUnits,
@@ -171,13 +171,14 @@ function Option({ label, desc, on, onPick, disabled }) {
 // than components because the ROW and the PAGE are in different places in the
 // tree and both need the same value: the row states it, the page changes it.
 
-function useCompactAt() {
+function useCompactAt(open) {
   const [tokens, setTokens] = useState(0);
   const [min, setMin] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [raised, setRaised] = useState(false);
 
   useEffect(() => {
+    if (!open) return undefined;
     let live = true;
     api("GET", "/api/compact-at").catch(() => null).then((policy) => {
       if (!live) return;
@@ -186,7 +187,7 @@ function useCompactAt() {
       setLoaded(true);
     });
     return () => { live = false; };
-  }, []);
+  }, [open]);
 
   const save = (next) => {
     const { tokens: applied, clamped } = clampToFloor(next, min);
@@ -206,11 +207,12 @@ function useCompactAt() {
   return { tokens, min, loaded, raised, save };
 }
 
-function useCompactStrategy() {
+function useCompactStrategy(open) {
   const [strategy, setStrategy] = useState("notify");
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
+    if (!open) return undefined;
     let live = true;
     api("GET", "/api/compact-strategy").catch(() => null).then((policy) => {
       if (!live) return;
@@ -218,7 +220,7 @@ function useCompactStrategy() {
       setLoaded(true);
     });
     return () => { live = false; };
-  }, []);
+  }, [open]);
 
   const save = (next) => {
     if (next === strategy) return;
@@ -235,12 +237,13 @@ function useCompactStrategy() {
   return { strategy, loaded, save };
 }
 
-function useCompactModel() {
+function useCompactModel(open) {
   const [spec, setSpec] = useState(SESSION);
   const [choices, setChoices] = useState([]);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
+    if (!open) return undefined;
     let live = true;
     api("GET", "/api/compact-model").catch(() => null).then((policy) => {
       if (!live) return;
@@ -249,7 +252,7 @@ function useCompactModel() {
       setLoaded(true);
     });
     return () => { live = false; };
-  }, []);
+  }, [open]);
 
   const save = (next) => {
     if (!next || next === spec) return;
@@ -271,16 +274,17 @@ function useCompactModel() {
 
 // The nightly dreaming's two models. An empty role is "the default for the
 // providers connected that night"; the server says what that is right now.
-function useDreamingModels() {
+function useDreamingModels(open) {
   const [policy, setPolicy] = useState(null);
 
   useEffect(() => {
+    if (!open) return undefined;
     let live = true;
     api("GET", "/api/dreaming-models").catch(() => null).then((next) => {
       if (live && next) setPolicy(next);
     });
     return () => { live = false; };
-  }, []);
+  }, [open]);
 
   const save = (role, spec) => {
     if (!policy || chosen(policy, role) === spec) return;
@@ -331,7 +335,7 @@ function useKeepAlive(open) {
   return { ...state, loaded, setRole };
 }
 
-function useSubagentModels() {
+function useSubagentModels(open) {
   const [models, setModels] = useState([]);
   const [allowed, setAllowed] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -349,13 +353,14 @@ function useSubagentModels() {
   const writer = writerRef.current;
 
   useEffect(() => {
+    if (!open) return undefined;
     let live = true;
     Promise.all([
-      api("GET", "/api/models").catch(() => []),
+      loadModelCatalog().catch(() => []),
       api("GET", "/api/subagent-models").catch(() => null),
     ]).then(([list, policy]) => {
       if (!live) return;
-      setModels(deriveModelSpecs(list || []));
+      setModels(list || []);
       const ids = policy?.allowed_models || [];
       rememberRestricted(ids);
       writer.reset(ids);
@@ -363,7 +368,7 @@ function useSubagentModels() {
       setLoaded(true);
     });
     return () => { live = false; };
-  }, []);
+  }, [open]);
 
   // Every send starts from the writer's latest list rather than from `allowed`
   // captured in this render, so a burst of taps composes instead of each one
@@ -660,11 +665,11 @@ function useVoiceSettings(active) {
     let live = true;
     Promise.all([
       api("GET", "/api/voice/status").catch(() => null),
-      api("GET", "/api/models").catch(() => []),
+      loadModelCatalog().catch(() => []),
     ]).then(([next, list]) => {
       if (!live) return;
       setStatus(next);
-      setModels(deriveModelSpecs(list || []));
+      setModels(list || []);
       setLoaded(true);
     });
     return () => { live = false; };
@@ -1163,11 +1168,11 @@ export function GlobalSettings({
   useEffect(() => { setPage(initialPage); }, [initialPage, providerFocus?.seq]);
   const providerStatus = useProviderStatus();
 
-  const compactAt = useCompactAt();
-  const strategy = useCompactStrategy();
-  const compactModel = useCompactModel();
-  const subagents = useSubagentModels();
-  const dreaming = useDreamingModels();
+  const compactAt = useCompactAt(open);
+  const strategy = useCompactStrategy(open);
+  const compactModel = useCompactModel(open);
+  const subagents = useSubagentModels(open);
+  const dreaming = useDreamingModels(open);
   const keepAlive = useKeepAlive(open);
   const devices = useDevices(open);
   const saved = useSavedSecrets(open);

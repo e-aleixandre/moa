@@ -129,11 +129,18 @@ function connect() {
     let evt = null;
     try { evt = JSON.parse(e.data); } catch { return; }
     if (evt?.type === 'call_requests') {
+      const prev = callRequestsSlice(store.get()).list;
+      const next = Array.isArray(evt.requests) ? evt.requests : [];
+      const changed = JSON.stringify(prev) !== JSON.stringify(next);
       feedSeq += 1;
-      setCallRequests(evt.requests);
+      setCallRequests(next);
       // A call starting or ending changes a question's call state in For
       // you; the server records the end just after the feed says so.
-      import('./for-you.js').then((m) => { m.loadForYou(); setTimeout(() => m.loadForYou(), 2000); }).catch(() => {});
+      // Skip when the snapshot matches what is already on screen (e.g. the
+      // initial empty greeting on connect/reconnect).
+      if (changed) {
+        import('./for-you.js').then((m) => { m.loadForYou(); setTimeout(() => m.loadForYou(), 2000); }).catch(() => {});
+      }
     }
   };
   ws.onclose = () => {

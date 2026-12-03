@@ -9,23 +9,26 @@ let cached = null;
 let inFlight = null;
 const subscribers = new Set();
 
-function loadCapability() {
+export function loadCapabilities() {
   if (cached !== null) return Promise.resolve(cached);
   if (!inFlight) {
     inFlight = fetch('/api/capabilities', { headers: { 'X-Moa-Request': '1' } })
       .then((r) => r.json())
       .then((caps) => {
-        cached = !!caps.transcribe;
+        cached = {
+          transcribe: !!caps?.transcribe,
+          goal_flags: Array.isArray(caps?.goal_flags) ? caps.goal_flags : [],
+        };
         return cached;
       })
       .catch(() => {
         // A failed probe means "no voice" for now, but must not be cached as a
         // permanent no: a later mount retries.
         inFlight = null;
-        return false;
+        return { transcribe: false, goal_flags: [] };
       })
       .then((value) => {
-        subscribers.forEach((fn) => fn(value));
+        subscribers.forEach((fn) => fn(value.transcribe));
         return value;
       });
   }
@@ -33,15 +36,15 @@ function loadCapability() {
 }
 
 export function useCanTranscribe() {
-  const [can, setCan] = useState(cached ?? false);
+  const [can, setCan] = useState(cached ? cached.transcribe : false);
 
   useEffect(() => {
     if (cached !== null) {
-      setCan(cached);
+      setCan(cached.transcribe);
       return undefined;
     }
     subscribers.add(setCan);
-    loadCapability();
+    loadCapabilities();
     return () => subscribers.delete(setCan);
   }, []);
 
