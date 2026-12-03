@@ -523,9 +523,14 @@ type SessionCostUpdated struct {
 	TotalUSD  float64
 	RunUSD    float64
 
-	// savedWithTurn marks the cost of a run that added it before its
-	// RunEnded: the save that follows that turn persists it.
-	savedWithTurn bool
+	// persistLater marks a cost that needs no save of its own: the next save
+	// that happens anyway writes it. A run that added its cost before its
+	// RunEnded is saved right after the turn; a keep-alive ping costs a
+	// fraction of a cent, while saving it rewrote the whole transcript on
+	// every ping (hundreds of MB for a large session), so it waits for the
+	// next turn, the close or the shutdown flush. A crash loses at most those
+	// pings from the saved total; keepalive.jsonl still records each one.
+	persistLater bool
 }
 
 // RateLimitUpdated is published after each assistant message with the provider's

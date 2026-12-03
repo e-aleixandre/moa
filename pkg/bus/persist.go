@@ -165,9 +165,10 @@ func RegisterPersistenceReactor(b EventBus, sctx *SessionContext, p SessionPersi
 	// its spend must reach disk without waiting for the next turn. A run's
 	// own cost is already in the total when its RunEnded is published, so
 	// the save that follows the turn (TreeSynced, or RunEnded when flat)
-	// writes it: one rewrite per turn instead of two.
+	// writes it: one rewrite per turn instead of two. A keep-alive ping's
+	// cost waits for the next save (see SessionCostUpdated.persistLater).
 	b.Subscribe(func(e SessionCostUpdated) {
-		if e.savedWithTurn {
+		if e.persistLater {
 			return
 		}
 		save()

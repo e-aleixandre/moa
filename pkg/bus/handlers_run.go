@@ -510,7 +510,7 @@ func registerRunReactors(sctx *SessionContext) {
 		if !e.costAdded {
 			total = sctx.addSessionCost(e.Cost)
 		}
-		sctx.Bus.Publish(SessionCostUpdated{SessionID: sctx.SessionID, TotalUSD: total, RunUSD: e.Cost, savedWithTurn: e.costAdded})
+		sctx.Bus.Publish(SessionCostUpdated{SessionID: sctx.SessionID, TotalUSD: total, RunUSD: e.Cost, persistLater: e.costAdded})
 	})
 	b.Subscribe(func(e SubagentEnded) {
 		delta := e.NewCostUSD()
@@ -549,7 +549,7 @@ func registerRunReactors(sctx *SessionContext) {
 			return
 		}
 		total := sctx.addSessionCost(e.CostUSD)
-		sctx.Bus.Publish(SessionCostUpdated{SessionID: sctx.SessionID, TotalUSD: total, RunUSD: e.CostUSD})
+		sctx.Bus.Publish(SessionCostUpdated{SessionID: sctx.SessionID, TotalUSD: total, RunUSD: e.CostUSD, persistLater: true})
 	})
 	b.Subscribe(func(e CompactionEnded) {
 		// Automatic compactions are bridged from the running agent and their
