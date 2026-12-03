@@ -18,7 +18,7 @@ import (
 
 const (
 	archiveName   = "archive.sqlite"
-	schemaVersion = 1
+	schemaVersion = 2
 	// busyTimeoutMS bounds how long any statement waits for a lock. Nothing in
 	// a turn waits on it; a tool call that hits it answers with an error.
 	busyTimeoutMS = 3000
@@ -63,6 +63,9 @@ CREATE VIRTUAL TABLE docs_fts USING fts5(
 	tokenize='unicode61 remove_diacritics 2',
 	prefix='3'
 );
+-- Without it, a deleted row's tokens stay in the FTS segments until a merge
+-- rewrites them: deleting a session must take its text out of the file.
+INSERT INTO docs_fts(docs_fts, rank) VALUES ('secure-delete', 1);
 CREATE TRIGGER docs_ai AFTER INSERT ON docs BEGIN
 	INSERT INTO docs_fts(rowid, title, body, scent) VALUES (new.id, new.title, new.body, new.scent);
 END;
