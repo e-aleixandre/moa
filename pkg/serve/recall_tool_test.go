@@ -326,3 +326,75 @@ func TestRecallSessionKeepsItsProjectAfterItsWorktreeIsRemoved(t *testing.T) {
 		t.Fatalf("the removed worktree's session is not found: %v %+v", err, res)
 	}
 }
+
+// Recall's project is the owner's CodebaseKey, also for a directory outside
+// any repository with repositories inside it (iread). The owner finds the
+// sessions it started there and the user's sessions there; it does not reach
+// a repository below its root, which is another project. new refuses that
+// repository, so an owner directs no session outside its own key.
+func TestRecallProjectIsTheOwnersCodebaseKey(t *testing.T) {
+	env := newRecallTestManager(t, &scriptedProvider{fn: func(core.Request) <-chan core.AssistantEvent { return simpleResponse("ok") }})
+	parent := filepath.Join(t.TempDir(), "iread")
+	if out, err := exec.Command("git", "init", "-q", filepath.Join(parent, "api")).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	parent, _ = core.CanonicalizePath(parent)
+	api := filepath.Join(parent, "api")
+
+	info, err := env.mgr.CreateOwner(CreateOwnerOpts{Root: parent, Name: "Iread"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerSess, ok := env.mgr.Get(info.SessionID)
+	if !ok {
+		t.Fatal("owner session missing")
+	}
+	if got, want := info.CodebaseKey, codebaseKeyOf(parent); got != want {
+		t.Fatalf("owner key %s, directory key %s", got, want)
+	}
+	if key, ok := env.svc.Project("", parent); !ok || key != info.CodebaseKey {
+		t.Fatalf("recall's project for the owner's root = %s %v, owner's key %s", key, ok, info.CodebaseKey)
+	}
+
+	if res := runSessionsTool(t, ownerSess, map[string]any{"action": "new", "cwd": api, "text": "work in api", "task": "none"}); !res.IsError {
+		t.Fatal("the owner started a session in a repository below its root")
+	}
+	res := runSessionsTool(t, ownerSess, map[string]any{"action": "new", "cwd": parent, "text": "note: the ibis plan is ready", "task": "none"})
+	if res.IsError {
+		t.Fatalf("new: %s", res.Content[0].Text)
+	}
+	user, err := env.mgr.CreateSession(CreateOpts{CWD: parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recallSendAndWait(t, env.mgr, user, "note: the ibis budget is 20")
+	inAPI, err := env.mgr.CreateSession(CreateOpts{CWD: api})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recallSendAndWait(t, env.mgr, inAPI, "note: the ibis endpoint is v3")
+	pollUntil(t, 10*time.Second, "owner-started session saved", func() bool {
+		files, _ := filepath.Glob(filepath.Join(os.Getenv("MOA_CONFIG_DIR"), "sessions", "*", "*.json"))
+		for _, f := range files {
+			if b, err := os.ReadFile(f); err == nil && strings.Contains(string(b), "the ibis plan is ready") {
+				return true
+			}
+		}
+		return false
+	})
+	if err := env.svc.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tool, _ := ownerSess.infra.toolReg.Get("recall")
+	out, err := tool.Execute(context.Background(), map[string]any{"action": "search", "query": "ibis"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out.Content[0].Text
+	if !strings.Contains(got, "ibis plan is ready") || !strings.Contains(got, "ibis budget is 20") {
+		t.Fatalf("the owner does not find its project's sessions:\n%s", got)
+	}
+	if strings.Contains(got, "ibis endpoint") || strings.Contains(got, inAPI.ID) {
+		t.Fatalf("the owner reaches a repository below its root:\n%s", got)
+	}
+}

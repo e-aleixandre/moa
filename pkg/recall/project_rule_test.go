@@ -45,10 +45,12 @@ func addWorktree(t *testing.T, container, name string) string {
 	return wt
 }
 
-// Sessions from before keys were recorded, never indexed while their
-// worktree existed, are recovered when the nearest directory left above it
-// holds a bare repository and its worktrees. Nothing else is guessed.
-func TestProject_RemovedWorktreeOfABareContainerIsRecovered(t *testing.T) {
+// A bare repository with its worktrees (moa, winerim-backend, autowow) is one
+// project: the container, every worktree and folders deep inside them. A
+// session from before keys were recorded, never indexed while its worktree
+// existed, is recovered when the nearest directory left above it is the
+// container. Nothing else is guessed.
+func TestProject_BareContainerIsOneProject(t *testing.T) {
 	f := newFixture(t)
 	container := bareContainer(t)
 	main := addWorktree(t, container, "trunk")
@@ -57,7 +59,15 @@ func TestProject_RemovedWorktreeOfABareContainerIsRecovered(t *testing.T) {
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	deep := filepath.Join(main, "docs", "design")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	asker := f.newSession(main, "main", nil)
+	atRoot := f.newSession(container, "at the container", nil)
+	atRoot.say("user", "the bittern plan from the root", nil)
+	inDeep := f.newSession(deep, "deep", nil)
+	inDeep.say("user", "the bittern design note", nil)
 	s := f.newSession(feature, "feature work", nil)
 	id := s.say("user", "the bittern ratio is 3", nil)
 	stray := f.newSession(nested, "scratch", nil)
@@ -76,6 +86,11 @@ func TestProject_RemovedWorktreeOfABareContainerIsRecovered(t *testing.T) {
 	out := f.search(c, "bittern")
 	if !strings.Contains(out, s.s.ID) {
 		t.Fatalf("the removed worktree's session is not recovered:\n%s", out)
+	}
+	// The container itself and a deep folder of a worktree are the same
+	// project as every worktree.
+	if !strings.Contains(out, atRoot.s.ID) || !strings.Contains(out, inDeep.s.ID) {
+		t.Fatalf("the container or a deep folder is another project:\n%s", out)
 	}
 	f.mustRead(c, "sess:"+s.s.ID+"#"+id, "bittern ratio is 3")
 	// Its nearest directory left is <container>/tmp, which is not the
