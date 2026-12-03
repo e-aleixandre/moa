@@ -208,8 +208,8 @@ func TestVoiceTools_PassObservedTranscriptRecordSeparateFromModelSummary(t *test
 	}
 }
 func TestVoiceTools_PassDeliveredExactlyOnce_SteerWhenBusy(t *testing.T) {
-	gate := make(chan struct{})
-	var release sync.Once
+	gate, blocked := make(chan struct{}), make(chan struct{})
+	var release, entered sync.Once
 	defer release.Do(func() { close(gate) })
 	var effectsMu sync.Mutex
 	effects := 0
@@ -220,6 +220,7 @@ func TestVoiceTools_PassDeliveredExactlyOnce_SteerWhenBusy(t *testing.T) {
 			effectsMu.Unlock()
 		}
 		if strings.Contains(vpLastUser(r), "BLOCK-RUN") {
+			entered.Do(func() { close(blocked) })
 			select {
 			case <-gate:
 			case <-ctx.Done():
@@ -234,7 +235,13 @@ func TestVoiceTools_PassDeliveredExactlyOnce_SteerWhenBusy(t *testing.T) {
 	if _, _, _, e := f.mgr.Send(f.sess.ID, "BLOCK-RUN", nil, "", ""); e != nil {
 		t.Fatal(e)
 	}
-	pollUntil(t, vpDeadline, "busy run", func() bool { return sessState(f.sess) == StateRunning })
+	// Busy means the model is reading the prompt. Before that the run is
+	// saving it, and a relay arriving then joins the same request.
+	select {
+	case <-blocked:
+	case <-time.After(vpDeadline):
+		t.Fatal("the run never reached the provider")
+	}
 	p.tool(t, "same-pass", "pass_to_session", map[string]any{"summary": "COUNTED-PASS"})
 	_ = p.result(t, "same-pass")
 	pollUntil(t, vpDeadline, "voice steer queued", func() bool {
