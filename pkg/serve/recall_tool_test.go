@@ -130,7 +130,7 @@ func TestRecallToolFindsSiblingSessionsButNotOtherProjects(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the model never received the recall result")
 	}
-	if !strings.Contains(got, "41") || !strings.Contains(got, "sess:"+sib.ID+"#") {
+	if !strings.Contains(got, "heron number is 41") || !strings.Contains(got, "sess:"+sib.ID+"#") {
 		t.Fatalf("recall did not find the sibling session:\n%s", got)
 	}
 	if strings.Contains(got, "heron number is 99") || strings.Contains(got, other.ID) {

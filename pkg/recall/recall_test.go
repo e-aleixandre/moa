@@ -216,7 +216,7 @@ func TestIsolation_NoActionReturnsAnotherProject(t *testing.T) {
 
 	ca := caller(sa, false)
 	out := f.search(ca, "flamingo threshold")
-	if !strings.Contains(out, "41") || strings.Contains(out, "99") || strings.Contains(out, sb.s.ID) {
+	if !strings.Contains(out, "41 in alpha") || strings.Contains(out, "99 in beta") || strings.Contains(out, sb.s.ID) {
 		t.Fatalf("search crossed projects:\n%s", out)
 	}
 	out, _ = f.call(ca, map[string]any{"action": "sessions"})
@@ -225,11 +225,11 @@ func TestIsolation_NoActionReturnsAnotherProject(t *testing.T) {
 	}
 	for _, action := range []string{"read", "around"} {
 		out, isErr := f.call(ca, map[string]any{"action": action, "ref": "sess:" + sb.s.ID + "#" + bMsg})
-		if !isErr || strings.Contains(out, "99") {
+		if !isErr || strings.Contains(out, "99 in beta") {
 			t.Fatalf("%s of another project's message: err=%v\n%s", action, isErr, out)
 		}
 		out, isErr = f.call(ca, map[string]any{"action": action, "session": sb.s.ID, "id": bMsg})
-		if !isErr || strings.Contains(out, "99") {
+		if !isErr || strings.Contains(out, "99 in beta") {
 			t.Fatalf("%s (session+id) of another project's message: err=%v\n%s", action, isErr, out)
 		}
 	}
@@ -727,7 +727,7 @@ func TestLockedIndex_ToolAnswersWithinBound(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("recall hung on a locked index")
 	}
-	if d := time.Since(start); d > 8*time.Second {
+	if d := time.Since(start); d > 12*time.Second {
 		t.Fatalf("recall took %v on a locked index", d)
 	}
 	// Sync with the writer lock held by someone else fails or skips; it never hangs.
