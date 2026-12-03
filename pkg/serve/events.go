@@ -12,6 +12,10 @@ type Event struct {
 	Type string `json:"type"`
 	Data any    `json:"data,omitempty"`
 	Seq  uint64 `json:"seq,omitempty"`
+
+	// textStreamed marks a message_end whose full text this socket already
+	// delivered as text_delta events (see newWsReactor).
+	textStreamed bool
 }
 
 // --- Typed event data structs ---

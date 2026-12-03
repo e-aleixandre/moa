@@ -393,6 +393,10 @@ function openWs(sessionId) {
     const params = new URLSearchParams();
     if (useDeltaResume) params.set('since_msg', cachedBase);
     params.set('init_chunks', '1');
+    // Lets the server skip text this client already streamed (message_end
+    // when every delta arrived, run_end always); message_end still carries
+    // it when a delta was lost, and an empty text keeps the streamed one.
+    params.set('stream', '2');
     const query = params.size > 0 ? `?${params}` : '';
     ws = new WebSocket(`${proto}//${location.host}/api/sessions/${sessionId}/ws${query}`);
   } catch (_) {

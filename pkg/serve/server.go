@@ -1003,7 +1003,7 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 		// Subscribe before taking the init snapshot. Events published while the
 		// snapshot is assembled are queued by the reactor and sent immediately
 		// after init, rather than being lost in the old snapshot→subscribe gap.
-		reactor := newWsReactor(sess.runtime.Bus, sess.infra.sessionCtx, sess.CWD)
+		reactor := newWsReactor(sess.runtime.Bus, sess.infra.sessionCtx, sess.CWD, &sess.editStartLines)
 		defer reactor.cleanup()
 
 		// The sequence cut and the in-flight state (streaming aggregate + live
@@ -1066,6 +1066,26 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 			<-pingDone
 		}()
 
+		streamV2 := query.Get("stream") == "2"
+		write := func(evt Event) bool {
+			if deviceLeaseClosed(lease) {
+				return false
+			}
+			if streamV2 {
+				evt = streamV2Event(evt)
+			}
+			return wsWriteJSON(ctx, conn, evt) == nil
+		}
+		// Deltas are coalesced on a trailing window: the first one after a
+		// quiet spell goes out at once, those arriving within wsDeltaWindow
+		// wait in held and leave together. Any other event flushes held
+		// first, so ordering is unchanged.
+		var held *Event
+		window := time.NewTimer(wsDeltaWindow)
+		window.Stop()
+		windowOpen := false
+		defer window.Stop()
+
 		for {
 			select {
 			case evt := <-reactor.Events():
@@ -1080,11 +1100,45 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 				if evt.Seq <= cut {
 					continue
 				}
-				if deviceLeaseClosed(lease) {
+				if coalescibleWsEvent(evt.Type) {
+					if held != nil && mergeWsDelta(held, evt) {
+						continue
+					}
+					if held != nil {
+						if !write(*held) {
+							return
+						}
+						held = nil
+					}
+					if windowOpen {
+						held = &evt
+						continue
+					}
+					if !write(evt) {
+						return
+					}
+					window.Reset(wsDeltaWindow)
+					windowOpen = true
+					continue
+				}
+				if held != nil {
+					if !write(*held) {
+						return
+					}
+					held = nil
+				}
+				if !write(evt) {
 					return
 				}
-				if err := wsWriteJSON(ctx, conn, evt); err != nil {
-					return
+			case <-window.C:
+				windowOpen = false
+				if held != nil {
+					if !write(*held) {
+						return
+					}
+					held = nil
+					window.Reset(wsDeltaWindow)
+					windowOpen = true
 				}
 			case <-reactor.Done():
 				conn.Close(websocket.StatusGoingAway, "session closed") //nolint:errcheck

@@ -3,6 +3,9 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"hash/fnv"
+	"io"
+
 	"github.com/e-aleixandre/moa/pkg/askuser"
 	"path/filepath"
 	"sort"
@@ -105,7 +108,7 @@ const initPayloadMaxBytes = 2 << 20
 // cwd is the session working directory, used to resolve relative file paths
 // when enriching edit tool_start events with real line numbers.
 // Returns the reactor and a read-only channel for the WS writer loop.
-func newWsReactor(b bus.EventBus, sessionCtx context.Context, cwd string) *wsReactor {
+func newWsReactor(b bus.EventBus, sessionCtx context.Context, cwd string, startLines *editStartLines) *wsReactor {
 	r := &wsReactor{
 		ch:   make(chan Event, wsReactorBuffer),
 		done: make(chan struct{}),
@@ -115,29 +118,52 @@ func newWsReactor(b bus.EventBus, sessionCtx context.Context, cwd string) *wsRea
 	// On overflow, structural events disconnect the slow consumer; lossy events
 	// (streaming deltas, including those wrapped in subagent_event) are dropped
 	// instead, so a slow client can't be disconnected just by a burst of deltas.
-	send := func(e Event) {
+	send := func(e Event) bool {
 		select {
 		case <-r.done:
-			return // already cleaned up
+			return false // already cleaned up
 		default:
 		}
 		select {
 		case r.ch <- e:
+			return true
 		case <-r.done:
-			return
+			return false
 		default:
 			// buffer full — slow consumer
 			if isLossyWsEvent(e) {
-				return // drop this delta, keep the connection
+				return false // drop this delta, keep the connection
 			}
 			r.cleanup()
+			return false
 		}
 	}
 
+	// streamed hashes the text deltas this socket queued since message_start.
+	// Only this ordered handler touches it. A message_end whose text matches
+	// is marked textStreamed: the client already holds every byte of it.
+	streamed := fnv.New64a()
+	streamedLen := 0
 	r.unsubs = append(r.unsubs, b.SubscribeAllSeq(func(seq uint64, event any) {
-		if wsEvent, ok := wsEventFromBus(event); ok {
-			wsEvent.Seq = seq
-			send(enrichEditToolStart(wsEvent, cwd))
+		wsEvent, ok := wsEventFromBus(event)
+		if !ok {
+			return
+		}
+		wsEvent.Seq = seq
+		switch e := event.(type) {
+		case bus.MessageStarted:
+			streamed.Reset()
+			streamedLen = 0
+		case bus.MessageEnded:
+			wsEvent.textStreamed = streamedLen == len(e.FullText) && streamed.Sum64() == fnv64a(e.FullText)
+			streamed.Reset()
+			streamedLen = 0
+		}
+		if send(startLines.enrich(b, wsEvent, cwd)) {
+			if e, ok := event.(bus.TextDelta); ok {
+				_, _ = io.WriteString(streamed, e.Delta)
+				streamedLen += len(e.Delta)
+			}
 		}
 	}))
 
@@ -178,9 +204,55 @@ func enrichEditToolStart(e Event, cwd string) Event {
 	if !filepath.IsAbs(path) && cwd != "" {
 		path = filepath.Join(cwd, path)
 	}
-	d.StartLine = tool.EditStartLineForFile(path, oldText)
+	d.StartLine = editStartLineForFile(path, oldText)
 	e.Data = d
 	return e
+}
+
+// editStartLineForFile is a variable so tests can count file reads.
+var editStartLineForFile = tool.EditStartLineForFile
+
+// editStartLines shares an edit tool_start's enrichment between the sockets
+// watching one session: each reactor runs it, but the file is read once per
+// event. Keyed by bus as well, because a resumed runtime brings a new bus.
+type editStartLines struct {
+	mu      sync.Mutex
+	entries []*editStartLine // oldest first, at most editStartLinesKept
+}
+
+type editStartLine struct {
+	bus   bus.EventBus
+	seq   uint64
+	once  sync.Once
+	event Event
+}
+
+// editStartLinesKept only has to outlast the gap between the fastest and the
+// slowest socket reaching the same event; a miss just reads the file again.
+const editStartLinesKept = 8
+
+func (m *editStartLines) enrich(b bus.EventBus, e Event, cwd string) Event {
+	if d, ok := e.Data.(ToolStartData); m == nil || e.Type != "tool_start" || !ok || d.ToolName != "edit" {
+		return enrichEditToolStart(e, cwd)
+	}
+	m.mu.Lock()
+	var entry *editStartLine
+	for _, c := range m.entries {
+		if c.bus == b && c.seq == e.Seq {
+			entry = c
+			break
+		}
+	}
+	if entry == nil {
+		entry = &editStartLine{bus: b, seq: e.Seq}
+		if len(m.entries) == editStartLinesKept {
+			m.entries = m.entries[1:]
+		}
+		m.entries = append(m.entries, entry)
+	}
+	m.mu.Unlock()
+	entry.once.Do(func() { entry.event = enrichEditToolStart(e, cwd) })
+	return entry.event
 }
 
 func wsEventFromBus(event any) (Event, bool) {
@@ -757,6 +829,85 @@ func isLossyWsEvent(e Event) bool {
 		return false
 	}
 	return wsLossyEventTypes[e.Type]
+}
+
+// wsDeltaWindow is how long the session socket gathers streaming deltas into
+// one frame after sending one. Each frame costs a JSON envelope, a frame
+// header and a deflate pass with no shared context, often bigger than the
+// delta itself; 20 ms is below what a reader can see.
+const wsDeltaWindow = 20 * time.Millisecond
+
+// coalescibleWsEvent reports the delta types mergeWsDelta can fold.
+func coalescibleWsEvent(t string) bool {
+	switch t {
+	case "text_delta", "thinking_delta", "tool_update", "tool_call_delta":
+		return true
+	}
+	return false
+}
+
+// mergeWsDelta folds next into held when the client would end up with the
+// same state either way: text, thinking and tool output deltas are appended
+// by every client, and a tool_call_delta carries the call's whole partial
+// args, so the newer one replaces the older. The merged event takes next's
+// sequence, the last one it covers.
+func mergeWsDelta(held *Event, next Event) bool {
+	if held.Type != next.Type {
+		return false
+	}
+	switch held.Type {
+	case "text_delta", "thinking_delta":
+		h, ok1 := held.Data.(DeltaData)
+		n, ok2 := next.Data.(DeltaData)
+		if !ok1 || !ok2 {
+			return false
+		}
+		held.Data = DeltaData{Delta: h.Delta + n.Delta}
+	case "tool_update":
+		h, ok1 := held.Data.(ToolUpdateData)
+		n, ok2 := next.Data.(ToolUpdateData)
+		if !ok1 || !ok2 || h.ToolCallID != n.ToolCallID {
+			return false
+		}
+		held.Data = ToolUpdateData{ToolCallID: h.ToolCallID, Delta: h.Delta + n.Delta}
+	case "tool_call_delta":
+		h, ok1 := held.Data.(ToolCallDeltaData)
+		n, ok2 := next.Data.(ToolCallDeltaData)
+		if !ok1 || !ok2 || h.ToolCallID != n.ToolCallID {
+			return false
+		}
+		held.Data = n
+	default:
+		return false
+	}
+	held.Seq = next.Seq
+	return true
+}
+
+// streamV2Event trims, for a client that announced stream=2, the text it
+// already has: a message_end's text when every delta of it reached this
+// socket (the client keeps what it streamed), and run_end's final text, which
+// no client reads. Older clients keep receiving both.
+func streamV2Event(e Event) Event {
+	switch e.Type {
+	case "message_end":
+		if d, ok := e.Data.(MessageEndData); ok && e.textStreamed {
+			d.Text = ""
+			e.Data = d
+		}
+	case "run_end":
+		if d, ok := e.Data.(RunEndData); ok {
+			d.Text = ""
+			e.Data = d
+		}
+	}
+	return e
+}
+
+func fnv64a(s string) uint64 {
+	h := fnv.New64a()
+	_, _ = io.WriteString(h, s)
+	return h.Sum64()
 }
 
 // Events returns the read-only channel for the WS writer loop.

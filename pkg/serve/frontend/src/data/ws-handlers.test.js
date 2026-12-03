@@ -2,7 +2,7 @@
 import { test, expect, beforeEach } from 'bun:test';
 import { store, setState } from './store.js';
 import { projectStream, liveTrayAgents } from './stream-model.js';
-import { handleWsInit, handleWsSubagentStart, handleWsSubagentTitle, handleWsSubagentEvent, handleWsSubagentEnd, upsertTerminalSubagentOutcome, normalizeConversationProjection, normalizeHistory, appendNormalizedHistoryDelta, handleWsGoalChange, handleWsGoalVerify, handleWsBashComplete, handleWsBashJobStart, handleWsBashJobEnd, handleWsSteer, handleWsSteersCanceled, handleWsRunEnd, handleWsMessageEnd, handleWsCommand, handleWsCommandQueued, handleWsCommandDequeued, handleWsRunTokens, handleWsUserMessage, handleWsToolStart, handleWsToolUpdate, handleWsToolEnd, handleWsStateChange, handleWsAskUser, handleWsPermissionRequest, handleWsAskResolved, handleWsPermissionResolved, handleWsCompactionEnd, handleWsBackgroundCompactionState, handleWsConfigChange } from './ws-handlers.js';
+import { handleWsInit, handleWsSubagentStart, handleWsSubagentTitle, handleWsSubagentEvent, handleWsSubagentEnd, upsertTerminalSubagentOutcome, normalizeConversationProjection, normalizeHistory, appendNormalizedHistoryDelta, handleWsGoalChange, handleWsGoalVerify, handleWsBashComplete, handleWsBashJobStart, handleWsBashJobEnd, handleWsSteer, handleWsSteersCanceled, handleWsRunEnd, handleWsMessageEnd, handleWsMessageStart, handleWsTextDelta, handleWsToolCallStart, handleWsCommand, handleWsCommandQueued, handleWsCommandDequeued, handleWsRunTokens, handleWsUserMessage, handleWsToolStart, handleWsToolUpdate, handleWsToolEnd, handleWsStateChange, handleWsAskUser, handleWsPermissionRequest, handleWsAskResolved, handleWsPermissionResolved, handleWsCompactionEnd, handleWsBackgroundCompactionState, handleWsConfigChange } from './ws-handlers.js';
 import { liveVerb } from './util/activity.js';
 import { bashJobView } from './bash-job-view-model.js';
 import { __resetAttentionArrivalsForTests } from './attention-arrivals.js';
@@ -855,6 +855,28 @@ test('handleWsMessageEnd keeps the server timestamp on a live assistant turn', (
   const message = store.get().sessions.s1.messages[0];
   expect(message).toMatchObject({ role: 'assistant', _msg_id: 'a1', timestamp: 1789000010 });
   expect(projectStream(store.get().sessions.s1)[0].time).toBe(1789000010);
+});
+
+test('a message_end without text (stream=2) keeps what was streamed', () => {
+  const original = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  try {
+    seedSession('s1');
+    handleWsMessageStart('s1');
+    handleWsTextDelta('s1', 'Looking at ');
+    handleWsTextDelta('s1', 'the file.');
+    handleWsToolCallStart('s1', { tool_call_id: 't1', tool_name: 'read' });
+    handleWsTextDelta('s1', 'Done: it ');
+    handleWsTextDelta('s1', 'works.');
+    handleWsMessageEnd('s1', '', 'a1', 1789000012);
+    const texts = store.get().sessions.s1.messages
+      .filter(m => m.role === 'assistant')
+      .map(m => m.content[0].text);
+    expect(texts).toEqual(['Looking at the file.', 'Done: it works.']);
+    expect(store.get().sessions.s1.streamingText).toBeNull();
+  } finally {
+    globalThis.requestAnimationFrame = original;
+  }
 });
 
 test('an interrupted partial stays visible through run_end and a repeated message_end', () => {

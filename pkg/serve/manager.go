@@ -165,6 +165,8 @@ type ManagedSession struct {
 
 	// Bus runtime — owns all session state.
 	runtime *bus.SessionRuntime
+	// editStartLines is shared by this session's WebSocket reactors.
+	editStartLines editStartLines
 
 	// subagents is the handle onto the subagent job store (bootstrap.Session.Subagents),
 	// used to answer the GetSubagents query and future cancellation from the UI.

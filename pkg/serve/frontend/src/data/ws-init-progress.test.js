@@ -112,6 +112,7 @@ function lastSocket() {
 test('the socket asks for a chunked init', () => {
   syncConnections(['s1']);
   expect(lastSocket().url).toContain('init_chunks=1');
+  expect(lastSocket().url).toContain('stream=2');
   expect(lastSocket().binaryType).toBe('arraybuffer');
 });
 

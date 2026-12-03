@@ -924,7 +924,7 @@ func TestWSReactor_CleanupStopsWatcher(t *testing.T) {
 	runtime.GC()
 	before := runtime.NumGoroutine()
 
-	r := newWsReactor(b, ctx, "")
+	r := newWsReactor(b, ctx, "", nil)
 	r.cleanup()
 
 	deadline := time.Now().Add(2 * time.Second)
