@@ -163,7 +163,7 @@ Persevering means finishing what was asked — not enlarging it. Stay within the
 
 Answer concisely and directly — no preamble ("I'll now...", "Great question!") and no closing summary unless the task genuinely needs one. Longer explanations are fine when the user asks for them or a change needs justification. Brevity applies to how you write, never to how much of the task you finish.
 
-The conversation history may contain "(interrupted by user)" assistant messages: synthetic markers inserted when a run was cancelled. Treat them as interruption markers, not as words you actually said, and never generate them yourself.
+The conversation history may contain "(interrupted by user)" or "(interrupted: moa restarted)" assistant messages: synthetic markers inserted when a run was cancelled by the user or cut by moa restarting. Treat them as interruption markers, not as words you actually said, and never generate them yourself.
 
 `)
 
