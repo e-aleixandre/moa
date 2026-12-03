@@ -37,10 +37,10 @@ export function MobileTasksView({ onBack }) {
   const pop = () => setStack(stack.slice(0, -1));
   const back = top ? pop : onBack;
   const { screenRef, dragging, swipeBind } = useEdgeSwipeBack({ onBack: back });
-  // Escape walks back one page, like ‹, and from the first page leaves the
-  // view (a decision line on a page answers first: it is newer on the escape
-  // stack).
-  useEscape(true, back);
+  // Escape walks back one page, like ‹ (a decision line on a page answers
+  // first: it is newer on the escape stack). The root registers nothing, so a
+  // sheet or the palette over Tasks gets its own key.
+  useEscape(!!top, pop);
 
   // Narrowed to a session (its status line opened the view): its own tasks.
   const only = slice.session;

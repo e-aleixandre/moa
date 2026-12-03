@@ -114,7 +114,7 @@ test("one or two recurring tasks are not folded, and a measured cost is kept", (
 test("Scheduled starts open; folded it keeps the summary and what waits for the user", async () => {
   setState({ owners: { list: [] } });
   const late = daily({ id: 50, title: "Needs OK", schedule_state: "late" });
-  const list = [daily(), late, once(1)];
+  const list = [daily(), late, once(1), once(6, { when: { kind: "once", at: now - 9 * DAY }, next: 0, schedule_state: "failed" })];
   render(h(ScheduledByProject, { list }), root);
   expect(text()).toContain("Count new delivery notes");
   expect(text()).toContain("Once 1");
@@ -124,4 +124,5 @@ test("Scheduled starts open; folded it keeps the summary and what waits for the 
   expect(text()).toContain("Needs OK");
   expect(text()).not.toContain("Count new delivery notes");
   expect(text()).not.toContain("Once 1");
+  expect(text()).toContain("Didn't run");
 });

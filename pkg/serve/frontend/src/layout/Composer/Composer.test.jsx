@@ -135,7 +135,7 @@ test("confirmed weekly wait selects suspended copy in the real composer at every
   }
 });
 
-test("a busy run says Enter queues and names the redirect chord; only the child composer says Steer", () => {
+test("a busy run says Enter queues and names the redirect chord, the child composer too", () => {
   for (const execution of [undefined, { phase: "awaiting_provider" }, { ...weeklyExecution, phase: "working" },
     { ...weeklyExecution, wait: { kind: "transport_retry", scope: "seven_day" } },
     { ...weeklyExecution, wait: { kind: "quota_confirmed", scope: "five_hour" } }]) {
@@ -147,7 +147,7 @@ test("a busy run says Enter queues and names the redirect chord; only the child 
     }
   }
   const child = Composer({ sessionId: "s1", steer: { jobId: "J1", name: "child" }, compact: true, session: { state: "running" } });
-  expect(descendants(child).find((node) => node.type === "textarea").props.placeholder).toBe("Steer — it keeps working…");
+  expect(descendants(child).find((node) => node.type === "textarea").props.placeholder).toBe("Queue for next turn…");
   const idle = Composer({ sessionId: "s1", session: { state: "idle", providerExecution: weeklyExecution } });
   expect(descendants(idle).find((node) => node.type === "textarea").props.placeholder).toBe("Message moa");
 });
@@ -160,7 +160,7 @@ test("a child composer selects only its own confirmed weekly wait copy", () => {
     const textarea = descendants(tree).find((node) => node.type === "textarea");
     expect(textarea.props.placeholder).toBe(childWaiting
       ? "Add instructions for when it resumes…"
-      : "Steer — it keeps working…");
+      : "Queue for next turn…");
   }
 });
 

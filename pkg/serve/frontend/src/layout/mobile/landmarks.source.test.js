@@ -9,8 +9,10 @@ test("the phone conversation has a header and a main landmark, and the desktop k
   expect(read("../Stream/ConversationStream.jsx")).toContain('role={landmark ? "main" : undefined}');
 });
 
-test("Escape on the phone's Tasks root leaves the view like ‹", () => {
-  expect(read("../../components/Tasks/MobileTasksView.jsx")).toContain("useEscape(true, back)");
+test("Escape on the phone's Tasks root is left to whatever sits above it", () => {
+  const src = read("../../components/Tasks/MobileTasksView.jsx");
+  expect(src).toContain("useEscape(!!top, pop)");
+  expect(src).not.toContain("useEscape(true");
 });
 
 test("Settings spells summarize one way and names the warn row for what it does", () => {

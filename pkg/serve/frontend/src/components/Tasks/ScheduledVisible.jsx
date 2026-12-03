@@ -132,7 +132,8 @@ function Summary({ rows }) {
 // The user's own fold of Scheduled survives a trip to another screen. It
 // starts OPEN (decisions/programar-tareas, 20/10: what runs on its own must be
 // seen without looking for it); folding it is his choice, and the summary line
-// keeps saying what runs while it is folded.
+// keeps saying what runs while it is folded. What waits for him and what
+// didn't run stay on screen either way.
 let scheduledFolded = false;
 let watchChosen = null;
 export function __resetScheduledFoldForTests() { scheduledFolded = false; watchChosen = null; }
@@ -179,7 +180,7 @@ export function ScheduledByProject({ list, phone, onSelect, selected, single }) 
           </section>
         );
       })}
-      {stale.length > 0 && !folded && (
+      {stale.length > 0 && (
         <section class="sv-proj">
           <Fold label="Didn't run" n={stale.length} open={staleOpen} setOpen={setStaleOpen} attn phone={phone} />
           {staleOpen && stale.map((t) => <AgendaRow key={t.id} t={t} phone={phone} onSelect={onSelect} selected={selected === t.id} {...ctx} />)}
