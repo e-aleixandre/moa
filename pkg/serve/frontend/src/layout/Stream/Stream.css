@@ -83,9 +83,6 @@
    enforce it. The capsules keep their own inset (MobileChrome), so the row
    itself never rides under the clock. */
 .mconv .zl-transcript {
-  /* Fade, measured like the padding below: nearly clear where the capsules
-     start (14px under the safe area), fully opaque where the first line rests
-     (74px), so scrolled text dissolves before it reaches them. */
   /* Where the app owns the screen (tokens/shell.css) the text climbs into the
      status-bar band and dissolves there. Where it does not, the bleed is 0 and
      the same gradient collapses to a plain top fade.
@@ -102,16 +99,18 @@
   mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    rgba(0, 0, 0, 0.08) calc(var(--shell-top) + 22px - var(--edge-bleed-top) * 0.5),
-    #000 calc(var(--shell-top) + 74px - var(--edge-bleed-top) * 0.5),
+    rgba(0, 0, 0, 0.32) calc(var(--edge-bleed-top) * 0.6),
+    rgba(0, 0, 0, 0.6) calc(var(--edge-bleed-top) + 12px),
+    #000 calc(var(--edge-bleed-top) + 84px),
     #000 calc(100% - 28px),
     transparent 100%
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    rgba(0, 0, 0, 0.08) calc(var(--shell-top) + 22px - var(--edge-bleed-top) * 0.5),
-    #000 calc(var(--shell-top) + 74px - var(--edge-bleed-top) * 0.5),
+    rgba(0, 0, 0, 0.32) calc(var(--edge-bleed-top) * 0.6),
+    rgba(0, 0, 0, 0.6) calc(var(--edge-bleed-top) + 12px),
+    #000 calc(var(--edge-bleed-top) + 84px),
     #000 calc(100% - 28px),
     transparent 100%
   );
