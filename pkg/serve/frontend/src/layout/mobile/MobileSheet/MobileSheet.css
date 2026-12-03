@@ -108,6 +108,34 @@
   padding-left: 8px;
 }
 .msheet-head.is-sub .msheet-title { margin: 0; }
+/* Title over its scope; the close button keeps the right edge. */
+.msheet-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.msheet-x {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-touch, 44px);
+  height: var(--control-touch, 44px);
+  margin-right: -10px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: transparent;
+  color: var(--zl-t2);
+  cursor: pointer;
+}
+.msheet-x svg { width: 16px; height: 16px; }
+.msheet-x:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .msheet-back {
   flex: none;
   display: inline-flex;

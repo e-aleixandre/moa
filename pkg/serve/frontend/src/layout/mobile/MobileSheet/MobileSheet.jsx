@@ -215,19 +215,22 @@ export function MobileSheet({ open, onClose, onClosed, onBack, backLabel = "Back
         ) : (
           <>
             <div class={`msheet-head${onPage ? " is-sub" : ""}`}>
-              {onPage ? (
-                <>
-                  <button type="button" class="msheet-back" ref={backRef} onClick={onBack} aria-label={backLabel}>
-                    <svg viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                  </button>
-                  <h2 class="msheet-title" key={title}>{title}</h2>
-                </>
-              ) : (
-                <span class="msheet-title">{title}</span>
+              {onPage && (
+                <button type="button" class="msheet-back" ref={backRef} onClick={onBack} aria-label={backLabel}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
               )}
-              {scope && <span class="msheet-scope">{scope}</span>}
+              <div class="msheet-heading">
+                {onPage ? <h2 class="msheet-title" key={title}>{title}</h2> : <span class="msheet-title">{title}</span>}
+                {scope && <span class="msheet-scope">{scope}</span>}
+              </div>
+              <button type="button" class="msheet-x" onClick={() => onClose?.()} aria-label="Close">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+              </button>
             </div>
             <div class="msheet-body">{children}</div>
           </>

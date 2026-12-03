@@ -111,6 +111,9 @@
 .fy-sec-head .fy-sum { padding: 0; }
 .fy-sec-act { margin-left: auto; padding: 4px 0; border: 0; background: none; color: var(--zl-t3); font-family: inherit; font-size: var(--zl-fs-meta); cursor: pointer; }
 .fy-sec-act:hover { color: var(--zl-t1); }
+/* The text stays small; the target is 44px high, which is what a thumb needs. */
+.fy-sec-act { position: relative; }
+.fy-sec-act::before { content: ""; position: absolute; inset: -9px -8px; }
 .fy-empty { padding: 20px 4px; text-align: left; }
 
 /* One line of the context (or a news body) under the title. */
