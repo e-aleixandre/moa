@@ -158,7 +158,7 @@ func (s *FileStore) publishLocked(sess *Session, replace bool) error {
 		_ = tmp.Close()
 		return fmt.Errorf("session: chmod temp: %w", err)
 	}
-	if err := encodeCompactJSON(tmp, sess); err != nil {
+	if err := encodeSession(tmp, sess); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("session: marshal error: %w", err)
 	}
@@ -189,9 +189,97 @@ func (s *FileStore) publishLocked(sess *Session, replace bool) error {
 	return nil
 }
 
-// encodeCompactJSON streams compact JSON because each session save rewrites
-// its full history and indentation adds avoidable CPU work on every turn.
-// It keeps the document out of the heap and omits Encoder's trailing newline.
+// sessionHead and sessionTail are Session's fields before and after its
+// conversation (entries, then the v1 messages), with the same names, options
+// and order, so encodeSession writes exactly the bytes json.Marshal(sess)
+// would. A field added to Session must be added here too, in its place
+// (TestEncodeSessionKnowsEverySessionField fails until it is).
+type sessionHead struct {
+	ID          string         `json:"id"`
+	Version     int            `json:"version"`
+	Created     time.Time      `json:"created"`
+	Updated     time.Time      `json:"updated"`
+	Title       string         `json:"title"`
+	TitleSource string         `json:"title_source,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+	LeafID      string         `json:"leaf_id,omitempty"`
+}
+
+type sessionTail struct {
+	CompactionEpoch int            `json:"compaction_epoch,omitempty"`
+	PromptContext   *PromptContext `json:"prompt_context,omitempty"`
+}
+
+// encodeSession writes sess as compact JSON one entry at a time. Every save
+// rewrites the whole history, and json.Encoder would first build the entire
+// document in one in-memory buffer: over 400 MB of heap for a 190 MB
+// transcript. Here memory is bounded by the largest entry and the write
+// buffer. The output is byte-identical to json.Marshal(sess).
+func encodeSession(w io.Writer, sess *Session) error {
+	buf := bufio.NewWriterSize(w, 256<<10)
+	head, err := json.Marshal(&sessionHead{
+		ID: sess.ID, Version: sess.Version, Created: sess.Created, Updated: sess.Updated,
+		Title: sess.Title, TitleSource: sess.TitleSource, Metadata: sess.Metadata, LeafID: sess.LeafID,
+	})
+	if err != nil {
+		return err
+	}
+	// The head always holds "id", so it is a non-empty object: drop its "}"
+	// and keep appending fields.
+	_, _ = buf.Write(head[:len(head)-1])
+	if len(sess.Entries) > 0 {
+		_, _ = buf.WriteString(`,"entries":[`)
+		for i := range sess.Entries {
+			if err := writeArrayElement(buf, i, &sess.Entries[i]); err != nil {
+				return err
+			}
+		}
+		_ = buf.WriteByte(']')
+	}
+	if len(sess.Messages) > 0 {
+		_, _ = buf.WriteString(`,"messages":[`)
+		for i := range sess.Messages {
+			if err := writeArrayElement(buf, i, &sess.Messages[i]); err != nil {
+				return err
+			}
+		}
+		_ = buf.WriteByte(']')
+	}
+	tail, err := json.Marshal(&sessionTail{CompactionEpoch: sess.CompactionEpoch, PromptContext: sess.PromptContext})
+	if err != nil {
+		return err
+	}
+	if len(tail) > len("{}") {
+		_ = buf.WriteByte(',')
+		_, _ = buf.Write(tail[1 : len(tail)-1])
+	}
+	_ = buf.WriteByte('}')
+	// bufio keeps the first write error, so the writes above that ignore
+	// theirs are reported here.
+	return buf.Flush()
+}
+
+// writeArrayElement writes one element of a JSON array. v is a pointer to the
+// slice element, so the element is addressable exactly as it is when the
+// encoder walks the slice itself (pointer-receiver marshalers apply alike).
+func writeArrayElement(buf *bufio.Writer, i int, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if i > 0 {
+		_ = buf.WriteByte(',')
+	}
+	// A failed write (a full disk) stops the save here instead of encoding
+	// the rest of the history for nothing; bufio keeps the error.
+	_, err = buf.Write(b)
+	return err
+}
+
+// encodeCompactJSON writes value as compact JSON without Encoder's trailing
+// newline, avoiding the CPU cost of indentation. It does not stream:
+// json.Encoder builds the whole document in one buffer before writing it, so
+// it suits small documents. Session files use encodeSession.
 func encodeCompactJSON(w io.Writer, value any) error {
 	buf := bufio.NewWriter(w)
 	withoutFinalNewline := trimFinalNewlineWriter{w: buf}

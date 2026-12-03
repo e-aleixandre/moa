@@ -474,7 +474,7 @@ func BenchmarkEncodeSessionFile(b *testing.B) {
 	b.SetBytes(int64(len(data)))
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if err := encodeCompactJSON(io.Discard, &sess); err != nil {
+		if err := encodeSession(io.Discard, &sess); err != nil {
 			b.Fatal(err)
 		}
 	}
