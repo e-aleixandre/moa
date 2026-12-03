@@ -281,8 +281,17 @@ func TestProviderWaitServeAcknowledgedNoopAndRealFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var calls atomic.Int32
+	var dir string
 	p := servedWaitProvider(func(context.Context, core.Request) (<-chan core.AssistantEvent, error) {
 		calls.Add(1)
+		// The prompt is on disk before this call; block the store now, so the
+		// acknowledged save that precedes the wait is the one that fails.
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(dir, []byte("blocked real store"), 0600); err != nil {
+			t.Error(err)
+		}
 		return nil, servedWeeklyWait()
 	})
 	mgr := newTestManager(t, ctx, p)
@@ -290,13 +299,7 @@ func TestProviderWaitServeAcknowledgedNoopAndRealFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := sess.persister.store.Dir()
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dir, []byte("blocked real store"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	dir = sess.persister.store.Dir()
 	// Recover the temp directory before manager cleanup; no production repository
 	// is mocked and the acknowledged FileStore write must genuinely fail.
 	defer func() { _ = os.Remove(dir); _ = os.MkdirAll(dir, 0700) }()
@@ -536,8 +539,20 @@ func TestProviderWaitServeStopDuringAcknowledgementKeepsTerminalStore(t *testing
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var calls atomic.Int32
+	var sess *ManagedSession
+	entered, release := make(chan struct{}), make(chan struct{})
 	p := servedWaitProvider(func(context.Context, core.Request) (<-chan core.AssistantEvent, error) {
 		calls.Add(1)
+		// The prompt was saved before this call; gate the save that precedes
+		// the wait.
+		sess.runtime.Context().Agent.(*agent.Agent).SetProviderWaitSave(func(saveCtx context.Context) error {
+			close(entered)
+			<-release
+			if err := saveCtx.Err(); err != nil {
+				return err
+			}
+			return core.ErrProviderWaitNotSaved
+		})
 		return nil, servedWeeklyWait()
 	})
 	mgr := newTestManager(t, ctx, p)
@@ -547,15 +562,6 @@ func TestProviderWaitServeStopDuringAcknowledgementKeepsTerminalStore(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	entered, release := make(chan struct{}), make(chan struct{})
-	sess.runtime.Context().Agent.(*agent.Agent).SetProviderWaitSave(func(saveCtx context.Context) error {
-		close(entered)
-		<-release
-		if err := saveCtx.Err(); err != nil {
-			return err
-		}
-		return core.ErrProviderWaitNotSaved
-	})
 	if _, _, _, err := mgr.Send(sess.ID, "task", nil, "", "U1"); err != nil {
 		t.Fatal(err)
 	}

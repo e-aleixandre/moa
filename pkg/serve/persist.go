@@ -321,7 +321,8 @@ func (sp *servePersister) SnapshotTreeRevision(tree *session.Tree, metadata map[
 // transcript rewritten. Acknowledged means the conversation is on disk; the
 // header waits for the next full save, which also retires the journal.
 // done is false when the journal cannot be used (another tree, a Clear or
-// compaction since, a v1 session, a journal that is not this persister's) and
+// compaction since, a v1 session, a voice delivery in the tail, a journal
+// that is not this persister's) and
 // the caller saves the whole session instead. Called under sp.mu.
 func (sp *servePersister) journalLocked(tree *session.Tree) (done bool, err error) {
 	if sp.savedTree == nil || sp.savedTree != tree || sp.savedFlat {
@@ -333,6 +334,12 @@ func (sp *servePersister) journalLocked(tree *session.Tree) (done bool, err erro
 	}
 	if len(tail) == 0 && leaf == sp.walLeaf {
 		return true, nil
+	}
+	if v := voiceOfEntries(tail); len(v.saved) > 0 {
+		// A voice delivery settles header state (the owed relays and wake
+		// marker, settleVoiceOwed) that must reach disk in the same write
+		// as the delivery, or a crash leaves both and the boot wakes twice.
+		return false, nil
 	}
 	if err := sp.store.AppendJournal(sp.persisted.ID, sp.walCount, sp.walLeaf, tail, leaf); err != nil {
 		slog.Warn("session journal append failed; saving the whole session", "session", sp.persisted.ID, "error", err)
