@@ -19,8 +19,8 @@
 .zl-ledger {
   position: relative;
   border-radius: var(--zl-r-md);
-  background: var(--zl-sheet);
-  box-shadow: var(--zl-rim);
+  background: color-mix(in srgb, var(--zl-sheet) 76%, var(--zl-canvas));
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05);
   overflow: hidden;
 }
 .zl-lg-head,
@@ -32,7 +32,7 @@
   /* 36, not the catalogue's 32: at 14px a 32px row reads as a footnote next
      to 16px prose, and the phone already sat at 36. One number, every host. */
   min-height: 36px;
-  padding: 0 10px 0 10px;
+  padding: 0 11px;
   border: 0;
   background: transparent;
   color: var(--zl-t3);
@@ -196,7 +196,7 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
 }
 
 .zl-lg-row.is-live { position: relative; color: var(--zl-t2); }
-.zl-lg-row.is-live .zl-lg-tool { color: var(--zl-t1); }
+.zl-lg-row.is-live .zl-lg-tool { color: var(--zl-t2); }
 /* The live row's underline. A 1px gradient at 0.7 opacity is the first thing a
    phone loses outdoors: at high brightness the mid-greys wash together and the
    row stops looking different from its neighbours at all. Two changes, no new
