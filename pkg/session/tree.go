@@ -29,6 +29,9 @@ type Tree struct {
 	// rev counts mutations, so a staged copy can tell whether the tree it was
 	// taken from changed before it is adopted (see Stage).
 	rev uint64
+	// resetRev is the revision the last Clear or Adopt left: before it, the
+	// entries were other ones. Every other change appends or moves the leaf.
+	resetRev uint64
 }
 
 // NewTree creates an empty tree.
@@ -210,6 +213,7 @@ func (t *Tree) Adopt(staged *Tree, rev uint64) bool {
 	}
 	t.entries, t.index, t.leafID = entries, index, leaf
 	t.rev++
+	t.resetRev = t.rev
 	return true
 }
 
@@ -586,6 +590,7 @@ func (t *Tree) Clear() {
 	t.index = make(map[string]int)
 	t.leafID = ""
 	t.rev++
+	t.resetRev = t.rev
 	t.mu.Unlock()
 }
 
@@ -638,6 +643,24 @@ func (t *Tree) SnapshotRev() ([]Entry, string, uint64) {
 		entries[i] = DeepCopyEntry(e)
 	}
 	return entries, t.leafID, t.rev
+}
+
+// TailSince returns deep copies of the entries from index from on, the leaf
+// and the revision, when since the revision since the tree only grew or moved
+// its leaf (no Clear or Adopt) and holds at least from entries: what a
+// journal must add to a saved copy of the tree at since. ok is false
+// otherwise.
+func (t *Tree) TailSince(from int, since uint64) (tail []Entry, leafID string, rev uint64, ok bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if t.resetRev > since || t.rev < since || from > len(t.entries) {
+		return nil, "", 0, false
+	}
+	tail = make([]Entry, len(t.entries)-from)
+	for i := range tail {
+		tail[i] = DeepCopyEntry(t.entries[from+i])
+	}
+	return tail, t.leafID, t.rev, true
 }
 
 // Len returns the total number of entries across all branches.

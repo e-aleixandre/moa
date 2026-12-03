@@ -194,6 +194,7 @@ func (s *FileStore) publishLocked(sess *Session, replace bool) error {
 	if err := dir.Sync(); err != nil {
 		return fmt.Errorf("session: sync directory: %w", err)
 	}
+	s.retireJournalLocked(sess)
 	return nil
 }
 
@@ -371,7 +372,7 @@ func (s *FileStore) loadReadOnlyLocked(id string) (*Session, error) {
 	if err := ValidateID(id); err != nil {
 		return nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
 	}
-	data, err := os.ReadFile(s.path(id))
+	data, stamp, err := readFileStamped(s.path(id))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
@@ -385,6 +386,7 @@ func (s *FileStore) loadReadOnlyLocked(id string) (*Session, error) {
 	if sess.ID != id {
 		return nil, fmt.Errorf("session: ID does not match filename")
 	}
+	s.applyJournalLocked(&sess, stamp)
 	return &sess, nil
 }
 
@@ -403,7 +405,7 @@ func (s *FileStore) loadValidatedLocked(id string, validate func(*Session) error
 		return nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
 	}
 	path := s.path(id)
-	data, err := os.ReadFile(path)
+	data, stamp, err := readFileStamped(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
@@ -417,6 +419,7 @@ func (s *FileStore) loadValidatedLocked(id string, validate func(*Session) error
 	if sess.ID != id {
 		return nil, fmt.Errorf("session: ID does not match filename")
 	}
+	s.applyJournalLocked(&sess, stamp)
 	if validate != nil {
 		if err := validate(&sess); err != nil {
 			return nil, err
@@ -687,6 +690,7 @@ func (s *FileStore) Delete(id string) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("session: delete error: %w", err)
 	}
+	removeJournals(s.dir, id)
 	return nil
 }
 
@@ -1078,6 +1082,7 @@ func UnlinkByID(baseDir, id string) (string, error) {
 func RemoveSideFiles(dir, id string) error {
 	_ = os.RemoveAll(filepath.Join(dir, id+".subagents"))
 	_ = os.RemoveAll(filepath.Join(dir, id+".voice-calls"))
+	removeJournals(dir, id)
 	_ = RemoveTranscriptSnapshots(dir, id)
 	return RemoveArtifacts(dir, id)
 }
