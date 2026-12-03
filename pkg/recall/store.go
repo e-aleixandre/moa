@@ -195,7 +195,7 @@ func checkMeta(db *sql.DB, key string) error {
 		if isBusy(err) {
 			return err
 		}
-		return fmt.Errorf("%w: %v", errStale, err)
+		return fmt.Errorf("%w: %w", errStale, err)
 	}
 	defer func() { _ = rows.Close() }()
 	meta := map[string]string{}
@@ -364,6 +364,20 @@ func isBusy(err error) bool {
 	}
 	switch se.Code() & 0xff {
 	case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
+		return true
+	}
+	return false
+}
+
+// isCorrupt reports a shard SQLite cannot read as a database. It is derived
+// data: such a shard is deleted and rebuilt, never repaired.
+func isCorrupt(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.Code() & 0xff {
+	case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
 		return true
 	}
 	return false

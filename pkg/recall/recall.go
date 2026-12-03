@@ -67,6 +67,9 @@ type Service struct {
 	mu      sync.Mutex
 	readers map[string]*sql.DB
 	keys    map[string]resolved
+	// corrupt are the shards found unreadable since the last pass, which
+	// rebuilds them.
+	corrupt map[string]bool
 	closed  bool
 
 	cancel context.CancelFunc
@@ -102,6 +105,7 @@ func New(cfg Config) *Service {
 		known:   map[string]knownSource{},
 		readers: map[string]*sql.DB{},
 		keys:    map[string]resolved{},
+		corrupt: map[string]bool{},
 	}
 }
 
@@ -233,10 +237,63 @@ func (s *Service) writer(key string) (*sql.DB, error) {
 	s.mu.Unlock()
 	db, err := openWriter(s.shardPath(key), key)
 	if err != nil {
-		return nil, err
+		return nil, s.checkCorrupt(key, err)
 	}
 	s.writers[key] = db
 	return db, nil
+}
+
+// markCorrupt flags a shard for the next pass to delete and rebuild.
+func (s *Service) markCorrupt(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.corrupt[key] {
+		slog.Warn("recall: shard is corrupt, rebuilding it on the next pass", "codebase", key)
+	}
+	s.corrupt[key] = true
+}
+
+// checkCorrupt flags the shard of key when err says it is corrupt, and
+// returns err unchanged.
+func (s *Service) checkCorrupt(key string, err error) error {
+	if err != nil && isCorrupt(err) {
+		s.markCorrupt(key)
+	}
+	return err
+}
+
+// rebuildCorrupt deletes the shards flagged corrupt and forgets what they
+// held, so this pass indexes those sessions again from their transcripts.
+// Called with syncMu held.
+func (s *Service) rebuildCorrupt() {
+	s.mu.Lock()
+	keys := make([]string, 0, len(s.corrupt))
+	for key := range s.corrupt {
+		keys = append(keys, key)
+		if r := s.readers[key]; r != nil {
+			_ = r.Close()
+			delete(s.readers, key)
+		}
+	}
+	s.mu.Unlock()
+	for _, key := range keys {
+		if w := s.writers[key]; w != nil {
+			_ = w.Close()
+			delete(s.writers, key)
+		}
+		if err := removeShard(s.shardPath(key)); err != nil {
+			slog.Warn("recall: cannot remove corrupt shard", "codebase", key, "error", err)
+			continue
+		}
+		for loc, k := range s.known {
+			if k.key == key {
+				delete(s.known, loc)
+			}
+		}
+		s.mu.Lock()
+		delete(s.corrupt, key)
+		s.mu.Unlock()
+	}
 }
 
 // loadKnown reads, once, what every existing shard was built from, so the
@@ -262,6 +319,7 @@ func (s *Service) loadKnown(ctx context.Context) {
 		}
 		rows, err := db.QueryContext(ctx, `SELECT session_id, job_id, locator, sig FROM sources`)
 		if err != nil {
+			_ = s.checkCorrupt(key, err)
 			continue
 		}
 		for rows.Next() {
@@ -287,6 +345,7 @@ func (s *Service) sync(ctx context.Context, pace bool) (passStats, error) {
 	if !s.loaded {
 		s.loadKnown(ctx)
 	}
+	s.rebuildCorrupt()
 	refs, err := s.source.List(ctx)
 	if err != nil {
 		return st, err
@@ -345,7 +404,7 @@ func (s *Service) drop(ctx context.Context, k knownSource) error {
 		return err
 	}
 	if err := dropSource(ctx, db, k.ref.SessionID, k.ref.JobID); err != nil {
-		return err
+		return s.checkCorrupt(k.key, err)
 	}
 	delete(s.known, k.ref.Locator)
 	return nil
@@ -393,7 +452,7 @@ func (s *Service) syncSession(ctx context.Context, r Ref, pace bool, st *passSta
 		return "", err
 	}
 	if err := replaceDocs(ctx, db, r.SessionID, "", r.Locator, r.Sig, &t.Header, sessionDocs(t)); err != nil {
-		return "", err
+		return "", s.checkCorrupt(key, err)
 	}
 	s.known[r.Locator] = knownSource{ref: r, key: key, indexed: s.now()}
 	st.indexed++
@@ -433,7 +492,7 @@ func (s *Service) syncSubagent(ctx context.Context, r Ref, key string, pace bool
 		return err
 	}
 	if err := replaceDocs(ctx, db, r.SessionID, r.JobID, r.Locator, r.Sig, nil, []doc{subagentDoc(run)}); err != nil {
-		return err
+		return s.checkCorrupt(key, err)
 	}
 	s.known[r.Locator] = knownSource{ref: r, key: key, indexed: s.now()}
 	st.indexed++
@@ -477,6 +536,10 @@ func (s *Service) reader(key string) (*sql.DB, error) {
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
+		}
+		if isCorrupt(err) {
+			// s.mu is held: flag it directly.
+			s.corrupt[key] = true
 		}
 		return nil, err
 	}

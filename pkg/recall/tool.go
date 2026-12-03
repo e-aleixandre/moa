@@ -93,6 +93,9 @@ func (s *Service) Tool(c Caller) core.Tool {
 				return core.Result{}, cerr
 			}
 			if err != nil {
+				if isCorrupt(err) {
+					s.markCorrupt(c.CodebaseKey)
+				}
 				return core.ErrorResult(capOutput(RedactArchiveText(err.Error()))), nil
 			}
 			return core.TextResult(capOutput(RedactArchiveText(out))), nil
@@ -102,11 +105,17 @@ func (s *Service) Tool(c Caller) core.Tool {
 
 // userError is an error whose text is meant for the model. Anything else is
 // reported without its detail, so a driver message never reaches the output.
-type userError struct{ msg string }
+type userError struct {
+	msg string
+	// cause is kept for the server (a corrupt shard is rebuilt), never shown.
+	cause error
+}
 
 func (e userError) Error() string { return e.msg }
 
-func uerr(format string, a ...any) error { return userError{fmt.Sprintf(format, a...)} }
+func (e userError) Unwrap() error { return e.cause }
+
+func uerr(format string, a ...any) error { return userError{msg: fmt.Sprintf(format, a...)} }
 
 func internal(err error) error {
 	var ue userError
@@ -116,7 +125,7 @@ func internal(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return uerr("the project index is busy or unavailable right now; try again shortly")
+	return userError{msg: "the project index is busy or unavailable right now; try again shortly", cause: err}
 }
 
 // ---------------------------------------------------------------------------
