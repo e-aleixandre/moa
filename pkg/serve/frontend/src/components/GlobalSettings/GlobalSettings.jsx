@@ -1325,14 +1325,14 @@ export function GlobalSettings({
               <span class="zl-set-k">Context</span>
               <Row
                 label="Before compacting"
-                hint="How full the window gets before moa summarises."
+                hint="How full the window gets before moa summarizes."
                 value={compactAtValue(compactAt.tokens, compactAt.loaded)}
                 loading={!compactAt.loaded}
                 onOpen={() => setPage("compact-at")}
                 pageLabel={SETTINGS_PAGES["compact-at"]}
               />
               <Row
-                label="On the way there"
+                label="Before the limit"
                 hint="What the agent is told before it happens."
                 value={strategyValue(strategy.strategy, strategy.loaded)}
                 loading={!strategy.loaded}

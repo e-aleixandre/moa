@@ -290,6 +290,9 @@ export function ConversationStream({
   // A subagent's view is not the session's conversation: nothing in it can be
   // quoted into the session's draft.
   quotable = true,
+  // The phone has no <main> around the conversation (the desktop screen does):
+  // its frame takes the landmark role instead.
+  landmark = false,
 }) {
   const hydrationAnchor = useRef(null);
   // Length of the in-flight tool's streaming output (a tool_update grows this
@@ -362,7 +365,7 @@ export function ConversationStream({
   }, []);
 
   return (
-    <div class="zl-transcript-frame" ref={frameRef}>
+    <div class="zl-transcript-frame" ref={frameRef} role={landmark ? "main" : undefined}>
       {quotable && <SelectionQuote frameRef={frameRef} sessionId={session?.id} phone={phone} />}
       <div
         class={`zl-transcript${dense ? " is-dense" : ""}`}

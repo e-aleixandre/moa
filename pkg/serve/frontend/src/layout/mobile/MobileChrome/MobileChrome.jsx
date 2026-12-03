@@ -63,7 +63,7 @@ export function MobileChrome({
   arrivalRef.current = nextRipple.arrival;
   rippleRef.current = nextRipple.ripple;
   return (
-    <div class="zl-chrome" data-below={below ? "true" : undefined}>
+    <header class="zl-chrome" data-below={below ? "true" : undefined}>
       <button
         type="button"
         class={`zl-cap zl-cap-left${presentation.hasAttention ? ` has-attention zl-cap-attention-${presentation.tone}` : ""}`}
@@ -89,6 +89,6 @@ export function MobileChrome({
         <SessionForYouButton phone waiting={forYouCount} unread={forYouNews} open={forYouOpen} onClick={onForYou} />
       )}
       {below && <div class="zl-chrome-below">{below}</div>}
-    </div>
+    </header>
   );
 }
