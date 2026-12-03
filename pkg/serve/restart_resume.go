@@ -40,7 +40,7 @@ var (
 )
 
 const (
-	restartLedgerName  = ".restart-ledger.json"
+	restartLedgerName  = "restart-ledger.json"
 	restartLedgerBoots = 8
 	restartSource      = "restart"
 	restartTextLimit   = 300
@@ -114,7 +114,9 @@ type restartLedger struct {
 	wakeDone   chan struct{}
 }
 
-// restartLedgerPath is the ledger file, beside the session stores.
+// restartLedgerPath is the ledger file, beside the session base directory
+// like schedules.json and tasks.sqlite: inside it, it would read as one more
+// file among the sessions to code that scans them.
 func restartLedgerPath(sessionBaseDir string) string {
 	base := sessionBaseDir
 	if base == "" {
@@ -123,7 +125,7 @@ func restartLedgerPath(sessionBaseDir string) string {
 	if base == "" {
 		return ""
 	}
-	return filepath.Join(base, restartLedgerName)
+	return filepath.Join(filepath.Dir(base), restartLedgerName)
 }
 
 // openRestartLedger reads what the last process left and starts this boot:

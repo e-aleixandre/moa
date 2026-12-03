@@ -108,6 +108,14 @@ func TestLiveTasksShutdownExplainsInterruptedRun(t *testing.T) {
 			)
 			root := t.TempDir()
 			cfg := core.MoaConfig{DisableSandbox: true, AutoTitleModel: "off", SessionBriefModel: "off"}
+			if path != "user_stop_control" {
+				// With resume_after_restart on, a cut child is not reported
+				// per child: its owner gets one restart notice from the next
+				// process (TestRestartTellsOwnerOnceAndLeavesChildrenAsleep).
+				// Off, this per-child report is still the owner's only word.
+				off := false
+				cfg.ResumeAfterRestart = &off
+			}
 			mgr := NewManager(ctx, ManagerConfig{
 				ProviderFactory: func(core.Model) (core.Provider, error) { return provider, nil },
 				DefaultModel:    core.Model{ID: "test", Provider: "mock"}, WorkspaceRoot: root,

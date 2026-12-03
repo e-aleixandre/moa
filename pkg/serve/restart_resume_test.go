@@ -114,14 +114,8 @@ type running struct {
 	m      *Manager
 	cancel context.CancelFunc
 	once   sync.Once
-}
-
-// shutdown runs once: a second Manager.Shutdown is not supported.
-func (r *running) shutdown() {
-	r.once.Do(func() {
-		r.cancel()
-		r.m.Shutdown()
-	})
+	// shutdown runs once: a second Manager.Shutdown is not supported.
+	shutdown func()
 }
 
 func (e *restartEnv) start() *running {
@@ -137,6 +131,7 @@ func (e *restartEnv) start() *running {
 		SchedulePath:    e.schedule,
 	})
 	r := &running{m: m, cancel: cancel}
+	r.shutdown = func() { r.once.Do(func() { cancel(); m.Shutdown() }) }
 	e.t.Cleanup(r.shutdown)
 	return r
 }
