@@ -184,12 +184,15 @@ func (s *Service) checkSession(ctx context.Context, c Caller, db *sql.DB, sessio
 }
 
 // stillIn tells whether a session found in the shard of project key still
-// belongs to it. A session whose project can no longer be resolved (its
-// directory is gone) keeps the one it was indexed in, as the indexer does;
-// one that now resolves elsewhere does not.
+// belongs to it. A session whose directory is gone and whose project can no
+// longer be named keeps the one it was indexed in, as the indexer does; one
+// that now resolves elsewhere, or to no project, does not.
 func (s *Service) stillIn(h Header, key string) bool {
 	k, ok := s.project(h)
-	return !ok || k == key
+	if !ok {
+		return h.CodebaseKey == "" && gone(h.CWD)
+	}
+	return k == key
 }
 
 func locate(ctx context.Context, db *sql.DB, sessionID, jobID string) (Ref, bool) {

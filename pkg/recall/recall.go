@@ -191,11 +191,27 @@ func (s *Service) shardPath(key string) string {
 	return filepath.Join(s.cfg.CodebasesDir, key, archiveName)
 }
 
-// project names the project a session belongs to. The key recorded at
-// creation wins; a session older than that record falls back to resolving
-// its directory as it is now. Any further rule for older sessions (a deleted
-// worktree, a directory outside any repository) belongs here, so the indexer
-// and the read-time checks keep agreeing.
+// Project names the project of a session from the key recorded when it was
+// created (recordedKey, "" when none) and its directory, by the rule the
+// index files sessions with, so the server gives each session the same. ok
+// is false when nothing names it: the directory is gone and was not a
+// worktree of a bare-repository checkout.
+func (s *Service) Project(recordedKey, cwd string) (string, bool) {
+	return s.project(Header{CodebaseKey: recordedKey, CWD: cwd})
+}
+
+// project names the project a session belongs to:
+//   - the key recorded at creation, when there is one;
+//   - else the repository of its directory (worktrees of one repository
+//     share it);
+//   - else, for a directory outside any repository, the directory itself,
+//     even if repositories live below it (none is merged with another);
+//   - else, if the directory is gone, the repository of the nearest
+//     directory left above it, only when that one holds a bare repository
+//     and its worktrees (a removed worktree of such a checkout).
+//
+// The indexer and the read-time checks both go through here, so they always
+// agree.
 func (s *Service) project(h Header) (string, bool) {
 	if h.CodebaseKey != "" {
 		return h.CodebaseKey, true
@@ -203,9 +219,8 @@ func (s *Service) project(h Header) (string, bool) {
 	return s.resolve(h.CWD)
 }
 
-// resolve maps a session's working directory to its project. A directory
-// that no longer exists is not attributed to any project: guessing would put
-// a session in a project it may not belong to.
+// resolve maps a session's working directory to its project, as described
+// on project.
 func (s *Service) resolve(cwd string) (string, bool) {
 	if cwd == "" || !filepath.IsAbs(cwd) {
 		return "", false
@@ -218,16 +233,52 @@ func (s *Service) resolve(cwd string) (string, bool) {
 	}
 	r = resolved{at: s.now()}
 	if info, err := os.Stat(cwd); err == nil && info.IsDir() {
-		canonical, err := core.CanonicalizePath(cwd)
-		if err != nil {
-			canonical = cwd
-		}
-		r.key, r.ok = core.CodebaseKey(canonical), true
+		r.key, r.ok = resolveDir(cwd), true
+	} else if errors.Is(err, os.ErrNotExist) {
+		r.key, r.ok = resolveGone(cwd)
 	}
 	s.mu.Lock()
 	s.keys[cwd] = r
 	s.mu.Unlock()
 	return r.key, r.ok
+}
+
+// resolveDir is core.CodebaseKey: the repository's key, or for a directory
+// outside any repository, the key of that directory alone.
+func resolveDir(cwd string) string {
+	canonical, err := core.CanonicalizePath(cwd)
+	if err != nil {
+		canonical = filepath.Clean(cwd)
+	}
+	return core.CodebaseKey(canonical)
+}
+
+// resolveGone answers for a directory that no longer exists. Nothing but a
+// bare-repository container is trusted: any other guess could put a session
+// in a project it never belonged to.
+func resolveGone(cwd string) (string, bool) {
+	for dir := filepath.Dir(filepath.Clean(cwd)); ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(dir)
+		if err == nil {
+			if !info.IsDir() {
+				return "", false
+			}
+			canonical, err := core.CanonicalizePath(dir)
+			if err != nil {
+				canonical = dir
+			}
+			return core.BareContainerCodebaseKey(canonical)
+		}
+		if !errors.Is(err, os.ErrNotExist) || dir == filepath.Dir(dir) {
+			return "", false
+		}
+	}
+}
+
+// gone reports a working directory that no longer exists.
+func gone(cwd string) bool {
+	_, err := os.Stat(cwd)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 type passStats struct{ indexed, dropped, skipped int }
@@ -435,9 +486,9 @@ func (s *Service) syncSession(ctx context.Context, r Ref, pace bool, st *passSta
 		return keyIf(had, k), nil
 	}
 	key, ok := s.project(h)
-	if !ok && had {
-		// Its directory is gone (a worktree removed after its branch
-		// landed): the session stays in the project it was indexed in.
+	if !ok && had && gone(h.CWD) {
+		// Its directory is gone and nothing names its project now: the
+		// session stays in the project it was indexed in.
 		key, ok = k.key, true
 	}
 	if had && key != k.key {

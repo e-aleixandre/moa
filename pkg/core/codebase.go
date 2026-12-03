@@ -92,6 +92,33 @@ func hashKey(s string) string {
 // bare decides whether the ".git" suffix may be stripped, and asking for it
 // separately would double the cost of the only git call on the startup path.
 func gitCodebaseRoot(dir string) string {
+	root, _ := gitRepository(dir)
+	return root
+}
+
+// BareContainerCodebaseKey answers for a directory that holds a bare
+// repository and its worktrees, like moa's own checkout: it has a .git entry
+// of its own and git, run there, reports a bare repository. The key is the
+// one every worktree of that repository has. A directory below such a
+// container, or any other layout, gets no key.
+//
+// It names the project of a session whose worktree was removed: the nearest
+// directory left above it is the container, and git would answer the same
+// for the worktree if it were recreated.
+func BareContainerCodebaseKey(dir string) (string, bool) {
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+		return "", false
+	}
+	root, bare := gitRepository(dir)
+	if root == "" || !bare {
+		return "", false
+	}
+	return hashKey(root), true
+}
+
+// gitRepository is gitCodebaseRoot plus whether git reports the repository
+// as bare from dir.
+func gitRepository(dir string) (root string, isBare bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitCommonDirTimeout)
 	defer cancel()
 	// --is-bare-repository comes first because it is a fixed token: whatever
@@ -104,11 +131,11 @@ func gitCodebaseRoot(dir string) string {
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
 		// Not a repository, git missing from PATH, dir gone, or timed out.
-		return ""
+		return "", false
 	}
 	bare, common, ok := strings.Cut(stdout.String(), "\n")
 	if !ok {
-		return ""
+		return "", false
 	}
 	// --is-bare-repository is contractually true or false. Anything else means
 	// we are not reading the output we think we are, and the answer decides
@@ -117,11 +144,11 @@ func gitCodebaseRoot(dir string) string {
 	// Cut already removed the "\n"; a "\r" can still be in front of it.
 	bare = strings.TrimSuffix(bare, "\r")
 	if bare != "true" && bare != "false" {
-		return ""
+		return "", false
 	}
 	common = trimGitEOL(common)
 	if common == "" {
-		return ""
+		return "", false
 	}
 	// git answers relative to the process working directory when it can (".",
 	// "../../.git"), so it only means anything joined back onto dir.
@@ -150,7 +177,7 @@ func gitCodebaseRoot(dir string) string {
 	if bare != "true" && filepath.Base(canonical) == ".git" {
 		canonical = filepath.Dir(canonical)
 	}
-	return canonical
+	return canonical, bare == "true"
 }
 
 // trimGitEOL removes the line terminator git puts after each rev-parse value,

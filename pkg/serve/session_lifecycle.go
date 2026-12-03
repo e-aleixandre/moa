@@ -161,8 +161,6 @@ func (m *Manager) CreateSession(opts CreateOpts) (*ManagedSession, error) {
 			persisted.Metadata = make(map[string]any)
 		}
 		persisted.Metadata[session.MetaCodebaseKey] = codebaseKey
-	} else {
-		codebaseKey = codebaseKeyOf(cwd)
 	}
 	id := persisted.ID
 
@@ -242,8 +240,8 @@ type buildOpts struct {
 	initialDaybreak        bool   // likewise; also set by a Daybreak model spec
 	titleSource            string // how the resumed title was set (session.TitleSource*)
 
-	// codebaseKey is the project a new session was created in; a restored
-	// session reads it from initialMetadata.
+	// codebaseKey is the repository a new session was created in ("" outside
+	// one); a restored session reads it from initialMetadata.
 	codebaseKey string
 
 	// V2 session tree
@@ -657,12 +655,16 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	// The project's past sessions, for the owner and for every normal
 	// conversation. The caller is fixed here: the model never chooses whose
 	// identity or which project it searches.
+	// A session whose project nothing names any more (restored from a
+	// removed directory) gets no recall rather than a guessed one.
 	if m.recall != nil {
-		core.RegisterOrLog(bs.ToolReg, m.recall.Tool(recall.Caller{
-			SessionID:   id,
-			Owner:       opts != nil && opts.ownerSession,
-			CodebaseKey: sessionCodebaseKey(opts, bs.CWD),
-		}))
+		if key, ok := m.recall.Project(recordedCodebaseKey(opts), bs.CWD); ok {
+			core.RegisterOrLog(bs.ToolReg, m.recall.Tool(recall.Caller{
+				SessionID:   id,
+				Owner:       opts != nil && opts.ownerSession,
+				CodebaseKey: key,
+			}))
+		}
 	}
 
 	// The owner's handle on the sessions of its project. It is built here, not
@@ -2251,17 +2253,16 @@ func (m *Manager) settleScheduledWork(id string, sess *ManagedSession, unlink fu
 	return nil
 }
 
-// sessionCodebaseKey is the project a session belongs to: the key recorded
-// when it was created, or, for a session older than that record, the key of
-// its directory now.
-func sessionCodebaseKey(opts *buildOpts, cwd string) string {
-	if opts != nil {
-		if key := session.CodebaseKeyIn(opts.initialMetadata); key != "" {
-			return key
-		}
-		if opts.codebaseKey != "" {
-			return opts.codebaseKey
-		}
+// recordedCodebaseKey is the project recorded for a session when it was
+// created: read back from its metadata when it is restored, or just resolved
+// for a new one. "" for sessions older than that record and directories
+// outside any repository.
+func recordedCodebaseKey(opts *buildOpts) string {
+	if opts == nil {
+		return ""
 	}
-	return codebaseKeyOf(cwd)
+	if key := session.CodebaseKeyIn(opts.initialMetadata); key != "" {
+		return key
+	}
+	return opts.codebaseKey
 }
