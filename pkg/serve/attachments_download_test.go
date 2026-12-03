@@ -522,11 +522,14 @@ func TestConversationMessagesProjectsAttachmentOnlyMessage(t *testing.T) {
 		Type: "image", AttachmentID: "att_0123456789abcdef01234567", AttachmentSize: 42,
 		MimeType: "image/png", Filename: "screen.png",
 	}}
-	projection := mgr.safeConversationMessages("0123456789abcdef", []core.AgentMessage{{
+	items := mgr.indexConversation("0123456789abcdef", []core.AgentMessage{{
 		Message: core.Message{MsgID: "image-only", Role: "user", Timestamp: time.Now().Unix(), Content: content},
 	}})
-	if len(projection.messages) != 1 || len(projection.messages[0].Attachments) != 1 || projection.messages[0].OmittedBlocks != 0 {
-		t.Fatalf("attachment-only projection = %#v", projection.messages)
+	if items.len() != 1 {
+		t.Fatalf("attachment-only items = %d, want 1", items.len())
+	}
+	if got := items.message(0); len(got.Attachments) != 1 || got.OmittedBlocks != 0 {
+		t.Fatalf("attachment-only projection = %#v", got)
 	}
 }
 

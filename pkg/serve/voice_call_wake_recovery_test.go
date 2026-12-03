@@ -370,7 +370,8 @@ func TestVoiceStoppedWakeIsNotOwed(t *testing.T) {
 		t.Fatal(err)
 	}
 	minutes := 0
-	for _, msg := range snap.messages {
+	for i := 0; i < snap.items.len(); i++ {
+		msg := snap.items.message(i)
 		if msg.Kind == "minutes" {
 			minutes++
 		}

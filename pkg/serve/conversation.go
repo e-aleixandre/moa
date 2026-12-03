@@ -90,12 +90,11 @@ type conversationResponse struct {
 }
 
 type conversationSnapshot struct {
-	id          string
-	title       string
-	leafID      string
-	source      string
-	messages    []ConversationMessage
-	toolDetails map[string]conversationToolDetail
+	id     string
+	title  string
+	leafID string
+	source string
+	items  *conversationItems
 }
 
 type conversationToolDetail struct {
@@ -156,7 +155,7 @@ func handleConversationMessages(m *Manager) http.HandlerFunc {
 				http.Error(w, "item_id is required", http.StatusBadRequest)
 				return
 			}
-			toolDetail, ok := snapshot.toolDetails[itemID]
+			toolDetail, ok := snapshot.items.toolDetail(itemID)
 			if !ok {
 				http.Error(w, "tool item not found", http.StatusNotFound)
 				return
@@ -173,7 +172,7 @@ func handleConversationMessages(m *Manager) http.HandlerFunc {
 			}
 			beforeID = cursor.BeforeID
 		}
-		messages, nextBefore, hasMore, ok := conversationPage(snapshot.messages, beforeID, limit)
+		messages, nextBefore, hasMore, ok := snapshot.items.page(beforeID, limit)
 		if !ok {
 			http.Error(w, "invalid cursor", http.StatusBadRequest)
 			return
@@ -202,20 +201,10 @@ func handleConversationMessages(m *Manager) http.HandlerFunc {
 // live messages append after the first request. If a branch no longer contains
 // that anchor, the cursor is invalid rather than risking a gap or reordering.
 func conversationPage(messages []ConversationMessage, beforeID string, limit int) ([]ConversationMessage, string, bool, bool) {
-	end := len(messages)
-	if beforeID != "" {
-		end = -1
-		for i, message := range messages {
-			if message.ID == beforeID {
-				end = i
-				break
-			}
-		}
-		if end < 0 {
-			return nil, "", false, false
-		}
+	start, end, ok := conversationPageBounds(len(messages), func(i int) string { return messages[i].ID }, beforeID, limit)
+	if !ok {
+		return nil, "", false, false
 	}
-	start := max(0, end-limit)
 	page := make([]ConversationMessage, 0, end-start)
 	for i := end - 1; i >= start; i-- {
 		page = append(page, messages[i])
@@ -224,6 +213,26 @@ func conversationPage(messages []ConversationMessage, beforeID string, limit int
 		return page, "", false, true
 	}
 	return page, messages[start].ID, true, true
+}
+
+// conversationPageBounds is the half-open range [start, end) of the items a
+// newest-first page covers, shared by every projection so that cursors mean
+// the same thing everywhere.
+func conversationPageBounds(count int, idAt func(int) string, beforeID string, limit int) (start, end int, ok bool) {
+	end = count
+	if beforeID != "" {
+		end = -1
+		for i := 0; i < count; i++ {
+			if idAt(i) == beforeID {
+				end = i
+				break
+			}
+		}
+		if end < 0 {
+			return 0, 0, false
+		}
+	}
+	return max(0, end-limit), end, true
 }
 
 func (m *Manager) conversationSnapshot(id string) (conversationSnapshot, error) {
@@ -254,8 +263,7 @@ func (m *Manager) conversationSnapshotFor(id string, admit func(readTarget) erro
 		if err != nil {
 			return conversationSnapshot{}, err
 		}
-		projection := m.safeConversationMessages(sess.ID, msgs)
-		return conversationSnapshot{id: sess.ID, title: sess.title(), leafID: sess.runtime.Context().Tree.LeafID(), source: "active", messages: projection.messages, toolDetails: projection.toolDetails}, nil
+		return conversationSnapshot{id: sess.ID, title: sess.title(), leafID: sess.runtime.Context().Tree.LeafID(), source: "active", items: m.indexConversation(sess.ID, msgs)}, nil
 	}
 
 	// This intentionally does not call ResumeSession or session.FindSession:
@@ -270,39 +278,68 @@ func (m *Manager) conversationSnapshotFor(id string, admit func(readTarget) erro
 			return conversationSnapshot{}, err
 		}
 	}
-	projection, leaf, err := m.savedConversationMessages(saved)
+	items, leaf, err := m.savedConversationItems(saved)
 	if err != nil {
 		return conversationSnapshot{}, err
 	}
-	return conversationSnapshot{id: saved.ID, title: saved.Title, leafID: leaf, source: "saved", messages: projection.messages, toolDetails: projection.toolDetails}, nil
+	return conversationSnapshot{id: saved.ID, title: saved.Title, leafID: leaf, source: "saved", items: items}, nil
 }
 
-func (m *Manager) savedConversationMessages(saved *session.Session) (conversationProjection, string, error) {
+func (m *Manager) savedConversationItems(saved *session.Session) (*conversationItems, string, error) {
 	if len(saved.Entries) == 0 {
-		return m.safeConversationMessages(saved.ID, saved.Messages), "", nil
+		return m.indexConversation(saved.ID, saved.Messages), "", nil
 	}
 	tree, err := session.NewTreeFromEntriesRepairing(saved.Entries, saved.LeafID, m.questions.repairer(saved.ID))
 	if err != nil {
-		return conversationProjection{}, "", err
+		return nil, "", err
 	}
-	return m.safeConversationMessages(saved.ID, tree.AllMessages()), tree.LeafID(), nil
+	return m.indexConversation(saved.ID, tree.AllMessages()), tree.LeafID(), nil
 }
 
-func (m *Manager) safeConversationMessages(sessionID string, messages []core.AgentMessage) conversationProjection {
-	out := make([]ConversationMessage, 0, len(messages))
-	details := make(map[string]conversationToolDetail)
-	results := make(map[string]core.AgentMessage)
-	for _, msg := range messages {
-		if msg.Role == "tool_result" && msg.ToolCallID != "" {
-			// A tool call ID is expected to be unique. Retaining the first result
-			// also gives malformed legacy transcripts deterministic behavior.
-			if _, exists := results[msg.ToolCallID]; !exists {
-				results[msg.ToolCallID] = msg
-			}
-		}
+// conversationItems is a transcript indexed for reading: every item the
+// conversation shows is located, but only the ones a reader asks for are
+// projected. Projecting an item is the expensive part (tool arguments are
+// serialized, tool output is converted, text is cut), and a page, a single
+// tool's detail or the read tool's window needs a handful out of tens of
+// thousands.
+type conversationItems struct {
+	m         *Manager
+	sessionID string
+	messages  []core.AgentMessage
+	items     []conversationItem
+	// results is the first tool_result of each tool call ID. A tool call ID is
+	// expected to be unique; retaining the first also gives malformed legacy
+	// transcripts deterministic behavior.
+	results map[string]int
+}
+
+// conversationItem places one shown item in the source messages. block is the
+// tool_call's content index for a tool item and -1 for the message itself.
+type conversationItem struct {
+	id    string
+	msg   int
+	block int
+}
+
+// indexConversation decides, over every message, what depends on the whole
+// transcript and is cheap: which items exist and their IDs (including the
+// duplicate suffix and the legacy index), and where each tool call's result
+// is. Nothing is projected.
+func (m *Manager) indexConversation(sessionID string, messages []core.AgentMessage) *conversationItems {
+	c := &conversationItems{
+		m:         m,
+		sessionID: sessionID,
+		messages:  messages,
+		items:     make([]conversationItem, 0, len(messages)),
+		results:   make(map[string]int),
 	}
 	seenIDs := make(map[string]int, len(messages))
 	for index, msg := range messages {
+		if msg.Role == "tool_result" && msg.ToolCallID != "" {
+			if _, exists := c.results[msg.ToolCallID]; !exists {
+				c.results[msg.ToolCallID] = index
+			}
+		}
 		// Custom messages are extensions (shell, subagent and internal injected
 		// notifications), not owner-authored display conversation.
 		voiceCall := msg.Custom["source"] == "voice_call"
@@ -325,67 +362,159 @@ func (m *Manager) safeConversationMessages(sessionID string, messages []core.Age
 			id = fmt.Sprintf("%s~%d", baseID, duplicate)
 		}
 		seenIDs[baseID]++
-		text, omitted, truncated := safeDisplayText(msg.Content)
-		if shouldShowConversationMessage(msg.Role, text, omitted, msg.Content) {
-			item := ConversationMessage{ID: id, Role: msg.Role, Text: text, Omitted: omitted, Truncated: truncated}
-			if voiceCall {
-				item.Source = "voice_call"
-				item.CallID, _ = msg.Custom["call_id"].(string)
-				item.Kind, _ = msg.Custom["kind"].(string)
-				if item.Kind == "minutes" {
-					item.Minutes = voiceMinutesFromCustom(msg.Custom)
-				}
-			}
-			if truncated {
-				item.full = fullDisplayText(msg.Content)
-			}
-			if msg.Timestamp > 0 {
-				item.Timestamp = time.Unix(msg.Timestamp, 0).UTC()
-			}
-			for _, block := range msg.Content {
-				if (block.Type == "image" || block.Type == "document") && block.AttachmentID != "" {
-					item.Attachments = append(item.Attachments, m.attachmentDTOFromContent(sessionID, block))
-				} else if block.Type != "text" && block.Type != "tool_call" {
-					item.OmittedBlocks++
-				}
-			}
-			out = append(out, item)
+		if conversationMessageShown(msg) {
+			c.items = append(c.items, conversationItem{id: id, msg: index, block: -1})
 		}
 		if msg.Role != "assistant" {
 			continue
 		}
 		for blockIndex, block := range msg.Content {
-			if block.Type != "tool_call" {
-				continue
+			if block.Type == "tool_call" {
+				c.items = append(c.items, conversationItem{id: "tool:" + id + ":" + strconv.Itoa(blockIndex), msg: index, block: blockIndex})
 			}
-			toolID := fmt.Sprintf("tool:%s:%d", id, blockIndex)
-			action, rawTarget := conversationToolActivityRaw(block.ToolName, block.Arguments)
-			toolItem := ConversationMessage{
-				ID:        toolID,
-				Role:      "tool",
-				Tool:      block.ToolName,
-				Action:    action,
-				Target:    conversationToolText(rawTarget),
-				Status:    "pending",
-				Timestamp: conversationTimestamp(msg.Timestamp),
-			}
-			if toolItem.Target != rawTarget {
-				toolItem.full = rawTarget
-			}
-			if result, found := results[block.ToolCallID]; found {
-				toolItem.Status = conversationToolStatus(result)
-				if result.Timestamp > 0 {
-					toolItem.Timestamp = conversationTimestamp(result.Timestamp)
-				}
-				details[toolID] = conversationToolDetailFromResult(result)
-				toolItem.PatchFiles, toolItem.PatchMore = tool.SummarizePatchFiles(result.Custom[core.CustomKeyPatchFiles])
-			} else {
-				details[toolID] = conversationToolDetail{}
-			}
-			out = append(out, toolItem)
 		}
 	}
-	return conversationProjection{messages: out, toolDetails: details}
+	return c
+}
+
+// conversationMessageShown is shouldShowConversationMessage over the text
+// safeDisplayText would build, without building it when the answer is plain.
+func conversationMessageShown(msg core.AgentMessage) bool {
+	if startsWithVisibleASCII(msg.Content) {
+		return true
+	}
+	text, omitted, _ := safeDisplayText(msg.Content)
+	return shouldShowConversationMessage(msg.Role, text, omitted, msg.Content)
+}
+
+// startsWithVisibleASCII reports that the first text block holds a visible
+// ASCII character, with only ASCII before it, inside the display budget. The
+// displayed text then contains that character however it is cut, and
+// shouldShowConversationMessage shows any message with visible text. Anything
+// else (leading whitespace past the budget, non-ASCII, invalid UTF-8, no text)
+// is left to the exact computation.
+func startsWithVisibleASCII(content []core.Content) bool {
+	for _, block := range content {
+		if block.Type != "text" {
+			continue
+		}
+		text := block.Text[:min(len(block.Text), maxConversationTextBytes)]
+		for i := 0; i < len(text); i++ {
+			if text[i] >= utf8.RuneSelf {
+				return false
+			}
+			if text[i] > ' ' {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+func (c *conversationItems) len() int { return len(c.items) }
+
+// role is an item's role without projecting it.
+func (c *conversationItems) role(i int) string {
+	if c.items[i].block >= 0 {
+		return "tool"
+	}
+	return c.messages[c.items[i].msg].Role
+}
+
+// page is conversationPage over the items, projecting only the page.
+func (c *conversationItems) page(beforeID string, limit int) ([]ConversationMessage, string, bool, bool) {
+	start, end, ok := conversationPageBounds(len(c.items), func(i int) string { return c.items[i].id }, beforeID, limit)
+	if !ok {
+		return nil, "", false, false
+	}
+	page := make([]ConversationMessage, 0, end-start)
+	for i := end - 1; i >= start; i-- {
+		page = append(page, c.message(i))
+	}
+	if start == 0 {
+		return page, "", false, true
+	}
+	return page, c.items[start].id, true, true
+}
+
+// toolDetail is the detail of the tool item with this ID.
+func (c *conversationItems) toolDetail(itemID string) (conversationToolDetail, bool) {
+	for i := len(c.items) - 1; i >= 0; i-- {
+		if c.items[i].block >= 0 && c.items[i].id == itemID {
+			return c.detail(i), true
+		}
+	}
+	return conversationToolDetail{}, false
+}
+
+// detail is the result detail of tool item i.
+func (c *conversationItems) detail(i int) conversationToolDetail {
+	block := c.messages[c.items[i].msg].Content[c.items[i].block]
+	if result, found := c.results[block.ToolCallID]; found {
+		return conversationToolDetailFromResult(c.messages[result])
+	}
+	return conversationToolDetail{}
+}
+
+// message projects item i.
+func (c *conversationItems) message(i int) ConversationMessage {
+	item := c.items[i]
+	msg := c.messages[item.msg]
+	if item.block >= 0 {
+		return c.toolItem(item, msg)
+	}
+	voiceCall := msg.Custom["source"] == "voice_call"
+	text, omitted, truncated := safeDisplayText(msg.Content)
+	out := ConversationMessage{ID: item.id, Role: msg.Role, Text: text, Omitted: omitted, Truncated: truncated}
+	if voiceCall {
+		out.Source = "voice_call"
+		out.CallID, _ = msg.Custom["call_id"].(string)
+		out.Kind, _ = msg.Custom["kind"].(string)
+		if out.Kind == "minutes" {
+			out.Minutes = voiceMinutesFromCustom(msg.Custom)
+		}
+	}
+	if truncated {
+		out.full = fullDisplayText(msg.Content)
+	}
+	if msg.Timestamp > 0 {
+		out.Timestamp = time.Unix(msg.Timestamp, 0).UTC()
+	}
+	for _, block := range msg.Content {
+		if (block.Type == "image" || block.Type == "document") && block.AttachmentID != "" {
+			out.Attachments = append(out.Attachments, c.m.attachmentDTOFromContent(c.sessionID, block))
+		} else if block.Type != "text" && block.Type != "tool_call" {
+			out.OmittedBlocks++
+		}
+	}
+	return out
+}
+
+func (c *conversationItems) toolItem(item conversationItem, msg core.AgentMessage) ConversationMessage {
+	block := msg.Content[item.block]
+	action, rawTarget := conversationToolActivityRaw(block.ToolName, block.Arguments)
+	out := ConversationMessage{
+		ID:        item.id,
+		Role:      "tool",
+		Tool:      block.ToolName,
+		Action:    action,
+		Target:    conversationToolText(rawTarget),
+		Status:    "pending",
+		Timestamp: conversationTimestamp(msg.Timestamp),
+	}
+	if out.Target != rawTarget {
+		out.full = rawTarget
+	}
+	if index, found := c.results[block.ToolCallID]; found {
+		result := c.messages[index]
+		out.Status = conversationToolStatus(result)
+		if result.Timestamp > 0 {
+			out.Timestamp = conversationTimestamp(result.Timestamp)
+		}
+		out.PatchFiles, out.PatchMore = tool.SummarizePatchFiles(result.Custom[core.CustomKeyPatchFiles])
+	}
+	return out
 }
 
 func (m *Manager) attachmentDTOFromContent(sessionID string, content core.Content) AttachmentDTO {

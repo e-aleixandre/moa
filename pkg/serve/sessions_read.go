@@ -50,12 +50,12 @@ func readSessionSnapshot(snapshot conversationSnapshot, opts sessionReadOptions)
 	if limit > maxSessionReadLimit {
 		limit = maxSessionReadLimit
 	}
-	var items []ConversationMessage
-	for _, msg := range snapshot.messages {
-		// A voice call's minutes record is part of what the conversation shows.
-		voiceRecord := msg.Role == "session_event" && msg.Source == "voice_call"
-		if msg.Role == "user" || msg.Role == "assistant" || voiceRecord || (opts.tools && msg.Role == "tool") {
-			items = append(items, msg)
+	// A voice call's minutes record is part of what the conversation shows, so
+	// every message item is read; tool items only when asked for.
+	var items []int
+	for i := 0; i < snapshot.items.len(); i++ {
+		if snapshot.items.role(i) != "tool" || opts.tools {
+			items = append(items, i)
 		}
 	}
 	if len(items) == 0 {
@@ -68,11 +68,12 @@ func readSessionSnapshot(snapshot conversationSnapshot, opts sessionReadOptions)
 		fmt.Fprintf(&sb, "[showing the last %d of %d messages; %d earlier ones are not shown — raise limit (max %d) to see more]\n\n",
 			limit, total, total-limit, maxSessionReadLimit)
 	}
-	for _, msg := range items {
+	for _, i := range items {
+		msg := snapshot.items.message(i)
 		how := fmt.Sprintf("read it whole with action=read, session_id=%s, message_id=%s", snapshot.id, msg.ID)
 		if msg.Role == "tool" {
 			fmt.Fprintf(&sb, "[%s] tool %s (%s): %s\n", msg.ID, msg.Tool, msg.Status, abridge(msg.fullText(), readToolHead, readToolTail, how))
-			if output := snapshot.toolDetails[msg.ID].output; strings.TrimSpace(output) != "" {
+			if output := snapshot.items.detail(i).output; strings.TrimSpace(output) != "" {
 				fmt.Fprintf(&sb, "  result: %s\n", abridge(output, readToolHead, readToolTail, how))
 			}
 			sb.WriteString("\n")
@@ -91,25 +92,25 @@ func readSessionSnapshot(snapshot conversationSnapshot, opts sessionReadOptions)
 // longer than a read returns. A tool call reads as its arguments followed by
 // its result.
 func readSessionMessage(snapshot conversationSnapshot, messageID string, offset int) core.Result {
-	var found *ConversationMessage
-	for i := len(snapshot.messages) - 1; i >= 0; i-- {
-		msg := snapshot.messages[i]
-		if msg.ID == messageID || (messageID == lastMessageID && msg.Role == "assistant") {
-			found = &snapshot.messages[i]
+	foundAt := -1
+	for i := snapshot.items.len() - 1; i >= 0; i-- {
+		if snapshot.items.items[i].id == messageID || (messageID == lastMessageID && snapshot.items.role(i) == "assistant") {
+			foundAt = i
 			break
 		}
 	}
-	if found == nil {
+	if foundAt < 0 {
 		if messageID == lastMessageID {
 			return core.TextResult("That session has no assistant message yet.")
 		}
 		return core.ErrorResult(fmt.Sprintf("message %s not found in session %s", messageID, snapshot.id))
 	}
+	found := snapshot.items.message(foundAt)
 	text := found.fullText()
 	label := found.Role
 	if found.Role == "tool" {
 		label = "tool " + found.Tool
-		text = "arguments: " + text + "\n\nresult (" + found.Status + "):\n" + snapshot.toolDetails[found.ID].output
+		text = "arguments: " + text + "\n\nresult (" + found.Status + "):\n" + snapshot.items.detail(foundAt).output
 	}
 	chunk, err := textChunk(text, offset, readChunkChars, func(next int) string {
 		return fmt.Sprintf("Read on with action=read, session_id=%s, message_id=%s, offset=%d.", snapshot.id, found.ID, next)
