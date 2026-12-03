@@ -18,8 +18,16 @@ type ProviderSource struct {
 	OAuthQuotaObservedAt *time.Time `json:"oauth_quota_observed_at,omitempty"`
 	EstimatedCost        *float64   `json:"estimated_cost,omitempty"`
 	UsageComplete        bool       `json:"usage_complete,omitempty"`
-	InputTransformations []string   `json:"input_transformations,omitempty"`
-	Account              int        `json:"account,omitempty"` // 1-based place in the plan chain; omitted for the first
+	// InputTransformations names each known transformation the provider
+	// applied to the request's input, once, in the order first reported.
+	// Messages saved before 12/2026 repeat a value once per occurrence.
+	InputTransformations []string `json:"input_transformations,omitempty"`
+	// InputTransformationCounts holds how many times each value that was
+	// reported more than once occurred; a value absent from it occurred once.
+	// Anthropic reports one per dropped thinking block, so a long session
+	// repeated the same value for every earlier turn on every reply.
+	InputTransformationCounts map[string]int `json:"input_transformation_counts,omitempty"`
+	Account                   int            `json:"account,omitempty"` // 1-based place in the plan chain; omitted for the first
 }
 
 type ProviderDispatch func(context.Context, ProviderSource) error

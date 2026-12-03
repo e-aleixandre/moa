@@ -469,6 +469,7 @@ func withAnthropicSource(in <-chan core.AssistantEvent, source core.ProviderSour
 				next := source
 				if msg.ProviderSource != nil {
 					next.InputTransformations = msg.ProviderSource.InputTransformations
+					next.InputTransformationCounts = msg.ProviderSource.InputTransformationCounts
 					next.UsageComplete = msg.ProviderSource.UsageComplete
 				}
 				if ev.Type == core.ProviderEventDone && next.UsageComplete && msg.Usage != nil {

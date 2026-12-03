@@ -538,7 +538,8 @@ func (a *Anthropic) handleMessageStart(data string, state *streamState) *core.As
 		state.message.RateLimit = &rl
 	}
 	state.usageStartKnown = usageFieldPresent(data, "message", "input_tokens")
-	state.message.ProviderSource = &core.ProviderSource{InputTransformations: readInputTransformations(data, "message")}
+	transformations, counts := readInputTransformations(data, "message")
+	state.message.ProviderSource = &core.ProviderSource{InputTransformations: transformations, InputTransformationCounts: counts}
 
 	partial := state.message // copy
 	return &core.AssistantEvent{
@@ -776,8 +777,9 @@ func (a *Anthropic) handleMessageDelta(data string, state *streamState) *core.As
 	}
 	if state.message.ProviderSource != nil {
 		next := *state.message.ProviderSource
-		if transformations := readInputTransformations(data, ""); transformations != nil {
+		if transformations, counts := readInputTransformations(data, ""); transformations != nil {
 			next.InputTransformations = transformations
+			next.InputTransformationCounts = counts
 		}
 		next.UsageComplete = state.usageStartKnown && usageFieldPresent(data, "", "output_tokens")
 		state.message.ProviderSource = &next
