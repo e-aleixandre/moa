@@ -68,11 +68,16 @@ if (!skip) before(async () => {
       contents:
         "import './src/util/sanitize.js';" +
         "import { renderMarkdown, renderMarkdownWithCaret } from './src/data/util/markdown.js';" +
+        "import { renderStreamingMarkdown } from './src/data/util/markdown.js';" +
         "import * as corpus from './src/data/util/markdown-stream-corpus.js';" +
-        "window.md = { renderMarkdown, renderMarkdownWithCaret, corpus };",
+        "import { h, render as mount } from 'preact';" +
+        "import { Prose } from './src/components/AssistantDocument/AssistantDocument.jsx';" +
+        "import { mountSessionMentions } from './src/components/SessionChip/SessionMention.jsx';" +
+        "window.md = { renderMarkdown, renderMarkdownWithCaret, renderStreamingMarkdown, corpus, h, mount, Prose, mountSessionMentions };",
       resolveDir: frontend,
     },
     bundle: true, write: false, format: "iife", platform: "browser", logLevel: "silent",
+    jsx: "automatic", jsxImportSource: "preact", loader: { ".css": "empty" },
   });
   bundle = out.outputFiles[0].text;
 
@@ -355,3 +360,44 @@ run("every streaming frame equals the full render after the real sanitizer", asy
   assert.ok(r.frames > 10000, JSON.stringify(r));
 });
 
+// The streaming prose keeps the nodes of the finished blocks and replaces only
+// the tail's. Its DOM, session chips included, must be what setting the full
+// render as innerHTML gives, on every frame.
+run("the streaming prose DOM equals the full render on every frame", async () => {
+  const r = await page.evaluate(() => {
+    const { renderMarkdown, renderStreamingMarkdown, corpus, h, mount, Prose, mountSessionMentions } = window.md;
+    const CARET = '<span class="zl-caret"></span>';
+    const root = document.getElementById("root");
+    root.textContent = ""; // other tests leave their render here
+    const want = document.createElement("div");
+    const onOpen = () => {};
+    const docs = corpus.HARD_CASES.map(([, doc]) => [...doc].map((_, i) => doc.slice(0, i + 1)));
+    for (let seed = 1; seed <= 60; seed++) {
+      const rand = corpus.rng(seed);
+      docs.push(corpus.chunkPrefixes(rand, corpus.generateMarkdown(rand)));
+    }
+    let frames = 0;
+    let kept = 0;
+    for (const prefixes of docs) {
+      mount(null, root);
+      for (const p of prefixes) {
+        frames++;
+        const before = root.firstChild?.firstChild;
+        mount(h(Prose, { stream: renderStreamingMarkdown(p), streaming: true, live: true, onOpenSession: onOpen }), root);
+        if (before && root.firstChild.firstChild === before) kept++;
+        want.innerHTML = renderMarkdown(p + CARET);
+        const unmount = mountSessionMentions(want, onOpen);
+        const got = root.firstChild.innerHTML;
+        const expected = want.innerHTML;
+        unmount();
+        if (got !== expected) return { prefix: p, got, expected };
+      }
+    }
+    mount(null, root);
+    return { docs: docs.length, frames, kept };
+  });
+  assert.equal(r.prefix, undefined, JSON.stringify(r, null, 1));
+  assert.ok(r.frames > 5000, JSON.stringify(r));
+  // Most frames must reuse the first block's node rather than rebuild it.
+  assert.ok(r.kept > r.frames / 2, JSON.stringify(r));
+});

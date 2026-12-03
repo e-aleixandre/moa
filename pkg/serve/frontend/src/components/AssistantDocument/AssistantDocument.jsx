@@ -11,7 +11,7 @@ import "./AssistantDocument.css";
 // than two.
 //
 // `Prose` is the reading text inside a turn. Production feeds it sanitized
-// markdown (renderMarkdown / renderMarkdownWithCaret); the catalogue's
+// markdown (renderMarkdown, or renderStreamingMarkdown while it streams); the catalogue's
 // streaming lab feeds it burst spans. Same class, two sources.
 //
 // What is NOT the catalogue's is everything markdown can emit that the lab
@@ -31,6 +31,7 @@ export function Prose({
   className = "",
   children,
   html,
+  stream,
   onOpenSession,
   ...rest
 }) {
@@ -40,8 +41,12 @@ export function Prose({
     () => (html != null && onOpenSession ? mountSessionMentions(ref.current, onOpenSession) : undefined),
     [html, onOpenSession],
   );
+  useStreamingHtml(ref, stream, onOpenSession);
   const busy = streaming && !done;
   const cls = `zl-prose${busy ? " is-streaming" : ""}${done ? " is-done" : ""}${live ? " is-live" : ""}${className ? ` ${className}` : ""}`;
+  if (stream) {
+    return <div ref={ref} class={cls} aria-busy={busy || undefined} {...rest} />;
+  }
   if (html != null) {
     return (
       <div
@@ -58,6 +63,56 @@ export function Prose({
       {children}
     </div>
   );
+}
+
+// `stream` is renderStreamingMarkdown's { stable, tail }. The stable blocks
+// only grow by appending, so their nodes, and the session chips mounted in
+// them, are kept from frame to frame and only the tail's nodes are replaced.
+// Setting innerHTML instead recreated, and laid out again, the whole message
+// on every frame: most of a frame's cost once the markdown itself is
+// incremental. insertAdjacentHTML parses like innerHTML in this element.
+function useStreamingHtml(ref, stream, onOpenSession) {
+  const kept = useRef(null);
+  useLayoutEffect(() => {
+    if (!stream) {
+      unmountKept(kept.current);
+      kept.current = null;
+      return;
+    }
+    const el = ref.current;
+    let k = kept.current;
+    if (!k || k.el !== el || k.onOpen !== onOpenSession || el.childNodes.length < k.count
+      || !stream.stable.startsWith(k.stable)) {
+      unmountKept(k);
+      el.textContent = "";
+      k = kept.current = { el, onOpen: onOpenSession, stable: "", count: 0, mentions: [], tailMentions: [] };
+    }
+    for (const unmount of k.tailMentions) unmount();
+    k.tailMentions = [];
+    while (el.childNodes.length > k.count) el.lastChild.remove();
+    if (stream.stable.length > k.stable.length) {
+      appendHtml(el, stream.stable.slice(k.stable.length), onOpenSession, k.mentions);
+      k.stable = stream.stable;
+      k.count = el.childNodes.length;
+    }
+    appendHtml(el, stream.tail, onOpenSession, k.tailMentions);
+  }, [stream?.stable, stream?.tail, onOpenSession]);
+  useLayoutEffect(() => () => unmountKept(kept.current), []);
+}
+
+function unmountKept(k) {
+  if (!k) return;
+  for (const unmount of [...k.mentions, ...k.tailMentions]) unmount();
+}
+
+function appendHtml(el, html, onOpenSession, mentions) {
+  const from = el.childNodes.length;
+  el.insertAdjacentHTML("beforeend", html);
+  if (!onOpenSession) return;
+  for (let i = from; i < el.childNodes.length; i++) {
+    const node = el.childNodes[i];
+    if (node.nodeType === 1) mentions.push(mountSessionMentions(node, onOpenSession));
+  }
 }
 
 export function AssistantDocument({

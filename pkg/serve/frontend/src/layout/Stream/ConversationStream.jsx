@@ -33,9 +33,8 @@ import { SelectionQuote, quoteOrToast, dockPill } from "../../components/Quote/Q
 import { clockHHMM } from "../../data/util/clock.js";
 import {
   renderMarkdown,
-  renderMarkdownWithCaret,
   renderAssistantMarkdown,
-  renderAssistantMarkdownWithCaret,
+  renderStreamingMarkdown,
   renderUserMarkdown,
 } from "../../data/util/markdown.js";
 import { retryHistoryHydration } from "../../data/api.js";
@@ -77,9 +76,8 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
     switch (b.type) {
       case "prose": {
         const isClosingProse = i === blocks.length - 1;
-        const html = b.caret
-          ? (isClosingProse ? renderAssistantMarkdownWithCaret(b.text) : renderMarkdownWithCaret(b.text))
-          : (isClosingProse ? renderAssistantMarkdown(b.text) : renderMarkdown(b.text));
+        const html = b.caret ? undefined : (isClosingProse ? renderAssistantMarkdown(b.text) : renderMarkdown(b.text));
+        const stream = b.caret ? renderStreamingMarkdown(b.text) : undefined;
         out.push(
           <Prose
             key={b.id}
@@ -87,6 +85,7 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
             live={!!b.caret}
             data-q-id={b.msgId || undefined}
             html={html}
+            stream={stream}
             onOpenSession={openSession}
           />
         );
