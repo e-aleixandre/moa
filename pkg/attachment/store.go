@@ -762,7 +762,7 @@ func (s *Store) removeOrphanBlobs(refs catalog) error {
 	var first error
 	removedDirs := make(map[string]struct{})
 	for _, firstDir := range entries {
-		if !firstDir.IsDir() || !regexp.MustCompile(`^[0-9a-f]{2}$`).MatchString(firstDir.Name()) {
+		if !firstDir.IsDir() || !isLowerHex2(firstDir.Name()) {
 			continue
 		}
 		secondEntries, err := os.ReadDir(filepath.Join(root, firstDir.Name()))
@@ -773,7 +773,7 @@ func (s *Store) removeOrphanBlobs(refs catalog) error {
 			continue
 		}
 		for _, secondDir := range secondEntries {
-			if !secondDir.IsDir() || !regexp.MustCompile(`^[0-9a-f]{2}$`).MatchString(secondDir.Name()) {
+			if !secondDir.IsDir() || !isLowerHex2(secondDir.Name()) {
 				continue
 			}
 			files, err := os.ReadDir(filepath.Join(root, firstDir.Name(), secondDir.Name()))
@@ -819,6 +819,14 @@ func (s *Store) removeOrphanBlobs(refs catalog) error {
 		}
 	}
 	return first
+}
+
+func isLowerHex2(s string) bool {
+	return len(s) == 2 && isLowerHexByte(s[0]) && isLowerHexByte(s[1])
+}
+
+func isLowerHexByte(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
 }
 
 func (s *Store) removeStaleStaging() error {
