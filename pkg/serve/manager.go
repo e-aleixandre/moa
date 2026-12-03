@@ -977,6 +977,9 @@ type Manager struct {
 	// (bus.ErrStopRestart), when that context ends or at Shutdown.
 	runsCtx context.Context
 	endRuns context.CancelCauseFunc
+	// restart records which sessions a restart cuts, so the next process can
+	// wake them (restart_resume.go). Nil when resume_after_restart is off.
+	restart *restartLedger
 	// newsGate admits the per-request News reads of the agent runs. A run
 	// can outlive Delete (the session leaves m.sessions without a join), so
 	// Shutdown closes the gate and waits for the reads in flight instead of
