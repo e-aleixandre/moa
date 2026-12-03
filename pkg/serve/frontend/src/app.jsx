@@ -2,6 +2,7 @@ import { render } from "preact";
 import { useState, useEffect } from "preact/hooks";
 import "./index.css";
 import { ConversationScreen, PaneGridScreen, MobileConversationScreen, DesktopShell } from "./layout/index.js";
+import { closeArtifactsOutsideView } from "./data/artifacts.js";
 import { CommandPalette, ToastContainer, PulsePairingPanel, ArtifactsDrawer } from "./components/index.js";
 import { store, setState as setStoreState } from "./data/store.js";
 import { useStore } from "./hooks/useStore.js";
@@ -394,6 +395,12 @@ function App() {
   useEffect(() => {
     document.documentElement.classList.toggle("mobile-locked", shouldLockMobileDocument({ isMobile }));
   }, [isMobile]);
+
+  // Desktop only: the phone's Tasks and For you are sheets over a session, so
+  // the drawer's owner is still the screen behind them.
+  useEffect(() => {
+    if (!isMobile) closeArtifactsOutsideView(view);
+  }, [isMobile, view]);
 
   if (isMobile) {
     return (

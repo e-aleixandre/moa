@@ -275,14 +275,11 @@ export function ArtifactsDrawer() {
       aria-label={originLabel(origin, list ? 'Artifacts' : artifact?.title || 'Artifact')}
     >
       <header class="af-head">
-        <button
-          type="button"
-          class="af-back"
-          onClick={list ? closeArtifacts : back}
-          aria-label={list ? 'Back to the conversation' : fromList ? 'Back to artifacts' : 'Back to the conversation'}
-        >
-          <ArrowLeft size={18} />
-        </button>
+        {fromList && (
+          <button type="button" class="af-back" onClick={back} aria-label="Back to artifacts">
+            <ArrowLeft size={18} />
+          </button>
+        )}
         {list ? (
           <span class="af-head-title">
             <span class="af-head-name">Artifacts</span>

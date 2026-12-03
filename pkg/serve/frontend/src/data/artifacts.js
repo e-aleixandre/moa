@@ -231,6 +231,19 @@ export function closeArtifactsForSession(sessionId) {
   if (artifactsSlice(store.get()).ownerSessionId === sessionId) closeArtifacts();
 }
 
+// artifactsBelongToView — the drawer shows ONE session's files, so the views
+// that are not about a session (all Tasks, all For you) do not keep it docked
+// beside other projects' rows.
+export function artifactsBelongToView(view) {
+  return view !== 'tasks' && view !== 'foryou';
+}
+
+// closeArtifactsOutsideView closes the drawer when the screen it would sit
+// beside is a global one.
+export function closeArtifactsOutsideView(view) {
+  if (!artifactsBelongToView(view)) closeArtifacts();
+}
+
 // closeArtifactsForMissingOwner — the same rule driven by the authoritative
 // roster, so a deletion performed in ANOTHER client/device is honoured here
 // too. The roster still lists saved and closed conversations, so absence from

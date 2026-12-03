@@ -6,7 +6,7 @@ import { store, setState, SESSION_PANEL_CLOSED } from './store.js';
 import { ARTIFACTS_CLOSED } from './artifacts-model.js';
 import { openSessionPanel, sessionPanelView } from './session-panel.js';
 import {
-  artifactsSlice, closeArtifacts, closeArtifactsForMissingOwner, closeArtifactsForSession, loadArtifacts,
+  artifactsBelongToView, artifactsSlice, closeArtifacts, closeArtifactsOutsideView, closeArtifactsForMissingOwner, closeArtifactsForSession, loadArtifacts,
   openArtifactFromCard, openArtifactFromList, openArtifactsList,
   refreshArtifactsAfterDelivery, refreshArtifactsAfterReconnect, retryArtifacts,
 } from './artifacts.js';
@@ -260,4 +260,17 @@ test('a dossier open on ANOTHER conversation is closed as well: one drawer, one 
   openSessionPanel('B');
   openArtifactsList('A');
   expect(sessionPanelView(store.get(), 'B').open).toBe(false);
+});
+
+test('the drawer is closed by the global views and kept by the session ones', () => {
+  expect(artifactsBelongToView('tasks')).toBe(false);
+  expect(artifactsBelongToView('foryou')).toBe(false);
+  expect(artifactsBelongToView('grid')).toBe(true);
+  expect(artifactsBelongToView(undefined)).toBe(true);
+  serveImmediately({ a: ['one'] });
+  openArtifactsList('a');
+  closeArtifactsOutsideView('grid');
+  expect(artifactsSlice(store.get()).view).toBe('list');
+  closeArtifactsOutsideView('tasks');
+  expect(artifactsSlice(store.get()).view).toBe(null);
 });
