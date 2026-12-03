@@ -711,6 +711,20 @@ export function projectStream(session) {
         });
         continue;
       }
+      // moa woke this session after a restart cut its turn: the note arrived,
+      // nobody typed it. Same block as a heartbeat.
+      if (msg.custom?.source === 'restart') {
+        blocks.push({
+          kind: 'event',
+          id: blockID('restart', msg, i),
+          source: 'restart',
+          title: msg.custom.crashed ? 'Resumed after moa crashed' : 'Resumed after moa restarted',
+          body: joinText(msg.content),
+          time: msg.timestamp,
+          autorun: true,
+        });
+        continue;
+      }
       const attachments = attachmentsOf(msg.content);
       const msgId = msg.msg_id || msg._msg_id || '';
       const wp = {

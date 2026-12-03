@@ -1575,6 +1575,26 @@ test('a heartbeat with one fact carries no count in its title', () => {
   expect(block).toMatchObject({ kind: 'event', source: 'heartbeat', title: '' });
 });
 
+// ── restart: moa woke the session after a restart cut its turn ───────────────
+test('a restart note is projected as an event block', () => {
+  const [block] = projectStream(session([user('moa restarted at 21:20 UTC while you were working', {
+    _msg_id: 'restart-msg-1',
+    custom: { source: 'restart', boot: 'b1', crashed: false },
+  })]));
+  expect(block).toMatchObject({
+    kind: 'event', id: 'restart-restart-msg-1-0',
+    source: 'restart', title: 'Resumed after moa restarted', autorun: true,
+  });
+});
+
+test('a restart note after a crash says so in its title', () => {
+  const [block] = projectStream(session([user('moa stopped unexpectedly', {
+    _msg_id: 'restart-msg-2',
+    custom: { source: 'restart', crashed: true },
+  })]));
+  expect(block).toMatchObject({ kind: 'event', source: 'restart', title: 'Resumed after moa crashed' });
+});
+
 test('an event block keeps a stable id across a history prepend, so its body stays collapsed', () => {
   const first = projectStream(session([event('{}')]));
   const later = projectStream(session([user('earlier'), assistant('ok'), event('{}')]));
