@@ -12,6 +12,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -31,6 +32,10 @@ const (
 	bigFile    = 32 << 20
 	bigFileGap = 2 * time.Minute
 	resolveTTL = 10 * time.Minute
+	// minFreeDisk is the share of the disk the index never eats into: below
+	// it nothing new is indexed (removals still are) until space comes back.
+	// The index is derived; the sessions it would crowd out are not.
+	minFreeDisk = 0.05
 )
 
 // Config configures a Service.
@@ -79,6 +84,11 @@ type Service struct {
 
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	// freeSpace reports the available share of the disk holding a
+	// directory; diskLow remembers the last verdict, to log only changes.
+	freeSpace func(dir string) (float64, error)
+	diskLow   bool
 }
 
 type knownSource struct {
@@ -106,14 +116,15 @@ func New(cfg Config) *Service {
 		src = NewFileSource(cfg.SessionsDir)
 	}
 	return &Service{
-		cfg:     cfg,
-		source:  src,
-		now:     time.Now,
-		writers: map[string]*sql.DB{},
-		known:   map[string]knownSource{},
-		readers: map[string]*sql.DB{},
-		keys:    map[string]resolved{},
-		corrupt: map[string]bool{},
+		cfg:       cfg,
+		source:    src,
+		now:       time.Now,
+		freeSpace: freeFraction,
+		writers:   map[string]*sql.DB{},
+		known:     map[string]knownSource{},
+		readers:   map[string]*sql.DB{},
+		keys:      map[string]resolved{},
+		corrupt:   map[string]bool{},
 	}
 }
 
@@ -480,6 +491,10 @@ func (s *Service) syncSession(ctx context.Context, r Ref, pace bool, st *passSta
 		st.skipped++
 		return k.key, nil
 	}
+	if s.lowOnDisk() {
+		st.skipped++
+		return keyIf(had, k), nil
+	}
 	h, err := s.source.Header(ctx, r)
 	if err != nil {
 		st.skipped++
@@ -540,6 +555,10 @@ func (s *Service) syncSubagent(ctx context.Context, r Ref, key string, pace bool
 	if had && k.ref.Sig == r.Sig {
 		return nil
 	}
+	if s.lowOnDisk() {
+		st.skipped++
+		return nil
+	}
 	start := time.Now()
 	run, err := s.source.Subagent(ctx, r)
 	if err != nil {
@@ -557,6 +576,30 @@ func (s *Service) syncSubagent(ctx context.Context, r Ref, key string, pace bool
 	st.indexed++
 	s.rest(ctx, pace, start)
 	return nil
+}
+
+// lowOnDisk reports that the disk holding the index has less than
+// minFreeDisk available, logging when that starts and ends. An unknown
+// answer does not stop indexing. Called with syncMu held.
+func (s *Service) lowOnDisk() bool {
+	dir := s.cfg.CodebasesDir
+	for {
+		if _, err := os.Stat(dir); err == nil || dir == filepath.Dir(dir) {
+			break
+		}
+		dir = filepath.Dir(dir)
+	}
+	free, err := s.freeSpace(dir)
+	low := err == nil && free < minFreeDisk
+	if low != s.diskLow {
+		if low {
+			slog.Warn("recall: disk almost full, indexing paused", "free_pct", fmt.Sprintf("%.1f", free*100), "min_pct", minFreeDisk*100, "dir", dir)
+		} else {
+			slog.Info("recall: disk space back, indexing resumed", "dir", dir)
+		}
+		s.diskLow = low
+	}
+	return low
 }
 
 // throttled reports a big transcript indexed too recently to decode again.
