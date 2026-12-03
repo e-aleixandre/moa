@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -97,10 +98,13 @@ func (sp *servePersister) recordSavedLocked(s *session.Session) {
 // must never become the conversation of a save. Called under sp.mu.
 func (sp *servePersister) savedSessionLocked() (session.Session, error) {
 	snapshot := *sp.persisted
-	if sp.savedCount == 0 {
+	// Read even when the last save left no entries: a save that published
+	// its file and then failed (the directory sync) left more on disk than
+	// the persister recorded. Only a session never saved may have no file.
+	disk, err := sp.store.LoadReadOnly(snapshot.ID)
+	if errors.Is(err, session.ErrNotFound) && sp.savedCount == 0 {
 		return snapshot, nil
 	}
-	disk, err := sp.store.LoadReadOnly(snapshot.ID)
 	if err != nil {
 		return session.Session{}, err
 	}
