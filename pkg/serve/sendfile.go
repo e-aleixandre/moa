@@ -326,7 +326,7 @@ func handleListArtifacts(mgr *Manager) http.HandlerFunc {
 			}
 			return out[i].UpdatedAt.After(out[j].UpdatedAt)
 		})
-		writeJSON(w, http.StatusOK, map[string]any{"artifacts": out})
+		writeJSONConditional(w, r, map[string]any{"artifacts": out})
 	}
 }
 

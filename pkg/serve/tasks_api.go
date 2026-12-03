@@ -189,7 +189,7 @@ func handleListTasks(m *Manager) http.HandlerFunc {
 			writeTaskError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, res)
+		writeJSONConditional(w, r, res)
 	}
 }
 
@@ -311,7 +311,7 @@ func handleSessionTasks(m *Manager) http.HandlerFunc {
 		if scheduled == nil {
 			scheduled = []tasks.Record{}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"checklist": checklist, "requests": requests, "scheduled": scheduled})
+		writeJSONConditional(w, r, map[string]any{"checklist": checklist, "requests": requests, "scheduled": scheduled})
 	}
 }
 

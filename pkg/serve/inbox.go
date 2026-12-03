@@ -105,9 +105,9 @@ func (m *Manager) eventSource(name string) (core.EventSourceConfig, bool) {
 
 // handleListEvents serves the inbox history: pending, routed and dismissed.
 func handleListEvents(mgr *Manager) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if mgr.events == nil {
-			writeJSON(w, http.StatusOK, []events.Event{})
+			writeJSONConditional(w, r, []events.Event{})
 			return
 		}
 		list := mgr.events.List("")
@@ -117,7 +117,7 @@ func handleListEvents(mgr *Manager) http.HandlerFunc {
 			}
 			list[i].Payload = nil
 		}
-		writeJSON(w, http.StatusOK, list)
+		writeJSONConditional(w, r, list)
 	}
 }
 

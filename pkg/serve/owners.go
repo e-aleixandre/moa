@@ -577,13 +577,13 @@ func openSessionsHint(n int, when string) string {
 }
 
 func handleListOwners(mgr *Manager) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		owners, err := mgr.ListOwners()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		writeJSON(w, http.StatusOK, owners)
+		writeJSONConditional(w, r, owners)
 	}
 }
 

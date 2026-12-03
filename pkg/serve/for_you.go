@@ -158,7 +158,7 @@ func handleForYou(m *Manager) http.HandlerFunc {
 		} else {
 			body["news"] = news
 		}
-		writeJSON(w, http.StatusOK, body)
+		writeJSONConditional(w, r, body)
 	}
 }
 
