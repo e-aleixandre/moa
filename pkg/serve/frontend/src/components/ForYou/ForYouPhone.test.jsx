@@ -151,3 +151,14 @@ test("a task request's Open in Tasks closes the sheet too", async () => {
     expect(left).toBe(1);
   });
 });
+
+test("moa's own news (no session) says it is from moa and offers no conversation to open", async () => {
+  const { NewsRow } = await import("./ForYou.jsx");
+  const n = { id: "n1", revision: 1, session_id: "", kind: "info", title: "moa restarted and cut 2 sessions", updated: new Date().toISOString() };
+  const tree = NewsRow({ n, open: true, phone: true });
+  expect(text(tree)).toContain("moa");
+  expect(text(tree)).not.toContain("A session");
+  expect(descendants(tree).some((node) => node.props?.class === "fy-open")).toBe(false);
+  const bound = NewsRow({ n: { ...n, session_id: "s1" }, open: true, phone: true });
+  expect(descendants(bound).some((node) => node.props?.class === "fy-open")).toBe(true);
+});

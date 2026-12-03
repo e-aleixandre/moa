@@ -188,10 +188,12 @@ function whoOf(sessionId, sessions, owners) {
 
 const NEWS_ICON = { done: Check, deployed: ArrowUp, problem: TriangleAlert, info: Info };
 
-function NewsRow({ n, open, phone, onToggle, onLeave }) {
+// A news item without a session is moa's own (a restart's summary): it names
+// the conversations in its body and has none to open.
+export function NewsRow({ n, open, phone, onToggle, onLeave }) {
   const sessions = useStore((s) => s.sessions);
   const owners = useStore((s) => ownersSlice(s).list);
-  const { owner, who } = whoOf(n.session_id, sessions, owners);
+  const { owner, who } = n.session_id ? whoOf(n.session_id, sessions, owners) : { owner: null, who: "moa" };
   const Icon = NEWS_ICON[n.kind] || Info;
   return (
     <li class={`fy-row fy-news is-${n.kind}${open ? " is-open" : ""}${n.read_at ? " is-read" : " is-unread"}`} data-news={n.id}>
@@ -214,9 +216,11 @@ function NewsRow({ n, open, phone, onToggle, onLeave }) {
       {open && (
         <div class="fy-body">
           {n.body && <div class="fy-news-body zl-prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(n.body) }} />}
-          <button type="button" class="fy-open" onClick={() => openConversation(n.session_id, onLeave)}>
-            Open conversation<ArrowUpRight size={14} aria-hidden="true" />
-          </button>
+          {n.session_id && (
+            <button type="button" class="fy-open" onClick={() => openConversation(n.session_id, onLeave)}>
+              Open conversation<ArrowUpRight size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
       )}
     </li>
