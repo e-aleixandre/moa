@@ -265,26 +265,30 @@ func TestForYouSnapshotNotAddedToATransportRepair(t *testing.T) {
 	}
 }
 
-// The snapshot is on disk before the request that reads it; a failed save
-// means no request.
-func TestForYouSnapshotSavedBeforeInference(t *testing.T) {
+// A For you snapshot is derived state: moa re-observes it from its sources
+// after a crash, so the request that carries it does not wait for a save of
+// the transcript (2-4 s on a large session). It reaches disk with its turn.
+func TestForYouSnapshotDoesNotWaitForASave(t *testing.T) {
 	scene := &snapScene{text: "Q1"}
 	ag, _ := newSnapAgent(t, scene, AgentConfig{}, simpleTextResponse("hi"))
 	if _, err := ag.Run(context.Background(), "go"); err != nil {
 		t.Fatal(err)
 	}
-	if len(scene.saves) != 1 || scene.saves[0] != 0 {
-		t.Fatalf("acknowledged saves at provider calls %v, want [0]", scene.saves)
+	if len(scene.saves) != 0 {
+		t.Fatalf("acknowledged saves at provider calls %v, want none", scene.saves)
+	}
+	if scene.calls != 1 {
+		t.Fatalf("provider calls = %d, want 1", scene.calls)
 	}
 
 	scene = &snapScene{text: "Q1"}
 	ag, _ = newSnapAgent(t, scene, AgentConfig{}, simpleTextResponse("hi"))
 	ag.SetProviderWaitSave(func(context.Context) error { return errors.New("disk full") })
-	if _, err := ag.Run(context.Background(), "go"); !errors.Is(err, ErrAdmissionNotSaved) {
-		t.Fatalf("err = %v, want ErrAdmissionNotSaved", err)
+	if _, err := ag.Run(context.Background(), "go"); err != nil {
+		t.Fatalf("a snapshot alone must not need the disk: %v", err)
 	}
-	if scene.calls != 0 {
-		t.Fatalf("%d provider calls with an unsaved snapshot", scene.calls)
+	if scene.calls != 1 {
+		t.Fatalf("provider calls = %d, want 1", scene.calls)
 	}
 }
 

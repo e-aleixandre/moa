@@ -153,8 +153,9 @@ func (cfg *loopConfig) toolCallOrigin(toolCallID string) string {
 //
 // Called only at an ordinary request boundary, with every step before it
 // complete (an assistant's tool calls are all answered), never on the
-// continuation of a request already sent. The snapshot asks for a durable
-// admission, so saveAdmissions puts it on disk before the model reads it.
+// continuation of a request already sent. The snapshot is derived state, re-
+// observed from its sources after a crash, so it is not a durable admission:
+// the request does not wait for a save, and it reaches disk with its turn.
 func (cfg *loopConfig) appendForYouSnapshot() {
 	if cfg.forYouSnapshot == nil {
 		return
@@ -180,9 +181,8 @@ func (cfg *loopConfig) appendForYouSnapshot() {
 	}
 	msg := core.WrapMessage(core.NewUserMessage(text))
 	msg.Custom = map[string]any{
-		"source":                    core.SourceForYouSnapshot,
-		core.CustomSnapshotEpoch:    epoch,
-		core.CustomDurableAdmission: true,
+		"source":                 core.SourceForYouSnapshot,
+		core.CustomSnapshotEpoch: epoch,
 	}
 	msg.EnsureMsgID()
 	cfg.state.Messages = append(cfg.state.Messages, msg)
