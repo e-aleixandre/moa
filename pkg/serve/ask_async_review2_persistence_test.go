@@ -9,7 +9,6 @@ import (
 
 	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
-	"github.com/e-aleixandre/moa/pkg/session"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 	_ "modernc.org/sqlite"
 )
@@ -212,7 +211,7 @@ func TestPersistenceReviewRecallDoesNotStopAlreadyAdmittedWork(t *testing.T) {
 	if err != nil || n.State != tasks.NoticeSent || q.Work != tasks.WorkDue {
 		t.Fatalf("precondition n=%+v q=%+v err=%v", n, q, err)
 	}
-	if !sess.persister.has(func(s *session.Session) bool { return transcriptHasNotice(s, q.EventID) }) {
+	if !sess.persister.savedNotice(q.EventID) {
 		t.Fatal("precondition: receipt not durable")
 	}
 	if err := sess.runtime.Bus.Execute(bus.SteerAgent{ID: "review-unrelated", Text: "F1-UNRELATED queued message"}); err != nil {

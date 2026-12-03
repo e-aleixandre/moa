@@ -94,7 +94,16 @@ func reviewWorkDoneChild(t *testing.T) {
 			return script(req)
 		}
 		dir := sess.persister.store.Dir()
-		if !sess.persister.has(func(s *session.Session) bool { return len(f1Answers(treeMessages(s))) == 1 }) {
+		// The receipt must be in the file itself, not only in memory.
+		store, err := session.NewFileStore(dir, "")
+		if err != nil {
+			panic(err)
+		}
+		onDisk, err := store.LoadReadOnly(sess.ID)
+		if err != nil {
+			panic(err)
+		}
+		if len(f1Answers(treeMessages(onDisk))) != 1 {
 			panic("admission receipt was not saved before inference")
 		}
 		if err := os.Rename(dir, dir+".review-last-durable"); err != nil {

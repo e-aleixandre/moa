@@ -126,7 +126,7 @@ func TestPersisterHasOnlySuccessfullySavedNotices(t *testing.T) {
 			if err == nil {
 				t.Fatal("filesystem obstruction did not fail save")
 			}
-			if sp.has(func(s *session.Session) bool { return transcriptHasNotice(s, "tn_test") }) {
+			if sp.savedNotice("tn_test") {
 				t.Fatal("failed save presented as durable notice")
 			}
 			if err := os.Remove(store.Dir()); err != nil {

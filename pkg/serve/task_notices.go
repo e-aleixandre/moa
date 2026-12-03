@@ -401,7 +401,7 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 	// Reconcile even a pending row: an earlier admission may have reached the
 	// transcript before recording its state failed (including older binaries).
 	if sess, live := m.Get(to); live {
-		if sess.persister != nil && sess.persister.has(func(s *session.Session) bool { return transcriptHasNotice(s, n.ID) }) {
+		if sess.persister != nil && sess.persister.savedNotice(n.ID) {
 			n = d.delivered(ctx, n)
 			return n
 		}
@@ -654,7 +654,7 @@ func (d *noticeDispatcher) reconcileSent(ctx context.Context, n tasks.Notice) {
 		}
 	}
 	if sess, live := m.Get(to); live {
-		if sess.persister != nil && sess.persister.has(func(s *session.Session) bool { return transcriptHasNotice(s, n.ID) }) {
+		if sess.persister != nil && sess.persister.savedNotice(n.ID) {
 			d.delivered(ctx, n)
 			return
 		}
@@ -709,7 +709,7 @@ func (d *noticeDispatcher) reconcileScheduled(ctx context.Context, n tasks.Notic
 		return
 	}
 	if sess, live := d.m.Get(n.RecipientSessionID); live {
-		saved := sess.persister != nil && sess.persister.has(func(s *session.Session) bool { return transcriptHasNotice(s, n.ID) })
+		saved := sess.persister != nil && sess.persister.savedNotice(n.ID)
 		if !saved && (hasNotice(sess.History(), n.ID) || noticeQueued(sess, n) ||
 			d.m.clock.Now().Sub(time.UnixMilli(n.UpdatedAt)) < noticeLostAfter) {
 			return

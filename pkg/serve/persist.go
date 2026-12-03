@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -15,9 +16,24 @@ import (
 // Thread-safe. Writes are serialized by the bus persistence reactor's mutex,
 // but markDeleted/titleState may be called from any goroutine.
 type servePersister struct {
-	mu        sync.Mutex
+	mu sync.Mutex
+	// persisted is the header of the last saved file, without its entries
+	// or v1 messages: those are the live tree's, and a deep copy kept here
+	// doubled a large session's memory. What the persister needs from the
+	// saved conversation is derived on each write (the saved* fields), and
+	// a save of the header alone reads the entries back from the file.
 	persisted *session.Session
-	store     *session.FileStore
+	// savedCount is the number of entries (or v1 messages) in the saved
+	// file, savedFlat whether they are v1 messages.
+	savedCount int
+	savedFlat  bool
+	// savedReceipts holds the ids of the admission receipts (task notices,
+	// question answers) the saved file holds; see transcriptHasNotice.
+	savedReceipts map[string]bool
+	// savedVoice and savedWakeOwed are voiceSaved of the saved file.
+	savedVoice    map[string]bool
+	savedWakeOwed bool
+	store         *session.FileStore
 	// titleState returns the session's authoritative title, its source, and
 	// whether the owning runtime is being torn down. Every write reads it under
 	// sp.mu, so no caller can persist a title it observed earlier: the last
@@ -52,12 +68,47 @@ type servePersister struct {
 }
 
 func newServePersister(persisted *session.Session, store *session.FileStore, titleState func() (string, string, bool)) *servePersister {
-	return &servePersister{
-		persisted:  persisted,
+	sp := &servePersister{
 		store:      store,
 		titleState: titleState,
 		preserved:  session.PreservedMetadata(persisted.Metadata),
 	}
+	sp.recordSavedLocked(persisted)
+	return sp
+}
+
+// recordSavedLocked makes s the last saved file: its header is kept, and what
+// the persister needs from its conversation is derived now. s is not
+// retained. Called under sp.mu (or before the persister is shared).
+func (sp *servePersister) recordSavedLocked(s *session.Session) {
+	header := *s
+	header.Entries, header.Messages = nil, nil
+	sp.persisted = &header
+	sp.savedCount = len(s.Entries) + len(s.Messages)
+	sp.savedFlat = len(s.Messages) != 0
+	sp.savedReceipts = admissionReceiptIDs(s)
+	sp.savedVoice, sp.savedWakeOwed = voiceSaved(s)
+}
+
+// savedSessionLocked is the last saved file whole: the header kept in
+// persisted and the conversation read back from the file. A header-only save
+// writes it, so it holds exactly the entries already on disk. A file that is
+// not the one this persister saved (another count or leaf) is refused: it
+// must never become the conversation of a save. Called under sp.mu.
+func (sp *servePersister) savedSessionLocked() (session.Session, error) {
+	snapshot := *sp.persisted
+	if sp.savedCount == 0 {
+		return snapshot, nil
+	}
+	disk, err := sp.store.LoadReadOnly(snapshot.ID)
+	if err != nil {
+		return session.Session{}, err
+	}
+	if len(disk.Entries)+len(disk.Messages) != sp.savedCount || disk.LeafID != snapshot.LeafID {
+		return session.Session{}, fmt.Errorf("session %s: the file on disk is not the last one saved", snapshot.ID)
+	}
+	snapshot.Entries, snapshot.Messages = disk.Entries, disk.Messages
+	return snapshot, nil
 }
 
 // Snapshot implements bus.SessionPersister.
@@ -92,7 +143,7 @@ func (sp *servePersister) snapshot(messages []core.AgentMessage, epoch int, meta
 	snapshot.Messages = make([]core.AgentMessage, len(messages))
 	copy(snapshot.Messages, messages)
 	snapshot.CompactionEpoch = epoch
-	sp.settleVoiceOwed(&snapshot)
+	sp.settleVoiceOwed(voiceSaved(&snapshot))
 	if prompt != nil {
 		snapshot.PromptContext = prompt
 	}
@@ -106,7 +157,7 @@ func (sp *servePersister) snapshot(messages []core.AgentMessage, epoch int, meta
 	// out-of-band writers, making the in-lock I/O cost negligible.
 	err := store.Save(&snapshot)
 	if err == nil {
-		*sp.persisted = snapshot
+		sp.recordSavedLocked(&snapshot)
 	}
 	sp.mu.Unlock()
 
@@ -142,12 +193,13 @@ func (sp *servePersister) snapshotTree(entries []session.Entry, leafID string, m
 	// commit saves a staged copy), so what is on disk no longer matches one.
 	sp.savedTree = nil
 
-	snapshot := sp.treeSnapshotLocked(append([]session.Entry(nil), entries...), leafID, metadata, prompt)
+	entries = append([]session.Entry(nil), entries...)
+	snapshot := sp.treeSnapshotLocked(entries, leafID, metadata, prompt, voiceOfEntries(entries))
 	store := sp.store
 	// Save under the lock — see the rationale in Snapshot.
 	err := store.Save(&snapshot)
 	if err == nil {
-		*sp.persisted = snapshot
+		sp.recordSavedLocked(&snapshot)
 	}
 	sp.mu.Unlock()
 
@@ -168,16 +220,6 @@ func (sp *servePersister) SnapshotTreeRevision(tree *session.Tree, metadata map[
 	prompt := sp.currentPromptContext()
 	rev := tree.Rev()
 	sp.mu.Lock()
-	unchanged := sp.treeSavedLocked(tree, rev)
-	var entries []session.Entry
-	var leafID string
-	if !unchanged {
-		// The deep copy runs outside sp.mu, as SnapshotTree's callers do it.
-		sp.mu.Unlock()
-		entries, leafID, rev = tree.SnapshotRev()
-		sp.mu.Lock()
-		unchanged = sp.treeSavedLocked(tree, rev)
-	}
 	if sp.deleted || sp.persisted == nil || sp.store == nil {
 		sp.mu.Unlock()
 		if acknowledged {
@@ -185,18 +227,37 @@ func (sp *servePersister) SnapshotTreeRevision(tree *session.Tree, metadata map[
 		}
 		return nil
 	}
-	if unchanged {
-		entries, leafID = sp.persisted.Entries, sp.persisted.LeafID
+	if sp.treeSavedLocked(tree, rev) {
+		// The entries on disk are this revision's: compare the header alone,
+		// derived from what the saved file holds.
+		header := sp.treeSnapshotLocked(nil, sp.persisted.LeafID, metadata, prompt, voiceFacts{sp.savedVoice, sp.savedWakeOwed})
+		if sameSavedHeader(&header, sp.persisted) {
+			sp.mu.Unlock()
+			sp.saved()
+			return nil
+		}
 	}
-	snapshot := sp.treeSnapshotLocked(entries, leafID, metadata, prompt)
-	if unchanged && sameSavedHeader(&snapshot, sp.persisted) {
+	// The deep copy runs outside sp.mu, as SnapshotTree's callers do it.
+	sp.mu.Unlock()
+	entries, leafID, rev := tree.SnapshotRev()
+	sp.mu.Lock()
+	if sp.deleted || sp.persisted == nil || sp.store == nil {
+		sp.mu.Unlock()
+		if acknowledged {
+			return core.ErrProviderWaitNotSaved
+		}
+		return nil
+	}
+	snapshot := sp.treeSnapshotLocked(entries, leafID, metadata, prompt, voiceOfEntries(entries))
+	if sp.treeSavedLocked(tree, rev) && sameSavedHeader(&snapshot, sp.persisted) {
+		// Another save wrote this revision and header meanwhile.
 		sp.mu.Unlock()
 		sp.saved()
 		return nil
 	}
 
 	var err error
-	if unchanged && onlyCostChanged(&snapshot, sp.persisted) {
+	if sp.treeSavedLocked(tree, rev) && onlyCostChanged(&snapshot, sp.persisted) {
 		// Spend with no new message (keep-alive pings) is not activity.
 		snapshot.Updated = sp.persisted.Updated
 		err = sp.store.SaveKeepingUpdated(&snapshot)
@@ -204,7 +265,7 @@ func (sp *servePersister) SnapshotTreeRevision(tree *session.Tree, metadata map[
 		err = sp.store.Save(&snapshot)
 	}
 	if err == nil {
-		*sp.persisted = snapshot
+		sp.recordSavedLocked(&snapshot)
 		sp.savedTree, sp.savedRev = tree, rev
 	} else {
 		sp.savedTree = nil
@@ -219,16 +280,15 @@ func (sp *servePersister) SnapshotTreeRevision(tree *session.Tree, metadata map[
 	return nil
 }
 
-// treeSnapshotLocked is the session file a tree save writes. It keeps entries
-// as given: they must not be changed afterwards (persisted may end up holding
-// them). Called under sp.mu.
-func (sp *servePersister) treeSnapshotLocked(entries []session.Entry, leafID string, metadata map[string]any, prompt *session.PromptContext) session.Session {
+// treeSnapshotLocked is the session file a tree save writes, with voice what
+// voiceSaved says of entries. It keeps entries as given. Called under sp.mu.
+func (sp *servePersister) treeSnapshotLocked(entries []session.Entry, leafID string, metadata map[string]any, prompt *session.PromptContext, voice voiceFacts) session.Session {
 	snapshot := *sp.persisted
 	snapshot.Title, snapshot.TitleSource, _ = sp.titleState() // see Snapshot
 	snapshot.Version = session.SessionVersion
 	snapshot.Entries = entries
 	snapshot.LeafID = leafID
-	sp.settleVoiceOwed(&snapshot)
+	sp.settleVoiceOwed(voice.saved, voice.wakeOwed)
 	if prompt != nil {
 		snapshot.PromptContext = prompt
 	}
@@ -252,10 +312,10 @@ func (sp *servePersister) treeSavedLocked(tree *session.Tree, rev uint64) bool {
 func (sp *servePersister) trustLoadedTree(tree *session.Tree) {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	if tree == nil || sp.persisted == nil || len(sp.persisted.Messages) != 0 {
+	if tree == nil || sp.persisted == nil || sp.savedFlat {
 		return
 	}
-	if tree.Len() != len(sp.persisted.Entries) || tree.LeafID() != sp.persisted.LeafID {
+	if tree.Len() != sp.savedCount || tree.LeafID() != sp.persisted.LeafID {
 		return
 	}
 	// Read last: the revision only grows, so 0 here means no mutation came
@@ -339,11 +399,36 @@ func (sp *servePersister) saved() {
 	}
 }
 
-// has reports whether the last saved transcript satisfies fn.
-func (sp *servePersister) has(fn func(*session.Session) bool) bool {
+// savedNotice reports whether the last saved transcript holds the admission
+// receipt (task notice or question answer) with id.
+func (sp *servePersister) savedNotice(id string) bool {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	return sp.persisted != nil && fn(sp.persisted)
+	return sp.persisted != nil && sp.savedReceipts[id]
+}
+
+// admissionReceiptIDs is the ids of the admission receipts s holds, by the
+// rule transcriptHasNotice applies.
+func admissionReceiptIDs(s *session.Session) map[string]bool {
+	var ids map[string]bool
+	add := func(custom map[string]any) {
+		if !isAdmissionReceipt(custom) {
+			return
+		}
+		if id, ok := custom["id"].(string); ok {
+			if ids == nil {
+				ids = map[string]bool{}
+			}
+			ids[id] = true
+		}
+	}
+	for i := range s.Entries {
+		add(s.Entries[i].Message.Custom)
+	}
+	for i := range s.Messages {
+		add(s.Messages[i].Custom)
+	}
+	return ids
 }
 
 // saveTitle persists the session's current title out-of-band (e.g. background
@@ -369,8 +454,11 @@ func (sp *servePersister) saveTitle() {
 	}
 	sp.persisted.Title = title
 	sp.persisted.TitleSource = source
-	snapshot := *sp.persisted
-	if err := sp.store.Save(&snapshot); err != nil {
+	snapshot, err := sp.savedSessionLocked()
+	if err == nil {
+		err = sp.store.Save(&snapshot)
+	}
+	if err != nil {
 		sp.savedTree = nil // persisted now holds a title the disk may lack
 		slog.Warn("session title save failed", "error", err)
 	}
@@ -395,8 +483,11 @@ func (sp *servePersister) recordIdempotencyKey(key string) error {
 		sp.preserved = make(map[string]any, 1)
 	}
 	sp.preserved[session.MetaIdempotencyKey] = key
-	snapshot := *sp.persisted
-	if err := sp.store.Save(&snapshot); err != nil {
+	snapshot, err := sp.savedSessionLocked()
+	if err == nil {
+		err = sp.store.Save(&snapshot)
+	}
+	if err != nil {
 		sp.savedTree = nil // persisted now holds a key the disk may lack
 		return err
 	}
@@ -425,8 +516,11 @@ func (sp *servePersister) recordOwnerDetached(detached bool) error {
 	} else {
 		delete(sp.preserved, session.MetaOwnerDetached)
 	}
-	snapshot := *sp.persisted
-	if err := sp.store.Save(&snapshot); err != nil {
+	snapshot, err := sp.savedSessionLocked()
+	if err == nil {
+		err = sp.store.Save(&snapshot)
+	}
+	if err != nil {
 		sp.savedTree = nil // a failed write may or may not have replaced the file
 		if hadPersisted {
 			sp.persisted.Metadata[session.MetaOwnerDetached] = previousPersisted
@@ -519,8 +613,7 @@ func voiceRelayRecords(v any) []any {
 // The marker stays in the header, as an index, because startup reads only
 // headers: scanning every message of every session file at boot was
 // rejected. Called under sp.mu.
-func (sp *servePersister) settleVoiceOwed(s *session.Session) {
-	saved, wakeOwed := voiceSaved(s)
+func (sp *servePersister) settleVoiceOwed(saved map[string]bool, wakeOwed bool) {
 	var relays []any
 	for _, r := range voiceRelayRecords(sp.preserved[session.MetaVoiceRelays]) {
 		if !saved[r.(map[string]any)["delivery_id"].(string)] {
@@ -536,6 +629,17 @@ func (sp *servePersister) settleVoiceOwed(s *session.Session) {
 	} else {
 		delete(sp.preserved, session.MetaVoiceWake)
 	}
+}
+
+// voiceFacts is what voiceSaved says of a conversation.
+type voiceFacts struct {
+	saved    map[string]bool
+	wakeOwed bool
+}
+
+func voiceOfEntries(entries []session.Entry) voiceFacts {
+	saved, wakeOwed := voiceSaved(&session.Session{Entries: entries})
+	return voiceFacts{saved, wakeOwed}
 }
 
 // voiceSaved is the voice delivery IDs the session's messages hold, and
