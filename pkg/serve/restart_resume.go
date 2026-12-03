@@ -37,6 +37,9 @@ import (
 var (
 	restartWakeDelay    = 5 * time.Second
 	restartWakeInterval = 15 * time.Second
+	// restartBusyWait bounds how long a wake waits for a load of the same
+	// session that someone else started.
+	restartBusyWait = 10 * time.Second
 )
 
 const (
@@ -763,8 +766,22 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 // (someone wrote to it first) gets the note as its next message.
 func (m *Manager) wakeLoose(w *restartWake, boot string) error {
 	if _, ok := m.Get(w.id); !ok {
-		if _, err := m.ResumeSession(w.id); err != nil && !errors.Is(err, ErrBusy) {
-			return err
+		if _, err := m.ResumeSession(w.id); err != nil {
+			if !errors.Is(err, ErrBusy) {
+				return err
+			}
+			// Someone else is loading it right now: wait for that load to
+			// finish instead of sending into a session that is not there yet.
+			deadline := time.Now().Add(restartBusyWait)
+			for {
+				if _, ok := m.Get(w.id); ok {
+					break
+				}
+				if time.Now().After(deadline) {
+					return err
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
 		}
 	}
 	custom := map[string]any{"source": restartSource, "boot": boot, "crashed": !w.run.Orderly}
