@@ -176,12 +176,14 @@ function useCompactAt(open) {
   const [min, setMin] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [raised, setRaised] = useState(false);
+  const loadedRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || loadedRef.current) return undefined;
     let live = true;
     api("GET", "/api/compact-at").catch(() => null).then((policy) => {
       if (!live) return;
+      loadedRef.current = true;
       setTokens(policy?.compact_at || 0);
       setMin(policy?.compact_at_min || 0);
       setLoaded(true);
@@ -210,12 +212,14 @@ function useCompactAt(open) {
 function useCompactStrategy(open) {
   const [strategy, setStrategy] = useState("notify");
   const [loaded, setLoaded] = useState(false);
+  const loadedRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || loadedRef.current) return undefined;
     let live = true;
     api("GET", "/api/compact-strategy").catch(() => null).then((policy) => {
       if (!live) return;
+      loadedRef.current = true;
       setStrategy(policy?.compact_strategy || "notify");
       setLoaded(true);
     });
@@ -241,12 +245,14 @@ function useCompactModel(open) {
   const [spec, setSpec] = useState(SESSION);
   const [choices, setChoices] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const loadedRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || loadedRef.current) return undefined;
     let live = true;
     api("GET", "/api/compact-model").catch(() => null).then((policy) => {
       if (!live) return;
+      loadedRef.current = true;
       setSpec(policy?.compact_model || SESSION);
       setChoices(normalizeChoices(policy?.choices));
       setLoaded(true);
@@ -276,12 +282,15 @@ function useCompactModel(open) {
 // providers connected that night"; the server says what that is right now.
 function useDreamingModels(open) {
   const [policy, setPolicy] = useState(null);
+  const loadedRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || loadedRef.current) return undefined;
     let live = true;
     api("GET", "/api/dreaming-models").catch(() => null).then((next) => {
-      if (live && next) setPolicy(next);
+      if (!live) return;
+      loadedRef.current = true;
+      if (next) setPolicy(next);
     });
     return () => { live = false; };
   }, [open]);
@@ -352,14 +361,17 @@ function useSubagentModels(open) {
   }
   const writer = writerRef.current;
 
+  const loadedRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || loadedRef.current) return undefined;
     let live = true;
     Promise.all([
       loadModelCatalog().catch(() => []),
       api("GET", "/api/subagent-models").catch(() => null),
     ]).then(([list, policy]) => {
       if (!live) return;
+      loadedRef.current = true;
       setModels(list || []);
       const ids = policy?.allowed_models || [];
       rememberRestricted(ids);
