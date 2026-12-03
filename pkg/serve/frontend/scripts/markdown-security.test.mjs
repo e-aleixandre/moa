@@ -68,7 +68,8 @@ if (!skip) before(async () => {
       contents:
         "import './src/util/sanitize.js';" +
         "import { renderMarkdown, renderMarkdownWithCaret } from './src/data/util/markdown.js';" +
-        "window.md = { renderMarkdown, renderMarkdownWithCaret };",
+        "import * as corpus from './src/data/util/markdown-stream-corpus.js';" +
+        "window.md = { renderMarkdown, renderMarkdownWithCaret, corpus };",
       resolveDir: frontend,
     },
     bundle: true, write: false, format: "iife", platform: "browser", logLevel: "silent",
@@ -326,3 +327,31 @@ run("image allowlist keeps same-origin and data images, including SVG", async ()
     assert.ok(widths.every((w) => w > 0), `${fn}: ${JSON.stringify(widths)}`);
   }
 });
+
+// The streaming render sanitizes the finished blocks and the active tail
+// separately; the real DOMPurify must still produce exactly the full render's
+// HTML (bun tests only cover the unsanitized parse).
+run("every streaming frame equals the full render after the real sanitizer", async () => {
+  const r = await page.evaluate(() => {
+    const { renderMarkdown, renderMarkdownWithCaret, corpus } = window.md;
+    const CARET = '<span class="zl-caret"></span>';
+    const docs = corpus.HARD_CASES.map(([, doc]) => [...doc].map((_, i) => doc.slice(0, i + 1)));
+    for (let seed = 1; seed <= 150; seed++) {
+      const rand = corpus.rng(seed);
+      docs.push(corpus.chunkPrefixes(rand, corpus.generateMarkdown(rand)));
+    }
+    let frames = 0;
+    for (const prefixes of docs) {
+      for (const p of prefixes) {
+        frames++;
+        const got = renderMarkdownWithCaret(p);
+        const want = renderMarkdown(p + CARET);
+        if (got !== want) return { prefix: p, got, want };
+      }
+    }
+    return { docs: docs.length, frames };
+  });
+  assert.equal(r.prefix, undefined, JSON.stringify(r, null, 1));
+  assert.ok(r.frames > 10000, JSON.stringify(r));
+});
+

@@ -437,13 +437,98 @@ function renderCached(key, text, render, cacheLarge = false) {
   return html;
 }
 
+const CARET = '<span class="zl-caret"></span>';
+
+// The streaming message grows by a few characters per frame, and rendering
+// the whole of it every frame cost 27ms per frame at 10 KB and 52ms at 20 KB
+// on 4x-throttled mobile. So each stream keeps the HTML of the blocks that can
+// no longer change and re-renders only the active tail. Every frame must stay
+// byte-identical to the full render of the text so far, so a block is final
+// only when what follows cannot reach back into it:
+// - it is closed by a blank line, and the line after it is complete, starts at
+//   column 0 and is not a list marker (a list or an indented code block
+//   continues across a blank line, and a new list item turns a tight list
+//   loose);
+// - it holds no raw HTML: an HTML block can span blank lines, and an unclosed
+//   tag would change how the sanitizer nests whatever follows;
+// - the message has no link reference definitions, which resolve links
+//   anywhere in the document, before or after them.
+// Anything else falls back to the full render for that frame. These states
+// live apart from markdownCache on purpose: a cache entry per streamed prefix
+// would evict the mounted transcript (see MARKDOWN_CACHE_MAX_ENTRIES).
+const STREAM_STATES_MAX = 4;
+const streamStates = [];
+const LIST_MARKER_RE = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+const CARET_HTML = new Set([CARET, '<span class="zl-caret">', '</span>']);
+
+// A committed prefix may be resumed only where the text after it opens a new
+// block that cannot continue the previous one.
+function startsNewBlock(text, at) {
+  const end = text.indexOf('\n', at);
+  if (end < 0) return false;
+  const first = text.slice(at, end);
+  return /^[^\s<]/.test(first) && !LIST_MARKER_RE.test(first);
+}
+
+function hasRawHtml(tokens) {
+  for (const t of tokens) {
+    if (t.type === 'html' && !CARET_HTML.has(t.raw)) return true;
+    if (t.tokens && hasRawHtml(t.tokens)) return true;
+    if (t.items && hasRawHtml(t.items)) return true;
+    if (t.type === 'table' && [t.header, ...t.rows].some(hasRawHtml)) return true;
+  }
+  return false;
+}
+
+function streamStateFor(text) {
+  let best = -1;
+  for (let i = 0; i < streamStates.length; i++) {
+    const { source } = streamStates[i];
+    if ((best < 0 || source.length > streamStates[best].source.length)
+      && text.startsWith(source)
+      && (!source || startsNewBlock(text, source.length))) best = i;
+  }
+  const state = best < 0 ? { source: '', html: '' } : streamStates.splice(best, 1)[0];
+  streamStates.unshift(state);
+  streamStates.length = Math.min(streamStates.length, STREAM_STATES_MAX);
+  return state;
+}
+
 // Append the caret to the markdown source so marked keeps it in the final
 // inline context instead of placing it after the prose block.
 export function renderMarkdownWithCaret(text) {
-  if (!text) return '<span class="zl-caret"></span>';
-  // The streaming source changes for every token, so caching it would evict
-  // stable transcript entries without producing cache hits.
-  return renderAndSanitizeMarkdown(`${text}<span class="zl-caret"></span>`);
+  const { stable, tail } = renderStreamingMarkdown(text);
+  return stable + tail;
+}
+
+// The same render split in two: `stable` is the HTML of the blocks that are
+// final, which only ever grows by appending, and `tail` the rest, so the
+// streaming prose can keep the DOM of the first and replace only the second.
+export function renderStreamingMarkdown(text) {
+  if (!text) return { stable: '', tail: CARET };
+  const state = streamStateFor(text);
+  const tail = `${text.slice(state.source.length)}${CARET}`;
+  const tokens = marked.lexer(tail);
+  let length = 0;
+  for (const t of tokens) length += t.raw.length;
+  // marked normalizes line endings, so offsets would no longer map to text.
+  if (length !== tail.length || Object.keys(tokens.links).length || hasRawHtml(tokens)) {
+    return { stable: '', tail: renderAndSanitizeMarkdown(text + CARET) };
+  }
+  let split = 0;
+  let splitAt = 0;
+  for (let i = 0, at = 0; i < tokens.length - 1; i++) {
+    at += tokens[i].raw.length;
+    if (tokens[i].type === 'space' && /\n[^\n]*\n/.test(tokens[i].raw) && startsNewBlock(tail, at)) {
+      split = i + 1;
+      splitAt = at;
+    }
+  }
+  if (split) {
+    state.html += sanitizeRendered(marked.parser(tokens.slice(0, split)));
+    state.source += tail.slice(0, splitAt);
+  }
+  return { stable: state.html, tail: sanitizeRendered(marked.parser(tokens.slice(split))) };
 }
 
 export function renderAssistantMarkdownWithCaret(text) {
