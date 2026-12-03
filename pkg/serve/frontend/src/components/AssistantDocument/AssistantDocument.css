@@ -14,7 +14,7 @@
    frame and cannot emit those spans without exploding the DOM, so it uses the
    caret plus a mask on `.is-live` instead. */
 
-.zl-turn { margin: 0 0 32px; }
+.zl-turn { margin: 0 0 26px; }
 .zl-turn > * + * { margin-top: 16px; }
 
 .zl-prose,

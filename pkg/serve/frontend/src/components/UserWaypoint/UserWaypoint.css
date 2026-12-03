@@ -31,9 +31,9 @@
   display: grid;
   grid-template-columns: 1fr;
   align-items: start;
-  margin: 0 0 16px;
+  margin: 0 0 18px;
   font-size: var(--zl-fs-title);
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--zl-t1);
 }
 
@@ -78,11 +78,17 @@
 .zl-user-cell {
   grid-row: 1;
   position: relative;
+  width: fit-content;
+  max-width: 100%;
   min-width: 0;
-  padding: 10px 14px;
-  border-radius: var(--zl-r-md);
-  background: var(--zl-raised);
-  box-shadow: var(--zl-rim);
+  padding: 12px 15px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--zl-raised) 76%, var(--zl-canvas));
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.045);
+}
+.zl-user.has-skirt .zl-user-cell,
+.zl-user-cell:has(.zl-user-disc) {
+  width: 100%;
 }
 
 .zl-user-body {
