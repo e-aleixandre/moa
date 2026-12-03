@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/e-aleixandre/moa/pkg/provider/antigravity"
 	"math"
 	"os"
 	"os/signal"
@@ -40,6 +41,10 @@ func printUsage() {
 }
 
 func main() {
+	// Models agy advertises are not built in: they must be registered before
+	// any model spec (flags, config) is validated.
+	antigravity.LoadCachedModels()
+
 	// Dispatch subcommands before flag.Parse() (which owns the default flagset).
 	if len(os.Args) > 1 {
 		switch os.Args[1] {

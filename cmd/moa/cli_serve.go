@@ -149,7 +149,6 @@ func runServe(args []string) {
 		UpdateChecker:      release.NewChecker(release.Info{Version: version, Commit: commit, Date: date}),
 		UpdateCheckEnabled: core.IsUpdateCheckEnabled(moaCfg),
 	})
-	antigravity.LoadCachedModels()
 	agy := antigravity.Default(version)
 	agy.CWD = func(sessionID string) string {
 		if sess, ok := mgr.Get(sessionID); ok {

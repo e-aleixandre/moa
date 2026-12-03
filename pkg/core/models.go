@@ -430,6 +430,25 @@ var modelAliases = map[string]string{
 	"muse": "muse-spark-1.3",
 	// Antigravity
 	"gemini": "antigravity",
+	// These name models agy advertises, so they only resolve once its model
+	// catalog has been learned (RegisterProviderModels).
+	"neon":     "agy.gemini-4-neon",
+	"carbon":   "agy.gemini-4-carbon",
+	"argon":    "agy.gemini-4-argon",
+	"hydrogen": "agy.gemini-4-hydrogen",
+}
+
+// aliasTarget returns the model an alias names: a built-in one, or one a
+// provider registered at run time.
+func aliasTarget(alias string) (Model, bool) {
+	full, ok := modelAliases[alias]
+	if !ok {
+		return Model{}, false
+	}
+	if m, ok := knownModels[full]; ok {
+		return m, true
+	}
+	return providerModel(full)
 }
 
 // ResolveModel resolves a model specifier to a fully-populated Model.
@@ -481,6 +500,14 @@ func ValidateModelSpec(spec string) error {
 		// Explicit provider + unknown model ID: accepted as custom.
 		return nil
 	}
+	if full, isAlias := modelAliases[strings.ToLower(strings.TrimSpace(spec))]; isAlias {
+		// The alias is real but its model is not registered: say why, instead
+		// of calling a documented name unknown.
+		if strings.HasPrefix(full, "agy.") {
+			return fmt.Errorf("model %q is %s, which is not available: Antigravity's models are learned from agy, so install agy and open a session with it first", spec, full)
+		}
+		return fmt.Errorf("model %q is %s, which is not available", spec, full)
+	}
 	return fmt.Errorf("unknown model %q (use \"<provider>/<model-id>\" for a custom model)", spec)
 }
 
@@ -507,10 +534,8 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 	}
 
 	// Check alias first.
-	if full, ok := modelAliases[lower]; ok {
-		if m, ok2 := knownModels[full]; ok2 {
-			return m, true, false
-		}
+	if m, ok := aliasTarget(lower); ok {
+		return m, true, false
 	}
 
 	// Direct lookup.
@@ -538,8 +563,8 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 		lowerID := strings.ToLower(modelID)
 
 		// Alias after stripping provider.
-		if full, ok := modelAliases[lowerID]; ok {
-			if m, ok2 := knownModels[full]; ok2 {
+		if _, isAlias := modelAliases[lowerID]; isAlias {
+			if m, ok2 := aliasTarget(lowerID); ok2 {
 				if m.Provider != provider {
 					// Explicit provider mismatches the provider of the known
 					// model the alias resolves to (e.g. "openai/sonnet"). This
