@@ -34,6 +34,8 @@ type bgtSummary struct {
 	relOnce sync.Once
 	// observed counts summarizer calls that carried a fingerprint callback.
 	observed atomic.Int32
+	// noBackup counts summarizer calls whose context excluded the API key.
+	noBackup atomic.Int32
 }
 
 func (s *bgtSummary) open() { s.relOnce.Do(func() { close(s.release) }) }
@@ -41,6 +43,9 @@ func (s *bgtSummary) open() { s.relOnce.Do(func() { close(s.release) }) }
 func (s *bgtSummary) Stream(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
 	if req.Options.OnRequestFingerprint != nil {
 		s.observed.Add(1)
+	}
+	if core.APIBackupExcluded(ctx) {
+		s.noBackup.Add(1)
 	}
 	if s.calls.Add(1) == 1 {
 		close(s.entered)
@@ -509,5 +514,28 @@ func TestBackgroundCompaction_SummarizerRequestsAreNotFingerprinted(t *testing.T
 	}
 	if f.prov.observed.Load() == 0 {
 		t.Fatal("the conversation's own requests lost the callback")
+	}
+}
+
+// A run that must never be paid with the API backup key (a turn woken after a
+// restart) keeps that rule in the compaction it starts in the background.
+func TestBackgroundCompaction_InheritsAPIBackupExclusion(t *testing.T) {
+	f := newBGT(t, nil)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.ag.Send(core.WithoutAPIBackup(context.Background()), "go")
+		done <- err
+	}()
+	f.waitEntered(t)
+	f.sum.open()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	f.ag.WaitBackgroundCompaction()
+	if f.sum.calls.Load() == 0 {
+		t.Fatal("the background compaction never called its summarizer")
+	}
+	if got, all := f.sum.noBackup.Load(), f.sum.calls.Load(); got != all {
+		t.Fatalf("%d of %d summarizer requests may be paid with the API key", all-got, all)
 	}
 }

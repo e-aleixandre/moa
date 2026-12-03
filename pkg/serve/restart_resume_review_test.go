@@ -543,3 +543,75 @@ func TestRestartDamagedLedgerFailsClosed(t *testing.T) {
 	waitRestartWakeDone(t, r3.m)
 	r3.stop()
 }
+
+type rvSubProvider struct {
+	*restartProvider
+	sawSub  chan bool
+	sawBg   chan bool
+	subUsed bool
+}
+
+func (p *rvSubProvider) Stream(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
+	role, text := lastPrompt(req)
+	if role == "user" && strings.Contains(text, "SUBTASK-SYNC") {
+		select {
+		case p.sawSub <- core.APIBackupExcluded(ctx):
+		default:
+		}
+		return simpleResponse("sub done"), nil
+	}
+	if role == "user" && strings.Contains(text, "SUBTASK-ASYNC") {
+		select {
+		case p.sawBg <- core.APIBackupExcluded(ctx):
+		default:
+		}
+		return simpleResponse("sub done"), nil
+	}
+	if role == "user" && strings.HasPrefix(text, "moa restarted") {
+		return toolCallHandlerFor(core.NewMsgID(), "subagent", map[string]any{"task": "SUBTASK-SYNC do it"})(ctx, req)
+	}
+	if role == "tool_result" {
+		if !p.subUsed {
+			p.subUsed = true
+			return toolCallHandlerFor(core.NewMsgID(), "subagent", map[string]any{"task": "SUBTASK-ASYNC do it", "async": true})(ctx, req)
+		}
+		return simpleResponse("ok"), nil
+	}
+	return p.restartProvider.Stream(ctx, req)
+}
+
+// R9: subagents launched by a woken run inherit "never on the API key".
+func TestRestartSubagentsOfWokenRunNeverUseAPIBackup(t *testing.T) {
+	e := newRestartEnv(t)
+	sp := &rvSubProvider{restartProvider: e.prov, sawSub: make(chan bool, 1), sawBg: make(chan bool, 1)}
+	start := func() *running {
+		ctx, cancel := context.WithCancel(context.Background())
+		m := NewManager(ctx, ManagerConfig{
+			ProviderFactory: func(core.Model) (core.Provider, error) { return sp, nil },
+			DefaultModel:    core.Model{ID: "test", Provider: "mock"}, WorkspaceRoot: e.root, MoaCfg: e.cfg,
+			ConfigLoader: isolatedTestConfigLoader(e.t, e.cfg), SessionBaseDir: e.sessions, SchedulePath: e.schedule,
+		})
+		r := &running{m: m, cancel: cancel}
+		r.shutdown = func() { r.once.Do(func() { cancel(); m.Shutdown() }) }
+		t.Cleanup(r.shutdown)
+		return r
+	}
+	r := start()
+	s := e.loose(r, "sub")
+	runLong(t, r, s)
+	r.stop()
+	r2 := start()
+	for name, ch := range map[string]chan bool{"sync": sp.sawSub, "async": sp.sawBg} {
+		select {
+		case ex := <-ch:
+			t.Logf("%s subagent request excluded from the key: %v", name, ex)
+			if !ex {
+				t.Errorf("%s subagent of a woken run may be paid with the API key", name)
+			}
+		case <-time.After(15 * time.Second):
+			t.Errorf("%s subagent never called the provider", name)
+		}
+	}
+	_ = r2
+}
+
