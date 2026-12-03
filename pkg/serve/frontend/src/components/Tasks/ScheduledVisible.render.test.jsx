@@ -7,7 +7,7 @@ import { installMiniDom } from "../../testing/mini-dom.js";
 const realHooks = { ...(await import("../../../node_modules/preact/hooks/dist/hooks.module.js")) };
 mock.module("preact/hooks", () => realHooks);
 const { setState, store } = await import("../../data/store.js");
-const { AgendaRow, RecurringWatch, ScheduledByProject } = await import("./ScheduledVisible.jsx?real-hooks");
+const { AgendaRow, RecurringWatch, ScheduledByProject, __resetScheduledFoldForTests } = await import("./ScheduledVisible.jsx?real-hooks");
 
 const DAY = 86400000;
 const now = Date.parse("2026-10-20T10:00:00Z");
@@ -36,6 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   render(null, root);
+  __resetScheduledFoldForTests();
   setState(saved);
   globalThis.requestAnimationFrame = frames.raf;
   globalThis.cancelAnimationFrame = frames.caf;
@@ -87,4 +88,40 @@ test("For you asks about a recurring task an agent set once it ran 3 times, unti
   setState({ tasks: { list: [daily({ kept_at: now })], details: {} } });
   render(h(RecurringWatch, {}), root);
   expect(text()).not.toContain("Running on its own");
+});
+
+test("For you folds Running on its own once more than two ask, and says what to do when opened", async () => {
+  setState({ owners: { list: [] }, tasks: { list: [daily(), daily({ id: 42, title: "Second" }), daily({ id: 43, title: "Third" })], details: {} } });
+  render(h(RecurringWatch, {}), root);
+  expect(text()).toContain("Running on its own · 3");
+  expect(text()).toContain("Count new delivery notes · Second · Third");
+  expect(text()).not.toContain("Keep running");
+  root.byClass("fy-sec-fold")[0].dispatch("click");
+  await flush();
+  expect(text()).toContain("Keep running");
+  expect(text()).toContain("Keep the ones you want; pause or delete the rest.");
+  // The cost is shown only when it was measured.
+  expect(text()).not.toContain("cost unknown");
+});
+
+test("one or two recurring tasks are not folded, and a measured cost is kept", () => {
+  setState({ owners: { list: [] }, tasks: { list: [daily({ run_stats: { ran: 5, first_at: now - DAY, cost_usd: 1.5 } })], details: {} } });
+  render(h(RecurringWatch, {}), root);
+  expect(text()).toContain("Keep running");
+  expect(text()).toContain("$1.50");
+});
+
+test("Scheduled starts open; folded it keeps the summary and what waits for the user", async () => {
+  setState({ owners: { list: [] } });
+  const late = daily({ id: 50, title: "Needs OK", schedule_state: "late" });
+  const list = [daily(), late, once(1)];
+  render(h(ScheduledByProject, { list }), root);
+  expect(text()).toContain("Count new delivery notes");
+  expect(text()).toContain("Once 1");
+  root.byClass("sv-head-fold")[0].dispatch("click");
+  await flush();
+  expect(text()).toContain("recurring");
+  expect(text()).toContain("Needs OK");
+  expect(text()).not.toContain("Count new delivery notes");
+  expect(text()).not.toContain("Once 1");
 });

@@ -1,6 +1,9 @@
 /* Scheduled tasks always in sight: Tasks' Scheduled section and For you's card. */
 .sv-wrap { padding: 4px 8px 8px; }
 .sv-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px 6px; }
+.sv-head-fold { width: 100%; min-height: 44px; align-items: center; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; box-sizing: border-box; }
+.sv-head-fold .fy-fold-chev { align-self: center; }
+.sv-watch-why { margin: 0; padding: 0 4px 8px; font-size: var(--zl-fs-meta); color: var(--zl-t3); }
 .sv-head-t { font-size: var(--zl-fs-meta); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--zl-t2); }
 .sv-sum { font-size: var(--zl-fs-meta); color: var(--zl-t3); display: inline-flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .sv-sum-rec { color: var(--zl-t1); font-weight: 500; }

@@ -135,3 +135,9 @@ function parentName(cwd = '') {
 export function watchList(list) {
   return openTemplates(list).filter((t) => isRepeat(t) && t.created_by_session_id && stateOf(t) !== 'paused' && (t.run_stats?.ran || 0) >= 3 && !t.kept_at);
 }
+
+// watchFolded — "Running on its own" starts folded once more than two tasks
+// ask (like Requests); the user's own choice wins as soon as he makes one.
+export function watchFolded(chosen, count) {
+  return chosen ?? count > 2;
+}

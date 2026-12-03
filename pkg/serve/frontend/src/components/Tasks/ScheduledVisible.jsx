@@ -8,7 +8,7 @@ import { deletePath, errorText } from "../../data/tasks-model.js";
 import { deviceZone, isRepeat, lateRun, schedRight, stateOf } from "../../data/schedule-model.js";
 import {
   byProject, bucketOf, costWords, creatorWords, lastRunWords, nextWords, openTemplates, projectOf, recurrenceWords, runsWords,
-  staleKind, staleWords, watchList,
+  staleKind, staleWords, watchFolded, watchList,
 } from "../../data/scheduled-visible.js";
 import { useNow } from "./Scheduled.jsx";
 import "./ScheduledVisible.css";
@@ -129,6 +129,14 @@ function Summary({ rows }) {
   return <span class="sv-sum">{parts.map((p, i) => <>{i > 0 && <span class="sv-sep">·</span>}{p}</>)}</span>;
 }
 
+// The user's own fold of Scheduled survives a trip to another screen. It
+// starts OPEN (decisions/programar-tareas, 20/10: what runs on its own must be
+// seen without looking for it); folding it is his choice, and the summary line
+// keeps saying what runs while it is folded.
+let scheduledFolded = false;
+let watchChosen = null;
+export function __resetScheduledFoldForTests() { scheduledFolded = false; watchChosen = null; }
+
 // ScheduledByProject — Scheduled on top of Tasks, grouped by project: what
 // waits for you and every recurring task always shown (never behind "Show
 // all"), two once tasks per project then "N more", and the once tasks that
@@ -140,15 +148,23 @@ export function ScheduledByProject({ list, phone, onSelect, selected, single }) 
   const stale = rows.filter((t) => bucketOf(t) === "stale");
   const [more, setMore] = useState({});
   const [staleOpen, setStaleOpen] = useState(false);
+  const [folded, setFoldedState] = useState(scheduledFolded);
+  const setFolded = (f) => { scheduledFolded = f; setFoldedState(f); };
   const groups = useMemo(() => byProject(live), [live.map((t) => `${t.id}:${t.revision}`).join(",")]);
   if (!rows.length) return null;
   return (
     <div class={`sv-wrap${phone ? " is-phone" : ""}`} role="listbox" aria-label="Scheduled">
-      <div class="sv-head"><span class="sv-head-t">Scheduled</span><Summary rows={rows} /></div>
+      <button type="button" class="sv-head sv-head-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+        <ChevronRight size={14} class={`fy-fold-chev${folded ? "" : " is-open"}`} aria-hidden="true" />
+        <span class="sv-head-t">Scheduled</span><Summary rows={rows} />
+      </button>
       {groups.map((g) => {
         const pinned = (t) => isRepeat(t) || stateOf(t) === "late";
-        const rec = g.rows.filter(pinned);
-        const once = g.rows.filter((t) => !pinned(t));
+        // Folded, only what waits for the user stays on screen.
+        const shown = folded ? g.rows.filter((t) => stateOf(t) === "late") : g.rows;
+        if (!shown.length) return null;
+        const rec = shown.filter(pinned);
+        const once = shown.filter((t) => !pinned(t));
         const limit = more[g.key] ? once.length : 2;
         return (
           <section class="sv-proj" key={g.key}>
@@ -163,7 +179,7 @@ export function ScheduledByProject({ list, phone, onSelect, selected, single }) 
           </section>
         );
       })}
-      {stale.length > 0 && (
+      {stale.length > 0 && !folded && (
         <section class="sv-proj">
           <Fold label="Didn't run" n={stale.length} open={staleOpen} setOpen={setStaleOpen} attn phone={phone} />
           {staleOpen && stale.map((t) => <AgendaRow key={t.id} t={t} phone={phone} onSelect={onSelect} selected={selected === t.id} {...ctx} />)}
@@ -178,17 +194,30 @@ export function ScheduledByProject({ list, phone, onSelect, selected, single }) 
 export function RecurringWatch({ phone }) {
   const list = useStore((st) => tasksSlice(st).list);
   const ctx = useCtx();
+  const [chosen, setChosen] = useState(watchChosen);
   const rows = watchList(list);
   if (!rows.length) return null;
+  const folded = watchFolded(chosen, rows.length);
+  const setFolded = (f) => { watchChosen = f; setChosen(f); };
+  const foldable = rows.length > 2;
   return (
     <section class="fy-sec sv-watch">
-      <div class="fy-sec-head"><span class="fy-sec-t">Running on its own</span></div>
-      {rows.map((t) => (
+      {foldable ? (
+        <button type="button" class="fy-sec-head fy-sec-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+          <span class="fy-sec-t">Running on its own · {rows.length}</span>
+          {folded && <span class="fy-sum">{rows.map((t) => t.title).join(" · ")}</span>}
+          <ChevronRight size={14} class={`fy-fold-chev${folded ? "" : " is-open"}`} aria-hidden="true" />
+        </button>
+      ) : (
+        <div class="fy-sec-head"><span class="fy-sec-t">Running on its own</span></div>
+      )}
+      {!folded && <p class="sv-watch-why">Each ran 3 times or more on its own. Keep the ones you want; pause or delete the rest.</p>}
+      {!folded && rows.map((t) => (
         <div class={`sv-card${phone ? " is-phone" : ""}`} key={t.id}>
           <div class="sv-card-t"><Repeat size={15} aria-hidden="true" />{t.title}</div>
           <div class="sv-card-b">
             {recurrenceWords(t, ctx.tz)} since {new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: ctx.tz }).format(t.run_stats.first_at)}
-            {" · "}{t.run_stats.ran} runs · <span class="sv-unknown">{costWords(t)}</span>
+            {" · "}{t.run_stats.ran} runs{Number.isFinite(t.run_stats.cost_usd) ? ` · ${costWords(t)}` : ""}
           </div>
           <div class="sv-card-b">{projectOf(t)} · {creatorWords(t, ctx.owners)} · next {nextWords(t, ctx.now, ctx.tz)}</div>
           <div class="sv-card-acts">
