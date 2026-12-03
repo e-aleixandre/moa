@@ -507,9 +507,11 @@ func decodeSummaryPrefix(r io.Reader) (Summary, bool) {
 				return Summary{}, false
 			}
 		case "metadata":
-			if err := dec.Decode(&sum.Metadata); err != nil {
+			meta, ok := decodeSummaryMetadata(dec)
+			if !ok {
 				return Summary{}, false
 			}
+			sum.Metadata = meta
 		default:
 			// Unknown/uninteresting field (version, leaf_id,
 			// compaction_epoch, ...): decode-and-discard to advance past
@@ -525,6 +527,53 @@ func decodeSummaryPrefix(r io.Reader) (Summary, bool) {
 		return Summary{}, false
 	}
 	return sum, true
+}
+
+// decodeSummaryMetadata decodes a session's metadata object for Summary while
+// discarding heavy keys (mcp_tools) that session listings never read. Full
+// Load/LoadReadOnly still decode the complete metadata map.
+func decodeSummaryMetadata(dec *json.Decoder) (map[string]any, bool) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if tok == nil {
+		return nil, true
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil, false
+	}
+	meta := make(map[string]any)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, false
+		}
+		if key == MetaMCPTools {
+			var discard json.RawMessage
+			if err := dec.Decode(&discard); err != nil {
+				return nil, false
+			}
+			continue
+		}
+		var val any
+		if err := dec.Decode(&val); err != nil {
+			return nil, false
+		}
+		meta[key] = val
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if d, ok := endTok.(json.Delim); !ok || d != '}' {
+		return nil, false
+	}
+	return meta, true
 }
 
 // Delete removes a session by ID.
