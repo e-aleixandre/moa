@@ -228,10 +228,15 @@ if (typeof document !== 'undefined') {
 }
 
 // parseMarkdown runs the configured marked pipeline (with our custom code/table
-// renderers) WITHOUT sanitization. Exposed so tests can exercise the real
-// renderer; production always goes through renderMarkdown, which sanitizes.
+// renderers and trailing Book delta closing block) WITHOUT sanitization.
+// Exposed so tests can exercise the real renderer; production always goes
+// through renderMarkdown, which sanitizes.
 export function parseMarkdown(text) {
-  return marked.parse(text);
+  const split = splitBookDelta(text);
+  if (!split) return marked.parse(text);
+  const bodyHtml = split.body ? marked.parse(split.body) : '';
+  const deltaHtml = marked.parse(split.delta);
+  return `${bodyHtml}<div class="zl-book-delta"><div class="zl-book-delta-label">Book delta</div>${deltaHtml}</div>`;
 }
 
 export function parseUserMarkdown(text) {
@@ -326,8 +331,47 @@ function sanitizeRendered(raw) {
   }
 }
 
+const BOOK_DELTA_HEADING = /^#{2,3}\s+Book\s+delta\s*$/i;
+const ANY_TOP_HEADING = /^#{1,3}\s+\S/;
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+
+// Detects a trailing `## Book delta` (or `### Book delta`) section outside
+// fenced code blocks so it renders as a quiet closing metadata block instead
+// of competing visually with the main answer.
+export function splitBookDelta(text) {
+  if (typeof text !== 'string' || !text) return null;
+  const lines = text.split('\n');
+  let fence = null;
+  let matchIndex = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceMatch = line.match(FENCE_RE);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!fence) {
+        fence = { char: marker[0], len: marker.length };
+      } else if (marker[0] === fence.char && marker.length >= fence.len && line.trim() === marker) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence) continue;
+    const trimmed = line.trim();
+    if (BOOK_DELTA_HEADING.test(trimmed)) {
+      matchIndex = i;
+    } else if (matchIndex !== -1 && ANY_TOP_HEADING.test(trimmed)) {
+      matchIndex = -1;
+    }
+  }
+  if (matchIndex === -1) return null;
+  const body = lines.slice(0, matchIndex).join('\n').trimEnd();
+  const delta = lines.slice(matchIndex + 1).join('\n').trim();
+  if (!delta) return null;
+  return { body, delta };
+}
+
 function renderAndSanitizeMarkdown(text) {
-  return sanitizeRendered(marked.parse(text));
+  return sanitizeRendered(parseMarkdown(text));
 }
 
 export function renderMarkdown(text) {

@@ -54,17 +54,60 @@
 }
 .zl-prose em { font-style: italic; color: var(--zl-t2); }
 .zl-prose strong, .zl-turn strong { font-weight: 600; color: var(--zl-t1); }
-/* Inline code is data: mono, one size down, a control-tone chip. */
+/* Inline code is data: mono, one size down, a quiet borderless tint so
+   multiple identifiers in one sentence do not chop prose into bordered boxes. */
 .zl-prose code,
 .zl-turn code {
-  padding: 1px 5px;
-  border-radius: var(--zl-r-sm);
-  background: var(--zl-raised);
-  box-shadow: var(--zl-rim);
+  padding: 1px 4.5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.055);
   font-family: var(--mono);
-  font-size: 0.875em;
+  font-size: 0.84em;
   color: var(--zl-t2);
 }
+
+@media (max-width: 720px) {
+  .zl-prose ol, .zl-prose ul,
+  .zl-turn > ol, .zl-turn > ul { padding-left: 1.25em; }
+  .zl-prose li, .zl-turn li { padding-left: 0.15em; }
+  .zl-prose li::marker, .zl-turn li::marker { color: var(--zl-t4); }
+}
+
+/* Trailing `## Book delta` section: quiet closing metadata block so the main
+   answer keeps visual priority while every delta remains readable at a glance. */
+.zl-prose .zl-book-delta {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--zl-line);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--zl-t3);
+}
+.zl-prose .zl-book-delta-label {
+  margin: 0 0 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--zl-t4);
+}
+.zl-prose .zl-book-delta p { margin: 0 0 0.5em; }
+.zl-prose .zl-book-delta ul,
+.zl-prose .zl-book-delta ol {
+  margin: 0;
+  padding-left: 1.15em;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+.zl-prose .zl-book-delta li { margin: 0 0 0.25em; padding-left: 0.1em; }
+.zl-prose .zl-book-delta li:last-child { margin-bottom: 0; }
+.zl-prose .zl-book-delta li::marker { color: var(--zl-t4); }
+.zl-prose .zl-book-delta code {
+  padding: 0.5px 3.5px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 0.88em;
+}
+.zl-prose .zl-book-delta > :last-child { margin-bottom: 0; }
 
 .zl-transcript.is-dense .zl-prose,
 .zl-transcript.is-dense .zl-turn > p { font-size: var(--zl-fs-body); line-height: 1.55; }
