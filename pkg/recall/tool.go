@@ -24,7 +24,7 @@ const (
 	idBytes        = 64
 	titleBytes     = 80
 	windowItemMax  = 600
-	defaultLimit   = 15
+	defaultLimit   = 10
 	maxLimit       = 40
 	defaultList    = 20
 	maxList        = 50
@@ -61,7 +61,7 @@ func (s *Service) Tool(c Caller) core.Tool {
 				"from": {"type": "string", "description": "search/sessions: on or after this date (YYYY-MM-DD)"},
 				"to": {"type": "string", "description": "search/sessions: before this date (YYYY-MM-DD)"},
 				"order": {"type": "string", "enum": ["relevance", "newest"], "description": "search: default relevance"},
-				"limit": {"type": "integer", "description": "search: 1-40 (default 15); sessions: 1-50 (default 20)"},
+				"limit": {"type": "integer", "description": "search: 1-40 (default 10); sessions: 1-50 (default 20)"},
 				"offset": {"type": "integer", "description": "search/sessions: skip this many results. read: byte offset to continue a long message"},
 				"ref": {"type": "string", "description": "read/around: a citation, sess:<id>#<msg_id>, or sess:<id>:<job> for a subagent"},
 				"id": {"type": "string", "description": "read/around: message id, with session"},
