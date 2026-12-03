@@ -42,7 +42,7 @@ const PANEL_ICONS = {
   book: <path d="M3 3.5h4.5c1 0 1.5.5 1.5 1.5v7c0-1-.5-1.5-1.5-1.5H3zM13 3.5H8.5C7.5 3.5 7 4 7 5v7c0-1 .5-1.5 1.5-1.5H13z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />,
   usage: <><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M8 8V4.5M8 8l2.5 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></>,
   mcp: <path d="M5 2v3M11 2v3M3.5 5h9v3a4.5 4.5 0 0 1-9 0zM8 12.5V15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />,
-  artifacts: <path d="M3.5 2.5h6l3 3v8h-9z M9.5 2.5v3h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />,
+  artifacts: <path d="M8 1.5L1.5 4.7 8 8l6.5-3.3zM1.5 8L8 11.3 14.5 8M1.5 11.3L8 14.5l6.5-3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />,
   tasks: <path d="M2.5 4.2l1.3 1.3 2.2-2.4M2.5 10.2l1.3 1.3 2.2-2.4M8.5 4.5H14M8.5 10.5H14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />,
 };
 

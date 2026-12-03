@@ -2,7 +2,7 @@ import { useRef, useCallback, useEffect, useState } from "preact/hooks";
 import { Paperclip, X, Loader2, PhoneCall, PhoneOff, TriangleAlert } from "lucide-preact";
 import { MentionSuggestions } from "../../components/MentionSuggestions/MentionSuggestions.jsx";
 import { MentionMirror } from "./MentionMirror.jsx";
-import { ActionMenu } from "../../components/ActionMenu/ActionMenu.jsx";
+import { PlusSheet } from "./PlusSheet.jsx";
 import { useVoiceGesture } from "../../hooks/useVoiceGesture.js";
 import { MicButton } from "../../components/MicButton/MicButton.jsx";
 import {
@@ -1430,14 +1430,11 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       )}
       <div class="zl-controls">
         {plusActions.length > 0 ? (
-          <ActionMenu
+          <PlusSheet
             open={plusMenuOpen}
             onOpenChange={setPlusMenuOpen}
             icon={AttachIcon}
             label="More"
-            triggerClass="zl-attach"
-            triggerSize={18}
-            placement="up"
             disabled={contentSendPending}
             actions={[
               { id: "attach", icon: Paperclip, label: "Attach files", onClick: handleAttachClick },

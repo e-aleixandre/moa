@@ -639,7 +639,7 @@ test("the desktop + opens the file picker directly, with no menu", () => {
   refs.length = 0;
   const tree = Composer({ sessionId: "s1", session: { state: "idle" } });
   const nodes = descendants(tree);
-  expect(nodes.some((node) => node.type?.name === "ActionMenu")).toBe(false);
+  expect(nodes.some((node) => node.type?.name === "PlusSheet")).toBe(false);
   const plus = nodes.find((node) => node.props?.class === "zl-attach");
   expect(plus.props["aria-label"]).toBe("Attach");
 
@@ -691,7 +691,7 @@ test("the mic button is offered whenever voice works, in both densities", async 
   expect(source).not.toMatch(/voiceButtonMode|usesVoiceSendButton|micMode|voiceOwnsButton/);
 });
 
-test("plusActions turn + into a menu whose first entry is still Attach files", () => {
+test("plusActions turn + into a sheet whose first entry is still Attach files", () => {
   refs.length = 0;
   let previewed = 0;
   const tree = Composer({
@@ -700,9 +700,10 @@ test("plusActions turn + into a menu whose first entry is still Attach files", (
     compact: true,
     plusActions: [{ id: "preview", icon: () => null, label: "Live preview", onClick: () => { previewed += 1; } }],
   });
-  const menu = descendants(tree).find((node) => node.type?.name === "ActionMenu");
+  const nodes = descendants(tree);
+  const menu = nodes.find((node) => node.type?.name === "PlusSheet");
   expect(menu).toBeTruthy();
-  expect(menu.props.placement).toBe("up");
+  expect(nodes.some((node) => node.type?.name === "ActionMenu")).toBe(false);
   expect(menu.props.actions.map((a) => a.label)).toEqual(["Attach files", "Live preview"]);
 
   let clicked = 0;

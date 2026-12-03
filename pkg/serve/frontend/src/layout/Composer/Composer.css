@@ -234,10 +234,9 @@
 
 /* ── What the prototype never had ───────────────────────────────────────── */
 
-/* The + is a menu on the phone (Live preview, Artifacts). Its wrapper must
-   not inflate the flex row; the trigger inside wears `.zl-attach`. */
-.zl-composer .action-menu { flex: none; }
-.zl-composer .action-menu-trigger.zl-attach { width: 44px; height: 44px; }
+/* The + opens a sheet on the phone (Live preview, Artifacts); its trigger
+   wears `.zl-attach`. */
+.zl-composer .zl-attach-plus { flex: none; width: 44px; height: 44px; }
 
 .zl-composer .cache-warn,
 .zl-composer .attach-preview-strip,
@@ -580,3 +579,26 @@
 @media (pointer: coarse) {
   .zl-composer .cache-warn-action { min-height: 36px; }
 }
+
+/* The rows of the + sheet: the label next to its icon, 44px tall, one step
+   quieter until used -- the same look the popover's rows had. */
+.plus-sheet-list { display: flex; flex-direction: column; gap: 2px; padding-bottom: 4px; }
+.plus-sheet-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: none;
+  color: var(--zl-t1);
+  font: inherit;
+  font-size: var(--zl-fs-body);
+  text-align: left;
+  cursor: pointer;
+}
+.plus-sheet-item svg { flex: none; color: var(--zl-t3); }
+.plus-sheet-item.is-active svg { color: var(--zl-t1); }
+.plus-sheet-item:active, .plus-sheet-item:focus-visible { background: var(--zl-hi); outline: none; }
