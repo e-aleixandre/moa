@@ -1197,7 +1197,7 @@ func (m *Manager) CloseSession(id string) error {
 		m.mu.Unlock()
 		// Not loaded. Report whether it exists at all, so a stale client that
 		// closes a deleted session gets a 404 instead of a silent success.
-		if _, _, err := session.FindSessionReadOnly(m.sessionBaseDir, id); err != nil {
+		if _, err := session.FindSessionStoreReadOnly(m.sessionBaseDir, id); err != nil {
 			if errors.Is(err, session.ErrNotFound) {
 				return ErrNotFound
 			}

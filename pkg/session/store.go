@@ -910,19 +910,28 @@ func findSession(baseDir, id string, load func(*FileStore, string) (*Session, er
 // read or whose header does not identify it is a real error, so callers can
 // answer 404 and 500 differently.
 func FindSessionStoreReadOnly(baseDir, id string) (*FileStore, error) {
+	_, store, err := FindSessionSummaryReadOnly(baseDir, id)
+	return store, err
+}
+
+// FindSessionSummaryReadOnly locates the project store owning a session and
+// returns its decoded header Summary without reading its conversation history.
+// Callers that only inspect header fields (title, updated, metadata) avoid
+// loading multi-megabyte transcripts off disk.
+func FindSessionSummaryReadOnly(baseDir, id string) (Summary, *FileStore, error) {
 	if err := ValidateID(id); err != nil {
-		return nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
+		return Summary{}, nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
 	}
 	if baseDir == "" {
 		var err error
 		baseDir, err = defaultBaseDir()
 		if err != nil {
-			return nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
+			return Summary{}, nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
 		}
 	}
 	entries, err := os.ReadDir(baseDir)
 	if err != nil {
-		return nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
+		return Summary{}, nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
@@ -935,19 +944,19 @@ func FindSessionStoreReadOnly(baseDir, id string) (*FileStore, error) {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return nil, fmt.Errorf("session %s: open: %w", id, err)
+			return Summary{}, nil, fmt.Errorf("session %s: open: %w", id, err)
 		}
 		sum, ok := decodeSummaryPrefix(f)
 		_ = f.Close()
 		if !ok {
-			return nil, fmt.Errorf("session %s: unreadable header", id)
+			return Summary{}, nil, fmt.Errorf("session %s: unreadable header", id)
 		}
 		if sum.ID != id {
-			return nil, fmt.Errorf("session %s: header identifies %q", id, sum.ID)
+			return Summary{}, nil, fmt.Errorf("session %s: header identifies %q", id, sum.ID)
 		}
-		return store, nil
+		return sum, store, nil
 	}
-	return nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
+	return Summary{}, nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
 }
 
 // DeleteByID searches all project stores under baseDir and deletes the session.

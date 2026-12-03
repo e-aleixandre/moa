@@ -278,14 +278,14 @@ func (m *Manager) sessionDestination(id string) (tasks.Destination, string, erro
 	if sess, ok := m.Get(id); ok {
 		return tasks.Destination{SessionID: id, ProjectKey: m.projectKey(sess.CWD), ProjectCWD: sess.CWD}, "", nil
 	}
-	saved, _, err := session.FindSessionReadOnly(m.sessionBaseDir, id)
+	saved, _, err := session.FindSessionSummaryReadOnly(m.sessionBaseDir, id)
 	if errors.Is(err, session.ErrNotFound) {
 		return tasks.Destination{}, tasks.ReasonSessionDeleted, nil
 	}
 	if err != nil {
 		return tasks.Destination{}, "", err
 	}
-	_, cwd, _, _ := saved.RuntimeMeta()
+	cwd, _ := saved.Metadata[session.MetaCWD].(string)
 	if cwd == "" {
 		cwd = m.workspaceRoot
 	}

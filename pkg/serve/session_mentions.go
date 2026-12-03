@@ -263,13 +263,14 @@ func handleMentionSessions(mgr *Manager) http.HandlerFunc {
 				continue
 			}
 			if info.State == StateSaved {
-				current, _, err := session.FindSessionReadOnly(mgr.sessionBaseDir, info.ID)
+				current, _, err := session.FindSessionSummaryReadOnly(mgr.sessionBaseDir, info.ID)
 				if err != nil {
 					continue
 				}
 				cwd, _ := current.Metadata[session.MetaCWD].(string)
-				if current.Kind() == session.KindOwner || cwd == "" || !sameKey(cwd) ||
-					(selfKind == session.KindOwner && current.OwnerDetached()) ||
+				kind, _ := current.Metadata[session.MetaKind].(string)
+				if kind == session.KindOwner || cwd == "" || !sameKey(cwd) ||
+					(selfKind == session.KindOwner && session.OwnerDetachedIn(current.Metadata)) ||
 					(query != "" && !strings.Contains(strings.ToLower(current.Title), query)) {
 					continue
 				}
