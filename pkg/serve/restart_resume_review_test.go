@@ -29,15 +29,37 @@ func markAPIKey(t *testing.T, s *ManagedSession) {
 	time.Sleep(100 * time.Millisecond)
 }
 
-// noRestartNoteWithin fails if the session gets a wake note in the window.
-func noRestartNoteWithin(t *testing.T, m *Manager, id string, window time.Duration) {
+// noRestartNote fails if the session gets a wake note: it waits for this
+// process's wake to be over, then gives a note already sent time to land.
+func noRestartNote(t *testing.T, m *Manager, id string) {
 	t.Helper()
-	deadline := time.Now().Add(window)
+	waitRestartWakeDone(t, m)
+	deadline := time.Now().Add(300 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		if note, ok := restartNote(m, id); ok {
 			t.Fatalf("session %s was woken:\n%s", id, note)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitRestartWakeDone waits for the wake goroutine, if this process has one.
+func waitRestartWakeDone(t *testing.T, m *Manager) {
+	t.Helper()
+	l := m.restart
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	done := l.wakeDone
+	l.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the restart wake did not finish")
 	}
 }
 
@@ -87,7 +109,7 @@ func TestRestartErroredSessionIsNotWoken(t *testing.T) {
 	r.stop()
 
 	r2 := e.start()
-	noRestartNoteWithin(t, r2.m, s.ID, 2*time.Second)
+	noRestartNote(t, r2.m, s.ID)
 }
 
 // P1-2 (R4): the owner is told that a child's cut turn was paid with the API
@@ -171,7 +193,8 @@ func TestRestartBlockedOwnerStillGetsItsChildren(t *testing.T) {
 			t.Fatalf("owner's list lacks %q:\n%s", want, text)
 		}
 	}
-	time.Sleep(time.Second)
+	waitRestartWakeDone(t, r2.m)
+	time.Sleep(300 * time.Millisecond)
 	e.prov.mu.Lock()
 	reported := len(e.prov.reports)
 	e.prov.mu.Unlock()
@@ -191,12 +214,12 @@ func TestRestartSwitchOffForgetsTheLedger(t *testing.T) {
 
 	setResumeAfterRestart(e, false)
 	r2 := e.start()
-	noRestartNoteWithin(t, r2.m, s.ID, 500*time.Millisecond)
+	noRestartNote(t, r2.m, s.ID)
 	r2.stop()
 
 	setResumeAfterRestart(e, true)
 	r3 := e.start()
-	noRestartNoteWithin(t, r3.m, s.ID, 2*time.Second)
+	noRestartNote(t, r3.m, s.ID)
 }
 
 // P2-2 (R2): the restart that applies "off" is run by the binary with it on,
@@ -229,11 +252,12 @@ func TestRestartSwitchOffStillTellsOwner(t *testing.T) {
 	if !strings.Contains(text, a.ID) {
 		t.Fatalf("owner notice lacks the child:\n%s", text)
 	}
-	time.Sleep(time.Second)
+	waitRestartWakeDone(t, r2.m)
+	time.Sleep(300 * time.Millisecond)
 	if ownerNoticeRan(ownSess) {
 		t.Fatal("the owner was woken with the switch off")
 	}
-	noRestartNoteWithin(t, r2.m, a.ID, 200*time.Millisecond)
+	noRestartNote(t, r2.m, a.ID)
 }
 
 // P2-2: a cut recorded long ago is not woken: the next start is not a
@@ -271,7 +295,7 @@ func TestRestartOldCutIsNotWoken(t *testing.T) {
 	}
 
 	r2 := e.start()
-	noRestartNoteWithin(t, r2.m, s.ID, 2*time.Second)
+	noRestartNote(t, r2.m, s.ID)
 	pollUntil(t, 5*time.Second, "news naming the old cut", func() bool {
 		for _, n := range restartNewsItems(t, r2.m) {
 			if strings.Contains(n.Title+n.Body, "long ago") {
@@ -306,7 +330,7 @@ func TestRestartPendingWakeDroppedAfterUserContinued(t *testing.T) {
 
 	shortenRestartWake(t, 0, 300*time.Millisecond)
 	r3 := e.start()
-	noRestartNoteWithin(t, r3.m, s.ID, 2*time.Second)
+	noRestartNote(t, r3.m, s.ID)
 }
 
 // P2-3: the user writing to a cut session before its turn to be woken
@@ -327,7 +351,7 @@ func TestRestartWakeSkipsSessionTheUserResumed(t *testing.T) {
 	if _, _, _, err := r2.m.Send(s2.ID, "user goes on", nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	noRestartNoteWithin(t, r2.m, s.ID, 2500*time.Millisecond)
+	noRestartNote(t, r2.m, s.ID)
 }
 
 // P2-4: the turn a wake starts, a loose session's or an owner's, can never
@@ -387,8 +411,7 @@ func TestRestartOneNewsPerRestartOutsideSessions(t *testing.T) {
 	r2 := e.start()
 	waitRestartNote(t, r2.m, l1.ID)
 	waitRestartNote(t, r2.m, l2.ID)
-	pollUntil(t, 10*time.Second, "restart news", func() bool { return len(restartNewsItems(t, r2.m)) > 0 })
-	time.Sleep(time.Second)
+	waitRestartWakeDone(t, r2.m)
 	items := restartNewsItems(t, r2.m)
 	if len(items) != 1 {
 		t.Fatalf("restart news items = %d, want one per restart: %+v", len(items), items)
@@ -511,12 +534,12 @@ func TestRestartDamagedLedgerFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r2 := e.start()
-	noRestartNoteWithin(t, r2.m, s.ID, time.Second)
+	noRestartNote(t, r2.m, s.ID)
 	r2.stop()
 	if err := os.WriteFile(path, []byte(`{"boots":null,"running":{"x":null},"pending":{"y":{}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r3 := e.start()
-	time.Sleep(time.Second)
+	waitRestartWakeDone(t, r3.m)
 	r3.stop()
 }
