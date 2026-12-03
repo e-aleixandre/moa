@@ -300,18 +300,17 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 6px 0 7px;
+  padding: 0 7px 0 8px;
   border: 0;
-  border-radius: var(--zl-r-md);
-  background: var(--zl-control);
-  box-shadow: var(--zl-rim);
-  color: var(--zl-t2);
+  border-radius: 8px;
+  background: var(--zl-hi);
+  color: var(--zl-t3);
   font-family: inherit;
   cursor: pointer;
   transition: background var(--motion-hover) ease, color var(--motion-hover) ease;
 }
 @media (hover: hover) {
-  .zl-live-tally:hover { background: var(--zl-raised); color: var(--zl-t1); box-shadow: var(--zl-rim-2); }
+  .zl-live-tally:hover { background: var(--zl-raised); color: var(--zl-t1); }
   .zl-live-tally.is-waiting:hover {
     color: var(--zl-yellow);
     background: color-mix(in srgb, var(--zl-yellow) 20%, var(--zl-control));
@@ -344,9 +343,8 @@
   height: 28px;
   padding: 0 10px 0 8px;
   border: 0;
-  border-radius: var(--zl-r-md);
-  background: var(--zl-control);
-  box-shadow: var(--zl-rim);
+  border-radius: 8px;
+  background: var(--zl-hi);
   color: var(--zl-t2);
   font-family: inherit;
   font-size: var(--zl-fs-meta);
@@ -357,7 +355,7 @@
 }
 .zl-live-stop svg { color: var(--zl-t3); }
 @media (hover: hover) {
-  .zl-live-stop:hover { background: var(--zl-raised); color: var(--zl-t1); box-shadow: var(--zl-rim-2); }
+  .zl-live-stop:hover { background: var(--zl-raised); color: var(--zl-t1); }
 }
 .zl-live-stop:focus-visible {
   outline: 2px solid var(--zl-accent);
@@ -520,10 +518,9 @@ div.zl-live-row { cursor: default; }
 .mconv .zl-live-stop::before {
   content: "";
   position: absolute;
-  inset: 4px 0;
-  border-radius: var(--zl-r-md);
+  inset: 6px 0;
+  border-radius: 8px;
   background: var(--zl-hi);
-  box-shadow: var(--zl-rim);
 }
 .zl-phone .zl-live-stop.is-armed::before,
 .mconv .zl-live-stop.is-armed::before {
@@ -536,10 +533,9 @@ div.zl-live-row { cursor: default; }
 .mconv .zl-live-tally::before {
   content: "";
   position: absolute;
-  inset: 4px 0;
-  border-radius: var(--zl-r-md);
+  inset: 6px 0;
+  border-radius: 8px;
   background: var(--zl-hi);
-  box-shadow: var(--zl-rim);
 }
 @media (hover: hover) {
   .zl-phone .zl-live-tally:hover::before,
