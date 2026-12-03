@@ -82,6 +82,10 @@ type Report struct {
 	// was not an orderly shutdown: its linked tasks whose session was working
 	// and is not any more. The other fields are empty.
 	RestartTasks []ReportTask `json:"restart_tasks,omitempty"`
+	// RestartSessions makes the entry the single notice an owner gets when a
+	// moa restart cut its sessions, its own conversation included: none of
+	// them continues on its own. The other fields are empty. Additive.
+	RestartSessions []ReportRestartSession `json:"restart_sessions,omitempty"`
 	// EndedAtMs is when the turn's text was final (UTC milliseconds): a
 	// question of the session answered after it is something the text does
 	// not know. Zero for an outbox written before the field.
@@ -108,6 +112,27 @@ type ReportTask struct {
 	ID        int64  `json:"id"`
 	Title     string `json:"title"`
 	SessionID string `json:"session_id,omitempty"`
+}
+
+// ReportRestartSession is one session a moa restart cut, as its owner reads it.
+type ReportRestartSession struct {
+	SessionID string `json:"session_id"`
+	Title     string `json:"title,omitempty"`
+	// Own marks the owner's own conversation.
+	Own bool `json:"own,omitempty"`
+	// Crashed: moa died without an orderly shutdown, so the session's last
+	// turn may not have been saved and what was running is unknown.
+	Crashed bool   `json:"crashed,omitempty"`
+	Doing   string `json:"doing,omitempty"`
+	// Tools are the calls the restart cut, Subagents the subagent jobs and
+	// Jobs the background bash commands that died with it, Queue the
+	// messages that were waiting and were never delivered.
+	Tools     []string `json:"tools,omitempty"`
+	Subagents []string `json:"subagents,omitempty"`
+	Jobs      []string `json:"jobs,omitempty"`
+	Queue     []string `json:"queue,omitempty"`
+	// Chain is how many restarts in a row cut it.
+	Chain int `json:"chain,omitempty"`
 }
 
 // ReportNextRun is a session's next scheduled run.

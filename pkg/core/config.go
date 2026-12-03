@@ -257,6 +257,12 @@ func IsAskUserAsync(cfg MoaConfig, def bool) bool {
 	return def
 }
 
+// IsResumeAfterRestartEnabled returns whether moa wakes the sessions a restart
+// cut. On by default.
+func IsResumeAfterRestartEnabled(cfg MoaConfig) bool {
+	return cfg.ResumeAfterRestart == nil || *cfg.ResumeAfterRestart
+}
+
 // IsUpdateCheckEnabled returns whether release update checks are enabled.
 // They are enabled by default; MOA_NO_UPDATE_CHECK=1 is handled by pkg/release.
 func IsUpdateCheckEnabled(cfg MoaConfig) bool {
@@ -780,6 +786,8 @@ func mergeConfigs(base, override MoaConfig) MoaConfig {
 	// Event sources carry webhook secrets and are global-only: a project
 	// config must not add a hook or override a secret.
 	merged.Events = base.Events
+	// What happens after a restart is the server's policy, not a project's.
+	merged.ResumeAfterRestart = base.ResumeAfterRestart
 	merged.SubagentMaxConcurrent = mergeScalar(base.SubagentMaxConcurrent, override.SubagentMaxConcurrent)
 	return merged
 }

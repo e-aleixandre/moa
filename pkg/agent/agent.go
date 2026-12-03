@@ -2114,6 +2114,9 @@ func (a *Agent) Abort() {
 // status marker, not real assistant text).
 const MarkerRunTimedOut = "(run timed out)"
 
+// MarkerMoaRestarted is the marker of a run cut by the moa process stopping.
+const MarkerMoaRestarted = "(interrupted: moa restarted)"
+
 // interruptedMarkerText returns the text for the synthetic assistant message
 // inserted when a run ends before the model replied. It reflects the actual
 // cause so a provider failure is never mislabeled as a user interruption.
@@ -2128,12 +2131,16 @@ const MarkerRunTimedOut = "(run timed out)"
 //	deadline (timeout) → cancel (user abort) → quota → other error.
 //
 // A genuine abort wins even if a provider error also arrived in the same
-// unwind: the user's explicit stop is the intent to record.
+// unwind: the user's explicit stop is the intent to record. A cancellation
+// whose cause is moa stopping is not the user's, and says so.
 func interruptedMarkerText(ctx context.Context, err error) string {
 	switch ctx.Err() {
 	case context.DeadlineExceeded:
 		return MarkerRunTimedOut
 	case context.Canceled:
+		if errors.Is(context.Cause(ctx), core.ErrMoaRestarting) {
+			return MarkerMoaRestarted
+		}
 		return "(interrupted by user)"
 	}
 	if qe, ok := core.AsQuotaExceeded(err); ok {

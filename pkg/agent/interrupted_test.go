@@ -24,6 +24,11 @@ func TestInterruptedMarkerText(t *testing.T) {
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
+	restartCtx, rcancel := context.WithCancelCause(context.Background())
+	rcancel(core.ErrMoaRestarting)
+	restartChild, childCancel := context.WithCancel(restartCtx)
+	defer childCancel()
+
 	deadlineCtx, dcancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Hour))
 	defer dcancel()
 
@@ -56,6 +61,15 @@ func TestInterruptedMarkerText(t *testing.T) {
 			ctx:         context.Background(),
 			err:         fmt.Errorf("provider: %w", context.Canceled),
 			want:        "(stopped: provider: context canceled)",
+			wantNotUser: true,
+		},
+		{
+			// moa stopping cancels the run (through its parents) with its
+			// own cause: the user did not stop it.
+			name:        "moa restarting is not a user interruption",
+			ctx:         restartChild,
+			err:         context.Canceled,
+			want:        "(interrupted: moa restarted)",
 			wantNotUser: true,
 		},
 		{

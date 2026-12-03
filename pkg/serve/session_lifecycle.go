@@ -888,6 +888,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	// Project owners: children report their outcomes here, and the owner's own
 	// outcomes are what release a batch that was waiting for it to be free.
 	m.subscribeOwnerReports(sess, opts != nil && opts.ownerSession)
+	m.subscribeRestartLedger(sess, opts != nil && opts.ownerSession)
 
 	return sess, nil
 }
@@ -1570,6 +1571,11 @@ const shutdownDrainBudget = 5 * time.Second
 // captures the complete final turn rather than a partial one. If the budget
 // expires we flush regardless (best effort beats losing the turn entirely).
 func (m *Manager) Shutdown() {
+	// Nothing is woken any more, and the sessions woken so far are loaded
+	// before the snapshot below; then what the stop cuts is recorded, while
+	// the calls in flight and the queues still exist.
+	m.stopRestartWake()
+	m.captureRestart()
 	m.secretMemory.Shutdown()
 	// Voice calls first: their minutes are written into sessions that are
 	// still alive, and no call keeps a provider open past shutdown.
@@ -1641,6 +1647,9 @@ func (m *Manager) Shutdown() {
 			slog.Warn("shutdown flush failed", "session", s.ID, "error", err)
 		}
 		s.flushLiveSubagentTranscripts()
+		if m.restart != nil {
+			s.syncRestartLedger()
+		}
 		// 3. While the bus is still live, prove the owner observer has seen
 		// every terminal event (its own ordered barrier, not a global drain
 		// timeout), then flush the turns it holds in order and close its
@@ -1667,6 +1676,7 @@ func (m *Manager) Shutdown() {
 	// acknowledged. Close shuts the admission gate, waits for the senders
 	// inside it, drains the mailbox and persists what is still pending.
 	m.reports.Close()
+	m.restart.markClean()
 
 	if m.attention != nil {
 		m.attention.Close()

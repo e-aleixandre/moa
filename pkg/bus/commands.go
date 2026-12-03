@@ -25,7 +25,7 @@ var ErrSessionBusy = errors.New("session is busy")
 var (
 	ErrStopByUser  = errors.New("stopped by the user")
 	ErrStopClosed  = errors.New("session closed")
-	ErrStopRestart = errors.New("moa is restarting")
+	ErrStopRestart = core.ErrMoaRestarting
 )
 
 // ErrNothingToCut is returned by StartFreshSession when the conversation is

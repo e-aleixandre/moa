@@ -175,6 +175,10 @@ type ManagedSession struct {
 	// used to answer the GetSubagents query and future cancellation from the UI.
 	subagents *subagent.Jobs
 	bashJobs  *tool.BashJobs
+	// restartRole and restartKey place the session in its project for the
+	// restart ledger (restart_resume.go); set once, before it can run.
+	restartRole string
+	restartKey  string
 
 	// Serve-specific persistence.
 	persister *servePersister
@@ -1228,7 +1232,6 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 	// The runs' lifetime is the caller's, tagged with its cause: a child of
 	// ctx would be cancelled by ctx itself, without one, before any tag.
 	runsCtx, endRuns := context.WithCancelCause(context.WithoutCancel(ctx))
-	context.AfterFunc(ctx, func() { endRuns(bus.ErrStopRestart) })
 	m := &Manager{
 		tasks:                       taskRepo,
 		taskHub:                     newTasksHub(),
@@ -1269,6 +1272,18 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 		conversationKey:             conversationKey,
 		version:                     release.Result{Current: cfg.ReleaseInfo.DisplayVersion()},
 	}
+	// Before any session can run: the ledger records every run from here on.
+	if core.IsResumeAfterRestartEnabled(cfg.MoaCfg) {
+		if path := restartLedgerPath(cfg.SessionBaseDir); path != "" {
+			m.restart = openRestartLedger(path)
+		}
+	}
+	// What the stop cuts is recorded while its calls and queues still exist,
+	// then every run is cut saying why.
+	context.AfterFunc(ctx, func() {
+		m.captureRestart()
+		endRuns(bus.ErrStopRestart)
+	})
 	// One policy for every transport: the PWA and the native app get the same
 	// notifications.
 	var senders push.Senders
@@ -1383,6 +1398,9 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 	if summariesErr == nil {
 		m.recoverOwedVoice(summaries)
 	}
+	// Last: waking a session needs the reports coordinator, the task
+	// database and the News it publishes to.
+	m.startRestartWake()
 	return m
 }
 

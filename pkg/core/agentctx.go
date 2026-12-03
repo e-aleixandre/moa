@@ -10,6 +10,11 @@ import (
 // parent's blocking wait is interrupted so it can process the new message.
 var ErrWaitInterruptedBySteer = errors.New("wait interrupted by user steer")
 
+// ErrMoaRestarting is the cause a run's context is cancelled with when the moa
+// process stops. It lives here, not in bus, so the agent can tell a restart
+// from a user's Stop without importing the bus.
+var ErrMoaRestarting = errors.New("moa is restarting")
+
 // agentIDKey is the private context key under which the agent identifier is
 // stored. Using a struct type avoids collisions with other context values.
 type agentIDKey struct{}

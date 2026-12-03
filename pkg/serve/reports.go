@@ -885,6 +885,11 @@ func (m *Manager) deliverReportsIfIdle(own owner.Owner, pending []owner.Report) 
 	text := reportsMessage(own, m.withAnsweredQuestions(m.currentTaskNotices(own, pending)))
 	sessions := make([]map[string]string, 0, len(pending))
 	for _, rep := range pending {
+		for _, cut := range rep.RestartSessions {
+			if !cut.Own {
+				sessions = append(sessions, map[string]string{"id": cut.SessionID, "title": cut.Title, "status": reportStatusRestart, "origin": ""})
+			}
+		}
 		if rep.SessionID == "" {
 			continue // the restart entry is about several sessions, named in its text
 		}
@@ -1016,6 +1021,12 @@ func (m *Manager) subscribeOwnerReports(sess *ManagedSession, ownerSession bool)
 		// between are simply never reported.
 		if sess.ownerDetached.Load() {
 			slog.Info("owner report dropped: session detached", "session", sess.ID)
+			return
+		}
+		// The owner is told about a cut turn once, by the next process, in
+		// the single restart notice that lists every session it cut.
+		if out.InterruptedByRestart && m.restart.covers(sess.ID) {
+			slog.Info("owner report dropped: the restart notice covers it", "session", sess.ID)
 			return
 		}
 		rep := reportFrom(sess, out)
@@ -1314,6 +1325,10 @@ func reportsMessage(own owner.Owner, pending []owner.Report) string {
 	for _, rep := range pending {
 		if len(rep.RestartTasks) > 0 {
 			writeRestartTasks(&b, rep.RestartTasks)
+			continue
+		}
+		if len(rep.RestartSessions) > 0 {
+			writeRestartSessions(&b, rep)
 			continue
 		}
 		fmt.Fprintf(&b, "- %s — %s\n", rep.SessionID, strings.TrimSpace(rep.Title))

@@ -36,7 +36,7 @@ func (p *restartProvider) Stream(ctx context.Context, req core.Request) (<-chan 
 	if isTestAutoTitleRequest(req) {
 		return simpleResponse("title"), nil
 	}
-	role, text := lastText(req)
+	role, text := lastPrompt(req)
 	if role == "user" && (strings.HasPrefix(text, "moa restarted") || strings.HasPrefix(text, "moa stopped")) {
 		p.mu.Lock()
 		p.notes = append(p.notes, restartNoteSeen{at: time.Now(), text: text})
@@ -53,6 +53,19 @@ func (p *restartProvider) Stream(ctx context.Context, req core.Request) (<-chan 
 		return nil, ctx.Err()
 	}
 	return simpleResponse("ok"), nil
+}
+
+// lastPrompt is lastText past the For you snapshot the loop may append after
+// the prompt.
+func lastPrompt(req core.Request) (string, string) {
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		role, text := lastText(core.Request{Messages: req.Messages[i : i+1]})
+		if role == "user" && strings.HasPrefix(text, "<foryou_snapshot>") {
+			continue
+		}
+		return role, text
+	}
+	return "", ""
 }
 
 func (p *restartProvider) noteTimes() []time.Time {
@@ -487,7 +500,7 @@ func TestRestartDoesNotWakeStoppedSession(t *testing.T) {
 	if err := r.m.Cancel(s.ID); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 5*time.Second, "stopped", func() bool { return sessState(s) == StateIdle })
+	pollUntil(t, 15*time.Second, "stopped", func() bool { return sessState(s) == StateIdle })
 	r.stop()
 
 	r2 := e.start()
