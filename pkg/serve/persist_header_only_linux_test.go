@@ -118,7 +118,7 @@ func TestHeaderOnlySaveThatCannotReadTheFileWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f, err := os.Open(path); err == nil {
-		f.Close()
+		_ = f.Close()
 		_ = os.Chmod(path, 0o600)
 		t.Skip("running as a user that can read a mode-000 file")
 	}
