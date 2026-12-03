@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/e-aleixandre/moa/pkg/bus"
-	"github.com/e-aleixandre/moa/pkg/tasks"
 )
 
 func TestBuildInitData_OmitsLegacyTasks(t *testing.T) {
@@ -31,9 +30,5 @@ func TestBuildInitData_OmitsLegacyTasks(t *testing.T) {
 	}
 	if _, has := m["tasks"]; has {
 		t.Fatalf("marshaled InitData unexpectedly contains \"tasks\" key")
-	}
-
-	if _, ok := wsEventFromBus(bus.TasksUpdated{Tasks: []tasks.Task{{ID: 1, Title: "x"}}}); ok {
-		t.Fatalf("wsEventFromBus(bus.TasksUpdated) returned ok=true, want false")
 	}
 }

@@ -158,25 +158,6 @@ func TestPersistenceReactor_SavesOnCommandExecuted(t *testing.T) {
 	}
 }
 
-func TestPersistenceReactor_IgnoresTasksUpdated(t *testing.T) {
-	b := NewLocalBus()
-	defer b.Close()
-	fa := &fakeAgent{}
-	sctx := newTestSessionContext(b, fa)
-	fp := &fakePersister{}
-
-	RegisterPersistenceReactor(b, sctx, fp)
-
-	// Tasks are not part of the session file any more: a checklist change is a
-	// UI signal, and saving on it rewrote the whole session (320-580 ms at 20 MB).
-	b.Publish(TasksUpdated{SessionID: "s1"})
-	b.Drain(time.Second)
-
-	if fp.count() != 0 {
-		t.Fatalf("TasksUpdated saved the session %d times", fp.count())
-	}
-}
-
 func TestPersistenceReactor_SavesOnCompactionEnded(t *testing.T) {
 	b := NewLocalBus()
 	defer b.Close()
@@ -206,11 +187,10 @@ func TestPersistenceReactor_MultipleTriggers(t *testing.T) {
 	// Rapid-fire events — all should be serialized.
 	b.Publish(RunEnded{})
 	b.Publish(ConfigChanged{})
-	b.Publish(TasksUpdated{})
 	b.Drain(time.Second)
 
 	if fp.count() != 2 {
-		t.Fatalf("expected 2 snapshots (TasksUpdated does not save), got %d", fp.count())
+		t.Fatalf("expected 2 snapshots, got %d", fp.count())
 	}
 }
 

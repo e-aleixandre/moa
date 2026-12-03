@@ -1168,49 +1168,6 @@ func TestBridgeEvent_ToolExecEnded(t *testing.T) {
 	}
 }
 
-func TestBridgeEvent_ToolExecEnd_EmitsTasksUpdated(t *testing.T) {
-	b := NewLocalBus()
-	defer b.Close()
-
-	store := newTestTaskScope(t, "task one")
-	sctx := newTestSessionContext(b, nil)
-	sctx.TaskStore = store
-
-	gotTool := make(chan ToolExecEnded, 1)
-	gotTasks := make(chan TasksUpdated, 1)
-	b.Subscribe(func(e ToolExecEnded) { gotTool <- e })
-	b.Subscribe(func(e TasksUpdated) { gotTasks <- e })
-
-	bridgeEvent(sctx, core.AgentEvent{
-		Type:     core.AgentEventToolExecEnd,
-		ToolName: "tasks",
-	})
-
-	drainChan(gotTool, b, t)
-	tu := drainChan(gotTasks, b, t)
-	if len(tu.Tasks) != 1 || tu.Tasks[0].Title != "task one" {
-		t.Fatalf("unexpected tasks: %+v", tu.Tasks)
-	}
-}
-
-func TestBridgeEvent_ToolExecEnd_NoTaskUpdate_WrongTool(t *testing.T) {
-	b := NewLocalBus()
-	defer b.Close()
-
-	store := newTestTaskScope(t)
-	sctx := newTestSessionContext(b, nil)
-	sctx.TaskStore = store
-
-	gotTasks := make(chan TasksUpdated, 1)
-	b.Subscribe(func(e TasksUpdated) { gotTasks <- e })
-
-	bridgeEvent(sctx, core.AgentEvent{
-		Type:     core.AgentEventToolExecEnd,
-		ToolName: "read",
-	})
-	expectNone(gotTasks, b, t)
-}
-
 func TestBridgeEvent_Steered(t *testing.T) {
 	b := NewLocalBus()
 	defer b.Close()
@@ -2286,16 +2243,12 @@ func TestHandler_MarkTaskDone(t *testing.T) {
 	sctx.TaskStore = store
 	RegisterHandlers(sctx)
 
-	got := make(chan TasksUpdated, 1)
-	b.Subscribe(func(e TasksUpdated) { got <- e })
-
 	if err := b.Execute(MarkTaskDone{TaskID: 1}); err != nil {
 		t.Fatal(err)
 	}
 
-	e := drainChan(got, b, t)
-	if len(e.Tasks) != 1 || e.Tasks[0].Status != "done" {
-		t.Fatalf("unexpected tasks: %+v", e.Tasks)
+	if got := store.Checklist(); len(got) != 1 || got[0].Status != "done" {
+		t.Fatalf("unexpected tasks: %+v", got)
 	}
 }
 
@@ -2336,16 +2289,12 @@ func TestHandler_ResetTasks(t *testing.T) {
 	sctx.TaskStore = store
 	RegisterHandlers(sctx)
 
-	got := make(chan TasksUpdated, 1)
-	b.Subscribe(func(e TasksUpdated) { got <- e })
-
 	if err := b.Execute(ResetTasks{}); err != nil {
 		t.Fatal(err)
 	}
 
-	e := drainChan(got, b, t)
-	if len(e.Tasks) != 0 {
-		t.Fatalf("expected 0 tasks after reset, got %d", len(e.Tasks))
+	if got := store.Checklist(); len(got) != 0 {
+		t.Fatalf("expected 0 tasks after reset, got %d", len(got))
 	}
 }
 

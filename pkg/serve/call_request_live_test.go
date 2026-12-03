@@ -14,7 +14,7 @@ import (
 func TestCallRequestReachesTheLiveToolEnd(t *testing.T) {
 	record := map[string]any{"id": "r1", "outcome": "written", "reason": "deploy?"}
 	result := core.Result{Content: []core.Content{core.TextContent("ok")}, Custom: map[string]any{"call_request": record}}
-	events := bus.TranslateAgentEvent("s", 1, core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolCallID: "c", ToolName: "request_call", Result: &result}, nil)
+	events := bus.TranslateAgentEvent("s", 1, core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolCallID: "c", ToolName: "request_call", Result: &result})
 	ev, ok := wsEventFromBus(events[0])
 	if !ok {
 		t.Fatal("no tool_end")
@@ -34,7 +34,7 @@ func TestCallRequestReachesTheLiveToolEnd(t *testing.T) {
 	}
 
 	plain := core.Result{Content: []core.Content{core.TextContent("x")}}
-	events = bus.TranslateAgentEvent("s", 1, core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolCallID: "d", ToolName: "read", Result: &plain}, nil)
+	events = bus.TranslateAgentEvent("s", 1, core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolCallID: "d", ToolName: "read", Result: &plain})
 	ev, _ = wsEventFromBus(events[0])
 	if data, _ := json.Marshal(ev.Data); strings.Contains(string(data), "call_request") {
 		t.Fatalf("tool_end without a record carries one: %s", data)

@@ -194,17 +194,6 @@ func TestScopeProjectionKeepsTheOldJSONFields(t *testing.T) {
 		t.Fatalf("projection: %s", b)
 	}
 
-	// ChangedChecklist reports each real change once.
-	if _, changed := sc.ChangedChecklist(); changed {
-		t.Fatal("no change since Checklist(), yet reported")
-	}
-	run(t, sc, map[string]any{"action": "done", "id": float64(2), "note": "ok"})
-	if _, changed := sc.ChangedChecklist(); !changed {
-		t.Fatal("change not reported")
-	}
-	if _, changed := sc.ChangedChecklist(); changed {
-		t.Fatal("same change reported twice")
-	}
 }
 
 func TestScopeCommandsStayInsideTheSession(t *testing.T) {

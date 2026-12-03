@@ -124,38 +124,11 @@ func TestTranslateAgentEvent_ParityWithBridge(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := TranslateAgentEvent(sid, gen, tc.in, nil)
+			got := TranslateAgentEvent(sid, gen, tc.in)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("TranslateAgentEvent(%s) = %#v, want %#v", tc.name, got, tc.want)
 			}
 		})
-	}
-}
-
-// TestTranslateAgentEvent_ToolExecEnd_TasksUpdate verifies the special-cased
-// TasksUpdated side event fires only when ToolName=="tasks" and a non-nil
-// taskStore is supplied — mirroring the original bridgeEvent behavior.
-func TestTranslateAgentEvent_ToolExecEnd_TasksUpdate(t *testing.T) {
-	store := newTestTaskScope(t)
-
-	e := core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolName: "tasks"}
-
-	withStore := TranslateAgentEvent("s", 1, e, store)
-	if len(withStore) != 2 {
-		t.Fatalf("expected 2 events with taskStore, got %d: %#v", len(withStore), withStore)
-	}
-	if _, ok := withStore[1].(TasksUpdated); !ok {
-		t.Fatalf("expected second event to be TasksUpdated, got %T", withStore[1])
-	}
-
-	withoutStore := TranslateAgentEvent("s", 1, e, nil)
-	if len(withoutStore) != 1 {
-		t.Fatalf("expected 1 event without taskStore, got %d: %#v", len(withoutStore), withoutStore)
-	}
-
-	otherTool := TranslateAgentEvent("s", 1, core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolName: "bash"}, store)
-	if len(otherTool) != 1 {
-		t.Fatalf("expected 1 event for non-tasks tool, got %d: %#v", len(otherTool), otherTool)
 	}
 }
 
@@ -172,7 +145,7 @@ func TestTranslateAgentEvent_RateLimitCarriesRequestProvider(t *testing.T) {
 		AssistantEvent: &core.AssistantEvent{
 			Type: core.ProviderEventRateLimit, RateLimit: &rl, Provider: "openai",
 		},
-	}, nil)
+	})
 	if len(openaiEvents) != 1 {
 		t.Fatalf("openaiEvents = %#v, want exactly one event", openaiEvents)
 	}
@@ -194,7 +167,7 @@ func TestTranslateAgentEvent_RateLimitCarriesRequestProvider(t *testing.T) {
 		AssistantEvent: &core.AssistantEvent{
 			Type: core.ProviderEventRateLimit, RateLimit: &rl, Provider: "anthropic",
 		},
-	}, nil)
+	})
 	got2, ok := anthropicEvents[0].(RateLimitUpdated)
 	if !ok || got2.Provider != "anthropic" {
 		t.Fatalf("anthropicEvents[0] = %#v, want RateLimitUpdated{Provider: anthropic}", anthropicEvents[0])
@@ -202,7 +175,7 @@ func TestTranslateAgentEvent_RateLimitCarriesRequestProvider(t *testing.T) {
 }
 
 func TestTranslateAgentEvent_FastUnavailablePublishesExplicitFalse(t *testing.T) {
-	events := TranslateAgentEvent("s", 1, core.AgentEvent{Type: core.AgentEventFastUnavailable}, nil)
+	events := TranslateAgentEvent("s", 1, core.AgentEvent{Type: core.AgentEventFastUnavailable})
 	if len(events) != 1 {
 		t.Fatalf("events = %v, want one ConfigChanged", events)
 	}

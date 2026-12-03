@@ -1319,7 +1319,7 @@ func bridgeEvent(sctx *SessionContext, e core.AgentEvent) {
 		sctx.setCompacting(false)
 	}
 
-	translated := TranslateAgentEvent(sid, gen, e, sctx.TaskStore)
+	translated := TranslateAgentEvent(sid, gen, e)
 	if mutatesProvider && e.ProviderExecution != nil {
 		sctx.providerExecution = *e.ProviderExecution
 	}
@@ -1585,14 +1585,10 @@ func resultImageRefs(r *core.Result) []core.Content {
 // events. It is a pure function (no publishing) so it can be reused both by
 // the session Bridge and by the subagent event sink (namespaced per jobID).
 //
-// taskStore may be nil; when nil, the TasksUpdated side event for the "tasks"
-// tool is skipped (used by callers, e.g. subagent children, that have no
-// meaningful task store).
-//
 // Note: this does NOT apply SessionContext.SteerFilter — callers that care
 // about filtering steer events (the session Bridge) must do so themselves
 // before/around calling this function.
-func TranslateAgentEvent(sid string, gen uint64, e core.AgentEvent, taskStore *tasks.Scope) []any {
+func TranslateAgentEvent(sid string, gen uint64, e core.AgentEvent) []any {
 	switch e.Type {
 	case core.AgentEventProviderExecution:
 		if e.ProviderExecution == nil {
@@ -1703,15 +1699,7 @@ func TranslateAgentEvent(sid string, gen uint64, e core.AgentEvent, taskStore *t
 			PatchFiles:     patchFilesOf(e.Result),
 			CallRequest:    callRequestOf(e.Result),
 		}
-		events := []any{ended}
-		// Emit task update on tool_end only (matches serve behavior).
-		if e.ToolName == "tasks" && taskStore != nil {
-			events = append(events, TasksUpdated{
-				SessionID: sid,
-				Tasks:     taskStore.Checklist(),
-			})
-		}
-		return events
+		return []any{ended}
 
 	case core.AgentEventSteer:
 		ev := Steered{SessionID: sid, RunGen: gen, ID: e.SteerID, MsgID: e.MsgID, Timestamp: e.Message.Timestamp, Text: e.Text}

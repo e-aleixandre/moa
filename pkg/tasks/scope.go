@@ -2,7 +2,6 @@ package tasks
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"sync"
 	"time"
@@ -26,9 +25,6 @@ type Scope struct {
 
 	keyOnce sync.Once
 	key     string
-
-	mu   sync.Mutex
-	last string // JSON of the last checklist projection handed out
 }
 
 // NewScope binds repo to a session and its working directory.
@@ -86,8 +82,7 @@ func opCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 10*time.Second)
 }
 
-// Checklist is the session's flat checklist projection. It records what it
-// handed out, so ChangedChecklist reports only real changes.
+// Checklist is the session's flat checklist projection.
 func (s *Scope) Checklist() []Task {
 	ctx, cancel := opCtx()
 	defer cancel()
@@ -96,31 +91,7 @@ func (s *Scope) Checklist() []Task {
 		slog.Warn("tasks: read checklist", "session", s.sessionID, "error", err)
 		return nil
 	}
-	s.remember(list)
 	return list
-}
-
-// ChangedChecklist returns the checklist and true when it differs from the
-// last projection this scope handed out. Serve's change watcher uses it so a
-// commit by the CLI (or by the tool itself, already announced) does not
-// re-publish an identical list.
-func (s *Scope) ChangedChecklist() ([]Task, bool) {
-	ctx, cancel := opCtx()
-	defer cancel()
-	list, err := s.repo.Checklist(ctx, s.sessionID)
-	if err != nil {
-		return nil, false
-	}
-	return list, s.remember(list)
-}
-
-func (s *Scope) remember(list []Task) (changed bool) {
-	b, _ := json.Marshal(list)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	changed = string(b) != s.last
-	s.last = string(b)
-	return changed
 }
 
 // Requests is the session's flat list of requests to the owner.

@@ -16,7 +16,6 @@ import (
 	"github.com/e-aleixandre/moa/pkg/askuser"
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/secretaction"
-	"github.com/e-aleixandre/moa/pkg/tasks"
 )
 
 // ---------------------------------------------------------------------------
@@ -641,16 +640,6 @@ type GoalVerifyEnded struct {
 type GoalEnded struct {
 	SessionID string
 	Reason    string
-}
-
-// ---------------------------------------------------------------------------
-// Tasks
-// ---------------------------------------------------------------------------
-
-// TasksUpdated is published when the task list changes.
-type TasksUpdated struct {
-	SessionID string
-	Tasks     []tasks.Task
 }
 
 // ---------------------------------------------------------------------------

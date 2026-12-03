@@ -1286,7 +1286,7 @@ func forwardChildEvent(cfg Config, jobID string, e core.AgentEvent) {
 	if cfg.OnChildEvent == nil {
 		return
 	}
-	for _, inner := range bus.TranslateAgentEvent(jobID, 0, e, nil) {
+	for _, inner := range bus.TranslateAgentEvent(jobID, 0, e) {
 		cfg.OnChildEvent(jobID, inner)
 	}
 }

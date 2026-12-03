@@ -379,10 +379,6 @@ func registerHistoryHandlers(sctx *SessionContext) {
 		if err := sctx.TaskStore.MarkDone(cmd.TaskID); err != nil {
 			return err
 		}
-		sctx.Bus.Publish(TasksUpdated{
-			SessionID: sctx.SessionID,
-			Tasks:     sctx.TaskStore.Checklist(),
-		})
 		return nil
 	})
 
@@ -393,10 +389,6 @@ func registerHistoryHandlers(sctx *SessionContext) {
 		if err := sctx.TaskStore.ResetChecklist(); err != nil {
 			return err
 		}
-		sctx.Bus.Publish(TasksUpdated{
-			SessionID: sctx.SessionID,
-			Tasks:     sctx.TaskStore.Checklist(),
-		})
 		return nil
 	})
 }

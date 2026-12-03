@@ -62,7 +62,7 @@ func TestProviderExecutionEventsAreStructuralIncludingChild(t *testing.T) {
 	if isLossyEvent(event) || isLossyEvent(SubagentEvent{Inner: event}) {
 		t.Fatal("wait state is lossy")
 	}
-	translated := TranslateAgentEvent("child", 0, core.AgentEvent{Type: core.AgentEventProviderExecution, ProviderExecution: &state}, nil)
+	translated := TranslateAgentEvent("child", 0, core.AgentEvent{Type: core.AgentEventProviderExecution, ProviderExecution: &state})
 	if len(translated) != 1 || translated[0].(ProviderExecutionChanged).State.Epoch != 2 {
 		t.Fatalf("child translation=%v", translated)
 	}

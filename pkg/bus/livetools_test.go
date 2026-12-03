@@ -375,7 +375,7 @@ func TestToolEndCarriesStoredImageRefsOnly(t *testing.T) {
 	end := core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolCallID: "tc1", ToolName: "read", Result: &result}
 
 	want := []core.Content{{Type: "image", MimeType: "image/png", AttachmentID: "att1", AttachmentSize: 42}}
-	events := TranslateAgentEvent("s1", 1, end, nil)
+	events := TranslateAgentEvent("s1", 1, end)
 	ended, ok := events[0].(ToolExecEnded)
 	if !ok || !reflect.DeepEqual(ended.Images, want) {
 		t.Fatalf("ToolExecEnded.Images = %+v, want %+v", events[0], want)
@@ -384,7 +384,7 @@ func TestToolEndCarriesStoredImageRefsOnly(t *testing.T) {
 		t.Fatalf("LiveToolCall.Images = %+v, want %+v", call.Images, want)
 	}
 	text := core.Result{Content: []core.Content{core.TextContent("plain")}}
-	events = TranslateAgentEvent("s1", 1, core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolCallID: "tc2", ToolName: "bash", Result: &text}, nil)
+	events = TranslateAgentEvent("s1", 1, core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolCallID: "tc2", ToolName: "bash", Result: &text})
 	if got := events[0].(ToolExecEnded).Images; got != nil {
 		t.Fatalf("text-only result Images = %+v, want nil", got)
 	}
@@ -412,7 +412,7 @@ func TestBridgeEvent_LiveToolKeepsPatchFilesOfEndedCall(t *testing.T) {
 		}
 	}
 
-	events := TranslateAgentEvent("s", 1, core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolCallID: "p", ToolName: "apply_patch", Result: &result}, nil)
+	events := TranslateAgentEvent("s", 1, core.AgentEvent{Type: core.AgentEventToolExecEnd, ToolCallID: "p", ToolName: "apply_patch", Result: &result})
 	if ended, ok := events[0].(ToolExecEnded); !ok || ended.PatchFiles == nil {
 		t.Fatalf("ToolExecEnded = %+v", events[0])
 	}

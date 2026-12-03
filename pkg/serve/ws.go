@@ -236,10 +236,6 @@ func wsEventFromBus(event any) (Event, bool) {
 			IsError: e.IsError, Rejected: e.Rejected, Result: e.Result, Images: e.Images,
 			AskResponder: e.AskResponder, OpenQuestionID: e.OpenQuestionID, PatchFiles: e.PatchFiles, CallRequest: e.CallRequest,
 		}}, true
-	case bus.TasksUpdated:
-		// Session task UIs read from GET /api/sessions/{id}/tasks + /api/tasks/ws;
-		// the legacy session-WS tasks_update frame has no frontend consumer.
-		return Event{}, false
 	case bus.RunEnded:
 		// The same classifier as the tracker decides whether this terminal event
 		// is an attention occurrence. Failed and cancelled runs still travel to
