@@ -4,11 +4,13 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -256,4 +258,89 @@ func TestAdmissionAfterClearSavesTheSession(t *testing.T) {
 	if saved := loadSaved(t, dir, id); len(saved.Entries) != 0 {
 		t.Fatalf("after clear the file holds %d entries", len(saved.Entries))
 	}
+}
+
+// A crash leaves the turn's prompt in the journal. The next start folds every
+// journal into its session file before serving anything, so the disk holds
+// only what a binary without journals reads (rolling back after a crash needs
+// one start and an orderly stop), and folding wakes or re-delivers nothing.
+func TestStartupFoldsJournalsLeftByACrash(t *testing.T) {
+	const marker = "PROMPT-FOLDED-AT-START"
+	if out := os.Getenv(promptCrashChildEnv); out != "" {
+		promptCrashChild(t, out, marker)
+		return
+	}
+	out := filepath.Join(t.TempDir(), "where")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupFoldsJournalsLeftByACrash$", "-test.count=1", "-test.timeout=50s")
+	cmd.Env = append(os.Environ(), promptCrashChildEnv+"="+out)
+	if output, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("child did not crash:\n%s", output)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, id, _ := strings.Cut(string(raw), "\n")
+	if !journalExists(dir, id) {
+		t.Fatal("fixture: the crash left no journal")
+	}
+
+	var calls atomic.Int32
+	prov := newMockProvider()
+	counting := &countingProvider{inner: prov, calls: &calls}
+	moaCfg := core.MoaConfig{DisableSandbox: true, AutoTitleModel: "off", SessionBriefModel: "haiku"}
+	mgr := NewManager(ctx, ManagerConfig{
+		ProviderFactory: func(core.Model) (core.Provider, error) { return counting, nil },
+		AuxiliaryModelResolver: func(spec string) (core.Model, bool, error) {
+			return core.ResolveAuxiliaryModel(spec, func(string) bool { return true })
+		},
+		DefaultModel:   core.Model{ID: "claude-haiku-4-5-20251001", Provider: "anthropic"},
+		WorkspaceRoot:  t.TempDir(),
+		MoaCfg:         moaCfg,
+		ConfigLoader:   isolatedTestConfigLoader(t, moaCfg),
+		SessionBaseDir: filepath.Dir(dir),
+		SchedulePath:   filepath.Join(t.TempDir(), "schedules.json"),
+	})
+	defer mgr.Shutdown()
+
+	if journalExists(dir, id) {
+		t.Fatal("the start left the crash's journal on disk")
+	}
+	// What a binary without journals reads: the session file alone.
+	data, err := os.ReadFile(filepath.Join(dir, id+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file session.Session
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, e := range file.Entries {
+		for _, c := range e.Message.Content {
+			texts = append(texts, c.Text)
+		}
+	}
+	if got := strings.Join(texts, "|"); !strings.Contains(got, marker) {
+		t.Fatalf("the session file lacks the journaled prompt: %q", got)
+	}
+	time.Sleep(time.Second)
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("folding at start called the provider %d times", n)
+	}
+	if _, loaded := mgr.Get(id); loaded {
+		t.Fatal("folding at start loaded the session")
+	}
+}
+
+type countingProvider struct {
+	inner core.Provider
+	calls *atomic.Int32
+}
+
+func (p *countingProvider) Stream(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
+	p.calls.Add(1)
+	return p.inner.Stream(ctx, req)
 }

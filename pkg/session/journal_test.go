@@ -310,3 +310,103 @@ func TestJournalRecordOffTheChainIsIgnored(t *testing.T) {
 		t.Fatalf("a record off the chain was applied: %q", texts(got))
 	}
 }
+
+// Folding writes a journal into its session file and retires it, keeping the
+// session's updated time. A crash between the publish and the retirement
+// leaves a journal naming the previous file: folding again applies nothing
+// twice and retires it.
+func TestFoldJournals(t *testing.T) {
+	store, sess, tree := journalFixture(t)
+	appendMsg(tree, "user", "second")
+	journalTail(t, store, sess.ID, tree, 2, sess.LeafID)
+	wal := filepath.Join(store.Dir(), sess.ID+".wal.jsonl")
+	kept, _ := os.ReadFile(wal)
+	base := filepath.Dir(store.Dir())
+	before, _ := store.LoadReadOnly(sess.ID)
+
+	if n, err := FoldJournals(base); err != nil || n != 1 {
+		t.Fatalf("fold = %d, %v; want 1 session", n, err)
+	}
+	if _, err := os.Stat(wal); !os.IsNotExist(err) {
+		t.Fatalf("the journal outlived the fold: %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(store.Dir(), sess.ID+".json"))
+	if !strings.Contains(string(data), "second") {
+		t.Fatal("the session file lacks the folded entry")
+	}
+	got, _ := store.LoadReadOnly(sess.ID)
+	if !got.Updated.Equal(before.Updated) {
+		t.Fatalf("folding moved updated from %v to %v", before.Updated, got.Updated)
+	}
+
+	if err := os.WriteFile(wal, kept, 0o600); err != nil { // the crash before retiring
+		t.Fatal(err)
+	}
+	if n, err := FoldJournals(base); err != nil || n != 1 {
+		t.Fatalf("second fold = %d, %v", n, err)
+	}
+	got, _ = store.LoadReadOnly(sess.ID)
+	if texts(got) != "first|reply|second" {
+		t.Fatalf("after folding twice: %q", texts(got))
+	}
+	if left, _ := filepath.Glob(filepath.Join(store.Dir(), sess.ID+".wal.jsonl*")); len(left) != 0 {
+		t.Fatalf("left after folding twice: %v", left)
+	}
+	if n, err := FoldJournals(base); err != nil || n != 0 {
+		t.Fatalf("a fold with nothing to do = %d, %v", n, err)
+	}
+}
+
+// A journal without its session file is left in place and reported.
+func TestFoldJournalsLeavesAnOrphan(t *testing.T) {
+	store, sess, tree := journalFixture(t)
+	appendMsg(tree, "user", "second")
+	journalTail(t, store, sess.ID, tree, 2, sess.LeafID)
+	if err := os.Remove(filepath.Join(store.Dir(), sess.ID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FoldJournals(filepath.Dir(store.Dir())); err == nil {
+		t.Fatal("an orphan journal was not reported")
+	}
+	if _, err := os.Stat(filepath.Join(store.Dir(), sess.ID+".wal.jsonl")); err != nil {
+		t.Fatalf("the orphan journal was removed: %v", err)
+	}
+}
+
+// A stale journal met by an append is kept aside, not overwritten unread.
+func TestAppendKeepsAStaleJournalAside(t *testing.T) {
+	store, sess, tree := journalFixture(t)
+	appendMsg(tree, "user", "second")
+	journalTail(t, store, sess.ID, tree, 2, sess.LeafID)
+	wal := filepath.Join(store.Dir(), sess.ID+".wal.jsonl")
+	stale, _ := os.ReadFile(wal)
+	time.Sleep(2 * time.Millisecond)
+	if err := store.Save(sess); err != nil { // a file without "second": the journal is set aside
+		t.Fatal(err)
+	}
+	for _, a := range globAside(t, store, sess.ID) {
+		_ = os.Remove(a)
+	}
+	if err := os.WriteFile(wal, stale, 0o600); err != nil { // its retirement failed
+		t.Fatal(err)
+	}
+	fresh := NewTree()
+	appendMsg(fresh, "user", "other")
+	entries, leaf := fresh.Snapshot()
+	if err := store.AppendJournal(sess.ID, 2, sess.LeafID, entries, leaf); err != nil {
+		t.Fatal(err)
+	}
+	aside := globAside(t, store, sess.ID)
+	if len(aside) != 1 {
+		t.Fatalf("the stale journal was not kept aside: %v", aside)
+	}
+	if data, _ := os.ReadFile(aside[0]); !strings.Contains(string(data), "second") {
+		t.Fatal("the kept journal lost its entries")
+	}
+}
+
+func globAside(t *testing.T, store *FileStore, id string) []string {
+	t.Helper()
+	m, _ := filepath.Glob(filepath.Join(store.Dir(), id+".wal.jsonl.unapplied-*"))
+	return m
+}

@@ -238,6 +238,23 @@ func (cfg *loopConfig) rememberShape(s requestShape) {
 // that must be on disk first (core.CustomDurableAdmission) when the save fails.
 var ErrAdmissionNotSaved = errors.New("an admitted message could not be saved; no request was made")
 
+// admissionNotSaved is the run's error when an admission could not be saved.
+// Its text is what the user reads, so it says what to do; the cause (a path,
+// an errno) goes to the log. errors.Is still finds ErrAdmissionNotSaved and
+// the cause.
+type admissionNotSaved struct{ cause error }
+
+func (e admissionNotSaved) Error() string {
+	return "This message could not be saved, so it was not sent. Check that the disk has free space, then send it again."
+}
+
+func (e admissionNotSaved) Unwrap() []error { return []error{ErrAdmissionNotSaved, e.cause} }
+
+func errAdmissionNotSaved(cause error) error {
+	slog.Warn("admitted message not saved; no request made", "error", cause)
+	return admissionNotSaved{cause: cause}
+}
+
 // saveAdmissions makes durable, before the request that would carry them, the
 // messages admitted since the last assistant reply that ask for a receipt
 // (and, with durable prompts, every user-side message but a For you snapshot). The
@@ -272,10 +289,10 @@ func (cfg *loopConfig) saveAdmissions(ctx context.Context) error {
 		return nil
 	}
 	if save == nil {
-		return fmt.Errorf("%w: %w", ErrAdmissionNotSaved, core.ErrProviderWaitNotSaved)
+		return errAdmissionNotSaved(core.ErrProviderWaitNotSaved)
 	}
 	if err := save(ctx); err != nil {
-		return fmt.Errorf("%w: %w", ErrAdmissionNotSaved, err)
+		return errAdmissionNotSaved(err)
 	}
 	if cfg.admissionSaved == nil {
 		cfg.admissionSaved = map[string]bool{}

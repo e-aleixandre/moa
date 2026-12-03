@@ -1274,6 +1274,14 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 			Summaries: push.ParseSummaries(cfg.MoaCfg.PushSummaries),
 		})
 	}
+	// A crash can leave session journals (<id>.wal.jsonl). Fold them before
+	// anything reads a session, so the disk holds only session files: what a
+	// binary without journals reads, should this one be rolled back.
+	if n, err := session.FoldJournals(cfg.SessionBaseDir); err != nil {
+		slog.Warn("folding session journals at start failed; they stay on disk and are merged on load", "error", err, "folded", n)
+	} else if n > 0 {
+		slog.Info("folded session journals left by a crash", "sessions", n)
+	}
 	// Read the persisted roster once for all startup consumers. The automation
 	// index requires the read error to preserve its fail-closed behavior; the
 	// attachment reconciler likewise only runs after a complete roster read.

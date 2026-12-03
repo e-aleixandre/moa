@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,7 +23,7 @@ import (
 //
 // One record per line. A record continues the state it names (base_count
 // entries ending in base_leaf) of the .json it was written over, identified
-// by that file's size and modification time: a journal left behind by a
+// by that file's size, modification time and inode: a journal left behind by a
 // crash after a newer .json was published names the older file and is
 // ignored, so no record is ever applied twice.
 const journalVersion = 1
@@ -31,6 +32,7 @@ type journalRecord struct {
 	V         int     `json:"v"`
 	FileSize  int64   `json:"file_size"`
 	FileMtime int64   `json:"file_mtime"`
+	FileIno   uint64  `json:"file_ino,omitempty"`
 	BaseCount int     `json:"base_count"`
 	BaseLeaf  string  `json:"base_leaf"`
 	Leaf      string  `json:"leaf"`
@@ -41,14 +43,24 @@ type journalRecord struct {
 // journal ends: the caller's idea of the disk is not the disk.
 var ErrJournalBase = errors.New("session: the journal does not end at the given base")
 
-type fileStamp struct{ size, mtime int64 }
-
-func stampOf(info os.FileInfo) fileStamp {
-	return fileStamp{size: info.Size(), mtime: info.ModTime().UnixNano()}
+// fileStamp identifies one published session file. Every publish creates a
+// new file (a renamed temporary), so its inode differs from the file it
+// replaced even when size and modification time coincide.
+type fileStamp struct {
+	size, mtime int64
+	ino         uint64
 }
 
+func stampOf(info os.FileInfo) fileStamp {
+	return fileStamp{size: info.Size(), mtime: info.ModTime().UnixNano(), ino: inodeOf(info)}
+}
+
+// inodeOf is fileIno; a test that restores crash states by copying files
+// (new inodes, which a real crash does not produce) replaces it.
+var inodeOf = fileIno
+
 func (r *journalRecord) over(st fileStamp) bool {
-	return r.FileSize == st.size && r.FileMtime == st.mtime
+	return r.FileSize == st.size && r.FileMtime == st.mtime && r.FileIno == st.ino
 }
 
 func (s *FileStore) journalPath(id string) string {
@@ -117,7 +129,7 @@ func (s *FileStore) AppendJournal(id string, baseCount int, baseLeaf string, ent
 	}
 	st := stampOf(info)
 	line, err := json.Marshal(journalRecord{
-		V: journalVersion, FileSize: st.size, FileMtime: st.mtime,
+		V: journalVersion, FileSize: st.size, FileMtime: st.mtime, FileIno: st.ino,
 		BaseCount: baseCount, BaseLeaf: baseLeaf, Leaf: leaf, Entries: entries,
 	})
 	if err != nil {
@@ -136,7 +148,15 @@ func (s *FileStore) AppendJournal(id string, baseCount int, baseLeaf string, ent
 			return fmt.Errorf("session %s: the journal has a damaged record", id)
 		}
 		// Nothing current to continue: start the journal over this file.
-		// What a stale one held is in the .json already.
+		// A stale one (its retirement failed) is not overwritten unread: it
+		// may hold entries the file lacks, so it is kept aside.
+		if len(j.records) > 0 {
+			aside := path + ".unapplied-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+			if err := os.Rename(path, aside); err != nil {
+				return fmt.Errorf("session %s: set the stale journal aside: %w", id, err)
+			}
+			slog.Warn("session: a stale journal was kept aside", "session", id, "path", aside)
+		}
 		return s.replaceJournalLocked(path, line)
 	}
 	if j.corrupt {
@@ -328,4 +348,102 @@ func removeJournals(dir, id string) {
 	for _, m := range matches {
 		_ = os.Remove(m)
 	}
+}
+
+// FoldJournals writes every session journal under baseDir into its session
+// file and retires it, so the disk holds only .json files: what a binary
+// without journals reads. It runs at startup, before any session is served
+// or loaded, so a rollback after a crash only needs the new binary started
+// once and stopped in an orderly way.
+//
+// Each fold is a full publish (synced temporary file, rename, directory
+// sync) that keeps the session's updated time, followed by the journal's
+// retirement. A crash in between leaves a journal that names the previous
+// file: the next fold finds nothing to apply and retires it. A journal with
+// no session file, or one that cannot be folded, is left in place and
+// reported. Journals set aside earlier (.unapplied-*) are reported too: they
+// hold entries no session file has.
+func FoldJournals(baseDir string) (folded int, err error) {
+	if baseDir == "" {
+		if baseDir, err = defaultBaseDir(); err != nil {
+			return 0, err
+		}
+	}
+	dirs, err := os.ReadDir(baseDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	var errs []error
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		dir := filepath.Join(baseDir, d.Name())
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		store := &FileStore{dir: dir}
+		for _, f := range files {
+			name := f.Name()
+			if strings.Contains(name, ".wal.jsonl.unapplied-") {
+				slog.Warn("session: a journal set aside holds entries no session file has", "path", filepath.Join(dir, name))
+				continue
+			}
+			id, ok := strings.CutSuffix(name, ".wal.jsonl")
+			if !ok || f.IsDir() {
+				continue
+			}
+			done, err := store.foldJournal(id)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("session %s: fold journal: %w", id, err))
+				continue
+			}
+			if done {
+				folded++
+			}
+		}
+	}
+	return folded, errors.Join(errs...)
+}
+
+// foldJournal folds one session's journal; done reports a journal retired.
+func (s *FileStore) foldJournal(id string) (done bool, err error) {
+	if err := ValidateID(id); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, stamp, err := readFileStamped(s.path(id))
+	if err != nil {
+		return false, err
+	}
+	var sess Session
+	if err := json.Unmarshal(data, &sess); err != nil {
+		return false, err
+	}
+	if sess.ID != id {
+		return false, fmt.Errorf("ID does not match filename")
+	}
+	before := len(sess.Entries)
+	leaf := sess.LeafID
+	s.applyJournalLocked(&sess, stamp)
+	if len(sess.Entries) != before || sess.LeafID != leaf {
+		// publishLocked retires the journal once the file is published.
+		if err := s.writeLocked(&sess); err != nil {
+			return false, err
+		}
+	} else {
+		s.retireJournalLocked(&sess)
+	}
+	return !s.hasJournalLocked(id), nil
+}
+
+func (s *FileStore) hasJournalLocked(id string) bool {
+	_, err := os.Lstat(s.journalPath(id))
+	return err == nil
 }
