@@ -408,8 +408,8 @@ type streamState struct {
 	rateLimit      *core.RateLimit
 	message        core.Message
 	contentIdx     int
-	blockType      string // current block type being built
-	jsonAccum      string // accumulated JSON for tool_use input
+	blockType      string          // current block type being built
+	jsonAccum      strings.Builder // accumulated JSON for tool_use input
 	toolCallID     string
 	toolCallName   string
 	requestTools   []core.ToolSpec // original tool specs for reverse name mapping
@@ -594,7 +594,7 @@ func (a *Anthropic) handleContentBlockStart(data string, state *streamState) *co
 		}
 		state.toolCallID = payload.ContentBlock.ID
 		state.toolCallName = toolName
-		state.jsonAccum = ""
+		state.jsonAccum.Reset()
 		state.partialParser.Reset()
 		state.lastParseLen = 0
 		state.message.Content = append(state.message.Content, core.ToolCallContent(
@@ -680,7 +680,7 @@ func (a *Anthropic) handleContentBlockDelta(data string, state *streamState) *co
 		return nil // No user-visible event for signatures
 
 	case "input_json_delta":
-		state.jsonAccum += payload.Delta.PartialJSON
+		state.jsonAccum.WriteString(payload.Delta.PartialJSON)
 		evt := &core.AssistantEvent{
 			Type:         core.ProviderEventToolCallDelta,
 			ContentIndex: idx,
@@ -689,14 +689,14 @@ func (a *Anthropic) handleContentBlockDelta(data string, state *streamState) *co
 			ToolName:     state.toolCallName,
 		}
 		// Throttled partial parse: only every 200 bytes to cap CPU cost.
-		if len(state.jsonAccum)-state.lastParseLen >= 200 {
-			if parsed := state.partialParser.Parse(state.jsonAccum); parsed != nil {
+		if state.jsonAccum.Len()-state.lastParseLen >= 200 {
+			if parsed := state.partialParser.Parse(state.jsonAccum.String()); parsed != nil {
 				evt.PartialArgs = parsed
 				if idx < len(state.message.Content) {
 					state.message.Content[idx].Arguments = parsed
 				}
 			}
-			state.lastParseLen = len(state.jsonAccum)
+			state.lastParseLen = state.jsonAccum.Len()
 		}
 		return evt
 
@@ -724,9 +724,9 @@ func (a *Anthropic) handleContentBlockStop(state *streamState) *core.AssistantEv
 
 	case "tool_use":
 		// Parse accumulated JSON into arguments (authoritative final parse).
-		if idx < len(state.message.Content) && state.jsonAccum != "" {
+		if idx < len(state.message.Content) && state.jsonAccum.Len() > 0 {
 			var args map[string]any
-			if err := json.Unmarshal([]byte(state.jsonAccum), &args); err == nil {
+			if err := json.Unmarshal([]byte(state.jsonAccum.String()), &args); err == nil {
 				state.message.Content[idx].Arguments = args
 			} else {
 				// The authoritative JSON didn't parse — typically truncated by
@@ -739,7 +739,7 @@ func (a *Anthropic) handleContentBlockStop(state *streamState) *core.AssistantEv
 				state.message.Content[idx].Arguments = nil
 			}
 		}
-		state.jsonAccum = ""
+		state.jsonAccum.Reset()
 		return &core.AssistantEvent{
 			Type:         core.ProviderEventToolCallEnd,
 			ContentIndex: idx,

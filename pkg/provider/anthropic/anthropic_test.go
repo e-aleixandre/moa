@@ -244,7 +244,7 @@ func TestContentBlockStop_ToolJSON(t *testing.T) {
 	a := New("test-key")
 
 	newState := func(accum string) *streamState {
-		return &streamState{
+		st := &streamState{
 			blockType:  "tool_use",
 			contentIdx: 0,
 			// Simulate a prior partial parse having set truncated args.
@@ -253,8 +253,9 @@ func TestContentBlockStop_ToolJSON(t *testing.T) {
 				ToolName:  "write",
 				Arguments: map[string]any{"path": "x.go", "content": "trunc"},
 			}}},
-			jsonAccum: accum,
 		}
+		st.jsonAccum.WriteString(accum)
+		return st
 	}
 
 	// Truncated (invalid) authoritative JSON: the partial args must be discarded
