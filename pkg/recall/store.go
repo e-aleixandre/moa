@@ -197,7 +197,7 @@ func checkMeta(db *sql.DB, key string) error {
 		}
 		return fmt.Errorf("%w: %v", errStale, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	meta := map[string]string{}
 	for rows.Next() {
 		var k, v string

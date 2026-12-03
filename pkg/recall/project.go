@@ -47,7 +47,7 @@ func sourceOf(m *Message) string {
 
 // readable reports whether read and around may show a message at all.
 func readable(m *Message) bool {
-	return !(m.Role == "user" && skippedSources[sourceOf(m)])
+	return m.Role != "user" || !skippedSources[sourceOf(m)]
 }
 
 // sessionDocs projects a session's current branch to its documents.

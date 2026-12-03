@@ -358,7 +358,7 @@ func queryIDs(ctx context.Context, db *sql.DB, q string, args ...any) ([]int64, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []int64
 	for rows.Next() {
 		var id int64
@@ -375,7 +375,7 @@ func queryHits(ctx context.Context, db *sql.DB, q string, args ...any) ([]hit, e
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []hit
 	for rows.Next() {
 		var h hit

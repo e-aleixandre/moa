@@ -25,7 +25,7 @@ func openRaw(t *testing.T, path string) *sql.DB {
 func setMeta(t *testing.T, path, key, value string) {
 	t.Helper()
 	db := openRaw(t, path)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err := db.Exec(`UPDATE meta SET value = ? WHERE key = ?`, value, key); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func setMeta(t *testing.T, path, key, value string) {
 func getMeta(t *testing.T, path, key string) string {
 	t.Helper()
 	db := openRaw(t, path)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var v string
 	if err := db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&v); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func lockExclusive(t *testing.T, path string) func() {
 func (s *Service) dump(t *testing.T, key string) string {
 	t.Helper()
 	db := openRaw(t, s.shardPath(key))
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var sb strings.Builder
 	rows, err := db.Query(`SELECT session_id, title, kind, detached, created, updated FROM sessions ORDER BY session_id`)
 	if err != nil {
