@@ -7,6 +7,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -26,11 +27,14 @@ type restartProvider struct {
 	longAfterNote bool
 	mu            sync.Mutex
 	notes         []restartNoteSeen
+	reports       []restartNoteSeen
 }
 
 type restartNoteSeen struct {
 	at   time.Time
 	text string
+	// noBackup: the request could not be paid with the backup API key.
+	noBackup bool
 }
 
 func (p *restartProvider) Stream(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
@@ -38,9 +42,17 @@ func (p *restartProvider) Stream(ctx context.Context, req core.Request) (<-chan 
 		return simpleResponse("title"), nil
 	}
 	role, text := lastPrompt(req)
+	if role == "user" && strings.HasPrefix(text, "Report") {
+		p.mu.Lock()
+		p.reports = append(p.reports, restartNoteSeen{at: time.Now(), text: text, noBackup: core.APIBackupExcluded(ctx)})
+		p.mu.Unlock()
+	}
+	if role == "user" && strings.HasPrefix(text, "FAIL") {
+		return nil, errors.New("provider exploded")
+	}
 	if role == "user" && (strings.HasPrefix(text, "moa restarted") || strings.HasPrefix(text, "moa stopped")) {
 		p.mu.Lock()
-		p.notes = append(p.notes, restartNoteSeen{at: time.Now(), text: text})
+		p.notes = append(p.notes, restartNoteSeen{at: time.Now(), text: text, noBackup: core.APIBackupExcluded(ctx)})
 		p.mu.Unlock()
 		if p.longAfterNote {
 			return toolCallHandlerFor(core.NewMsgID(), "bash", map[string]any{"command": "sleep 30"})(ctx, req)

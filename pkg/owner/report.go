@@ -133,6 +133,11 @@ type ReportRestartSession struct {
 	Queue     []string `json:"queue,omitempty"`
 	// Chain is how many restarts in a row cut it.
 	Chain int `json:"chain,omitempty"`
+	// APIKey: its cut turn was paid with the backup API key, which is never
+	// repeated without the user.
+	APIKey bool `json:"api_key,omitempty"`
+	// Idle: no turn was running; only subagents it had launched died.
+	Idle bool `json:"idle,omitempty"`
 }
 
 // ReportNextRun is a session's next scheduled run.

@@ -91,6 +91,9 @@ type ledgerRun struct {
 	Queue     []string `json:"queue,omitempty"`
 	Chain     int      `json:"chain,omitempty"`
 	Gen       uint64   `json:"gen,omitempty"`
+	// Idle: no turn was running when the stop came; only subagents it had
+	// launched died with the process.
+	Idle bool `json:"idle,omitempty"`
 }
 
 type ledgerState struct {
@@ -707,7 +710,7 @@ func (m *Manager) wakeAfterRestart(ctx context.Context, l *restartLedger, work [
 		var err error
 		if block == "" {
 			if g.loose != nil {
-				err = m.wakeLoose(g.loose, l.boot)
+				err = m.wakeLoose(ctx, g.loose, l.boot)
 			} else {
 				err = m.tellOwner(g, l.boot, at)
 			}
@@ -764,7 +767,7 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 
 // wakeLoose gives a cut session a turn with the note. A session already busy
 // (someone wrote to it first) gets the note as its next message.
-func (m *Manager) wakeLoose(w *restartWake, boot string) error {
+func (m *Manager) wakeLoose(ctx context.Context, w *restartWake, boot string) error {
 	if _, ok := m.Get(w.id); !ok {
 		if _, err := m.ResumeSession(w.id); err != nil {
 			if !errors.Is(err, ErrBusy) {

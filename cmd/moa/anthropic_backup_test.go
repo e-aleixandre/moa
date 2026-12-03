@@ -225,3 +225,40 @@ func TestBackupRuntimeContinuationOriginAndRevoke(t *testing.T) {
 		t.Fatal("revoked bound chain changed account or dispatched")
 	}
 }
+
+// A request moa makes on its own after a restart (core.WithoutAPIBackup) is
+// never paid with the key: with the plan exhausted it gets the plan's limit,
+// which the loop waits out, and no request reaches the API.
+func TestBackupRuntimeExcludedRequestWaitsForPlan(t *testing.T) {
+	for _, scope := range []string{"five_hour", "seven_day"} {
+		t.Run(scope, func(t *testing.T) {
+			p, _, tr, req := backupRuntime(t)
+			tr.serve = func(*http.Request, int) (int, http.Header, string) { return backupReject(scope) }
+			req.Options.OnProviderRetry = nil
+			ch, err := p.Stream(core.WithoutAPIBackup(context.Background()), req)
+			for _, h := range tr.headers {
+				if h.Get("X-API-Key") != "" {
+					t.Fatalf("a request excluded from the key was paid with it: %v", tr.headers)
+				}
+			}
+			if ch != nil {
+				for range ch {
+				}
+				t.Fatal("an excluded request was served with the plan exhausted")
+			}
+			qe, ok := core.AsQuotaExceeded(err)
+			if !ok || qe.Wait == nil || qe.Wait.Kind != "quota_confirmed" {
+				t.Fatalf("excluded request error = %v, want the plan's confirmed limit", err)
+			}
+			// Remembered now: the next excluded request does not reach the key either.
+			if _, err := p.Stream(core.WithoutAPIBackup(context.Background()), req); err == nil {
+				t.Fatal("second excluded request served")
+			}
+			for _, h := range tr.headers {
+				if h.Get("X-API-Key") != "" {
+					t.Fatalf("a remembered limit sent an excluded request to the key: %v", tr.headers)
+				}
+			}
+		})
+	}
+}

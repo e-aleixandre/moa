@@ -15,6 +15,27 @@ var ErrWaitInterruptedBySteer = errors.New("wait interrupted by user steer")
 // from a user's Stop without importing the bus.
 var ErrMoaRestarting = errors.New("moa is restarting")
 
+// CustomNoAPIBackup is the Custom key of a prompt moa sends on its own after a
+// restart (a wake note, an owner's restart notice): the run it starts is never
+// paid with the backup API key (decisions/anthropic-api-respaldo.md: after a
+// restart no paid request is made on its own). With the plan exhausted the run
+// waits for it instead.
+const CustomNoAPIBackup = "no_api_backup"
+
+type noAPIBackupKey struct{}
+
+// WithoutAPIBackup marks every request made under ctx as one the backup API
+// key must not pay for.
+func WithoutAPIBackup(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noAPIBackupKey{}, true)
+}
+
+// APIBackupExcluded reports whether ctx was marked by WithoutAPIBackup.
+func APIBackupExcluded(ctx context.Context) bool {
+	excluded, _ := ctx.Value(noAPIBackupKey{}).(bool)
+	return excluded
+}
+
 // agentIDKey is the private context key under which the agent identifier is
 // stored. Using a struct type avoids collisions with other context values.
 type agentIDKey struct{}
