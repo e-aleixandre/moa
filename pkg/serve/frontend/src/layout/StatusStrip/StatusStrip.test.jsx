@@ -109,3 +109,22 @@ test("the account's name is cut by CSS and keeps its word down to the dock", () 
   const name = readFileSync(join(here, "../../components/AccountName/AccountName.css"), "utf8");
   expect(name).toMatch(/text-overflow: ellipsis/);
 });
+
+const ownerChip = (compact) => descendants(StatusStrip({
+  session: { permissionMode: "ask", state: "idle" }, compact, owner: { name: "Moa", avatar: null, onOpen: () => {} },
+})).find((n) => n.type === "button" && String(n.props?.class || "").includes("zl-st-owner"));
+
+test("on the phone the owner chip says where it goes: ‹ Moa, as the way back from a child session", () => {
+  const chip = ownerChip(true);
+  expect(chip.props["aria-label"]).toBe("Back to Moa");
+  const kids = descendants(chip.props.children);
+  expect(kids.some((n) => n.props?.class === "zl-st-owner-name" && n.props.children === "Moa")).toBe(true);
+  expect(kids.some((n) => n.type?.name === "ChevronLeft" || n.type?.displayName === "ChevronLeft")).toBe(true);
+  // Desktop keeps the bare face.
+  expect(descendants(ownerChip(false).props.children).some((n) => n.props?.class === "zl-st-owner-name")).toBe(false);
+});
+
+test("the phone's yolo and owner doors are 44px wide as well as tall", () => {
+  const css = readFileSync(join(here, "StatusStrip.css"), "utf8");
+  expect(css).toMatch(/\.mcomposer \.zl-st-perm,\s*\.mcomposer \.zl-st-owner \{[^}]*min-width: var\(--control-touch\)/);
+});

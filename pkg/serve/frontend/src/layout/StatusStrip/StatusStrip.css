@@ -109,6 +109,12 @@ button.zl-st { cursor: pointer; transition: background var(--motion-hover) ease;
 .zl-st-ev .zl-data { color: var(--zl-t2); }
 .zl-st-owner { cursor: pointer; }
 .zl-st-owner .ow-av { flex: none; }
+/* On the phone the chip says where it goes: ‹ face Name. The name gives way
+   (ellipsis) before anything else on the line does; the chip keeps a 44px
+   floor either way. */
+.zl-st-owner-name { max-width: 64px; overflow: hidden; text-overflow: ellipsis; color: var(--zl-t2); }
+.zl-st-owner .zl-st-ico { margin-right: -2px; }
+@container (max-width: 340px) { .zl-st-owner-name { max-width: 44px; } }
 .zl-st-ev.is-alarm-red, .zl-st-ev.is-alarm-red .zl-data { color: var(--zl-red); }
 .zl-st-ev.is-alarm-yellow, .zl-st-ev.is-alarm-yellow .zl-data { color: var(--zl-yellow); }
 
@@ -289,6 +295,9 @@ button.zl-st:disabled { cursor: default; }
    segments by default, which left them 14-21px tall inside the 44px row. */
 .mcomposer .zl-status .zl-st-group { align-items: stretch; }
 .mcomposer .zl-status .zl-st { height: auto; align-items: center; }
+/* Short labels (yolo, the owner's face) still get a full 44px-wide target. */
+.mcomposer .zl-st-perm,
+.mcomposer .zl-st-owner { min-width: var(--control-touch); justify-content: center; }
 
 /* The pane's line is the compact one in a shorter dock. Catalogue:
    `.zl-dock.is-pane .zl-status` / `.zl-st`. */

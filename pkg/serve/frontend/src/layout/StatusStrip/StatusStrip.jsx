@@ -1,3 +1,4 @@
+import { ChevronLeft } from "lucide-preact";
 import "./StatusStrip.css";
 import { SunriseIcon } from "../../components/Daybreak/SunriseIcon.jsx";
 import "../../components/Daybreak/Daybreak.css";
@@ -304,10 +305,12 @@ export function StatusStrip({
             type="button"
             class={`zl-st zl-st-ev zl-st-owner zl-${statusItemPriority("owner")}`}
             onClick={owner.onOpen}
-            aria-label={`Owner ${owner.name} — open its conversation`}
+            aria-label={`Back to ${owner.name}`}
             title={`Owner · ${owner.name}`}
           >
+            {compact && <ChevronLeft class="zl-st-ico" size={14} aria-hidden="true" />}
             {owner.avatar}
+            {compact && <span class="zl-st-owner-name">{owner.name}</span>}
           </button>
         )}
 
