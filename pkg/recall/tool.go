@@ -856,7 +856,7 @@ func messageText(m *Message) string {
 		parts = append(parts, m.Text)
 	}
 	for _, c := range m.Calls {
-		args, _ := json.Marshal(c.Args)
+		args, _ := json.Marshal(redactValue(c.Args))
 		parts = append(parts, "→ "+c.Name+" "+string(args))
 	}
 	parts = append(parts, m.Media...)

@@ -9,7 +9,7 @@ import (
 // redactorVersion identifies the rules below. A shard written under another
 // version is deleted and rebuilt whole, never patched row by row: rows deleted
 // in place leave their old text in free pages of the file.
-const redactorVersion = 1
+const redactorVersion = 2
 
 const redactedMark = "[REDACTED_SECRET]"
 
@@ -45,7 +45,7 @@ var secretRules = []secretRule{
 	{hints: []string{"://"}, re: regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:/@]+:([^\s@/]+)@`), group: 1},
 	{
 		hints:  []string{"pass", "secret", "token", "key", "credential"},
-		re:     regexp.MustCompile(`(?i)(?:password|passwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.\-]*["']?\s*[:=]\s*["']?([^\s"'` + "`" + `,;]+)`),
+		re:     regexp.MustCompile(`(?i)(?:password|passwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.\-]*\\?["']?\s*[:=]\s*\\?["']?([^\s"'` + "`" + `,;\\]+)`),
 		group:  1,
 		accept: credentialLike,
 	},
@@ -69,6 +69,28 @@ func credentialLike(v string) bool {
 		}
 	}
 	return letter && other
+}
+
+// redactValue returns a decoded JSON value with every string redacted, so a
+// value serialized afterwards cannot hide a secret behind escaped quotes.
+func redactValue(v any) any {
+	switch x := v.(type) {
+	case string:
+		return RedactArchiveText(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = redactValue(e)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = redactValue(e)
+		}
+		return out
+	}
+	return v
 }
 
 // RedactArchiveText replaces every credential shape recall knows with
