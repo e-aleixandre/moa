@@ -236,6 +236,8 @@ func waitRestartNote(t *testing.T, m *Manager, id string) string {
 	return ""
 }
 
+// restartNews is the restart's single news item, which names id's session
+// among the rest; it is filed under no session.
 func restartNews(t *testing.T, m *Manager, id string) (NewsItem, bool) {
 	t.Helper()
 	list, err := m.listNews(context.Background())
@@ -243,7 +245,7 @@ func restartNews(t *testing.T, m *Manager, id string) (NewsItem, bool) {
 		t.Fatal(err)
 	}
 	for _, n := range list {
-		if n.SessionID == id && strings.HasPrefix(n.Key, "restart/") {
+		if strings.HasPrefix(n.Key, "restart/") {
 			return n, true
 		}
 	}

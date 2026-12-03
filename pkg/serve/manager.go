@@ -1272,18 +1272,6 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 		conversationKey:             conversationKey,
 		version:                     release.Result{Current: cfg.ReleaseInfo.DisplayVersion()},
 	}
-	// Before any session can run: the ledger records every run from here on.
-	if core.IsResumeAfterRestartEnabled(cfg.MoaCfg) {
-		if path := restartLedgerPath(cfg.SessionBaseDir); path != "" {
-			m.restart = openRestartLedger(path)
-		}
-	}
-	// What the stop cuts is recorded while its calls and queues still exist,
-	// then every run is cut saying why.
-	context.AfterFunc(ctx, func() {
-		m.captureRestart()
-		endRuns(bus.ErrStopRestart)
-	})
 	// One policy for every transport: the PWA and the native app get the same
 	// notifications.
 	var senders push.Senders
@@ -1308,6 +1296,17 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 	} else if n > 0 {
 		slog.Info("folded session journals left by a crash", "sessions", n)
 	}
+	// After the journals are folded and before any session can run: the
+	// ledger records every run from here on.
+	if path := restartLedgerPath(cfg.SessionBaseDir); path != "" {
+		m.restart = openRestartLedger(path, core.IsResumeAfterRestartEnabled(cfg.MoaCfg))
+	}
+	// What the stop cuts is recorded while its calls and queues still exist,
+	// then every run is cut saying why.
+	context.AfterFunc(ctx, func() {
+		m.captureRestart()
+		endRuns(bus.ErrStopRestart)
+	})
 	// Read the persisted roster once for all startup consumers. The automation
 	// index requires the read error to preserve its fail-closed behavior; the
 	// attachment reconciler likewise only runs after a complete roster read.

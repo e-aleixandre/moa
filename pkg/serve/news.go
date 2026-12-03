@@ -38,6 +38,10 @@ func newsItem(n tasks.News) NewsItem {
 		ID: n.ID, SessionID: n.SessionID, Key: n.Key, Kind: n.Kind, Title: n.Title, Body: n.Body,
 		Revision: n.Revision, Created: time.UnixMilli(n.CreatedAt).UTC(), Updated: time.UnixMilli(n.UpdatedAt).UTC(),
 	}
+	if n.SessionID == systemNewsSession {
+		// moa's own news (a restart's summary) belongs to no conversation.
+		it.SessionID = ""
+	}
 	if n.ReadAt != 0 {
 		t := time.UnixMilli(n.ReadAt).UTC()
 		it.ReadAt = &t

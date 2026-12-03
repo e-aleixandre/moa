@@ -625,6 +625,14 @@ func startPromptRun(sctx *SessionContext, label string, origin RunOrigin, custom
 		}
 	}
 	sctx.setPendingRunOrigin(origin)
+	// A prompt moa sent on its own after a restart: no request of the run it
+	// starts may be paid with the backup API key.
+	if excluded, _ := custom[core.CustomNoAPIBackup].(bool); excluded {
+		run := runFn
+		runFn = func(ctx context.Context) ([]core.AgentMessage, error) {
+			return run(core.WithoutAPIBackup(ctx))
+		}
+	}
 	launchRun(sctx, label, runFn)
 	return nil
 }

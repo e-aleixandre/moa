@@ -51,6 +51,12 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 	if backupErr != nil {
 		backup.Active = false
 	}
+	// A request moa makes on its own after a restart never pays: with every
+	// account exhausted it gets the plan's limit, which the loop waits out.
+	excluded := core.APIBackupExcluded(ctx)
+	if excluded {
+		backup.Active = false
+	}
 	now := time.Now
 	if p.now != nil {
 		now = p.now
@@ -119,6 +125,9 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 		return withAnthropicSource(ch, source, secrets, func(err error) { p.authStore.RecordAnthropicBackupUse(revision, err) }), nil
 	}
 	if binding := req.Options.ProviderBinding; binding != nil && binding.Kind == "api_backup" {
+		if excluded {
+			return nil, errors.New("API continuation not allowed in a turn moa started on its own. Continue explicitly")
+		}
 		if binding.Provider != req.Model.Provider || binding.Model != req.Model.ID || binding.WireProfile != "oauth" {
 			return nil, errors.New("API continuation no longer matches this request. Stop and continue explicitly")
 		}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/bus"
+	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/owner"
 )
 
@@ -884,18 +885,21 @@ func (m *Manager) deliverReportsIfIdle(own owner.Owner, pending []owner.Report) 
 	batchID := reportBatchID(pending)
 	text := reportsMessage(own, m.withAnsweredQuestions(m.currentTaskNotices(own, pending)))
 	sessions := make([]map[string]string, 0, len(pending))
+	restart := false
 	for _, rep := range pending {
-		for _, cut := range rep.RestartSessions {
-			if !cut.Own {
-				sessions = append(sessions, map[string]string{"id": cut.SessionID, "title": cut.Title, "status": reportStatusRestart, "origin": ""})
-			}
-		}
+		sessions = append(sessions, restartReportSessions(rep)...)
+		restart = restart || len(rep.RestartSessions) > 0
 		if rep.SessionID == "" {
 			continue // the restart entry is about several sessions, named in its text
 		}
 		sessions = append(sessions, map[string]string{"id": rep.SessionID, "title": rep.Title, "status": rep.Status, "origin": rep.Origin})
 	}
 	custom := map[string]any{"source": reportSource, "batch": batchID, "count": len(pending), "sessions": sessions}
+	if restart {
+		// The owner woken by a restart's notice: never paid with the backup
+		// API key.
+		custom[core.CustomNoAPIBackup] = true
+	}
 	if err := func() error {
 		sess.lifecycle.RLock()
 		defer sess.lifecycle.RUnlock()

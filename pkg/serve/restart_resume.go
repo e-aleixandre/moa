@@ -42,6 +42,18 @@ var (
 	restartBusyWait = 10 * time.Second
 )
 
+// restartLedgerTTL is how old a cut can be and still be woken. A restart or a
+// crash is back in seconds, a reboot in minutes; a cut older than this is the
+// return after an outage someone handled by hand (or a rollback to a binary
+// that kept no ledger), when the user has moved on and a note about it would
+// be stale. It is listed in the news instead.
+const restartLedgerTTL = time.Hour
+
+// systemNewsSession is the session the restart news is filed under: none, so
+// no session's model reads it as something it told the user, and clients get
+// it without a session (newsItem).
+const systemNewsSession = "moa"
+
 const (
 	restartLedgerName  = "restart-ledger.json"
 	restartLedgerBoots = 8
@@ -51,6 +63,7 @@ const (
 
 // Why a cut session is not woken.
 const (
+	restartBlockOff      = "off"
 	restartBlockSafeMode = "safe_mode"
 	restartBlockTwice    = "twice"
 	restartBlockAPIKey   = "api_key"
@@ -72,6 +85,9 @@ type ledgerBoot struct {
 type ledgerRun struct {
 	Boot  string    `json:"boot"`
 	Since time.Time `json:"since"`
+	// Cut is when moa stopped: the shutdown's time, or for a crash the last
+	// time the crashed process wrote the ledger.
+	Cut   time.Time `json:"cut,omitempty"`
 	Title string    `json:"title,omitempty"`
 	CWD   string    `json:"cwd,omitempty"`
 	Doing string    `json:"doing,omitempty"`
@@ -106,12 +122,18 @@ type ledgerState struct {
 }
 
 type restartLedger struct {
-	mu    sync.Mutex
-	path  string
-	boot  string
-	state ledgerState
+	mu     sync.Mutex
+	path   string
+	boot   string
+	bootAt time.Time
+	state  ledgerState
 	// safe: the last two processes did not stop in order, so nothing wakes.
 	safe bool
+	// off: resume_after_restart is off. What the last process recorded is
+	// only told to the owners, without a turn, and the ledger is gone.
+	off bool
+	// expired are the cuts older than restartLedgerTTL, for the news only.
+	expired []restartWake
 	// closed: the process is over for the ledger (a clean stop, or a
 	// simulated crash); nothing more is written.
 	closed bool
@@ -136,15 +158,34 @@ func restartLedgerPath(sessionBaseDir string) string {
 
 // openRestartLedger reads what the last process left and starts this boot:
 // the runs it was in become pending wakes, one cut further along their chain.
-// A chain survives only while its session is pending or cut again.
-func openRestartLedger(path string) *restartLedger {
-	l := &restartLedger{path: path, boot: newRestartBootID()}
-	if data, err := os.ReadFile(path); err == nil {
+// A chain survives only while its session is pending or cut again. A cut
+// older than restartLedgerTTL is not pending any more: it is kept aside for
+// the news.
+//
+// With the switch off (on false) nothing is recorded: the ledger the last
+// process left, if any, is read once for its owners' notices and removed, so
+// no later process wakes from it. Nil when there is nothing to do.
+func openRestartLedger(path string, on bool) *restartLedger {
+	now := time.Now().UTC()
+	l := &restartLedger{path: path, boot: newRestartBootID(), bootAt: now}
+	// A crash leaves no time of its own: the last write of the process that
+	// crashed is the closest bound.
+	lastWrite := now
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if info, statErr := os.Stat(path); statErr == nil {
+			lastWrite = info.ModTime().UTC()
+		}
 		if err := json.Unmarshal(data, &l.state); err != nil {
 			slog.Warn("restart ledger unreadable; starting a new one", "path", path, "error", err)
 			l.state = ledgerState{}
 		}
-	} else if !os.IsNotExist(err) {
+	case os.IsNotExist(err):
+		if !on {
+			return nil
+		}
+	default:
 		slog.Warn("restart ledger unreadable; starting a new one", "path", path, "error", err)
 	}
 	st := &l.state
@@ -167,8 +208,29 @@ func openRestartLedger(path string) *restartLedger {
 		run.Chain = chain[id]
 		pending[id] = run
 	}
+	for id, run := range pending {
+		if run.Cut.IsZero() {
+			run.Cut = lastWrite
+		}
+		if now.Sub(run.Cut) > restartLedgerTTL {
+			l.expired = append(l.expired, restartWake{id: id, run: *run})
+			delete(pending, id)
+			delete(chain, id)
+		}
+	}
+	sort.Slice(l.expired, func(i, j int) bool { return l.expired[i].id < l.expired[j].id })
 	st.Chain, st.Pending, st.Running = chain, pending, map[string]*ledgerRun{}
-	st.Boots = append(st.Boots, ledgerBoot{ID: l.boot, Started: time.Now().UTC()})
+	if !on {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			slog.Warn("restart ledger not removed with resume_after_restart off", "path", path, "error", err)
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		l.off, l.closed, l.path, l.expired = true, true, "", nil
+		return l
+	}
+	st.Boots = append(st.Boots, ledgerBoot{ID: l.boot, Started: now})
 	if len(st.Boots) > restartLedgerBoots {
 		st.Boots = st.Boots[len(st.Boots)-restartLedgerBoots:]
 	}
@@ -216,7 +278,9 @@ func (l *restartLedger) saveLocked() {
 	}
 }
 
-// started records a run. Once the shutdown has captured a session, a late
+// started records a run. A run of a session still waiting to be woken means
+// someone resumed it first (the user wrote to it, a schedule, an answer):
+// that wake is dropped. Once the shutdown has captured a session, a late
 // event cannot replace what was captured.
 func (l *restartLedger) started(id string, gen uint64, run ledgerRun) {
 	if l == nil {
@@ -227,7 +291,9 @@ func (l *restartLedger) started(id string, gen uint64, run ledgerRun) {
 	if l.closed {
 		return
 	}
+	delete(l.state.Pending, id)
 	if old := l.state.Running[id]; old != nil && old.Orderly {
+		l.saveLocked()
 		return
 	}
 	run.Boot, run.Since, run.Gen = l.boot, time.Now().UTC(), gen
@@ -350,6 +416,20 @@ func (l *restartLedger) pending() []restartWake {
 	return out
 }
 
+// pendingStill keeps the wakes that are still owed: a session resumed by
+// someone since the list was read is not woken.
+func (l *restartLedger) pendingStill(ws []restartWake) []restartWake {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := ws[:0:0]
+	for _, w := range ws {
+		if l.state.Pending[w.id] != nil {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
 // settled removes handled wakes: woken, told about or left stopped, none of
 // them is handled again by a later boot.
 func (l *restartLedger) settled(ids ...string) {
@@ -408,7 +488,7 @@ func (m *Manager) captureRestart() {
 		} else {
 			run.Boot, run.Since = l.boot, time.Now().UTC()
 		}
-		run.Orderly = true
+		run.Orderly, run.Cut, run.Idle = true, time.Now().UTC(), c.run.Idle
 		run.Tools, run.Subagents, run.Jobs, run.Queue = c.run.Tools, c.run.Subagents, c.run.Jobs, c.run.Queue
 		run.APIKey = run.APIKey || c.run.APIKey
 		l.state.Running[c.id] = &run
@@ -418,7 +498,9 @@ func (m *Manager) captureRestart() {
 
 func (s *ManagedSession) restartCapture() (restartCapture, bool) {
 	sctx := s.runtime.Context()
-	inRun := SessionState(s.runtime.State.Current()) != StateIdle || (sctx.Agent != nil && sctx.Agent.IsRunning())
+	// An error is at rest like idle (bus.Runtime): the run already ended.
+	state := SessionState(s.runtime.State.Current())
+	inRun := (state != StateIdle && state != StateError) || (sctx.Agent != nil && sctx.Agent.IsRunning())
 	var subs []string
 	if s.subagents != nil {
 		for _, info := range s.subagents.Snapshot() {
@@ -437,6 +519,8 @@ func (s *ManagedSession) restartCapture() (restartCapture, bool) {
 	}
 	c := restartCapture{id: s.ID, base: s.restartBase()}
 	c.run.Subagents = subs
+	// Only subagents alive (async ones outlive a Stop): no turn was cut.
+	c.run.Idle = !inRun
 	aggregate, tools, _ := sctx.SnapshotInFlightWithCut()
 	for _, tc := range tools {
 		if tc.Phase == bus.LiveToolPhaseRunning || tc.Phase == bus.LiveToolPhaseGenerating {
@@ -597,7 +681,7 @@ func (m *Manager) startRestartWake() {
 		return
 	}
 	work := l.pending()
-	if len(work) == 0 {
+	if len(work) == 0 && len(l.expired) == 0 {
 		return
 	}
 	ctx, cancel := context.WithCancel(m.baseCtx)
@@ -693,47 +777,92 @@ func (m *Manager) restartOwnerOf(run ledgerRun) (owner.Owner, bool) {
 	return own, true
 }
 
+// all is every cut session of the group.
+func (g restartGroup) all() []restartWake {
+	if g.loose != nil {
+		return []restartWake{*g.loose}
+	}
+	return g.sessions
+}
+
+// restartOutcome is what became of one conversation, for the news.
+type restartOutcome struct {
+	g     restartGroup
+	block string
+	err   error
+	// quiet: the owner got the list in its conversation, without a turn.
+	quiet bool
+}
+
 func (m *Manager) wakeAfterRestart(ctx context.Context, l *restartLedger, work []restartWake) {
+	var outcomes []restartOutcome
+	// One news item for the whole restart, also when the stop of this
+	// process ends the wake halfway: what was not reached yet stays pending.
+	defer func() {
+		if !l.off {
+			m.publishRestartNews(l, outcomes)
+		}
+	}()
 	if !sleepCtx(ctx, restartWakeDelay) {
 		return
 	}
-	at := time.Now().UTC()
 	woken := 0
 	for _, g := range m.restartGroups(work) {
 		if ctx.Err() != nil {
 			return
 		}
+		// Someone resumed it meanwhile (the user wrote to it): its wake is
+		// dropped, note and all.
+		if g.loose != nil {
+			if len(l.pendingStill(g.all())) == 0 {
+				continue
+			}
+		} else if g.sessions = l.pendingStill(g.sessions); len(g.sessions) == 0 {
+			continue
+		}
 		block := l.restartBlock(g)
-		if block == "" && woken > 0 && woken%2 == 0 && !sleepCtx(ctx, restartWakeInterval) {
+		// A blocked owner still gets the list of what was cut, without a turn.
+		quiet := g.loose == nil && block != ""
+		if g.loose != nil && block != "" {
+			outcomes = append(outcomes, restartOutcome{g: g, block: block})
+			l.settled(g.ids()...)
+			continue
+		}
+		if !quiet && woken > 0 && woken%2 == 0 && !sleepCtx(ctx, restartWakeInterval) {
 			return
 		}
 		var err error
-		if block == "" {
-			if g.loose != nil {
-				err = m.wakeLoose(ctx, g.loose, l.boot)
-			} else {
-				err = m.tellOwner(g, l.boot, at)
-			}
-			if errors.Is(err, ErrNotFound) || errors.Is(err, session.ErrNotFound) {
-				// Deleted since: there is nothing left to wake or tell.
-				l.settled(g.ids()...)
-				continue
-			}
-			if err == nil {
-				woken++
-			} else {
-				slog.Warn("restart: could not wake a cut session", "sessions", g.ids(), "error", err)
-			}
+		if g.loose != nil {
+			err = m.wakeLoose(ctx, g.loose, l.boot)
+		} else {
+			err = m.tellOwner(ctx, g, l, quiet)
 		}
-		m.publishRestartNews(g, l.boot, block, err, at)
+		if errors.Is(err, ErrNotFound) || errors.Is(err, session.ErrNotFound) {
+			// Deleted since: there is nothing left to wake or tell.
+			l.settled(g.ids()...)
+			continue
+		}
+		if err != nil && ctx.Err() != nil {
+			return // stopped while waiting: the next start handles it
+		}
+		if err != nil {
+			slog.Warn("restart: could not wake a cut session", "sessions", g.ids(), "error", err)
+		} else if !quiet {
+			woken++
+		}
+		outcomes = append(outcomes, restartOutcome{g: g, block: block, err: err, quiet: quiet})
 		l.settled(g.ids()...)
 	}
 }
 
-// restartBlock is why a group is not woken: safe mode for every one, and for
-// a loose session or an owner's own conversation, the limits of its own run.
+// restartBlock is why a group is not woken: the switch off or safe mode for
+// every one, and for a loose session or an owner's own conversation, the
+// limits of its own run.
 func (l *restartLedger) restartBlock(g restartGroup) string {
-	if l.safe {
+	switch {
+	case l.off:
+		return restartBlockOff
+	case l.safe:
 		return restartBlockSafeMode
 	}
 	run := g.loose
@@ -765,42 +894,76 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// wakeLoose gives a cut session a turn with the note. A session already busy
-// (someone wrote to it first) gets the note as its next message.
-func (m *Manager) wakeLoose(ctx context.Context, w *restartWake, boot string) error {
-	if _, ok := m.Get(w.id); !ok {
-		if _, err := m.ResumeSession(w.id); err != nil {
-			if !errors.Is(err, ErrBusy) {
-				return err
-			}
-			// Someone else is loading it right now: wait for that load to
-			// finish instead of sending into a session that is not there yet.
-			deadline := time.Now().Add(restartBusyWait)
-			for {
-				if _, ok := m.Get(w.id); ok {
-					break
-				}
-				if time.Now().After(deadline) {
-					return err
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
+// loadForRestart is the loaded session, loading it if needed. If someone
+// else is loading it right now, it waits for that load (bounded, and never
+// past ctx) instead of sending into a session that is not there yet.
+func (m *Manager) loadForRestart(ctx context.Context, id string) (*ManagedSession, error) {
+	if s, ok := m.Get(id); ok {
+		return s, nil
+	}
+	s, err := m.ResumeSession(id)
+	if err == nil || !errors.Is(err, ErrBusy) {
+		return s, err
+	}
+	deadline := time.NewTimer(restartBusyWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if s, ok := m.Get(id); ok {
+			return s, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-deadline.C:
+			return nil, err
+		case <-tick.C:
 		}
 	}
-	custom := map[string]any{"source": restartSource, "boot": boot, "crashed": !w.run.Orderly}
-	_, _, _, err := m.send(w.id, restartNoteText(w.run, time.Now().UTC()), nil, "", "", custom)
+}
+
+// restartBootAt is when this process started (now without a ledger).
+func (m *Manager) restartBootAt() time.Time {
+	if l := m.restart; l != nil {
+		return l.bootAt
+	}
+	return time.Now().UTC()
+}
+
+// restartNoteAt is the time a note gives: when moa stopped, or after a crash,
+// when it started again.
+func restartNoteAt(run ledgerRun, bootAt time.Time) time.Time {
+	if run.Orderly && !run.Cut.IsZero() {
+		return run.Cut
+	}
+	return bootAt
+}
+
+// wakeLoose gives a cut session a turn with the note, never paid with the
+// backup API key. A session already busy (someone wrote to it first) gets the
+// note as its next message.
+func (m *Manager) wakeLoose(ctx context.Context, w *restartWake, boot string) error {
+	if _, err := m.loadForRestart(ctx, w.id); err != nil {
+		return err
+	}
+	custom := map[string]any{"source": restartSource, "boot": boot, "crashed": !w.run.Orderly, core.CustomNoAPIBackup: true}
+	_, _, _, err := m.send(w.id, restartNoteText(w.run, restartNoteAt(w.run, m.restartBootAt())), nil, "", "", custom)
 	return err
 }
 
-// tellOwner hands the owner one notice listing its cut sessions, through the
-// reports outbox and its batching window.
-func (m *Manager) tellOwner(g restartGroup, boot string, at time.Time) error {
-	rep := owner.Report{
-		ID:     "restart-" + boot,
-		Status: reportStatusRestart,
-		At:     at.Format(time.RFC3339),
-	}
+// tellOwner hands the owner one notice listing its cut sessions: through the
+// reports outbox and its batching window, or, for an owner that is not to be
+// woken (quiet), straight into its conversation without a turn.
+func (m *Manager) tellOwner(ctx context.Context, g restartGroup, l *restartLedger, quiet bool) error {
+	rep := owner.Report{ID: "restart-" + l.boot, Status: reportStatusRestart}
+	crashed := false
+	var cut time.Time
 	for _, w := range g.sessions {
+		crashed = crashed || !w.run.Orderly
+		if w.run.Cut.After(cut) {
+			cut = w.run.Cut
+		}
 		rep.RestartSessions = append(rep.RestartSessions, owner.ReportRestartSession{
 			SessionID: w.id,
 			Title:     w.run.Title,
@@ -812,12 +975,64 @@ func (m *Manager) tellOwner(g restartGroup, boot string, at time.Time) error {
 			Jobs:      w.run.Jobs,
 			Queue:     w.run.Queue,
 			Chain:     w.run.Chain,
+			APIKey:    w.run.APIKey,
+			Idle:      w.run.Idle,
 		})
+	}
+	if crashed || cut.IsZero() {
+		cut = l.bootAt
+	}
+	rep.At = cut.Format(time.RFC3339)
+	if quiet {
+		return m.appendOwnerNotice(ctx, g.owner, rep)
 	}
 	if !m.reports.add(g.key, rep) {
 		return errors.New("the owner notice could not be saved")
 	}
 	return nil
+}
+
+// appendOwnerNotice puts the restart notice in the owner's conversation
+// without starting a turn: the owner is not to be resumed on its own, but
+// the list of what was cut has to be there when someone next writes to it.
+// An owner someone is already talking to gets it as its next message.
+func (m *Manager) appendOwnerNotice(ctx context.Context, own owner.Owner, rep owner.Report) error {
+	sess, err := m.loadForRestart(ctx, own.SessionID)
+	if err != nil {
+		return err
+	}
+	text := reportsMessage(own, []owner.Report{rep})
+	custom := map[string]any{"source": reportSource, "batch": rep.ID, "count": 1, "sessions": restartReportSessions(rep)}
+	msg := core.AgentMessage{Message: core.NewUserMessage(text), Custom: custom}
+	msg.EnsureMsgID()
+	err = func() error {
+		sess.lifecycle.RLock()
+		defer sess.lifecycle.RUnlock()
+		if sess.closing.Load() {
+			return ErrNotFound
+		}
+		return sess.runtime.Bus.Execute(bus.AppendToConversation{SessionID: sess.ID, Message: msg})
+	}()
+	if err != nil {
+		if state := sess.runtime.State.Current(); state == bus.StateRunning || state == bus.StatePermission {
+			custom[core.CustomNoAPIBackup] = true
+			_, _, _, err = m.send(sess.ID, text, nil, "", "", custom)
+		}
+		return err
+	}
+	sess.runtime.Bus.Publish(bus.CommandExecuted{SessionID: sess.ID, Command: "event", Messages: sess.runtime.Context().Agent.Messages()})
+	return sess.runtime.Flush()
+}
+
+// restartReportSessions are the rows the client shows for a restart notice.
+func restartReportSessions(rep owner.Report) []map[string]string {
+	var out []map[string]string
+	for _, cut := range rep.RestartSessions {
+		if !cut.Own {
+			out = append(out, map[string]string{"id": cut.SessionID, "title": cut.Title, "status": reportStatusRestart, "origin": ""})
+		}
+	}
+	return out
 }
 
 const restartEffectsWarning = "It may or may not have had effects; check the real state before repeating it; " +
@@ -827,9 +1042,12 @@ const restartEffectsWarning = "It may or may not have had effects; check the rea
 // the agent decides what to do with them.
 func restartNoteText(run ledgerRun, at time.Time) string {
 	var b strings.Builder
-	if run.Orderly {
+	switch {
+	case run.Orderly && run.Idle:
+		fmt.Fprintf(&b, "moa restarted at %s UTC. No turn of yours was running, but subagents you had launched died with it.\n", at.Format("15:04"))
+	case run.Orderly:
 		fmt.Fprintf(&b, "moa restarted at %s UTC while you were working, and your turn was cut.\n", at.Format("15:04"))
-	} else {
+	default:
 		fmt.Fprintf(&b, "moa stopped unexpectedly while you were working (it crashed) and started again at %s UTC: "+
 			"your last turn may not have been saved, so what you did since your last saved message may be missing here "+
 			"while its effects are real.\n", at.Format("15:04"))
@@ -859,6 +1077,10 @@ func restartNoteText(run ledgerRun, at time.Time) string {
 	return b.String()
 }
 
+// restartNotOnYourOwn closes the line of a session the owner must not resume
+// by itself.
+const restartNotOnYourOwn = "do not resume it unless the user asks you to or has checked it"
+
 // writeRestartSessions renders the owner's restart notice.
 func writeRestartSessions(b *strings.Builder, rep owner.Report) {
 	crashed := false
@@ -870,9 +1092,9 @@ func writeRestartSessions(b *strings.Builder, rep owner.Report) {
 		when = " at " + at.UTC().Format("15:04") + " UTC"
 	}
 	if crashed {
-		fmt.Fprintf(b, "- moa crashed and started again%s. It cut these sessions of your project mid-turn; their last turn may not have been saved.", when)
+		fmt.Fprintf(b, "- moa crashed and started again%s. It cut these sessions of your project; their last turn may not have been saved.", when)
 	} else {
-		fmt.Fprintf(b, "- moa restarted%s and cut these sessions of your project mid-turn.", when)
+		fmt.Fprintf(b, "- moa restarted%s and cut these sessions of your project.", when)
 	}
 	b.WriteString(" None of them continues on its own: check what each one left done, then decide which to resume and how (sessions send).\n")
 	for _, s := range rep.RestartSessions {
@@ -880,6 +1102,9 @@ func writeRestartSessions(b *strings.Builder, rep owner.Report) {
 			b.WriteString("  - your own conversation was cut too\n")
 		} else {
 			fmt.Fprintf(b, "  - %s — %s\n", s.SessionID, strings.TrimSpace(s.Title))
+		}
+		if s.Idle {
+			b.WriteString("    no turn was running; only the subagents it had launched died\n")
 		}
 		if s.Doing != "" {
 			fmt.Fprintf(b, "    was doing: %s\n", s.Doing)
@@ -896,60 +1121,109 @@ func writeRestartSessions(b *strings.Builder, rep owner.Report) {
 		for _, q := range s.Queue {
 			fmt.Fprintf(b, "    queued and never delivered: «%s»\n", q)
 		}
+		if s.APIKey {
+			fmt.Fprintf(b, "    its turn was paid with the backup API key: %s\n", restartNotOnYourOwn)
+		}
 		if s.Chain >= 2 {
-			fmt.Fprintf(b, "    cut by %d restarts in a row\n", s.Chain)
+			fmt.Fprintf(b, "    cut by %d restarts in a row: %s\n", s.Chain, restartNotOnYourOwn)
 		}
 	}
 }
 
-// publishRestartNews tells the user in For you what happened to one
-// conversation: woken, its owner told, or left stopped and why.
-func (m *Manager) publishRestartNews(g restartGroup, boot, block string, wakeErr error, at time.Time) {
-	if m.tasks == nil {
+// publishRestartNews tells the user in For you, in one item per restart,
+// what it cut and what became of each conversation: woken, its owner told,
+// or left stopped and why. It is filed under no session, so no model reads it
+// as something it said.
+func (m *Manager) publishRestartNews(l *restartLedger, outcomes []restartOutcome) {
+	if m.tasks == nil || (len(outcomes) == 0 && len(l.expired) == 0) {
 		return
 	}
-	in := tasks.NewsInput{Key: "restart/" + boot, Kind: tasks.NewsInfo}
-	clock := at.Format("15:04")
-	if g.loose != nil {
-		in.SessionID = g.loose.id
-		title := restartTitle(g.loose.run.Title)
-		switch {
-		case wakeErr != nil:
-			in.Title = title + " was not resumed after the moa restart"
-			in.Body = "moa could not wake it (" + wakeErr.Error() + "). Open it and tell it to continue."
-		case block == "":
-			in.Title = title + " resumed after the moa restart"
-			in.Body = fmt.Sprintf("moa restarted at %s UTC and cut it mid-turn. It was woken with a note of what was cut and continues on its own; stop it if it should not.", clock)
-		default:
-			in.Title = title + " stopped by the moa restart"
-			in.Body = restartBlockText(block) + " Open it and tell it to continue."
+	var resumed, told, stopped []string
+	crashed, cut := false, 0
+	for _, o := range outcomes {
+		for _, w := range o.g.all() {
+			crashed = crashed || !w.run.Orderly
+			cut++
 		}
-	} else {
-		in.SessionID = g.owner.SessionID
-		name := restartTitle(g.owner.Name)
-		own := g.ownRun() != nil
-		children := len(g.sessions)
+		if o.g.loose != nil {
+			title := restartTitle(o.g.loose.run.Title)
+			switch {
+			case o.err != nil:
+				stopped = append(stopped, fmt.Sprintf("%s: moa could not wake it (%v).", title, o.err))
+			case o.block != "":
+				stopped = append(stopped, title+": "+restartBlockText(o.block))
+			default:
+				resumed = append(resumed, title+m.restartWaitingText(o.g.loose.id))
+			}
+			continue
+		}
+		name := restartTitle(o.g.owner.Name)
+		own := o.g.ownRun() != nil
+		children := len(o.g.sessions)
 		if own {
 			children--
 		}
-		cut := restartCutCount(children, own)
+		what := restartCutCount(children, own)
 		switch {
-		case wakeErr != nil:
-			in.Title = name + " was not told about the moa restart"
-			in.Body = "moa could not reach it (" + wakeErr.Error() + "). Open it and tell it which of its sessions to resume."
-		case block == "":
-			in.Title = name + " was told what the moa restart cut"
-			in.Body = fmt.Sprintf("moa restarted at %s UTC and cut %s. %s decides which to resume.", clock, cut, name)
+		case o.err != nil:
+			stopped = append(stopped, fmt.Sprintf("%s (%s): moa could not tell it (%v).", name, what, o.err))
+		case o.quiet:
+			stopped = append(stopped, fmt.Sprintf("%s (%s): %s It has the list in its conversation.", name, what, restartBlockText(o.block)))
 		default:
-			in.Title = name + " stopped by the moa restart"
-			in.Body = fmt.Sprintf("%s It cut %s. Open %s and tell it to continue.", restartBlockText(block), cut, name)
+			told = append(told, fmt.Sprintf("%s: %s", name, what))
 		}
 	}
+	for _, w := range l.expired {
+		cut++
+		stopped = append(stopped, fmt.Sprintf("%s: cut at %s UTC, more than an hour before moa started again.",
+			restartTitle(w.run.Title), w.run.Cut.UTC().Format("Jan 2 15:04")))
+	}
+	sessions := "1 session"
+	if cut != 1 {
+		sessions = fmt.Sprintf("%d sessions", cut)
+	}
+	in := tasks.NewsInput{SessionID: systemNewsSession, Key: "restart/" + l.boot, Kind: tasks.NewsInfo,
+		Title: "moa restarted and cut " + sessions}
+	if crashed {
+		in.Title = "moa crashed and cut " + sessions
+	}
+	var b strings.Builder
+	section := func(head string, lines []string) {
+		if len(lines) == 0 {
+			return
+		}
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(head + "\n")
+		for _, line := range lines {
+			b.WriteString("- " + line + "\n")
+		}
+	}
+	section("Resumed with a note of what was cut:", resumed)
+	section("Their owner was told and decides which to resume:", told)
+	section("Not resumed. Open each and tell it to continue:", stopped)
+	in.Body = b.String()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := m.publishNews(ctx, in); err != nil {
-		slog.Warn("restart: news not published", "session", in.SessionID, "error", err)
+		slog.Warn("restart: news not published", "error", err)
 	}
+}
+
+// restartWaitingText says a woken session is waiting for the plan: its wake
+// never uses the backup API key.
+func (m *Manager) restartWaitingText(id string) string {
+	s, ok := m.Get(id)
+	if !ok {
+		return ""
+	}
+	aggregate, _, _ := s.runtime.Context().SnapshotInFlightWithCut()
+	pe := aggregate.ProviderExecution
+	if pe.Phase != "provider_wait" || pe.Wait == nil || pe.Wait.Kind != "quota_confirmed" {
+		return ""
+	}
+	return fmt.Sprintf(" (waiting for the plan's limit to reset at %s UTC; the API key is not used)", pe.Wait.NextAttemptAt.UTC().Format("15:04"))
 }
 
 func restartTitle(title string) string {
