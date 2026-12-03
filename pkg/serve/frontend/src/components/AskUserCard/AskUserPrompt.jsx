@@ -6,7 +6,7 @@ import { addToast } from "../../data/notifications.js";
 import { useVoiceGesture } from "../../hooks/useVoiceGesture.js";
 import { useCanTranscribe } from "../../hooks/useCanTranscribe.js";
 import {
-  initAnswers, setAnswer, firstUnanswered, allAnswered, skipAnswers, skipActivates,
+  initAnswers, setAnswer, firstUnanswered, allAnswered, skipAnswers, skipActivates, submitBlocked,
   appendDictation, initSelections, toggleSelection, finalAnswers,
 } from "../../data/ask-user-machine.js";
 import "./AskUserPrompt.css";
@@ -240,7 +240,12 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
   const last = current === questions.length - 1;
   // Continue is the primary: on an earlier question it steps forward, on the
   // last one it submits (jumping back to whatever is still blank).
-  const handleContinue = () => (last ? handleSubmit() : goTo(current + 1));
+  const blocked = submitBlocked({ last, canSubmit, count: questions.length });
+  const handleContinue = () => {
+    if (blocked) return;
+    if (last) handleSubmit();
+    else goTo(current + 1);
+  };
   // With one question there is nowhere to jump: the blank one is on screen.
   const continueLabel = last ? (canSubmit || questions.length === 1 ? "Submit" : "Submit — jump to unanswered") : "Continue";
   // The ⏎ drawn on Continue is a real key: Enter with focus on the card (a
@@ -320,7 +325,7 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
               Skip
             </button>
           )}
-          <button type="button" class="ask-user-prompt-submit" onClick={handleContinue}>
+          <button type="button" class="ask-user-prompt-submit" disabled={blocked} onClick={handleContinue}>
             {continueLabel}
             <kbd class="ask-user-prompt-key" aria-hidden="true">⏎</kbd>
           </button>

@@ -1,7 +1,7 @@
 // ask-user-machine.test.js — run with `bun test`
 import { test, expect, describe } from 'bun:test';
 import {
-  initAnswers, setAnswer, firstUnanswered, allAnswered, skipAnswers, skipActivates,
+  initAnswers, setAnswer, firstUnanswered, allAnswered, skipAnswers, skipActivates, submitBlocked,
   appendDictation, initSelections, toggleSelection, composeMultiAnswer, finalAnswers,
   parseMultiAnswer,
 } from './ask-user-machine.js';
@@ -181,4 +181,11 @@ describe('multiple-choice questions', () => {
     expect(parseMultiAnswer('a; see; later', ['a', 'b'])).toEqual({ picked: ['a'], free: 'see; later' });
     expect(parseMultiAnswer('x; y', ['a', 'b'])).toEqual({ picked: [], free: 'x; y' });
   });
+});
+
+test('submitBlocked: only a lone, blank, visible question has nothing to submit', () => {
+  expect(submitBlocked({ last: true, canSubmit: false, count: 1 })).toBe(true);
+  expect(submitBlocked({ last: true, canSubmit: true, count: 1 })).toBe(false);
+  expect(submitBlocked({ last: true, canSubmit: false, count: 3 })).toBe(false);
+  expect(submitBlocked({ last: false, canSubmit: false, count: 3 })).toBe(false);
 });

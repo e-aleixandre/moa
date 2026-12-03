@@ -32,15 +32,19 @@ const tapItem = {
   questions: [{ question: "¿Despliego fix/webhook-retries @ 4be1c09 a producción?" }],
 };
 
-test("on the phone a For you row says Needs your tap in words, not only with a lock", () => {
+test("a For you row says Only you can answer in words on both platforms, not only with an icon", () => {
   const row = { item: tapItem, owner: null, ownConversation: false, session: "Tienda" };
-  expect(text(Row({ row, phone: true, open: false }))).toContain("Needs your tap");
+  for (const phone of [true, false]) {
+    const shown = text(Row({ row, phone, open: false }));
+    expect(shown).toContain("Only you can answer");
+    expect(shown).not.toContain("Needs your tap");
+  }
 });
 
-test("on the phone the pin says Needs your tap in words", () => {
+test("on the phone the pin says Only you can answer in words", () => {
   const session = { id: "s1", pendingAsk: { id: "q1", async: true, requires_tap: true, questions: tapItem.questions } };
   const bar = descendants(AsyncAskPin({ session, phone: true })).find((n) => n.props?.class === "tk-pin-bar");
-  expect(text(bar)).toContain("Needs your tap");
+  expect(text(bar)).toContain("Only you can answer");
 });
 
 test("on the phone the pin never cuts the question to one line: it takes two lines, clamped on a span (WebKit ignores the clamp on a button), with its needs in one row below", async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { RememberedBlock } from "../RememberedSecrets/RememberedSecrets.jsx";
-import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, Lock, MessageCircleQuestionMark, SquareTerminal, TriangleAlert } from "lucide-preact";
+import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, UserCheck } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
 import { forYouSlice, forgetForYouItem, isWaitingItem, loadForYou, markNewsRead, orderWaiting } from "../../data/for-you.js";
@@ -71,7 +71,7 @@ function useRows(scope) {
 function KindIcon({ item }) {
   if (item.kind === "permission") return <SquareTerminal size={15} aria-hidden="true" />;
   if (item.kind === "secret") return <KeyRound size={15} aria-hidden="true" />;
-  if (item.requires_tap) return <Lock size={15} aria-hidden="true" />;
+  if (item.requires_tap) return <UserCheck size={15} aria-hidden="true" />;
   return <MessageCircleQuestionMark size={15} aria-hidden="true" />;
 }
 
@@ -156,15 +156,15 @@ export function Row({ row, open, phone, onToggle, onLeave }) {
               ? <span class="fy-mi fy-block">{item.kind === "secret" ? "Stopped until you enter it" : "Stopped until you answer"}</span>
               : <span class="fy-mi fy-keeps">Keeps working</span>}
             {item.call_state && <span class="fy-mi"><QuestionCall item={item} /></span>}
-            {item.requires_tap && phone && <span class="fy-mi fy-tap"><Lock size={12} aria-hidden="true" />Needs your tap</span>}
+            {item.requires_tap && phone && <span class="fy-mi fy-tap"><UserCheck size={12} aria-hidden="true" />Only you can answer</span>}
           </span>
         </span>
-        {item.requires_tap && !phone && <span class="fy-chip"><Lock size={12} aria-hidden="true" />Needs your tap</span>}
+        {item.requires_tap && !phone && <span class="fy-chip"><UserCheck size={12} aria-hidden="true" />Only you can answer</span>}
         <ChevronRight size={16} class="fy-chev" aria-hidden="true" />
       </button>
       {open && (
         <div class={`fy-body${(item.questions?.length || 0) === 1 ? " is-single" : ""}`}>
-          {item.requires_tap && phone && <span class="fy-chip"><Lock size={12} aria-hidden="true" />Needs your tap</span>}
+          {item.requires_tap && phone && <span class="fy-chip"><UserCheck size={12} aria-hidden="true" />Only you can answer</span>}
           <Answer row={row} phone={phone} onDone={done} onLeave={onLeave} />
           <StopQuestionCall item={item} />
           <button type="button" class="fy-open" onClick={() => openConversation(item.session_id, onLeave)}>

@@ -190,10 +190,11 @@ function renderVoiceSubmit(voice, free) {
 }
 
 // AskContext — what the agent says the user needs to answer without the
-// conversation. Folded after four lines; More unfolds it in place.
+// conversation. Folded after eight lines (a production warning must not be
+// cut at the third); More unfolds it in place.
 export function AskContext({ text }) {
   const [open, setOpen] = useState(false);
-  const long = text.length > 280 || text.split("\n").length > 4;
+  const long = text.length > 560 || text.split("\n").length > 8;
   return (
     <div class={`ask-ctx${long && !open ? " is-folded" : ""}`}>
       <p class="ask-ctx-t">{text}</p>

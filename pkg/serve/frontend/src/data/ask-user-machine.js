@@ -29,6 +29,13 @@ export function allAnswered(answers) {
   return firstUnanswered(answers) === -1;
 }
 
+// submitBlocked is true when Submit would do nothing: the only question is on
+// screen and still blank, so there is no other question to jump to. With
+// several questions Submit stays live and jumps to the first blank one.
+export function submitBlocked({ last, canSubmit, count }) {
+  return !!last && !canSubmit && count === 1;
+}
+
 // skipAnswers fills every blank answer with the '(skipped)' sentinel,
 // preserving whatever was already typed for the rest.
 export function skipAnswers(questions, answers) {

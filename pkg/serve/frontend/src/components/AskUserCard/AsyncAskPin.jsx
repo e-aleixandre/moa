@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { ChevronDown, Lock, MessageCircleQuestionMark } from "lucide-preact";
+import { ChevronDown, MessageCircleQuestionMark, UserCheck } from "lucide-preact";
 import { AskUserPrompt } from "./AskUserPrompt.jsx";
 import { MobileSheet } from "../../layout/mobile/MobileSheet/MobileSheet.jsx";
 import { QuestionCall, StopQuestionCall } from "../ForYou/QuestionCall.jsx";
@@ -38,7 +38,7 @@ export function AsyncAskPin({ session, phone = false }) {
             <div class="aq-pin-head">
               <span class="aq-pin-ico"><MessageCircleQuestionMark size={15} aria-hidden="true" /></span>
               <span class="tk-pin-k">{more > 0 ? `${ask.questions.length} questions` : "Question"}</span>
-              {tap && <span class="aq-pin-tap"><Lock size={12} aria-hidden="true" />Needs your tap</span>}
+              {tap && <span class="aq-pin-tap"><UserCheck size={12} aria-hidden="true" />Only you can answer</span>}
               <QuestionCall item={call} />
               <StopQuestionCall item={call} />
               <span class="aq-pin-spring" />
@@ -65,7 +65,7 @@ export function AsyncAskPin({ session, phone = false }) {
                 {(more > 0 || tap || call?.call_state) && (
                   <span class="aq-pin-meta">
                     {more > 0 && <span class="tk-pin-more tk-data" aria-label={`${more} more`}>+{more}</span>}
-                    {tap && <span class="aq-pin-tap"><Lock size={12} aria-hidden="true" />Needs your tap</span>}
+                    {tap && <span class="aq-pin-tap"><UserCheck size={12} aria-hidden="true" />Only you can answer</span>}
                     <QuestionCall item={call} />
                   </span>
                 )}
@@ -76,7 +76,7 @@ export function AsyncAskPin({ session, phone = false }) {
                   {first.question}
                 </button>
                 {more > 0 && <span class="tk-pin-more tk-data" aria-label={`${more} more`}>+{more}</span>}
-                {tap && <span class="aq-pin-tap"><Lock size={12} aria-hidden="true" />Needs your tap</span>}
+                {tap && <span class="aq-pin-tap"><UserCheck size={12} aria-hidden="true" />Only you can answer</span>}
                 <QuestionCall item={call} />
                 <StopQuestionCall item={call} />
               </>
@@ -90,7 +90,7 @@ export function AsyncAskPin({ session, phone = false }) {
       {phone && (
         <MobileSheet open={open} onClose={() => setOpen(false)} title={more > 0 ? `${ask.questions.length} questions` : "Question"}>
           <div class="aq-sheet-body">
-            {tap && <span class="aq-pin-tap"><Lock size={12} aria-hidden="true" />Needs your tap</span>}
+            {tap && <span class="aq-pin-tap"><UserCheck size={12} aria-hidden="true" />Only you can answer</span>}
             <QuestionCall item={call} />
             <StopQuestionCall item={call} />
             <AskUserPrompt key={ask.id} session={session} />

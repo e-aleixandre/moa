@@ -98,6 +98,13 @@
   background: var(--zl-control);
   color: var(--zl-t1);
 }
+/* Nothing to submit yet: it reads as waiting for an answer, not as a button. */
+.ask-user-prompt-submit:disabled {
+  background: var(--zl-control);
+  color: var(--zl-t4);
+  cursor: default;
+}
+.ask-user-prompt-submit:disabled .ask-user-prompt-key { opacity: 0.4; }
 @media (hover: hover) {
   .ask-user-prompt-submit:hover:not(:disabled) {
     background: color-mix(in srgb, var(--zl-accent) 88%, white);

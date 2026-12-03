@@ -179,3 +179,12 @@ test("a synchronous question shows no Dismiss and no hint", () => {
   expect(nodes.find((node) => node.props?.class === "ask-user-prompt-async")).toBeUndefined();
   expect(nodes.find((node) => String(node.props?.class || "").includes("ask-user-prompt-dismiss"))).toBeUndefined();
 });
+
+test("Submit on a lone blank question is disabled, not a dead click; several questions keep the jump", () => {
+  const submit = (extra, questions) => descendants(AskUserPrompt({ session: { id: "s1", pendingAsk: { id: "ask-s", questions, ...extra } } }))
+    .find((node) => node.props?.class === "ask-user-prompt-submit");
+  refs.length = 0;
+  expect(submit({}, [{ question: "Ship it?" }]).props.disabled).toBe(true);
+  refs.length = 0;
+  expect(submit({}, [{ question: "A?" }, { question: "B?" }]).props.disabled).toBe(false);
+});

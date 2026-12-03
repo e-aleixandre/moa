@@ -28,7 +28,7 @@ function descendants(node, result = []) {
 }
 
 test("a long context is folded with More; a short one is shown whole", () => {
-  const long = AskContext({ text: "one\ntwo\nthree\nfour\nfive" });
+  const long = AskContext({ text: "1\n2\n3\n4\n5\n6\n7\n8\n9" });
   expect(long.props.class).toContain("is-folded");
   expect(descendants(long).some((n) => n.type === "button" && n.props.children === "More")).toBe(true);
   const short = AskContext({ text: "Staging is green." });
@@ -43,9 +43,9 @@ test("the card shows the context under the question, and nothing without one", (
   expect(without.some((n) => n.type === AskContext)).toBe(false);
 });
 
-test("folded means four lines on the card, one line in a For you row (two on the phone)", () => {
+test("folded means eight lines on the card, one line in a For you row (two on the phone)", () => {
   const card = readFileSync(new URL("./AskUserCard.css", import.meta.url), "utf8");
-  expect(card).toMatch(/\.ask-ctx\.is-folded \.ask-ctx-t \{[^}]*-webkit-line-clamp: 4/);
+  expect(card).toMatch(/\.ask-ctx\.is-folded \.ask-ctx-t \{[^}]*-webkit-line-clamp: 8/);
   const fy = readFileSync(new URL("../ForYou/ForYou.css", import.meta.url), "utf8");
   expect(fy).toMatch(/\.fy-ctx \{[^}]*-webkit-line-clamp: 1/);
   expect(fy).toMatch(/\.fy-phone \.fy-ctx \{[^}]*-webkit-line-clamp: 2/);
@@ -85,4 +85,8 @@ test("the pin and the For you row say the question's call; the settings field is
   const settings = readFileSync(new URL("../GlobalSettings/OwnerCallsSettings.jsx", import.meta.url), "utf8");
   expect(settings).toContain("Call about an unanswered question after");
   expect(settings).toMatch(/QuestionCallAfter[\s\S]*<Field variant="box" class="oc-ring-f"/);
+});
+
+test("a context of up to eight lines is shown whole", () => {
+  expect(AskContext({ text: "1\n2\n3\n4\n5\n6\n7\n8" }).props.class).not.toContain("is-folded");
 });
