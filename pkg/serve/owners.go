@@ -483,6 +483,19 @@ func (m *Manager) liveChildrenOfRoot(root string) []string {
 
 // codebaseKeyOf is CodebaseKey over a canonicalized path, the way every other
 // owner lookup resolves one.
+// repoCodebaseKeyOf is codebaseKeyOf without the path-hash fallback: it
+// answers only for a directory inside a git repository.
+func repoCodebaseKeyOf(dir string) (string, bool) {
+	if dir == "" {
+		return "", false
+	}
+	canonical, err := core.CanonicalizePath(dir)
+	if err != nil {
+		canonical = dir
+	}
+	return core.RepoCodebaseKey(canonical)
+}
+
 func codebaseKeyOf(dir string) string {
 	if dir == "" {
 		return ""

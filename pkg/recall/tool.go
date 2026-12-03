@@ -147,10 +147,19 @@ func (s *Service) checkSession(ctx context.Context, c Caller, db *sql.DB, sessio
 	if err != nil || h.ID != sessionID {
 		return Ref{}, Header{}, false
 	}
-	if key, ok := s.resolve(h.CWD); !ok || key != c.CodebaseKey {
+	if !s.stillIn(h, c.CodebaseKey) {
 		return Ref{}, Header{}, false
 	}
 	return ref, h, visible(c, h)
+}
+
+// stillIn tells whether a session found in the shard of project key still
+// belongs to it. A session whose project can no longer be resolved (its
+// directory is gone) keeps the one it was indexed in, as the indexer does;
+// one that now resolves elsewhere does not.
+func (s *Service) stillIn(h Header, key string) bool {
+	k, ok := s.project(h)
+	return !ok || k == key
 }
 
 func locate(ctx context.Context, db *sql.DB, sessionID, jobID string) (Ref, bool) {
@@ -676,7 +685,7 @@ func (s *Service) openSession(ctx context.Context, c Caller, sessionID string) (
 	}
 	// The object read is checked again: the file could have changed since
 	// its header was.
-	if key, ok := s.resolve(t.CWD); t.ID != sessionID || !ok || key != c.CodebaseKey || !visible(c, t.Header) {
+	if t.ID != sessionID || !s.stillIn(t.Header, c.CodebaseKey) || !visible(c, t.Header) {
 		return nil, notFound(sessionID, "")
 	}
 	return t, nil

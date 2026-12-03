@@ -202,6 +202,11 @@ const (
 	// offers the same ones before its servers reconnect, so a restart does
 	// not rewrite its prompt cache. Absent in older sessions.
 	MetaMCPTools = "mcp_tools"
+	// MetaCodebaseKey is the core.CodebaseKey of the session's directory,
+	// resolved when the session was created. It names the project the session
+	// belongs to after its directory (a git worktree) is gone or points
+	// elsewhere. Absent in sessions created before it existed.
+	MetaCodebaseKey = "codebase_key"
 )
 
 // KindOwner marks the conversation of a project owner. Such a session is a
@@ -228,7 +233,7 @@ const OriginUser = "user"
 // does not know about. The persistence reactor rebuilds Metadata from scratch
 // on every snapshot, so persisters must carry these forward or they would be
 // dropped on the first save after creation.
-var preservedMetadataKeys = []string{MetaOrigin, MetaIdempotencyKey, MetaCallbackURL, MetaCallbackSecret, MetaAutomationCreated, MetaMCPServers, MetaKind, MetaOwnerDetached, MetaLegacyTasks, MetaCreatorTZ, MetaVoiceWake, MetaVoiceRelays, MetaMCPTools}
+var preservedMetadataKeys = []string{MetaOrigin, MetaIdempotencyKey, MetaCallbackURL, MetaCallbackSecret, MetaAutomationCreated, MetaMCPServers, MetaKind, MetaOwnerDetached, MetaLegacyTasks, MetaCreatorTZ, MetaVoiceWake, MetaVoiceRelays, MetaMCPTools, MetaCodebaseKey}
 
 // SetOrigin records who created the session (e.g. "user", "automation", or a
 // caller-chosen label such as "linear-webhook"). An empty origin is not stored:
@@ -265,6 +270,31 @@ func (s *Session) OwnerDetached() bool {
 func OwnerDetachedIn(meta map[string]any) bool {
 	detached, _ := meta[MetaOwnerDetached].(bool)
 	return detached
+}
+
+// CodebaseKeyIn reads the project key recorded at creation, or "" when the
+// session has none (older sessions) or it is not a well-formed key.
+func CodebaseKeyIn(meta map[string]any) string {
+	key, _ := meta[MetaCodebaseKey].(string)
+	if !IsCodebaseKey(key) {
+		return ""
+	}
+	return key
+}
+
+// IsCodebaseKey reports whether s has the shape of a core.CodebaseKey: 16
+// lowercase hex digits. It doubles as a directory name, so nothing else is
+// trusted.
+func IsCodebaseKey(s string) bool {
+	if len(s) != 16 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // SetOwnerDetached records or clears the detach marker. Clearing deletes the

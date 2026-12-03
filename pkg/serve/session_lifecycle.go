@@ -151,6 +151,19 @@ func (m *Manager) CreateSession(opts CreateOpts) (*ManagedSession, error) {
 		}
 		persisted.Metadata[k] = v
 	}
+	// The project is fixed at creation: the worktree a session runs in is
+	// usually deleted once its branch lands, and the session still belongs
+	// to the project it worked on. Only a repository's key is recorded; a
+	// path hash (no repository, or git timing out) would pin a guess forever.
+	codebaseKey, inRepo := repoCodebaseKeyOf(cwd)
+	if inRepo {
+		if persisted.Metadata == nil {
+			persisted.Metadata = make(map[string]any)
+		}
+		persisted.Metadata[session.MetaCodebaseKey] = codebaseKey
+	} else {
+		codebaseKey = codebaseKeyOf(cwd)
+	}
 	id := persisted.ID
 
 	var bopts *buildOpts
@@ -162,6 +175,7 @@ func (m *Manager) CreateSession(opts CreateOpts) (*ManagedSession, error) {
 	bopts.artifactStore = session.NewArtifactStore(store.Dir(), id)
 	bopts.ownerSession = persisted.Kind() == session.KindOwner
 	bopts.creatorTZ = opts.TZ
+	bopts.codebaseKey = codebaseKey
 	sess, err := m.buildManagedSession(id, opts.Title, opts.Model, cwd, bopts)
 	if err != nil {
 		return nil, err
@@ -227,6 +241,10 @@ type buildOpts struct {
 	initialFast            bool   // applied during construction, before any request can run
 	initialDaybreak        bool   // likewise; also set by a Daybreak model spec
 	titleSource            string // how the resumed title was set (session.TitleSource*)
+
+	// codebaseKey is the project a new session was created in; a restored
+	// session reads it from initialMetadata.
+	codebaseKey string
 
 	// V2 session tree
 	initialEntries  []session.Entry
@@ -643,7 +661,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 		core.RegisterOrLog(bs.ToolReg, m.recall.Tool(recall.Caller{
 			SessionID:   id,
 			Owner:       opts != nil && opts.ownerSession,
-			CodebaseKey: codebaseKeyOf(bs.CWD),
+			CodebaseKey: sessionCodebaseKey(opts, bs.CWD),
 		}))
 	}
 
@@ -2231,4 +2249,19 @@ func (m *Manager) settleScheduledWork(id string, sess *ManagedSession, unlink fu
 		slog.Warn("deleted session's scheduled work not settled; the next start settles it", "session", id, "error", err)
 	}
 	return nil
+}
+
+// sessionCodebaseKey is the project a session belongs to: the key recorded
+// when it was created, or, for a session older than that record, the key of
+// its directory now.
+func sessionCodebaseKey(opts *buildOpts, cwd string) string {
+	if opts != nil {
+		if key := session.CodebaseKeyIn(opts.initialMetadata); key != "" {
+			return key
+		}
+		if opts.codebaseKey != "" {
+			return opts.codebaseKey
+		}
+	}
+	return codebaseKeyOf(cwd)
 }

@@ -8,11 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/recall"
+	"github.com/e-aleixandre/moa/pkg/session"
 )
 
 type recallEnv struct {
@@ -77,6 +79,17 @@ func recallSendAndWait(t *testing.T, mgr *Manager, sess *ManagedSession, text st
 		t.Fatal(err)
 	}
 	pollUntil(t, 10*time.Second, "run idle", func() bool { return sessState(sess) == StateIdle })
+	// The transcript is saved after the run ends, asynchronously; the index
+	// reads the file, so wait for the text to be on disk.
+	pollUntil(t, 10*time.Second, "transcript saved", func() bool {
+		files, _ := filepath.Glob(filepath.Join(os.Getenv("MOA_CONFIG_DIR"), "sessions", "*", sess.ID+".json"))
+		for _, f := range files {
+			if b, err := os.ReadFile(f); err == nil && strings.Contains(string(b), text) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // A session finds what another session of its project said, through the
@@ -199,19 +212,29 @@ func TestRecallLockedIndexDoesNotDelayATurn(t *testing.T) {
 	if _, err := os.Stat(shard); err != nil {
 		t.Fatalf("no shard: %v", err)
 	}
-	// Only the lock holder may have the file open, or it cannot lock it.
-	env.svc.Close()
+	// Something new to index, so the indexer has to write.
+	recallSendAndWait(t, env.mgr, sess, "pending for the index")
 	unlock := lockShardExclusive(t, shard)
 	defer unlock()
+	// The indexer is stuck on the lock while the turn runs.
+	syncDone := make(chan error, 1)
+	go func() { syncDone <- env.svc.Sync(context.Background()) }()
 	start := time.Now()
 	recallSendAndWait(t, env.mgr, sess, "a turn while the index is locked")
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("a turn took %v with the index locked", d)
 	}
+	select {
+	case err := <-syncDone:
+		t.Fatalf("the indexer was not held by the lock (sync returned %v)", err)
+	default:
+	}
+	unlock()
+	<-syncDone
 }
 
-// lockShardExclusive holds the shard in exclusive locking mode with a write
-// pending: no other connection can read or write it until unlock.
+// lockShardExclusive holds the shard's write lock with a write pending: the
+// indexer cannot write to it until unlock (readers still can, in WAL).
 func lockShardExclusive(t *testing.T, path string) func() {
 	t.Helper()
 	u := url.URL{Scheme: "file", Path: path}
@@ -223,14 +246,83 @@ func lockShardExclusive(t *testing.T, path string) func() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range []string{`PRAGMA locking_mode=EXCLUSIVE`, `BEGIN EXCLUSIVE`, `UPDATE meta SET value = value`} {
+	for _, stmt := range []string{`PRAGMA busy_timeout=10000`, `BEGIN IMMEDIATE`, `UPDATE meta SET value = value`} {
 		if _, err := conn.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
+	var once sync.Once
 	return func() {
-		_, _ = conn.ExecContext(t.Context(), `ROLLBACK`)
-		_ = conn.Close()
-		_ = db.Close()
+		once.Do(func() {
+			_, _ = conn.ExecContext(t.Context(), `ROLLBACK`)
+			_ = conn.Close()
+			_ = db.Close()
+		})
+	}
+}
+
+// A session records its project when it is created, and keeps it through its
+// saves: once its worktree is removed, the rest of the project still finds
+// what it said. A directory outside any repository records nothing.
+func TestRecallSessionKeepsItsProjectAfterItsWorktreeIsRemoved(t *testing.T) {
+	env := newRecallTestManager(t, &scriptedProvider{fn: func(core.Request) <-chan core.AssistantEvent { return simpleResponse("ok") }})
+	repo := gitRepo(t, "eta")
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("commit", "-q", "--allow-empty", "-m", "init")
+	wt := filepath.Join(t.TempDir(), "feature")
+	git("worktree", "add", "-q", wt)
+	wt, _ = core.CanonicalizePath(wt)
+
+	worker, err := env.mgr.CreateSession(CreateOpts{CWD: wt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recallSendAndWait(t, env.mgr, worker, "note: the plover budget is 300")
+	store, err := session.NewFileStore(filepath.Join(os.Getenv("MOA_CONFIG_DIR"), "sessions"), wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.LoadReadOnly(worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := session.CodebaseKeyIn(saved.Metadata), core.CodebaseKey(repo); got != want {
+		t.Fatalf("recorded codebase key = %q, want %q", got, want)
+	}
+
+	plainDir := t.TempDir()
+	plain, err := env.mgr.CreateSession(CreateOpts{CWD: plainDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := plain.infra.toolReg.Get("recall"); !ok {
+		t.Fatal("a session outside a repository has no recall tool")
+	}
+	plainStore, _ := session.NewFileStore(filepath.Join(os.Getenv("MOA_CONFIG_DIR"), "sessions"), plainDir)
+	recallSendAndWait(t, env.mgr, plain, "hello")
+	if s, err := plainStore.LoadReadOnly(plain.ID); err != nil || session.CodebaseKeyIn(s.Metadata) != "" {
+		t.Fatalf("a directory outside any repository recorded a key: %v %v", err, s.Metadata)
+	}
+
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	asker, err := env.mgr.CreateSession(CreateOpts{CWD: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, _ := asker.infra.toolReg.Get("recall")
+	res, err := tool.Execute(context.Background(), map[string]any{"action": "search", "query": "plover budget"}, nil)
+	if err != nil || len(res.Content) == 0 || !strings.Contains(res.Content[0].Text, "sess:"+worker.ID+"#") {
+		t.Fatalf("the removed worktree's session is not found: %v %+v", err, res)
 	}
 }

@@ -179,6 +179,18 @@ func (s *Service) shardPath(key string) string {
 	return filepath.Join(s.cfg.CodebasesDir, key, archiveName)
 }
 
+// project names the project a session belongs to. The key recorded at
+// creation wins; a session older than that record falls back to resolving
+// its directory as it is now. Any further rule for older sessions (a deleted
+// worktree, a directory outside any repository) belongs here, so the indexer
+// and the read-time checks keep agreeing.
+func (s *Service) project(h Header) (string, bool) {
+	if h.CodebaseKey != "" {
+		return h.CodebaseKey, true
+	}
+	return s.resolve(h.CWD)
+}
+
 // resolve maps a session's working directory to its project. A directory
 // that no longer exists is not attributed to any project: guessing would put
 // a session in a project it may not belong to.
@@ -355,8 +367,13 @@ func (s *Service) syncSession(ctx context.Context, r Ref, pace bool, st *passSta
 		st.skipped++
 		return keyIf(had, k), nil
 	}
-	key, ok := s.resolve(h.CWD)
-	if had && (!ok || key != k.key) {
+	key, ok := s.project(h)
+	if !ok && had {
+		// Its directory is gone (a worktree removed after its branch
+		// landed): the session stays in the project it was indexed in.
+		key, ok = k.key, true
+	}
+	if had && key != k.key {
 		if err := s.drop(ctx, k); err != nil {
 			return "", err
 		}

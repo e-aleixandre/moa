@@ -40,13 +40,16 @@ type Ref struct {
 
 // Header is what decides where a session is indexed and who may see it.
 type Header struct {
-	ID       string
-	Title    string
-	Created  time.Time
-	Updated  time.Time
-	CWD      string
-	Kind     string
-	Detached bool
+	ID      string
+	Title   string
+	Created time.Time
+	Updated time.Time
+	CWD     string
+	// CodebaseKey is the project recorded when the session was created; ""
+	// for sessions older than that record.
+	CodebaseKey string
+	Kind        string
+	Detached    bool
 }
 
 // Transcript is a session's current branch, root to leaf.
@@ -312,6 +315,9 @@ func headerOf(fs *fileSession) Header {
 	}
 	h.CWD = str(session.MetaCWD)
 	h.Kind = str(session.MetaKind)
+	if key := str(session.MetaCodebaseKey); session.IsCodebaseKey(key) {
+		h.CodebaseKey = key
+	}
 	var detached bool
 	_ = json.Unmarshal(fs.Metadata[session.MetaOwnerDetached], &detached)
 	h.Detached = detached
