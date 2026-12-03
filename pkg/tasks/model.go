@@ -107,9 +107,8 @@ type Record struct {
 	handoff  bool
 }
 
-// Task is the flat projection of a session checklist. Its JSON is what
-// tasks_update and InitData.tasks have always carried, and installed clients
-// (Pulse) parse exactly these fields: add to it only with omitempty.
+// Task is the flat projection of a session checklist (served by
+// GET /api/sessions/{id}/tasks and the TUI). Add new fields with omitempty.
 type Task struct {
 	ID          int    `json:"id"`
 	Title       string `json:"title"`

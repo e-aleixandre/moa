@@ -14,7 +14,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/session"
 	"github.com/e-aleixandre/moa/pkg/tasks"
@@ -66,10 +65,9 @@ func (h *tasksHub) broadcast(rev int64) {
 	}
 }
 
-// startTasksWatcher turns commits by any process into two signals: the global
-// tasks_changed invalidation, and a tasks_update on each loaded session whose
-// checklist actually changed. The task database is the authority; neither
-// signal carries state a client must trust over a fresh GET.
+// startTasksWatcher turns commits by any process into the global tasks_changed
+// invalidation. The task database is the authority; the signal carries no state
+// a client must trust over a fresh GET.
 func (m *Manager) startTasksWatcher(ctx context.Context) {
 	if m.tasks == nil {
 		return
@@ -85,33 +83,12 @@ func (m *Manager) startTasksWatcher(ctx context.Context) {
 // tasksChanged is the watcher's callback for a commit at rev.
 func (m *Manager) tasksChanged(rev int64) {
 	m.taskHub.broadcast(rev)
-	m.publishChecklists()
 	// Agents write notices too (a task sent to another owner, a comment,
 	// a close): the dispatcher learns of them here.
 	m.notices.nudge()
 	// A schedule created or moved by any writer may change the planner's
 	// next wake-up.
 	m.planner.nudge()
-}
-
-func (m *Manager) publishChecklists() {
-	m.mu.RLock()
-	sessions := make([]*ManagedSession, 0, len(m.sessions))
-	for _, s := range m.sessions {
-		if s != nil {
-			sessions = append(sessions, s)
-		}
-	}
-	m.mu.RUnlock()
-	for _, s := range sessions {
-		sc := s.runtime.Context().TaskStore
-		if sc == nil {
-			continue
-		}
-		if list, changed := sc.ChangedChecklist(); changed {
-			s.runtime.Bus.Publish(bus.TasksUpdated{SessionID: s.ID, Tasks: list})
-		}
-	}
 }
 
 // sessionCWD returns the working directory of a live or saved session.
