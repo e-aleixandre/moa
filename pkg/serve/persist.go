@@ -195,7 +195,14 @@ func (sp *servePersister) SnapshotTreeRevision(tree *session.Tree, metadata map[
 		return nil
 	}
 
-	err := sp.store.Save(&snapshot)
+	var err error
+	if unchanged && onlyCostChanged(&snapshot, sp.persisted) {
+		// Spend with no new message (keep-alive pings) is not activity.
+		snapshot.Updated = sp.persisted.Updated
+		err = sp.store.SaveKeepingUpdated(&snapshot)
+	} else {
+		err = sp.store.Save(&snapshot)
+	}
 	if err == nil {
 		*sp.persisted = snapshot
 		sp.savedTree, sp.savedRev = tree, rev
@@ -278,6 +285,22 @@ func sameSavedHeader(next, saved *session.Session) bool {
 		return false
 	}
 	return bytes.Equal(ja, jb)
+}
+
+// onlyCostChanged reports whether next differs from saved in the session's
+// accumulated cost alone (besides the entries and updated time).
+func onlyCostChanged(next, saved *session.Session) bool {
+	a := *next
+	a.Metadata = make(map[string]any, len(next.Metadata))
+	for k, v := range next.Metadata {
+		a.Metadata[k] = v
+	}
+	if v, ok := saved.Metadata[session.MetaSessionCostUSD]; ok {
+		a.Metadata[session.MetaSessionCostUSD] = v
+	} else {
+		delete(a.Metadata, session.MetaSessionCostUSD)
+	}
+	return sameSavedHeader(&a, saved)
 }
 
 // currentPromptContext is the session's frozen prompt for the next snapshot.

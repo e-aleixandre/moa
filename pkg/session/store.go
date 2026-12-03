@@ -96,6 +96,14 @@ func (s *FileStore) saveLocked(sess *Session) error {
 	return s.writeLocked(sess)
 }
 
+// SaveKeepingUpdated writes sess like Save but keeps its Updated time, for a
+// change that is not activity in the session (the cost of a keep-alive ping).
+func (s *FileStore) SaveKeepingUpdated(sess *Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writeLocked(sess)
+}
+
 // SaveNew is a session's first save when its ID was chosen before it was
 // created: it never replaces a file already at the session's path, and
 // reports one with an error wrapping fs.ErrExist. Later saves use Save.

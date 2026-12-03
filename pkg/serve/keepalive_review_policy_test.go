@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"github.com/e-aleixandre/moa/pkg/session"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 	"math"
 	"testing"
@@ -72,4 +73,43 @@ func asFloat(v any) float64 {
 		return math.NaN()
 	}
 	return f
+}
+
+// A keep-alive ping is not activity: closing a session whose only change
+// since its last save is pings saves their cost without moving the session's
+// updated time, so it does not rise in the recent list
+// (decisions/rendimiento-continuo).
+func TestPingOnlyCloseKeepsUpdated(t *testing.T) {
+	h := newKAServe(t, allKA())
+	id := h.sess.ID
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !h.sess.runtime.WaitSettled(ctx) {
+		t.Fatal("run did not settle")
+	}
+	h.sess.runtime.Bus.Drain(5 * time.Second)
+	before, _, err := session.FindSession(h.mgr.sessionBaseDir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost := sessionCostOf(t, h.sess)
+	h.advance(56 * time.Minute)
+	pollUntil(t, 3*time.Second, "ping charged to the session", func() bool {
+		return sessionCostOf(t, h.sess) > cost
+	})
+	after := sessionCostOf(t, h.sess)
+	closeWhenQuiet(t, h.mgr, id)
+	saved, _, err := session.FindSession(h.mgr.sessionBaseDir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := asFloat(saved.Metadata[session.MetaSessionCostUSD]); math.Abs(v-after) > 1e-9 {
+		t.Fatalf("saved cost after close=%v want %v", v, after)
+	}
+	if len(before.Entries) == 0 || len(saved.Entries) != len(before.Entries) {
+		t.Fatalf("fixture: %d entries saved before the ping, %d after", len(before.Entries), len(saved.Entries))
+	}
+	if !saved.Updated.Equal(before.Updated) {
+		t.Fatalf("closing after pings moved updated from %v to %v", before.Updated, saved.Updated)
+	}
 }
