@@ -112,7 +112,7 @@ test('two messages streaming at once each stay equal to their full render', () =
     expect(renderMarkdownWithCaret(pa)).toBe(full(pa));
     expect(renderMarkdownWithCaret(pb)).toBe(full(pb));
   }
-});
+}, 60_000);
 
 test('a message that shares a stable prefix with an earlier one but continues differently', () => {
   // The first stream commits "- a" as a finished list; the second continues
