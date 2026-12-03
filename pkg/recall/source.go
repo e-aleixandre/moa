@@ -103,7 +103,9 @@ type SubagentRun struct {
 // ---------------------------------------------------------------------------
 
 // FileSource reads the session files FileStore and SubagentStore write. It
-// never writes, locks or migrates them.
+// never writes, locks or migrates them. It reads the published <id>.json
+// only, not the <id>.wal.jsonl journal: what a running turn appended there
+// (its admitted prompt) is indexed once the turn's full save publishes it.
 type FileSource struct {
 	Dir string
 
