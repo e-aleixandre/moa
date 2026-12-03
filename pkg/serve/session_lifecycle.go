@@ -1464,6 +1464,7 @@ func (m *Manager) resumeSessionValidated(id string, maxLoaded int, validate func
 	}
 
 	modelID, cwd, savedPermMode, savedThinking := saved.RuntimeMeta()
+	recordCodebaseKeyOnResume(saved, cwd)
 	if cwd == "" {
 		cwd = m.workspaceRoot
 	}
@@ -2251,6 +2252,25 @@ func (m *Manager) settleScheduledWork(id string, sess *ManagedSession, unlink fu
 		slog.Warn("deleted session's scheduled work not settled; the next start settles it", "session", id, "error", err)
 	}
 	return nil
+}
+
+// recordCodebaseKeyOnResume gives a session from before keys were recorded
+// the key of the repository it still runs in, as CreateSession does for a
+// new one. It is saved with the next snapshot, so the session keeps its
+// project once its worktree is removed, also through a full rebuild of the
+// index.
+func recordCodebaseKeyOnResume(saved *session.Session, cwd string) {
+	if cwd == "" || session.CodebaseKeyIn(saved.Metadata) != "" {
+		return
+	}
+	key, ok := repoCodebaseKeyOf(cwd)
+	if !ok {
+		return
+	}
+	if saved.Metadata == nil {
+		saved.Metadata = make(map[string]any)
+	}
+	saved.Metadata[session.MetaCodebaseKey] = key
 }
 
 // recordedCodebaseKey is the project recorded for a session when it was

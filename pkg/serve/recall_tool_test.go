@@ -398,3 +398,65 @@ func TestRecallProjectIsTheOwnersCodebaseKey(t *testing.T) {
 		t.Fatalf("the owner reaches a repository below its root:\n%s", got)
 	}
 }
+
+// A session from before keys were recorded gets its repository's key when it
+// is opened again, so a full rebuild of the index after its worktree is
+// removed still files it in its project (review P3-c).
+func TestRecallResumedOldSessionRecordsItsKey(t *testing.T) {
+	env := newRecallTestManager(t, &scriptedProvider{fn: func(core.Request) <-chan core.AssistantEvent { return simpleResponse("ok") }})
+	repo := gitRepo(t, "theta")
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("commit", "-q", "--allow-empty", "-m", "init")
+	wt := filepath.Join(t.TempDir(), "theta-app")
+	git("worktree", "add", "-q", wt)
+	wt, _ = core.CanonicalizePath(wt)
+
+	// Written as an older moa did: no codebase_key.
+	sessionsDir := filepath.Join(os.Getenv("MOA_CONFIG_DIR"), "sessions")
+	store, err := session.NewFileStore(sessionsDir, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := store.Create()
+	old.SetRuntimeMetadata("claude-haiku-4-5-20251001", wt, "yolo", "low")
+	if err := store.Save(old); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := env.mgr.ResumeSession(old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recallSendAndWait(t, env.mgr, sess, "note: the heron app ships in may")
+	saved, err := store.LoadReadOnly(old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := session.CodebaseKeyIn(saved.Metadata), core.CodebaseKey(repo); got != want {
+		t.Fatalf("recorded key after resume = %q, want %q", got, want)
+	}
+
+	// Worktree gone, index rebuilt from nothing.
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.Close()
+	if err := os.RemoveAll(env.codebases); err != nil {
+		t.Fatal(err)
+	}
+	fresh := recall.New(recall.Config{SessionsDir: sessionsDir, CodebasesDir: env.codebases})
+	t.Cleanup(fresh.Close)
+	if err := fresh.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	res, err := fresh.Tool(recall.Caller{SessionID: "someone-else", CodebaseKey: core.CodebaseKey(repo)}).
+		Execute(context.Background(), map[string]any{"action": "search", "query": "heron app"}, nil)
+	if err != nil || !strings.Contains(res.Content[0].Text, "sess:"+old.ID+"#") {
+		t.Fatalf("the resumed session is lost after a rebuild: %v %+v", err, res)
+	}
+}
