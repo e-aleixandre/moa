@@ -23,6 +23,8 @@ import (
 
 const (
 	defaultPoll = 20 * time.Second
+	// defaultQueryTimeout keeps a broad query from holding a turn (I5).
+	defaultQueryTimeout = 5 * time.Second
 	// A transcript larger than bigFile is reindexed at most every bigFileGap:
 	// the largest owner conversations are rewritten on every turn, and
 	// decoding them each poll would cost CPU for no reader.
@@ -41,6 +43,9 @@ type Config struct {
 	Source TranscriptSource
 	// Poll is the interval between incremental passes; zero is 20 s.
 	Poll time.Duration
+	// QueryTimeout bounds one recall call, waiting for a connection
+	// included; zero is 5 s.
+	QueryTimeout time.Duration
 }
 
 // Caller is who a recall tool answers for, fixed by the server when the tool
@@ -92,6 +97,9 @@ type resolved struct {
 func New(cfg Config) *Service {
 	if cfg.Poll <= 0 {
 		cfg.Poll = defaultPoll
+	}
+	if cfg.QueryTimeout <= 0 {
+		cfg.QueryTimeout = defaultQueryTimeout
 	}
 	src := cfg.Source
 	if src == nil {

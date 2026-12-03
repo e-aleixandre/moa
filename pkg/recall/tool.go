@@ -71,27 +71,48 @@ func (s *Service) Tool(c Caller) core.Tool {
 			"required": ["action"]
 		}`),
 		Effect: core.EffectReadOnly,
-		Execute: func(ctx context.Context, params map[string]any, _ func(core.Result)) (core.Result, error) {
-			if err := ctx.Err(); err != nil {
+		Execute: func(parent context.Context, params map[string]any, _ func(core.Result)) (core.Result, error) {
+			if err := parent.Err(); err != nil {
 				return core.Result{}, err
 			}
-			var out string
-			var err error
-			switch str(params, "action") {
-			case "search":
-				out, err = s.search(ctx, c, params)
-			case "sessions":
-				out, err = s.listSessions(ctx, c, params)
-			case "read":
-				out, err = s.read(ctx, c, params)
-			case "around":
-				out, err = s.around(ctx, c, params)
-			default:
-				err = errors.New("action must be search, sessions, read or around")
+			// The action runs aside so the deadline holds even for work that
+			// does not watch ctx (decoding a large transcript); SQLite
+			// statements are interrupted by ctx and stop on their own.
+			ctx, cancel := context.WithTimeout(parent, s.cfg.QueryTimeout)
+			defer cancel()
+			type answer struct {
+				out string
+				err error
 			}
-			if cerr := ctx.Err(); cerr != nil {
+			done := make(chan answer, 1)
+			go func() {
+				var a answer
+				switch str(params, "action") {
+				case "search":
+					a.out, a.err = s.search(ctx, c, params)
+				case "sessions":
+					a.out, a.err = s.listSessions(ctx, c, params)
+				case "read":
+					a.out, a.err = s.read(ctx, c, params)
+				case "around":
+					a.out, a.err = s.around(ctx, c, params)
+				default:
+					a.err = errors.New("action must be search, sessions, read or around")
+				}
+				done <- a
+			}()
+			var a answer
+			select {
+			case a = <-done:
+			case <-ctx.Done():
+			}
+			if cerr := parent.Err(); cerr != nil {
 				return core.Result{}, cerr
 			}
+			if ctx.Err() != nil {
+				return core.ErrorResult("recall took too long: add words to the query, or narrow it with session, role, from or to"), nil
+			}
+			out, err := a.out, a.err
 			if err != nil {
 				if isCorrupt(err) {
 					s.markCorrupt(c.CodebaseKey)
