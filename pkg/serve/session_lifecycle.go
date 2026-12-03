@@ -1647,7 +1647,7 @@ func (m *Manager) Shutdown() {
 			slog.Warn("shutdown flush failed", "session", s.ID, "error", err)
 		}
 		s.flushLiveSubagentTranscripts()
-		if m.restart != nil {
+		if m.restart.recording() {
 			s.syncRestartLedger()
 		}
 		// 3. While the bus is still live, prove the owner observer has seen

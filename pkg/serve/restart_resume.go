@@ -605,6 +605,18 @@ func (m *Manager) subscribeRestartLedger(sess *ManagedSession, ownerSession bool
 	}))
 }
 
+// recording reports whether the ledger still records this process: not after
+// a first Shutdown (a second one finds every runtime closed, and nothing would
+// answer a barrier) nor with the switch off.
+func (l *restartLedger) recording() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.closed
+}
+
 // syncRestartLedger waits until the ledger has seen every event published so
 // far for this session, so a run that ended on its own during the shutdown
 // drain is not taken for a cut one.
