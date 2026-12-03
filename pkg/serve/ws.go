@@ -14,7 +14,6 @@ import (
 	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/session"
-	"github.com/e-aleixandre/moa/pkg/tasks"
 	"github.com/e-aleixandre/moa/pkg/tool"
 )
 
@@ -238,7 +237,9 @@ func wsEventFromBus(event any) (Event, bool) {
 			AskResponder: e.AskResponder, OpenQuestionID: e.OpenQuestionID, PatchFiles: e.PatchFiles, CallRequest: e.CallRequest,
 		}}, true
 	case bus.TasksUpdated:
-		return Event{Type: "tasks_update", Data: TasksUpdateData{Tasks: e.Tasks}}, true
+		// Session task UIs read from GET /api/sessions/{id}/tasks + /api/tasks/ws;
+		// the legacy session-WS tasks_update frame has no frontend consumer.
+		return Event{}, false
 	case bus.RunEnded:
 		// The same classifier as the tracker decides whether this terminal event
 		// is an attention occurrence. Failed and cancelled runs still travel to
@@ -837,7 +838,6 @@ func buildInitData(sess *ManagedSession, streaming bus.StreamingAggregate, liveT
 	}
 	permMode, _ := bus.QueryTyped[bus.GetPermissionMode, string](b, bus.GetPermissionMode{})
 	pending, _ := bus.QueryTyped[bus.GetPendingApproval, bus.PendingApprovalInfo](b, bus.GetPendingApproval{})
-	taskList, _ := bus.QueryTyped[bus.GetTasks, []tasks.Task](b, bus.GetTasks{})
 	pathInfo, _ := bus.QueryTyped[bus.GetPathPolicy, bus.PathPolicyInfo](b, bus.GetPathPolicy{})
 	// Read bash jobs before subagents. GetSubagents retains terminal owners of
 	// its current bash snapshot, so this ordering keeps every bash included in
@@ -877,7 +877,6 @@ func buildInitData(sess *ManagedSession, streaming bus.StreamingAggregate, liveT
 		FastNote:             core.FastNote(initModel.ID),
 		Daybreak:             initDaybreak,
 		DaybreakSupported:    sess.daybreakAvailability().Sendable(initModel),
-		Tasks:                taskList,
 		PathScope:            pathInfo.Scope,
 		CostUSD:              cost,
 		CacheUsage:           cacheUsageData(cacheUsage),
