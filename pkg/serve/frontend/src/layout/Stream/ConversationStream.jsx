@@ -31,7 +31,13 @@ import { MentionedText } from "../../components/UserWaypoint/MentionedText.jsx";
 import { parseQuotes, waypointPreview } from "../../data/quotes.js";
 import { SelectionQuote, quoteOrToast, dockPill } from "../../components/Quote/Quote.jsx";
 import { clockHHMM } from "../../data/util/clock.js";
-import { renderMarkdown, renderMarkdownWithCaret, renderUserMarkdown } from "../../data/util/markdown.js";
+import {
+  renderMarkdown,
+  renderMarkdownWithCaret,
+  renderAssistantMarkdown,
+  renderAssistantMarkdownWithCaret,
+  renderUserMarkdown,
+} from "../../data/util/markdown.js";
 import { retryHistoryHydration } from "../../data/api.js";
 import { openSession } from "../../data/tile-actions.js";
 import { captureHydrationAnchor, restoreHydrationAnchor } from "../../data/stream-hydration-anchor.js";
@@ -69,18 +75,23 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     switch (b.type) {
-      case "prose":
+      case "prose": {
+        const isClosingProse = i === blocks.length - 1;
+        const html = b.caret
+          ? (isClosingProse ? renderAssistantMarkdownWithCaret(b.text) : renderMarkdownWithCaret(b.text))
+          : (isClosingProse ? renderAssistantMarkdown(b.text) : renderMarkdown(b.text));
         out.push(
           <Prose
             key={b.id}
             streaming={!!b.caret}
             live={!!b.caret}
             data-q-id={b.msgId || undefined}
-            html={b.caret ? renderMarkdownWithCaret(b.text) : renderMarkdown(b.text)}
+            html={html}
             onOpenSession={openSession}
           />
         );
         break;
+      }
       case "ledger": {
         // Fuse every diff sibling that follows this ledger into its edit
         // rows (opens inside the card); don't render them standalone.

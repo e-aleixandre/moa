@@ -224,9 +224,9 @@
     background: var(--zl-hi);
   }
 }
-/* Touch: always legible, matching TurnFoot's 20px action spacing. */
+/* Touch: 44px halos (20px + 12px each side) sit 24px apart so they never overlap. */
 @media (hover: none) {
-  .zl-user-rail { gap: 20px; }
+  .zl-user-rail { gap: 24px; }
 }
 
 .zl-user .wp-rewind:disabled {

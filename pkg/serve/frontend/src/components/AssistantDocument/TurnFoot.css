@@ -55,9 +55,9 @@
   gap: 6px;
   transition: opacity var(--motion-hover) var(--motion-ease);
 }
-/* Touch: balanced spacing so 44px halos sit comfortably without crowding. */
+/* Touch: 44px halos (20px + 12px each side) sit 24px apart so they never overlap. */
 @media (hover: none) {
-  .zl-foot-acts { gap: 20px; }
+  .zl-foot-acts { gap: 24px; }
 }
 
 .zl-foot-act {

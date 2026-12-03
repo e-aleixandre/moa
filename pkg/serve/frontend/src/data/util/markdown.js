@@ -228,15 +228,54 @@ if (typeof document !== 'undefined') {
 }
 
 // parseMarkdown runs the configured marked pipeline (with our custom code/table
-// renderers and trailing Book delta closing block) WITHOUT sanitization.
-// Exposed so tests can exercise the real renderer; production always goes
-// through renderMarkdown, which sanitizes.
+// renderers) WITHOUT sanitization. Exposed so tests can exercise the real
+// renderer; production always goes through renderMarkdown, which sanitizes.
 export function parseMarkdown(text) {
-  const split = splitBookDelta(text);
+  return marked.parse(text);
+}
+
+// Lexes assistant markdown and detects a trailing top-level `## Book delta`
+// (or `### Book delta`) heading. Using marked's lexer avoids false positives
+// inside fenced/indented code blocks, list items, and HTML blocks (<details>).
+export function splitBookDeltaTokens(text) {
+  if (typeof text !== 'string' || !text) return null;
+  const tokens = marked.lexer(text);
+  let matchIndex = -1;
+  let detailsDepth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.type === 'html' || typeof tok.raw === 'string') {
+      const opens = (tok.raw.match(/<details\b[^>]*>/gi) || []).length;
+      const closes = (tok.raw.match(/<\/details>/gi) || []).length;
+      if (opens || closes) {
+        detailsDepth = Math.max(0, detailsDepth + opens - closes);
+      }
+    }
+    if (detailsDepth > 0 || tok.type !== 'heading') continue;
+    if ((tok.depth === 2 || tok.depth === 3) && tok.text.trim().toLowerCase() === 'book delta') {
+      matchIndex = i;
+    } else if (matchIndex !== -1 && tok.depth <= 3) {
+      matchIndex = -1;
+    }
+  }
+  if (matchIndex === -1) return null;
+  const deltaTokens = tokens.slice(matchIndex + 1);
+  if (!deltaTokens.some((t) => t.type !== 'space')) return null;
+  const bodyTokens = tokens.slice(0, matchIndex);
+  bodyTokens.links = tokens.links;
+  deltaTokens.links = tokens.links;
+  return { bodyTokens, deltaTokens };
+}
+
+// parseAssistantMarkdown is ONLY for the closing prose block of an assistant
+// turn in the conversation transcript; generic markdown viewers (FileViewer,
+// Artifacts, LivePreview, ToolMessage) keep parseMarkdown/renderMarkdown untouched.
+export function parseAssistantMarkdown(text) {
+  const split = splitBookDeltaTokens(text);
   if (!split) return marked.parse(text);
-  const bodyHtml = split.body ? marked.parse(split.body) : '';
-  const deltaHtml = marked.parse(split.delta);
-  return `${bodyHtml}<div class="zl-book-delta"><div class="zl-book-delta-label">Book delta</div>${deltaHtml}</div>`;
+  const bodyHtml = split.bodyTokens.length ? marked.parser(split.bodyTokens) : '';
+  const deltaHtml = marked.parser(split.deltaTokens);
+  return `${bodyHtml}<div class="zl-book-delta"><h2 class="zl-book-delta-label">Book delta</h2>${deltaHtml}</div>`;
 }
 
 export function parseUserMarkdown(text) {
@@ -331,51 +370,20 @@ function sanitizeRendered(raw) {
   }
 }
 
-const BOOK_DELTA_HEADING = /^#{2,3}\s+Book\s+delta\s*$/i;
-const ANY_TOP_HEADING = /^#{1,3}\s+\S/;
-const FENCE_RE = /^\s*(`{3,}|~{3,})/;
-
-// Detects a trailing `## Book delta` (or `### Book delta`) section outside
-// fenced code blocks so it renders as a quiet closing metadata block instead
-// of competing visually with the main answer.
-export function splitBookDelta(text) {
-  if (typeof text !== 'string' || !text) return null;
-  const lines = text.split('\n');
-  let fence = null;
-  let matchIndex = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const fenceMatch = line.match(FENCE_RE);
-    if (fenceMatch) {
-      const marker = fenceMatch[1];
-      if (!fence) {
-        fence = { char: marker[0], len: marker.length };
-      } else if (marker[0] === fence.char && marker.length >= fence.len && line.trim() === marker) {
-        fence = null;
-      }
-      continue;
-    }
-    if (fence) continue;
-    const trimmed = line.trim();
-    if (BOOK_DELTA_HEADING.test(trimmed)) {
-      matchIndex = i;
-    } else if (matchIndex !== -1 && ANY_TOP_HEADING.test(trimmed)) {
-      matchIndex = -1;
-    }
-  }
-  if (matchIndex === -1) return null;
-  const body = lines.slice(0, matchIndex).join('\n').trimEnd();
-  const delta = lines.slice(matchIndex + 1).join('\n').trim();
-  if (!delta) return null;
-  return { body, delta };
-}
-
 function renderAndSanitizeMarkdown(text) {
   return sanitizeRendered(parseMarkdown(text));
 }
 
+function renderAndSanitizeAssistantMarkdown(text) {
+  return sanitizeRendered(parseAssistantMarkdown(text));
+}
+
 export function renderMarkdown(text) {
   return renderCached(text, text, renderAndSanitizeMarkdown);
+}
+
+export function renderAssistantMarkdown(text) {
+  return renderCached(`\u0000assistant:${text}`, text, renderAndSanitizeAssistantMarkdown);
 }
 
 // Same sanitizer and the same bounded cache as assistant prose; the key is
@@ -436,4 +444,9 @@ export function renderMarkdownWithCaret(text) {
   // The streaming source changes for every token, so caching it would evict
   // stable transcript entries without producing cache hits.
   return renderAndSanitizeMarkdown(`${text}<span class="zl-caret"></span>`);
+}
+
+export function renderAssistantMarkdownWithCaret(text) {
+  if (!text) return '<span class="zl-caret"></span>';
+  return renderAndSanitizeAssistantMarkdown(`${text}<span class="zl-caret"></span>`);
 }

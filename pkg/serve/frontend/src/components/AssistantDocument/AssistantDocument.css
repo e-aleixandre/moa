@@ -83,12 +83,12 @@
   line-height: 1.5;
   color: var(--zl-t3);
 }
-.zl-prose .zl-book-delta-label {
+.zl-prose .zl-book-delta .zl-book-delta-label {
   margin: 0 0 5px;
   font-size: 11.5px;
   font-weight: 500;
   letter-spacing: 0.01em;
-  color: var(--zl-t4);
+  color: var(--zl-t3);
 }
 .zl-prose .zl-book-delta p { margin: 0 0 0.5em; }
 .zl-prose .zl-book-delta ul,
@@ -239,7 +239,8 @@
   transition: color var(--motion-hover) var(--motion-ease), background var(--motion-hover) var(--motion-ease);
 }
 @media (hover: none) {
-  .zl-prose .code-block-copy::before { content: ""; position: absolute; inset: -10px -8px; }
+  .zl-prose .code-block-header { min-height: 44px; padding: 0 4px 0 14px; }
+  .zl-prose .code-block-copy { min-height: 44px; min-width: 44px; justify-content: center; padding: 0 10px; }
 }
 @media (hover: hover) {
   .zl-prose .code-block-copy:hover { color: var(--zl-t1); background: var(--zl-hi); }
@@ -273,8 +274,7 @@
   box-shadow: var(--zl-rim);
 }
 .zl-prose .md-table-wrap table {
-  min-width: 100%;
-  width: max-content;
+  width: 100%;
   border-collapse: collapse;
   font-size: var(--zl-fs-body);
 }
@@ -285,7 +285,7 @@
   padding: 9px 12px;
   text-align: left;
   overflow-wrap: normal;
-  white-space: nowrap;
+  word-break: normal;
 }
 .zl-prose .md-table-wrap tbody tr:last-child td { border-bottom: 0; }
 .zl-prose .md-table-wrap th {
@@ -293,5 +293,6 @@
   color: var(--zl-t3);
   font-size: var(--zl-fs-meta);
   font-weight: 500;
+  white-space: nowrap;
 }
 .zl-prose .md-table-wrap td { color: var(--zl-t2); }

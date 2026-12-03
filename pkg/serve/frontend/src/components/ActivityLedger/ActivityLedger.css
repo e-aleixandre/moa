@@ -196,7 +196,7 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
 }
 
 .zl-lg-row.is-live { position: relative; color: var(--zl-t2); }
-.zl-lg-row.is-live .zl-lg-tool { color: var(--zl-t2); }
+.zl-lg-row.is-live .zl-lg-tool { color: var(--zl-t1); }
 /* The live row's underline. A 1px gradient at 0.7 opacity is the first thing a
    phone loses outdoors: at high brightness the mid-greys wash together and the
    row stops looking different from its neighbours at all. Two changes, no new
