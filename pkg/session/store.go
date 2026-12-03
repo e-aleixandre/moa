@@ -783,40 +783,7 @@ func defaultBaseDir() (string, error) {
 // ListAll returns summaries from all project-scoped stores under baseDir.
 // If baseDir is empty, uses the default. Returns partial results on errors.
 func ListAll(baseDir string) ([]Summary, error) {
-	if baseDir == "" {
-		var err error
-		baseDir, err = defaultBaseDir()
-		if err != nil {
-			return nil, err
-		}
-	}
-	entries, err := os.ReadDir(baseDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-
-	var all []Summary
-	var errs []error
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		store := &FileStore{dir: filepath.Join(baseDir, e.Name())}
-		sums, err := store.List()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", e.Name(), err))
-			continue
-		}
-		all = append(all, sums...)
-	}
-
-	sort.Slice(all, func(i, j int) bool {
-		return all[i].Updated.After(all[j].Updated)
-	})
-	return all, errors.Join(errs...)
+	return (&SummaryCache{}).ListAll(baseDir)
 }
 
 // CWDScan is what ScanCWDs could learn about where sessions ran.

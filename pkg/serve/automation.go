@@ -32,6 +32,12 @@ const maxAutomationPromptBytes = 256 << 10
 // listAllSessions is indirect so startup roster reads can be counted in tests.
 var listAllSessions = session.ListAll
 
+// listSavedSessions is the Manager's incremental roster sweep, indirect for the
+// same reason.
+var listSavedSessions = func(c *session.SummaryCache, dir string) ([]session.Summary, error) {
+	return c.ListAll(dir)
+}
+
 // Per-field byte limits. The body as a whole is already capped, but a single
 // oversized field is still harmful on its own: a 1 MiB title pollutes every
 // session list, and the other fields are identifiers, not payloads.

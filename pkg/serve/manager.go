@@ -933,6 +933,9 @@ type Manager struct {
 	savedCache    []session.Summary
 	savedCacheAt  time.Time
 	savedCacheTTL time.Duration // default 30s, configurable for tests
+	// savedSummaries makes each sweep behind savedCache incremental: only
+	// session files that changed since the previous sweep are re-read.
+	savedSummaries session.SummaryCache
 
 	// fileScanner is shared across /api/sessions/{id}/files requests.
 	// Invalidated on successful edit tool completions.
@@ -1785,7 +1788,7 @@ func (m *Manager) loadSavedSessions() ([]session.Summary, error) {
 	if m.savedCache != nil && time.Since(m.savedCacheAt) < m.savedCacheTTL {
 		return m.savedCache, nil
 	}
-	saved, err := listAllSessions(m.sessionBaseDir)
+	saved, err := listSavedSessions(&m.savedSummaries, m.sessionBaseDir)
 	m.savedCache = saved
 	m.savedCacheAt = time.Now()
 	return saved, err

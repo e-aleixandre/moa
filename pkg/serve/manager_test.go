@@ -329,13 +329,13 @@ func TestManagerStartupSharesRosterRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalListAll := listAllSessions
+	originalListAll := listSavedSessions
 	var reads atomic.Int32
-	listAllSessions = func(dir string) ([]session.Summary, error) {
+	listSavedSessions = func(c *session.SummaryCache, dir string) ([]session.Summary, error) {
 		reads.Add(1)
-		return originalListAll(dir)
+		return originalListAll(c, dir)
 	}
-	t.Cleanup(func() { listAllSessions = originalListAll })
+	t.Cleanup(func() { listSavedSessions = originalListAll })
 
 	mgr := NewManager(context.Background(), ManagerConfig{
 		DefaultModel:   core.Model{ID: "test", Provider: "test"},
