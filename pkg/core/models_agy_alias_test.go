@@ -1,7 +1,6 @@
 package core
 
 import (
-	"slices"
 	"strings"
 	"testing"
 )
@@ -31,29 +30,21 @@ func TestAgyAliasResolvesOnceCatalogLoaded(t *testing.T) {
 	}
 }
 
-func TestAgyAliasAllowlist(t *testing.T) {
-	registerAgyModels(t)
-	allowed := []string{"agy.gemini-4-neon"}
-	m, _ := ResolveModel("neon")
-	if !IsModelAllowed(m, allowed) {
-		t.Error("neon must pass an allowlist naming agy.gemini-4-neon")
+func TestAgyAliasWithoutCatalogExplainsWhy(t *testing.T) {
+	RegisterProviderModels("antigravity", nil, nil)
+	if _, ok := ResolveModel("hydrogen"); ok {
+		t.Fatal("argon must not resolve without the catalog")
 	}
-	c, _ := ResolveModel("carbon")
-	if IsModelAllowed(c, allowed) {
-		t.Error("carbon must not pass")
-	}
-	if got := AllowedModelAliases(allowed); !slices.Equal(got, []string{"neon"}) {
-		t.Errorf("AllowedModelAliases = %v", got)
+	err := ValidateModelSpec("hydrogen")
+	if err == nil || !strings.Contains(err.Error(), "no Antigravity model list") || !strings.Contains(err.Error(), "agy.gemini-4-hydrogen") || strings.Contains(err.Error(), "unknown model") {
+		t.Errorf("unclear error: %v", err)
 	}
 }
 
-func TestAgyAliasWithoutCatalogExplainsWhy(t *testing.T) {
-	RegisterProviderModels("antigravity", nil, nil)
-	if _, ok := ResolveModel("argon"); ok {
-		t.Fatal("argon must not resolve without the catalog")
-	}
-	err := ValidateModelSpec("argon")
-	if err == nil || !strings.Contains(err.Error(), "agy.gemini-4-argon") || strings.Contains(err.Error(), "unknown model") {
-		t.Errorf("unclear error: %v", err)
+func TestAgyAliasCatalogLoadedButModelGone(t *testing.T) {
+	registerAgyModels(t) // neon and carbon only
+	err := ValidateModelSpec("hydrogen")
+	if err == nil || !strings.Contains(err.Error(), "doesn't offer") || strings.Contains(err.Error(), "install agy") {
+		t.Errorf("want the model-gone message, got: %v", err)
 	}
 }

@@ -383,6 +383,17 @@ func RegisterProviderModels(provider string, models []Model, efforts map[string]
 	providerModels.byID, providerModels.efforts = next, nextEfforts
 }
 
+func providerHasModels(provider string) bool {
+	providerModels.RLock()
+	defer providerModels.RUnlock()
+	for _, m := range providerModels.byID {
+		if m.Provider == provider {
+			return true
+		}
+	}
+	return false
+}
+
 func providerModel(id string) (Model, bool) {
 	providerModels.RLock()
 	defer providerModels.RUnlock()
@@ -434,7 +445,6 @@ var modelAliases = map[string]string{
 	// catalog has been learned (RegisterProviderModels).
 	"neon":     "agy.gemini-4-neon",
 	"carbon":   "agy.gemini-4-carbon",
-	"argon":    "agy.gemini-4-argon",
 	"hydrogen": "agy.gemini-4-hydrogen",
 }
 
@@ -504,7 +514,10 @@ func ValidateModelSpec(spec string) error {
 		// The alias is real but its model is not registered: say why, instead
 		// of calling a documented name unknown.
 		if strings.HasPrefix(full, "agy.") {
-			return fmt.Errorf("model %q is %s, which is not available: Antigravity's models are learned from agy, so install agy and open a session with it first", spec, full)
+			if providerHasModels("antigravity") {
+				return fmt.Errorf("model %q is %s, which agy doesn't offer right now", spec, full)
+			}
+			return fmt.Errorf("model %q is %s, which is not available: no Antigravity model list has been learned yet, so install agy and open a session with it first", spec, full)
 		}
 		return fmt.Errorf("model %q is %s, which is not available", spec, full)
 	}

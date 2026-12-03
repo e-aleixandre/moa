@@ -159,7 +159,6 @@ secret; store it in the provider now):`. See [Event hooks](./automation.md#event
 | `gemini` | `antigravity` (Gemini through the Antigravity CLI, `agy acp`, signed in with your Google plan) |
 | `neon` | `agy.gemini-4-neon` (Antigravity model; resolves once agy's model list has been learned) |
 | `carbon` | `agy.gemini-4-carbon` (Antigravity model; resolves once agy's model list has been learned) |
-| `argon` | `agy.gemini-4-argon` (Antigravity model; resolves once agy's model list has been learned) |
 | `hydrogen` | `agy.gemini-4-hydrogen` (Antigravity model; resolves once agy's model list has been learned) |
 | `sol` | `gpt-6.2-sol` |
 | `terra` | `gpt-6.1-terra` |

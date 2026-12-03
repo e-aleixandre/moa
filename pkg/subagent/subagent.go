@@ -332,7 +332,7 @@ func RegisterAll(reg *core.Registry, cfg Config) (*Jobs, error) {
 // allowlist is active, in which case only the allowed aliases are named: an
 // agent that never reads an unavailable name never tries to use it.
 func modelParamDescription(allowedModels []string) string {
-	aliases := core.AllowedModelAliases(allowedModels)
+	aliases := subagentAliases(allowedModels)
 	desc := "Model to use: " + strings.Join(aliases, ", ") + "."
 	if len(allowedModels) == 0 {
 		// Custom specs are only worth mentioning when they can actually be
@@ -1630,6 +1630,9 @@ func canonicalExistingPath(path string) (string, bool) {
 	return filepath.Clean(canonical), true
 }
 
+// antigravityProvider names the provider whose models cannot run as a subagent.
+const antigravityProvider = "antigravity"
+
 // resolveModel picks the child's model. allowedModels is the opt-in allowlist
 // of model IDs; empty means unrestricted.
 //
@@ -1646,6 +1649,10 @@ func resolveModel(defaultModel core.Model, defaultDaybreak bool, params map[stri
 		return defaultModel, defaultDaybreak, nil
 	}
 	model, daybreak, ok := core.ResolveModelDaybreak(modelSpec)
+	if model.Provider == antigravityProvider {
+		res := core.ErrorResult(modelErrorMessage(modelSpec, fmt.Sprintf("model %q runs as a session of its own, not as a subagent", modelSpec), allowedModels))
+		return core.Model{}, false, &res
+	}
 	if ok {
 		if !core.IsModelAllowedFor(model, daybreak, allowedModels) {
 			res := core.ErrorResult(modelErrorMessage(modelSpec, fmt.Sprintf("model %q is not available for subagents", modelSpec), allowedModels))
@@ -1710,6 +1717,19 @@ func withDaybreakNote(res core.Result, note string) core.Result {
 	return res
 }
 
+// subagentAliases is the aliases a subagent may be launched with: an
+// Antigravity model runs as a session of its own, so it is never offered.
+func subagentAliases(allowedModels []string) []string {
+	var aliases []string
+	for _, a := range core.AllowedModelAliases(allowedModels) {
+		if m, ok := core.ResolveModel(a); ok && m.Provider == antigravityProvider {
+			continue
+		}
+		aliases = append(aliases, a)
+	}
+	return aliases
+}
+
 // modelErrorMessage turns a rejected model spec into one that teaches the
 // right name. The agent that wrote the wrong name is the one that reads this,
 // and it can retry immediately — so naming the likely alias, and the valid
@@ -1717,7 +1737,7 @@ func withDaybreakNote(res core.Result, note string) core.Result {
 // both the suggestion and the list are drawn from the allowed models only:
 // teaching a name that would be refused next turn is worse than teaching none.
 func modelErrorMessage(spec, reason string, allowedModels []string) string {
-	aliases := core.AllowedModelAliases(allowedModels)
+	aliases := subagentAliases(allowedModels)
 	msg := reason
 	if suggestion := core.SuggestAliasFrom(spec, aliases); suggestion != "" {
 		msg += fmt.Sprintf(" — did you mean %q?", suggestion)

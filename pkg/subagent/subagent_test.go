@@ -3181,7 +3181,7 @@ func TestSubagentSchema_IsValidJSONAndNamesTheAliases(t *testing.T) {
 	}
 
 	desc := parsed.Properties.Model.Description
-	for _, alias := range core.ModelAliases() {
+	for _, alias := range subagentAliases(nil) {
 		if !strings.Contains(desc, alias) {
 			t.Errorf("model description never names the alias %q: %s", alias, desc)
 		}
@@ -3213,7 +3213,7 @@ func TestResolveModel_ErrorSuggestsTheRightAlias(t *testing.T) {
 // exactly as it did before it existed.
 func TestResolveModel_NoAllowlistAcceptsAnyKnownModel(t *testing.T) {
 	fallback := core.Model{ID: "claude-sonnet-5", Provider: "anthropic"}
-	for _, alias := range core.ModelAliases() {
+	for _, alias := range subagentAliases(nil) {
 		model, _, res := resolveModel(fallback, false, map[string]any{"model": alias}, nil)
 		if res != nil {
 			t.Errorf("alias %q rejected with no allowlist: %s", alias, resultText(res))
