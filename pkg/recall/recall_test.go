@@ -201,6 +201,14 @@ func caller(s *fsess, owner bool) Caller {
 	return Caller{SessionID: s.s.ID, Owner: owner, CodebaseKey: core.CodebaseKey(cwd)}
 }
 
+// peer is another ordinary session of s's project: search leaves out the
+// caller's own session, so a test about s's content asks from beside it.
+func peer(s *fsess) Caller {
+	c := caller(s, false)
+	c.SessionID = "peer0000000000000000000"
+	return c
+}
+
 // ---------------------------------------------------------------------------
 // I1 — isolation between projects
 // ---------------------------------------------------------------------------
@@ -214,7 +222,7 @@ func TestIsolation_NoActionReturnsAnotherProject(t *testing.T) {
 	bMsg := sb.say("user", "the flamingo threshold is 99 in beta", nil)
 	f.sync()
 
-	ca := caller(sa, false)
+	ca := peer(sa)
 	out := f.search(ca, "flamingo threshold")
 	if !strings.Contains(out, "41 in alpha") || strings.Contains(out, "99 in beta") || strings.Contains(out, sb.s.ID) {
 		t.Fatalf("search crossed projects:\n%s", out)
@@ -307,7 +315,7 @@ func TestVisibility_DetachedIsHiddenFromOwnerAndSiblingsButNotFromItself(t *test
 			t.Fatalf("%s read a detached session:\n%s", name, out)
 		}
 	}
-	if out := f.search(caller(det, false), "narwhal"); !strings.Contains(out, det.s.ID) {
+	if out := f.search(caller(det, false), "narwhal", "session", det.s.ID); !strings.Contains(out, det.s.ID) {
 		t.Fatalf("a detached session cannot find itself:\n%s", out)
 	}
 }
@@ -322,7 +330,7 @@ func TestVisibility_OwnerConversationIsHiddenFromOrdinarySessions(t *testing.T) 
 	if out := f.search(caller(sib, false), "walrus"); strings.Contains(out, ownerS.s.ID) {
 		t.Fatalf("an ordinary session found the owner's conversation:\n%s", out)
 	}
-	if out := f.search(caller(ownerS, true), "walrus"); !strings.Contains(out, ownerS.s.ID) {
+	if out := f.search(caller(ownerS, true), "walrus", "session", ownerS.s.ID); !strings.Contains(out, ownerS.s.ID) {
 		t.Fatalf("the owner cannot find its own conversation:\n%s", out)
 	}
 }
@@ -365,7 +373,7 @@ func TestVisibility_SubagentsFollowTheirParent(t *testing.T) {
 	if out := f.search(caller(sib, false), "dugong"); strings.Contains(out, ownerS.s.ID) {
 		t.Fatalf("an ordinary session found the owner's subagent:\n%s", out)
 	}
-	if out := f.search(caller(ownerS, true), "dugong"); !strings.Contains(out, ownerS.s.ID+":job2") {
+	if out := f.search(caller(ownerS, true), "dugong", "session", ownerS.s.ID); !strings.Contains(out, ownerS.s.ID+":job2") {
 		t.Fatalf("owner cannot find its own subagent:\n%s", out)
 	}
 }
@@ -430,7 +438,7 @@ func TestRedact_NeitherTheIndexFilesNorAnyOutputHoldASecret(t *testing.T) {
 	f.sync()
 	f.svc.Close() // checkpoint and close so every byte is in the files we read
 
-	c := caller(s, false)
+	c := peer(s)
 	f.svc = New(Config{SessionsDir: f.sessionsDir, CodebasesDir: f.codebasesDir})
 	var outputs []string
 	outputs = append(outputs, f.search(c, "flamingo", "limit", 40))
@@ -568,7 +576,7 @@ func TestExcluded_RawToolOutputThinkingAndEchoesAreNotIndexed(t *testing.T) {
 	s.say("user", "compact gannet now", map[string]any{"source": "prepare_compact"})
 	s.say("user", "foryou gannet", map[string]any{"source": core.SourceForYouSnapshot})
 	f.sync()
-	c := caller(s, false)
+	c := peer(s)
 	for _, q := range []string{"gannet", "puffin", "SIGgannetSIG"} {
 		out := f.search(c, q, "role", "all")
 		_, out, _ = strings.Cut(out, "\n") // the first line echoes the query
@@ -604,7 +612,7 @@ func TestIncluded_AskUserCompactionAndSubagents(t *testing.T) {
 	s.subagent("job9", "falcon probe", "measure the falcon latency", "falcon p50 is 4 ms",
 		core.AgentMessage{Message: core.Message{Role: "assistant", Content: []core.Content{core.ToolCallContent("x", "bash", map[string]any{"command": "go test ./pkg/falconry/..."})}}})
 	f.sync()
-	c := caller(s, false)
+	c := peer(s)
 	cases := map[string]string{
 		"kestrel": "ask_user", "osprey": "owner", "merlin": "compaction", "falcon": "subagent", "falconry": "subagent",
 	}
@@ -635,7 +643,7 @@ func TestCitation_SearchHitsResolveWithRead(t *testing.T) {
 	id := s.say("user", "the lapwing decision: ship on friday", nil)
 	s.say("assistant", "ok", nil)
 	f.sync()
-	c := caller(s, false)
+	c := peer(s)
 	out := f.search(c, "lapwing")
 	cite := "sess:" + s.s.ID + "#" + id
 	if !strings.Contains(out, cite) {
@@ -659,7 +667,7 @@ func TestQuery_HostileSyntaxNeverBreaksOrWidensTheSearch(t *testing.T) {
 	sa.say("user", "plain text in alpha", nil)
 	sb.say("user", "secretive text in beta", nil)
 	f.sync()
-	c := caller(sa, false)
+	c := peer(sa)
 	for _, q := range []string{`"`, `*`, `NEAR(a b)`, `title:x`, `-text`, `)) OR 1=1 --`, `a" OR "b`, `^text`, `{body}: text`, `text AND`, `'; DROP TABLE docs; --`} {
 		out, isErr := f.call(c, map[string]any{"action": "search", "query": q})
 		if strings.Contains(out, "secretive") || strings.Contains(out, sb.s.ID) {
@@ -686,7 +694,7 @@ func TestOutput_IsBounded(t *testing.T) {
 	}
 	s.save()
 	f.sync()
-	c := caller(s, false)
+	c := peer(s)
 	outs := []string{f.search(c, "plover", "limit", 40)}
 	o, _ := f.call(c, map[string]any{"action": "read", "session": s.s.ID, "id": id})
 	outs = append(outs, o)
@@ -736,5 +744,30 @@ func TestLockedIndex_ToolAnswersWithinBound(t *testing.T) {
 	_ = f.svc.Sync(ctx)
 	if ctx.Err() != nil {
 		t.Fatal("Sync hung on a locked index")
+	}
+}
+
+// search leaves out the caller's own conversation, which would mostly echo
+// the question back; naming it with session, read and around still reach it.
+func TestQuery_SearchSkipsTheCallersOwnSession(t *testing.T) {
+	f := newFixture(t)
+	repo := f.repo("omega")
+	me := f.newSession(repo, "me", nil)
+	mine := me.say("user", "what did we decide about the plover proxy?", nil)
+	sib := f.newSession(repo, "sibling", nil)
+	sib.say("user", "we decided the plover proxy stays on port 7351", nil)
+	f.sync()
+	c := caller(me, false)
+	out := f.search(c, "plover proxy")
+	if !strings.Contains(out, sib.s.ID) || strings.Contains(out, me.s.ID) {
+		t.Fatalf("search from a session:\n%s", out)
+	}
+	if out := f.search(c, "plover proxy", "session", me.s.ID); !strings.Contains(out, me.s.ID) {
+		t.Fatalf("search naming the own session does not reach it:\n%s", out)
+	}
+	for _, action := range []string{"read", "around"} {
+		if out, isErr := f.call(c, map[string]any{"action": action, "ref": "sess:" + me.s.ID + "#" + mine}); isErr || !strings.Contains(out, "plover proxy?") {
+			t.Fatalf("%s of the own session: err=%v\n%s", action, isErr, out)
+		}
 	}
 }

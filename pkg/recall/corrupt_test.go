@@ -44,7 +44,7 @@ func TestCorruptShard_IsRebuiltWithoutHelp(t *testing.T) {
 			}
 			s.say("user", "the egret count is 17", nil)
 			f.sync()
-			c := caller(s, false)
+			c := peer(s)
 			f.svc.Close()
 			corruptShard(t, f.svc.shardPath(c.CodebaseKey))
 

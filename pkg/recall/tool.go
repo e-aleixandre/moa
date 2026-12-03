@@ -57,7 +57,7 @@ func (s *Service) Tool(c Caller) core.Tool {
 				"action": {"type": "string", "enum": ["search", "sessions", "read", "around"]},
 				"query": {"type": "string", "description": "search: words that must all appear; \"quoted phrase\"; word* for a prefix. sessions: words of the title."},
 				"role": {"type": "string", "enum": ["all", "user", "assistant", "ask_user", "compaction", "subagent"], "description": "search: only this kind (default all)"},
-				"session": {"type": "string", "description": "search: only this session id. read/around: the session of id"},
+				"session": {"type": "string", "description": "search: only this session id (without it, search skips the current session). read/around: the session of id"},
 				"from": {"type": "string", "description": "search/sessions: on or after this date (YYYY-MM-DD)"},
 				"to": {"type": "string", "description": "search/sessions: before this date (YYYY-MM-DD)"},
 				"order": {"type": "string", "enum": ["relevance", "newest"], "description": "search: default relevance"},
@@ -272,6 +272,12 @@ func (s *Service) search(ctx context.Context, c Caller, params map[string]any) (
 	if sid := str(params, "session"); sid != "" {
 		where = append(where, "d.session_id = ?")
 		args = append(args, sid)
+	} else {
+		// The caller's own conversation would mostly echo the question back
+		// and push older answers off the page; it has history, and naming it
+		// with session still searches it.
+		where = append(where, "d.session_id != ?")
+		args = append(args, c.SessionID)
 	}
 	if !from.IsZero() {
 		where = append(where, "d.ts >= ?")

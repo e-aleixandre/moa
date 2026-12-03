@@ -24,7 +24,7 @@ func TestRedact_ReadOfToolCallArgsAndEscapedQuotes(t *testing.T) {
 	}}})
 	resID := s.msg(core.AgentMessage{Message: core.Message{Role: "tool_result", ToolCallID: "c1", ToolName: "bash", Content: []core.Content{core.TextContent(`{"env":"DB_PASSWORD=\"` + pw + `\""}`)}}})
 	f.sync()
-	c := caller(s, false)
+	c := peer(s)
 	// Scent (indexed) form:
 	if out := f.search(c, "psql"); strings.Contains(out, pw) {
 		t.Errorf("search snippet leaks: %s", out)
