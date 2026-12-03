@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { defaultModelSpec, modelStepItems, stepBack } from "./command-palette-model.js";
+import { defaultModelSpec, modelStepItems, ownerPaletteFacts, recentRank, stepBack } from "./command-palette-model.js";
 
 const SPECS = [
   { id: "anthropic/opus", catalogId: "opus", codename: "Opus", name: "Claude Opus", provider: "anthropic", alias: "opus", accent: "mauve", sub: "4.8" },
@@ -55,4 +55,19 @@ test("create returns to search only when search is where the palette opened", ()
 
 test("back from the search step closes the palette", () => {
   expect(stepBack("search", "search")).toBe("close");
+});
+
+test("an owner's recency and closed state come from its conversation, not the roster", () => {
+  const sessions = { s1: { updated: 5000, state: "idle" }, s2: { updated: 9, state: "saved" } };
+  expect(ownerPaletteFacts({ session_id: "s1" }, sessions)).toMatchObject({ updated: 5000, saved: false });
+  expect(ownerPaletteFacts({ session_id: "s2" }, sessions)).toMatchObject({ updated: 9, saved: true });
+  // Not loaded at all: the roster's own session_state says closed.
+  expect(ownerPaletteFacts({ session_id: "x", session_state: "saved" }, sessions)).toMatchObject({ updated: 0, saved: true });
+});
+
+test("recent ranks what waits for you above what runs above the rest", () => {
+  expect(recentRank({ state: "permission" })).toBe(2);
+  expect(recentRank({ state: "running" })).toBe(1);
+  expect(recentRank({ state: "idle" })).toBe(0);
+  expect(recentRank(undefined)).toBe(0);
 });

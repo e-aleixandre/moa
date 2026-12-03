@@ -9,6 +9,7 @@ import {
   pinnedModelSpecs,
   specMatches,
 } from "../ModelSelector/model-selector-model.js";
+import { sessionDotState, waitsForYou } from "../../data/util/format.js";
 
 // defaultModelSpec — the model a create with no explicit choice uses: the
 // server's default when it advertises one, else the first catalogued model so
@@ -47,6 +48,29 @@ export function modelStepItems(specs, pinnedIDs, query) {
     for (const spec of group.items) out.push({ kind: "model", spec });
   }
   return out;
+}
+
+// ownerPaletteFacts reads what the palette needs about an owner from its
+// conversation: the roster entry (state.owners.list) carries no `updated`, so
+// recency, saved-ness and attention come from the session it points at. A
+// closed owner stays listed (opening it is a deliberate resume), ordered by
+// when it was last used. An
+// owner whose conversation is not loaded is "saved" (closed).
+export function ownerPaletteFacts(own, sessions) {
+  const sess = sessions?.[own?.session_id];
+  return {
+    updated: sess?.updated || own?.updated || 0,
+    saved: sess ? sess.state === "saved" : own?.session_state === "saved",
+    sess,
+  };
+}
+
+// recentRank orders the empty-query list: what waits for the user first, what
+// is running next, then plain recency (the caller's tie-break).
+export function recentRank(sess) {
+  if (!sess) return 0;
+  if (waitsForYou(sess)) return 2;
+  return sessionDotState(sess) === "running" ? 1 : 0;
 }
 
 // stepBack answers "where does a back gesture land from here?" for both the

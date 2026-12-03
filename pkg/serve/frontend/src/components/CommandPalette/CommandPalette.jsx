@@ -31,7 +31,7 @@ import { modLabel } from "../../data/util/shortcut.js";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
 import { ownerState } from "../../data/owners-model.js";
 import { deriveModelSpecs } from "../../data/selectors.js";
-import { defaultModelSpec, modelStepItems, stepBack } from "./command-palette-model.js";
+import { defaultModelSpec, modelStepItems, ownerPaletteFacts, recentRank, stepBack } from "./command-palette-model.js";
 import "./CommandPalette.css";
 
 // ── Cached capabilities (workspaceRoot / homeDir / defaultModel). Module-level
@@ -442,6 +442,7 @@ export function CommandPalette({
         saved: sess.state === "saved",
         origin: sess.origin || "",
         updated: sess.updated || 0,
+        rank: recentRank(sess),
       });
     }
     // Project owners live in their own slice: their conversation is filtered
@@ -453,28 +454,31 @@ export function CommandPalette({
     for (const own of state.owners?.list || []) {
       if (!own.session_id) continue;
       const place = projectLabel(own.root || "");
+      const facts = ownerPaletteFacts(own, state.sessions);
       if (q) {
         if (!sessionSearchMatch(query, { title: own.name, path: place, cwd: own.root })) continue;
-      } else if (!sharing && !isRecentSession(own)) continue;
+      } else if (!sharing && !isRecentSession({ updated: facts.updated })) continue;
       ownerRows.push({
         kind: "owner",
         id: own.session_id,
         owner: own,
         title: own.name,
         cwdLabel: place,
-        when: relativeWhen(own.updated),
-        updated: own.updated || 0,
-        saved: own.session_state === "saved",
+        when: relativeWhen(facts.updated),
+        updated: facts.updated,
+        saved: facts.saved,
+        rank: recentRank(facts.sess),
       });
     }
     const byRecency = (a, b) => (b.updated ?? 0) - (a.updated ?? 0);
+    const byRankThenRecency = (a, b) => (b.rank ?? 0) - (a.rank ?? 0) || byRecency(a, b);
     let cappedSessions;
     if (q) {
       cappedSessions = [...sessRows, ...ownerRows].sort(byRecency);
     } else if (sharing) {
       cappedSessions = [...ownerRows.sort(byRecency), ...sessRows.sort(byRecency).slice(0, CAP_NO_QUERY)];
     } else {
-      cappedSessions = [...sessRows, ...ownerRows].sort(byRecency).slice(0, CAP_NO_QUERY);
+      cappedSessions = [...sessRows, ...ownerRows].sort(byRankThenRecency).slice(0, CAP_NO_QUERY);
     }
     if (cappedSessions.length) {
       out.push({ kind: "group", label: q ? "Sessions" : "Recent" });
