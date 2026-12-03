@@ -273,7 +273,7 @@ func (s *taskScheduler) assign(ctx context.Context, id int64, dest tasks.Destina
 
 // sessionDestination resolves an exact session, live or saved. Absence is
 // read from disk, not from the saved-list cache: a missing session fails the
-// run, an unreadable one is retried.
+// run, an unreadable header or sessions directory is retried.
 func (m *Manager) sessionDestination(id string) (tasks.Destination, string, error) {
 	if sess, ok := m.Get(id); ok {
 		return tasks.Destination{SessionID: id, ProjectKey: m.projectKey(sess.CWD), ProjectCWD: sess.CWD}, "", nil

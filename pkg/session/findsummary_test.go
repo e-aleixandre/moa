@@ -2,6 +2,8 @@ package session
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +50,27 @@ func TestFindSessionSummaryReadOnly(t *testing.T) {
 
 	if _, _, err := FindSessionSummaryReadOnly(baseDir, "000000000000000000000000"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing session err = %v, want ErrNotFound", err)
+	}
+
+	missingBase := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, _, err := FindSessionSummaryReadOnly(missingBase, sess.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing baseDir summary err = %v, want ErrNotFound", err)
+	}
+	if _, err := FindSessionStoreReadOnly(missingBase, sess.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing baseDir store err = %v, want ErrNotFound", err)
+	}
+
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(baseDir, 0o300); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(baseDir, 0o700) //nolint:errcheck
+		if _, _, err := FindSessionSummaryReadOnly(baseDir, sess.ID); err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatalf("unlistable baseDir summary err = %v, want non-ErrNotFound error", err)
+		}
+		if _, err := FindSessionStoreReadOnly(baseDir, sess.ID); err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatalf("unlistable baseDir store err = %v, want non-ErrNotFound error", err)
+		}
 	}
 }
 

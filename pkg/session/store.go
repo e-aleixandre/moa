@@ -926,12 +926,15 @@ func FindSessionSummaryReadOnly(baseDir, id string) (Summary, *FileStore, error)
 		var err error
 		baseDir, err = defaultBaseDir()
 		if err != nil {
-			return Summary{}, nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
+			return Summary{}, nil, fmt.Errorf("session %s: resolve store: %w", id, err)
 		}
 	}
 	entries, err := os.ReadDir(baseDir)
 	if err != nil {
-		return Summary{}, nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
+		if os.IsNotExist(err) {
+			return Summary{}, nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
+		}
+		return Summary{}, nil, fmt.Errorf("session %s: list stores: %w", id, err)
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
