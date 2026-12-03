@@ -397,7 +397,7 @@ function MobileConversationBody({ forceMobile = false }) {
         <MobileSheet
           open={panel.open}
           onClose={closeSessionPanel}
-          onBack={sessionPanelBack(panel.page)}
+          onBack={sessionPanelBack(panel.page, panel.direct)}
           title={panelAccessibleName(session, panel.page)}
           bare
         >
@@ -406,6 +406,7 @@ function MobileConversationBody({ forceMobile = false }) {
             usage={usage}
             open={panel.open}
             page={panel.page}
+            direct={panel.direct}
             variant="sheet"
           />
         </MobileSheet>

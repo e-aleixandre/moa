@@ -15,7 +15,7 @@
 export function desktopDossierView({ view, session, panel }) {
   if (view === 'grid' || view === 'tasks') return null;
   if (!session) return null;
-  return { open: !!panel?.open, page: panel?.page || 'root' };
+  return { open: !!panel?.open, page: panel?.page || 'root', ...(panel?.direct ? { direct: true } : {}) };
 }
 
 // ── Where it fits ──────────────────────────────────────────────────────────

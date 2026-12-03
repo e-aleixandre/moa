@@ -12,7 +12,7 @@ import { test, expect, beforeEach } from 'bun:test';
 import { sheetLayer, sheetEscape, takeKey, __resetOverlayLayersForTests } from './overlay-layers.js';
 import { setState, store, SESSION_PANEL_CLOSED } from './store.js';
 import {
-  closeSessionPanel, openSessionPanel, sessionPanelBack, sessionPanelSlice,
+  closeSessionPanel, openSessionPanel, sessionPanelBack, sessionPanelSlice, toggleSessionPanel,
 } from './session-panel.js';
 import { modelPageBackLabel, modelPageParent, modelPageTitle } from '../components/Owners/Owners.jsx';
 
@@ -35,7 +35,8 @@ function press(id, handlers) {
 }
 
 test('This session → Usage → Escape goes back to the root; a second Escape closes', () => {
-  openSessionPanel('A', 'usage');
+  openSessionPanel('A');
+  toggleSessionPanel('A', 'usage');
   sheetLayer('panel', () => {}).open();
   const handlers = () => ({ onBack: sessionPanelBack(sessionPanelSlice(store.get()).page), onClose: closeSessionPanel });
 
@@ -43,6 +44,17 @@ test('This session → Usage → Escape goes back to the root; a second Escape c
   expect(sessionPanelSlice(store.get())).toMatchObject({ open: true, page: 'root' });
 
   press('panel', handlers);
+  expect(sessionPanelSlice(store.get()).open).toBe(false);
+});
+
+test('Usage opened straight from the ring: one Escape closes the sheet', () => {
+  openSessionPanel('A', 'usage');
+  sheetLayer('panel', () => {}).open();
+  const handlers = () => {
+    const slice = sessionPanelSlice(store.get());
+    return { onBack: sessionPanelBack(slice.page, slice.direct), onClose: closeSessionPanel };
+  };
+  expect(press('panel', handlers)).toBe(1);
   expect(sessionPanelSlice(store.get()).open).toBe(false);
 });
 

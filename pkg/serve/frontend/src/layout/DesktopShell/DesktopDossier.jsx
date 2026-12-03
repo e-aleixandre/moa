@@ -35,7 +35,7 @@ export function DesktopDossier() {
           nothing to dim (see DesktopShell.css). */}
       {shown.open && <div class="desktop-dossier-scrim" onClick={() => toggleSessionPanel(session.id)} />}
       <div class={`desktop-dossier${shown.open ? " is-open" : ""}`}>
-        <SessionPanel session={session} usage={usage} open={shown.open} page={shown.page} />
+        <SessionPanel session={session} usage={usage} open={shown.open} page={shown.page} direct={shown.direct} />
       </div>
     </>
   );

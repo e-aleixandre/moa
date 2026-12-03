@@ -702,3 +702,8 @@
 
 /* The plan account whose readings these are: it takes the row's room and is cut by the layout. */
 .zl-kv-v.zl-kv-acct { flex: 0 1 auto; max-width: 70%; }
+
+/* Whose panel this is: the owner's name over its folder, above the run facts. */
+.zl-owner-id { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 12px; min-width: 0; }
+.zl-owner-id-name { font-size: var(--zl-fs-body); font-weight: 600; color: var(--zl-t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zl-owner-id-path { font-size: var(--zl-fs-meta); color: var(--zl-t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

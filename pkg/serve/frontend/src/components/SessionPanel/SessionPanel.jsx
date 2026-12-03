@@ -3,7 +3,7 @@ import { useStore } from "../../hooks/useStore.js";
 import { registerOverlay } from "../../data/overlays.js";
 import {
   artifactsVerdict, closeSessionPanel, mcpVerdict, panelPageParent, panelPageTitle, parsePanelPage, runFacts,
-  focusPanelSubpage, panelAccessibleName, setSessionPanelPage, usageVerdict,
+  focusPanelSubpage, ownerIdentity, panelAccessibleName, setSessionPanelPage, splitPath, usageVerdict,
 } from "../../data/session-panel.js";
 import { endListVisit, listMark, markListSeen, selectSessionTasks, tasksSlice, watchSessionTasks } from "../../data/tasks.js";
 import { sessionTasksVerdict } from "../../data/tasks-model.js";
@@ -16,6 +16,7 @@ import { sessionTitle, shortPath } from "../../data/util/format.js";
 import { renameSession } from "../../data/session-actions.js";
 import { addToast } from "../../data/notifications.js";
 import { OwnerPanelAvatar, OwnerPanelPage } from "../Owners/Owners.jsx";
+import { ownersSlice } from "../../data/owners.js";
 import "./SessionPanel.css";
 
 // SessionPanel — the session's DOSSIER, in a right-hand drawer.
@@ -76,13 +77,6 @@ function PanelRow({ id, title, verdict = "", warn, tone, onOpen }) {
       <GoIcon />
     </button>
   );
-}
-
-function splitPath(cwd) {
-  const p = shortPath(cwd, 64) || cwd || "";
-  const i = p.lastIndexOf("/");
-  if (i <= 0) return { dir: "", base: p || "—" };
-  return { dir: p.slice(0, i + 1), base: p.slice(i + 1) };
 }
 
 function fmtSize(n) {
@@ -175,6 +169,7 @@ export function SessionPanel({
   usage,
   open,
   page = "root",
+  direct = false,
   variant = "",
   onClose,
   onPage,
@@ -195,7 +190,9 @@ export function SessionPanel({
     markListSeen(session.id);
     return () => endListVisit(session.id);
   }, [inTasks, session.id]);
-  const parent = panelPageParent(page);
+  // A page opened straight from its door (Usage from the ring) has no root
+  // behind it: no ‹, and Escape closes.
+  const parent = direct ? null : panelPageParent(page);
   const close = onClose || closeSessionPanel;
   const goPage = onPage || setSessionPanelPage;
   const sheet = variant === "sheet";
@@ -213,7 +210,7 @@ export function SessionPanel({
     const onKey = (event) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
-      if (sub) goPage(parent);
+      if (sub && parent) goPage(parent);
       else close();
     };
     document.addEventListener("keydown", onKey);
@@ -251,17 +248,19 @@ export function SessionPanel({
       <div class={`zl-side-head${sub ? " is-sub" : ""}`}>
         {sub ? (
           <>
-            <button
-              type="button"
-              class="zl-back"
-              ref={backRef}
-              onClick={() => goPage(parent)}
-              aria-label={parent === "root"
-                ? (isOwner ? "Back to this owner" : "Back to this session")
-                : `Back to ${panelPageTitle(parent)}`}
-            >
-              <BackIcon />
-            </button>
+            {parent && (
+              <button
+                type="button"
+                class="zl-back"
+                ref={backRef}
+                onClick={() => goPage(parent)}
+                aria-label={parent === "root"
+                  ? (isOwner ? "Back to this owner" : "Back to this session")
+                  : `Back to ${panelPageTitle(parent)}`}
+              >
+                <BackIcon />
+              </button>
+            )}
             <h2 class="zl-side-title is-page" key={page}>{panelPageTitle(page)}</h2>
           </>
         ) : (
@@ -300,6 +299,7 @@ export function SessionPanel({
         <>
           <div class="zl-panel-body">
             {!isOwner && <SessionIdentity session={session} inline={inline} />}
+            {isOwner && <OwnerIdentity session={session} />}
             {facts.length > 0 && (
               <dl class="zl-facts is-run">
                 {facts.map((fact) => (
@@ -373,6 +373,22 @@ function ArtifactsRow({ sessionId, items }) {
       warn={verdict.warn}
       onOpen={() => { if (sessionId) openArtifactsList(sessionId); }}
     />
+  );
+}
+
+// An owner is renamed on its Overview page; here it only says whose panel this
+// is and where it lives, so the phone gives what the desktop head gives.
+function OwnerIdentity({ session }) {
+  const owner = useStore((s) => ownersSlice(s).list.find((o) => o.session_id === session.id));
+  const { name, dir, base } = ownerIdentity(owner, session);
+  return (
+    <div class="zl-owner-id">
+      <div class="zl-owner-id-name">{name}</div>
+      <div class="zl-owner-id-path zl-data">
+        {dir && <span class="zl-path-dir">{dir}</span>}
+        {base}
+      </div>
+    </div>
   );
 }
 

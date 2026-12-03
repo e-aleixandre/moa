@@ -12,7 +12,7 @@ import {
   PANEL_PAGES, artifactsVerdict, closeSessionPanel, closeSessionPanelForSession, isPanelPage, mcpVerdict,
   panelPageTitle, parsePanelPage, sessionPanelBack, taskMovePanelPage, taskPanelPage,
   openSessionPanel, panelPageParent, runFacts, sessionPanelSlice, sessionPanelView,
-  setSessionPanelPage, toggleSessionPanel, usageVerdict,
+  setSessionPanelPage, toggleSessionPanel, usageVerdict, ownerIdentity,
 } from '../data/session-panel.js';
 
 beforeEach(() => {
@@ -33,7 +33,7 @@ test('opening it for another conversation moves it rather than stacking', () => 
   openSessionPanel('A');
   openSessionPanel('B', 'usage');
   expect(sessionPanelView(store.get(), 'A').open).toBe(false);
-  expect(sessionPanelView(store.get(), 'B')).toEqual({ open: true, page: 'usage' });
+  expect(sessionPanelView(store.get(), 'B')).toEqual({ open: true, page: 'usage', direct: true });
 });
 
 test('the crumb toggles: the tap that opened it closes it', () => {
@@ -231,4 +231,34 @@ test('Waits for is a page after its task, and back returns to that task', async 
   openSessionPanel('A', taskDepsPanelPage(12));
   sessionPanelBack(sessionPanelSlice(store.get()).page)();
   expect(sessionPanelSlice(store.get()).page).toBe('task:12');
+});
+
+test('Usage opened from the ring is a root page: no back, Escape closes', () => {
+  toggleSessionPanel('A', 'usage');
+  const view = sessionPanelView(store.get(), 'A');
+  expect(view).toMatchObject({ open: true, page: 'usage', direct: true });
+  expect(sessionPanelBack(view.page, view.direct)).toBe(null);
+});
+
+test('Usage reached from the open root keeps its back to the root', () => {
+  openSessionPanel('A');
+  toggleSessionPanel('A', 'usage');
+  const view = sessionPanelView(store.get(), 'A');
+  expect(view).toMatchObject({ page: 'usage' });
+  expect(view.direct).toBeUndefined();
+  expect(typeof sessionPanelBack(view.page, view.direct)).toBe('function');
+  setSessionPanelPage('root');
+  expect(sessionPanelView(store.get(), 'A').direct).toBeUndefined();
+});
+
+test('a direct Usage that is pushed past loses its directness; closing clears it', () => {
+  openSessionPanel('A', 'usage');
+  closeSessionPanel();
+  openSessionPanel('A', 'mcp');
+  expect(sessionPanelView(store.get(), 'A').direct).toBeUndefined();
+});
+
+test('the owner panel names the owner and its folder', () => {
+  expect(ownerIdentity({ name: 'Moa', root: '/home/u/dev/moa/main' }, { title: 'x', cwd: '/y' })).toMatchObject({ name: 'Moa', base: 'main' });
+  expect(ownerIdentity(null, { title: 'Winerim', cwd: '/srv/winerim' })).toMatchObject({ name: 'Winerim', base: 'winerim' });
 });

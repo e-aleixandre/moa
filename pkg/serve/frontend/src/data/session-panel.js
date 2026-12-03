@@ -12,7 +12,7 @@
 import { store, setState, SESSION_PANEL_CLOSED } from './store.js';
 import { fmtCost, fmtReset, usageForSession } from './util/usage-pills.js';
 import { cacheVerdict } from './cache-usage.js';
-import { fmtTokens } from './util/format.js';
+import { fmtTokens, sessionTitle, shortPath } from './util/format.js';
 
 // The second level. A row on the root pushes one of these INSIDE the panel;
 // "back" returns to the root. No modal ever opens over the panel.
@@ -106,9 +106,11 @@ export function panelPageParent(page) {
 }
 
 // sessionPanelBack — what Back does from `page` (the ‹, and Escape through its
-// sheet): the page's parent. Null at the root, where the panel closes instead.
-export function sessionPanelBack(page) {
-  if (!page || page === 'root') return null;
+// sheet): the page's parent. Null at the root, where the panel closes instead,
+// and on a page opened `direct`ly (Usage from the context ring): the user
+// never stood on the root, so there is nothing to go back to.
+export function sessionPanelBack(page, direct = false) {
+  if (!page || page === 'root' || direct) return null;
   return () => setSessionPanelPage(panelPageParent(page));
 }
 
@@ -135,7 +137,7 @@ export function sessionPanelSlice(state) {
 export function sessionPanelView(state, sessionId) {
   const slice = sessionPanelSlice(state);
   const open = !!sessionId && slice.open && slice.ownerSessionId === sessionId;
-  return { open, page: open ? slice.page : 'root' };
+  return { open, page: open ? slice.page : 'root', ...(open && slice.direct ? { direct: true } : {}) };
 }
 
 function patch(next) {
@@ -147,15 +149,19 @@ function patch(next) {
 // second one.
 export function openSessionPanel(sessionId, page = 'root') {
   if (!sessionId) return;
+  const slice = sessionPanelSlice(store.get());
+  const wasHere = slice.open && slice.ownerSessionId === sessionId;
+  const next = isPanelPage(page) ? page : 'root';
   patch({
     ownerSessionId: sessionId,
     open: true,
-    page: isPanelPage(page) ? page : 'root',
+    page: next,
+    direct: next === 'usage' && !wasHere,
   });
 }
 
 export function closeSessionPanel() {
-  patch({ open: false, page: 'root' });
+  patch({ open: false, page: 'root', direct: false });
 }
 
 // toggleSessionPanel — the crumb is a toggle: the same tap that opened the
@@ -172,7 +178,7 @@ export function toggleSessionPanel(sessionId, page = 'root') {
 }
 
 export function setSessionPanelPage(page) {
-  patch({ page: isPanelPage(page) ? page : 'root' });
+  patch({ page: isPanelPage(page) ? page : 'root', direct: false });
 }
 
 // closeSessionPanelForSession — a deleted conversation cannot keep a dossier
@@ -282,4 +288,19 @@ export function artifactsVerdict(count, status) {
   if (status === 'loading' && count === 0) return { text: '…', warn: false };
   if (count === 0) return { text: 'none yet', warn: false };
   return { text: count === 1 ? '1 file' : `${count} files`, warn: false };
+}
+
+// splitPath — a folder as the dimmed directory and its bright last segment.
+export function splitPath(cwd) {
+  const p = shortPath(cwd, 64) || cwd || '';
+  const i = p.lastIndexOf('/');
+  if (i <= 0) return { dir: '', base: p || '—' };
+  return { dir: p.slice(0, i + 1), base: p.slice(i + 1) };
+}
+
+// ownerIdentity — what the owner's panel says it is about: its name (the
+// roster's, else its conversation's title) and its folder. The desktop head
+// carries both; on the phone the sheet is the only place that does.
+export function ownerIdentity(owner, session) {
+  return { name: owner?.name || sessionTitle(session), ...splitPath(owner?.root || session?.cwd) };
 }
