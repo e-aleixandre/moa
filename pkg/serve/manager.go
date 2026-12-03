@@ -928,6 +928,9 @@ type Manager struct {
 	secretMu         sync.Mutex
 	secretBatches    map[string][]string // process-local; values never enter session persistence
 
+	// recall backs the recall tool; nil leaves the tool out.
+	recall *recall.Service
+
 	// savedCache caches the result of session.ListAll to avoid
 	// re-scanning disk on every poll (frontend polls every 3s).
 	savedCacheMu  sync.Mutex
@@ -1253,6 +1256,7 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 		providerCredentialAvailable: cfg.ProviderCredentialAvailable,
 		mcpSourcesLoader:            mcpSourcesLoader,
 		sessionBaseDir:              cfg.SessionBaseDir,
+		recall:                      cfg.Recall,
 		attachStore:                 attachStore,
 		secretBatches:               make(map[string][]string),
 		savedCacheTTL:               30 * time.Second,

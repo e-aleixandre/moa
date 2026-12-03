@@ -62,6 +62,9 @@ var excludedTools = map[string]bool{
 	// The history tool reads the session it is registered in, which for a
 	// child would be its parent's.
 	"history": true,
+	// recall answers for the session it was built for: its identity and its
+	// visibility rules would pass to the child.
+	"recall": true,
 	// read_session is authorized by the human mentions of the parent's own
 	// conversation; a child that inherited the closure would inherit them.
 	"read_session": true,

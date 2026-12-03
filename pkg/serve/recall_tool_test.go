@@ -133,7 +133,7 @@ func TestRecallToolFindsSiblingSessionsButNotOtherProjects(t *testing.T) {
 	if !strings.Contains(got, "41") || !strings.Contains(got, "sess:"+sib.ID+"#") {
 		t.Fatalf("recall did not find the sibling session:\n%s", got)
 	}
-	if strings.Contains(got, "99") || strings.Contains(got, other.ID) {
+	if strings.Contains(got, "heron number is 99") || strings.Contains(got, other.ID) {
 		t.Fatalf("recall crossed projects:\n%s", got)
 	}
 }
@@ -141,6 +141,10 @@ func TestRecallToolFindsSiblingSessionsButNotOtherProjects(t *testing.T) {
 func TestRecallToolIsOfferedToSessionsAndOwnersButNotChildren(t *testing.T) {
 	env := newRecallTestManager(t, newMockProvider(simpleResponseHandler("hello")))
 	repo := gitRepo(t, "gamma")
+	info, err := env.mgr.CreateOwner(CreateOwnerOpts{Root: repo, Name: "Gamma"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	sess, err := env.mgr.CreateSession(CreateOpts{CWD: repo})
 	if err != nil {
 		t.Fatal(err)
@@ -148,16 +152,33 @@ func TestRecallToolIsOfferedToSessionsAndOwnersButNotChildren(t *testing.T) {
 	if _, ok := sess.infra.toolReg.Get("recall"); !ok {
 		t.Fatal("an ordinary session has no recall tool")
 	}
-	info, err := env.mgr.CreateOwner(CreateOwnerOpts{Root: repo, Name: "Gamma"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	ownerSess, ok := env.mgr.Get(info.SessionID)
 	if !ok {
 		t.Fatal("owner session missing")
 	}
-	if _, ok := ownerSess.infra.toolReg.Get("recall"); !ok {
+	ownerTool, ok := ownerSess.infra.toolReg.Get("recall")
+	if !ok {
 		t.Fatal("the owner has no recall tool")
+	}
+	// The server, not the model, says who is asking: only the owner's tool
+	// sees the owner's own conversation.
+	recallSendAndWait(t, env.mgr, ownerSess, "owner note")
+	if err := env.svc.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sessTool, _ := sess.infra.toolReg.Get("recall")
+	list := func(tool core.Tool) string {
+		res, err := tool.Execute(context.Background(), map[string]any{"action": "sessions"}, nil)
+		if err != nil || len(res.Content) == 0 {
+			t.Fatalf("sessions: %v %+v", err, res)
+		}
+		return res.Content[0].Text
+	}
+	if got := list(ownerTool); !strings.Contains(got, "sess:"+info.SessionID) {
+		t.Fatalf("the owner's recall does not see its own conversation:\n%s", got)
+	}
+	if got := list(sessTool); strings.Contains(got, info.SessionID) {
+		t.Fatalf("an ordinary session's recall sees the owner's conversation:\n%s", got)
 	}
 }
 
@@ -178,6 +199,8 @@ func TestRecallLockedIndexDoesNotDelayATurn(t *testing.T) {
 	if _, err := os.Stat(shard); err != nil {
 		t.Fatalf("no shard: %v", err)
 	}
+	// Only the lock holder may have the file open, or it cannot lock it.
+	env.svc.Close()
 	unlock := lockShardExclusive(t, shard)
 	defer unlock()
 	start := time.Now()

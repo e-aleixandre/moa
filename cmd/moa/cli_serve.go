@@ -18,6 +18,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/provider/antigravity"
 	"github.com/e-aleixandre/moa/pkg/provider/openai"
 	"github.com/e-aleixandre/moa/pkg/push"
+	"github.com/e-aleixandre/moa/pkg/recall"
 	"github.com/e-aleixandre/moa/pkg/release"
 	"github.com/e-aleixandre/moa/pkg/serve"
 	"github.com/e-aleixandre/moa/pkg/usage"
@@ -112,6 +113,15 @@ func runServe(args []string) {
 		pushVoIP = buildNativePush(core.ConfigDir(), moaCfg.PushRelayURL, "push_voip.json")
 	}
 
+	// The per-project transcript index behind the recall tool. It only reads
+	// the session files and runs beside the sessions, never in their turns.
+	var recallSvc *recall.Service
+	if sessionsDir, codebasesDir := core.ConfigSubdir("sessions"), core.ConfigSubdir("codebases"); sessionsDir != "" && codebasesDir != "" {
+		recallSvc = recall.New(recall.Config{SessionsDir: sessionsDir, CodebasesDir: codebasesDir})
+		recallSvc.Start(ctx)
+		defer recallSvc.Close()
+	}
+
 	mgr := serve.NewManager(ctx, serve.ManagerConfig{
 		ProviderFactory: func(model core.Model) (core.Provider, error) {
 			build, err := buildProvider(model, authStore)
@@ -148,6 +158,7 @@ func runServe(args []string) {
 		ReleaseInfo:        release.Info{Version: version, Commit: commit, Date: date},
 		UpdateChecker:      release.NewChecker(release.Info{Version: version, Commit: commit, Date: date}),
 		UpdateCheckEnabled: core.IsUpdateCheckEnabled(moaCfg),
+		Recall:             recallSvc,
 	})
 	agy := antigravity.Default(version)
 	agy.CWD = func(sessionID string) string {

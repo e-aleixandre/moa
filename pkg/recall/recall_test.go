@@ -486,7 +486,8 @@ func TestRebuild_IncrementalEqualsFromScratch(t *testing.T) {
 	s2 := f.newSession(repo, "second", nil)
 	s1.say("user", "we picked the heron approach", nil)
 	f.sync()
-	fork := s1.say("assistant", "heron approach noted", nil)
+	s1.say("assistant", "heron approach noted", nil)
+	fork := s1.s.LeafID
 	s1.say("user", "actually drop the heron, use the egret", nil)
 	f.sync()
 	s1.rewind(fork) // the egret branch is abandoned
@@ -570,6 +571,7 @@ func TestExcluded_RawToolOutputThinkingAndEchoesAreNotIndexed(t *testing.T) {
 	c := caller(s, false)
 	for _, q := range []string{"gannet", "puffin", "SIGgannetSIG"} {
 		out := f.search(c, q, "role", "all")
+		_, out, _ = strings.Cut(out, "\n") // the first line echoes the query
 		for _, bad := range []string{"private gannet", "raw gannet", "puffin echo", "compact gannet", "foryou gannet", "SIGgannet"} {
 			if strings.Contains(out, bad) {
 				t.Fatalf("search %q returned excluded content %q:\n%s", q, bad, out)
@@ -709,6 +711,9 @@ func TestLockedIndex_ToolAnswersWithinBound(t *testing.T) {
 	s := f.newSession(repo, "x", nil)
 	s.say("user", "the shearwater", nil)
 	f.sync()
+	// Only the lock holder may have the file open, or it cannot lock it.
+	f.svc.Close()
+	f.svc = New(Config{SessionsDir: f.sessionsDir, CodebasesDir: f.codebasesDir})
 	unlock := lockExclusive(t, filepath.Join(f.codebasesDir, core.CodebaseKey(repo), archiveName))
 	defer unlock()
 	start := time.Now()

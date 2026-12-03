@@ -20,6 +20,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/mcp"
 	"github.com/e-aleixandre/moa/pkg/permission"
+	"github.com/e-aleixandre/moa/pkg/recall"
 	"github.com/e-aleixandre/moa/pkg/secretaction"
 	"github.com/e-aleixandre/moa/pkg/session"
 	"github.com/e-aleixandre/moa/pkg/subagent"
@@ -634,6 +635,17 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 		s.runtime.Context().VisitTranscript(fn)
 		return nil
 	})
+
+	// The project's past sessions, for the owner and for every normal
+	// conversation. The caller is fixed here: the model never chooses whose
+	// identity or which project it searches.
+	if m.recall != nil {
+		core.RegisterOrLog(bs.ToolReg, m.recall.Tool(recall.Caller{
+			SessionID:   id,
+			Owner:       opts != nil && opts.ownerSession,
+			CodebaseKey: codebaseKeyOf(bs.CWD),
+		}))
+	}
 
 	// The owner's handle on the sessions of its project. It is built here, not
 	// in bootstrap, because it needs the live Manager (same reason as
