@@ -1050,12 +1050,21 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 
 		// Keepalive: ping periodically so a silently half-open connection (common
 		// on mobile network switches, where no close frame ever arrives) is
-		// detected. A dead ping (see wsMaxMissedPongs) returns from the handler, which decrements
-		// wsConns via defer — otherwise a zombie viewer would freeze the session
-		// AND keep counting as a live viewer.
-		pingTicker := time.NewTicker(wsPingInterval)
-		defer pingTicker.Stop()
-		missedPongs := 0
+		// detected. A dead ping (see wsMaxMissedPongs) cancels ctx and returns
+		// from the handler, which decrements wsConns via defer — otherwise a
+		// zombie viewer would freeze the session AND keep counting as a live
+		// viewer. It runs beside the writer because waiting for a pong can take
+		// up to wsPongTimeout, and events must keep flowing meanwhile.
+		pingDone := make(chan struct{})
+		go func() {
+			defer close(pingDone)
+			wsKeepalive(ctx, conn, wsPingInterval, wsPongTimeout, wsMaxMissedPongs)
+			stopReading()
+		}()
+		defer func() {
+			stopReading()
+			<-pingDone
+		}()
 
 		for {
 			select {
@@ -1076,20 +1085,6 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 				}
 				if err := wsWriteJSON(ctx, conn, evt); err != nil {
 					return
-				}
-			case <-pingTicker.C:
-				pingCtx, cancelPing := context.WithTimeout(ctx, wsPongTimeout)
-				err := conn.Ping(pingCtx)
-				cancelPing()
-				switch {
-				case err == nil:
-					missedPongs = 0
-				case ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && missedPongs+1 < wsMaxMissedPongs:
-					// A pong can only come back once the peer has read everything
-					// sent before the ping, so on a slow link it is late, not lost.
-					missedPongs++
-				default:
-					return // dead connection — defer releases wsConns
 				}
 			case <-reactor.Done():
 				conn.Close(websocket.StatusGoingAway, "session closed") //nolint:errcheck
@@ -2098,6 +2093,36 @@ var (
 	wsPongTimeout    = 10 * time.Second
 	wsMaxMissedPongs = 3
 )
+
+// wsKeepalive pings conn every interval until ctx ends or the peer is judged
+// dead (maxMissed consecutive pongs not back within timeout). coder/websocket
+// allows Ping concurrently with Write; the pong is consumed by the handler's
+// reader goroutine.
+func wsKeepalive(ctx context.Context, conn *websocket.Conn, interval, timeout time.Duration, maxMissed int) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	missed := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		pingCtx, cancel := context.WithTimeout(ctx, timeout)
+		err := conn.Ping(pingCtx)
+		cancel()
+		switch {
+		case err == nil:
+			missed = 0
+		case ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && missed+1 < maxMissed:
+			// A pong can only come back once the peer has read everything
+			// sent before the ping, so on a slow link it is late, not lost.
+			missed++
+		default:
+			return
+		}
+	}
+}
 
 // wsWriteTimeout bounds a single WebSocket message write. A stalled client (its
 // receive buffer full) must not block the writer goroutine forever; on timeout
