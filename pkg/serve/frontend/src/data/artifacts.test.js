@@ -274,3 +274,16 @@ test('the drawer is closed by the global views and kept by the session ones', ()
   closeArtifactsOutsideView('tasks');
   expect(artifactsSlice(store.get()).view).toBe(null);
 });
+
+test('the list revalidates with the server (no-cache) instead of bypassing the HTTP cache', async () => {
+  let options;
+  globalThis.fetch = (_, opts) => {
+    options = opts;
+    return Promise.resolve(new Response(JSON.stringify(artifactsFor('A', ['a1'])), { status: 200 }));
+  };
+  await openArtifactsList('A');
+  await Promise.resolve();
+  // no-store would drop the ETag, so every open re-downloaded the whole list;
+  // no-cache keeps a copy but asks the server first, so it is never stale.
+  expect(options.cache).toBe('no-cache');
+});

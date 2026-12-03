@@ -287,9 +287,11 @@ func artifactStoreFor(mgr *Manager, id string) (*session.ArtifactStore, int, err
 
 // handleListArtifacts serves a session's artifact collection, newest update
 // first. Each entry is opened through the same safe helper the download path
-// uses, so size/MIME reflect the file right now; an entry that cannot be opened
-// as a regular file keeps its last known metadata and reports available:false
-// instead of failing the whole list.
+// uses, so availability and size reflect the file right now; an entry that
+// cannot be opened as a regular file keeps its last known metadata and reports
+// available:false instead of failing the whole list. MIME is the one recorded
+// at publication and is never re-sniffed here (the download still sniffs), so
+// listing does no content reads.
 func handleListArtifacts(mgr *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -315,7 +317,6 @@ func handleListArtifacts(mgr *Manager) http.HandlerFunc {
 			if f, info, openErr := openArtifactPath(a.Path); openErr == nil {
 				dto.Available = true
 				dto.Size = info.Size()
-				dto.Mime = detectMimeFromFile(f, a.Name)
 				_ = f.Close()
 			}
 			out = append(out, dto)

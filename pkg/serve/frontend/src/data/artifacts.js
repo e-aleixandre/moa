@@ -56,12 +56,14 @@ export function restoreArtifactsFocus() {
 // loadArtifacts fetches the authoritative collection. Every open/switch calls
 // it: the API is the source of truth, so a reconnect or a missed event can
 // never leave a stale list on screen. The response is applied only when it is
-// still the newest request for the conversation that owns the drawer.
+// still the newest request for the conversation that owns the drawer. The
+// request is "no-cache" (revalidate via the ETag), never "no-store": a repeat
+// open costs a 304, and the list is still never served stale.
 export async function loadArtifacts(sessionId, { token } = {}) {
   if (!sessionId) return;
   const requestToken = token ?? artifactsSlice(store.get()).token;
   try {
-    const payload = await api('GET', `/api/sessions/${encodeURIComponent(sessionId)}/artifacts`, undefined, { cache: 'no-store' });
+    const payload = await api('GET', `/api/sessions/${encodeURIComponent(sessionId)}/artifacts`, undefined, { cache: 'no-cache' });
     const items = normalizeArtifacts(payload);
     if (!acceptsResponse(artifactsSlice(store.get()), { sessionId, token: requestToken })) return;
     patch({ status: 'ready', error: null, items });

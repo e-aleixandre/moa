@@ -529,3 +529,74 @@ func TestArtifactsEndpoint_ParallelBlockFollowsCallOrder(t *testing.T) {
 		}
 	}
 }
+
+// The listing must not read file content: the MIME is fixed when the artifact
+// is published (sniffed once, at send_file) and the list only stats the source
+// for liveness and size.
+func TestArtifactsEndpoint_ListUsesPublishedMimeWithoutSniffing(t *testing.T) {
+	srv, mgr, cancel := newTestServer(t)
+	defer cancel()
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "blob.zzqq9") // unknown extension: only sniffing can type it
+	png := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("x", 32))
+	if err := os.WriteFile(path, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sess := newSendFileTestSession(t, mgr, tmp)
+	execSendFile(t, sendFileTool(t, sess), map[string]any{"path": path})
+
+	if err := os.WriteFile(path, []byte("now plain text, longer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := getArtifacts(t, testSrvURL{srv.URL}, sess.ID)
+	if len(body.Artifacts) != 1 {
+		t.Fatalf("artifacts = %#v", body.Artifacts)
+	}
+	a := body.Artifacts[0]
+	if a.Mime != "image/png" {
+		t.Errorf("mime = %q, want the published image/png (list must not re-sniff)", a.Mime)
+	}
+	if !a.Available || a.Size != int64(len("now plain text, longer")) {
+		t.Errorf("liveness = %#v, want available with the current size", a)
+	}
+}
+
+// A stat-only listing must still flag a source that is no longer a regular
+// file, and must revalidate with the ETag the server already sends.
+func TestArtifactsEndpoint_NonRegularSourceUnavailableAndRevalidates(t *testing.T) {
+	srv, mgr, cancel := newTestServer(t)
+	defer cancel()
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "a.txt")
+	if err := os.WriteFile(path, []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sess := newSendFileTestSession(t, mgr, tmp)
+	execSendFile(t, sendFileTool(t, sess), map[string]any{"path": path})
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := getArtifacts(t, testSrvURL{srv.URL}, sess.ID)
+	if len(body.Artifacts) != 1 || body.Artifacts[0].Available {
+		t.Fatalf("directory in place of the file reported available: %#v", body.Artifacts)
+	}
+
+	resp, err := http.Get(srv.URL + "/api/sessions/" + sess.ID + "/artifacts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/sessions/"+sess.ID+"/artifacts", nil)
+	req.Header.Set("If-None-Match", resp.Header.Get("ETag"))
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusNotModified {
+		t.Errorf("second list with If-None-Match = %d, want 304", resp2.StatusCode)
+	}
+}
