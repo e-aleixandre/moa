@@ -41,6 +41,9 @@ const permissionFeedbackArgKey = "__permission_feedback"
 var readOnly = map[string]bool{
 	"read": true, "ls": true, "grep": true, "find": true, "send_file": true,
 	"history": true, // reads only this session's own transcript
+	// Only answers inside the harness's own prune turn; anywhere else it is
+	// refused without doing anything.
+	"prune": true,
 	// Reads the transcripts of the caller's own project, already scoped and
 	// redacted by the server.
 	"recall": true,

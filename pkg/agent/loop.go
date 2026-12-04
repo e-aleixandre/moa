@@ -555,6 +555,56 @@ func (cfg *loopConfig) requestOptions() core.StreamOptions {
 	return opts
 }
 
+// llmMessages converts the conversation into the messages of a provider
+// request: the conversion, attachment materialization and the last check
+// that no attachment is left unresolved. A prune turn goes through it too, so
+// its request repeats the conversation byte for byte.
+func (cfg *loopConfig) llmMessages(ctx context.Context, messages []core.AgentMessage) ([]core.Message, error) {
+	// Convert to LLM messages (filter custom messages)
+	var llmMessages []core.Message
+	if cfg.convertToLLM != nil {
+		llmMessages = cfg.convertToLLM(messages)
+	} else {
+		llmMessages = defaultConvertToLLM(messages)
+	}
+	if cfg.materializeContent != nil {
+		materialized, err := cfg.materializeContent(ctx, llmMessages)
+		if err != nil {
+			return nil, fmt.Errorf("materialize content: %w", err)
+		}
+		llmMessages = materialized
+	}
+
+	// Last barrier before the provider: an image/document block that still
+	// carries only an AttachmentID has no bytes behind it. AttachmentID is
+	// a moa-internal identifier no provider can resolve, so letting it
+	// through means the model silently sees nothing at all. Fail loudly
+	// instead. The very same block is legitimate in the in-memory history,
+	// on disk, in UI snapshots and before materialization — it is only
+	// illegal in a request bound for the provider, which is why the check
+	// lives here and not in the state.
+	if err := checkResolvedAttachments(llmMessages); err != nil {
+		return nil, err
+	}
+	return llmMessages, nil
+}
+
+// newRequest is the provider request of an ordinary turn over msgs. program
+// is the access program the request asks for.
+func (cfg *loopConfig) newRequest(msgs []core.Message, toolSpecs []core.ToolSpec, program string) core.Request {
+	req := core.Request{
+		Model:    cfg.model,
+		System:   cfg.systemPrompt,
+		Messages: msgs,
+		Options:  cfg.requestOptions(),
+	}
+	// After the settings: deferral depends on the provider and model this
+	// request goes to.
+	req.Tools, _ = requestTools(cfg.provider, cfg.model.ID, toolSpecs, cfg.tools)
+	req.Options.AccessProgram = program
+	return req
+}
+
 // accessProgram is the program the next request asks for. Daybreak is an
 // OpenAI program; any other provider's request goes out standard.
 func (cfg *loopConfig) accessProgram() string {
@@ -758,6 +808,24 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 				if trimmed := tryTrim(cfg, compactionSettings, estimate.Tokens, window); trimmed {
 					continue
 				}
+				// In prune mode the session's model gets one prune turn per
+				// epoch before the summary; a prune that could not be applied
+				// is recorded by the compaction it falls back to.
+				if compactionSettings.Prune && !cfg.pruneFailedAt(cfg.state.CompactionEpoch) {
+					pruned, fallback := tryPrune(ctx, cfg, compactionSettings, estimate, window, toolSpecs)
+					if pruned {
+						continue
+					}
+					if ctx.Err() != nil {
+						loopErr = ctx.Err()
+						return loopErr
+					}
+					if cfg.agent != nil && fallback != nil {
+						cfg.agent.mu.Lock()
+						cfg.agent.markPruneFailedLocked(cfg.state.CompactionEpoch, *fallback)
+						cfg.agent.mu.Unlock()
+					}
+				}
 
 				emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventCompactionStart})
 
@@ -840,6 +908,9 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 					}
 					payload := compactionPayload(result, compacted, fallbackNotice, sumModel)
 					payload.Ephemeral = cfg.ephemeralCompaction
+					if compactionSettings.Prune {
+						payload.PruneFallback = cfg.pruneFallback(cfg.state.CompactionEpoch)
+					}
 					// Account for compaction LLM call cost, at the rates of
 					// the model that wrote the summary. It was paid whether
 					// or not the compaction is kept.
@@ -916,34 +987,10 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 		// Fire context hooks (can modify message list for this turn)
 		messages := cfg.hooks.FireContext(ctx, cfg.history())
 
-		// Convert to LLM messages (filter custom messages)
-		var llmMessages []core.Message
-		if cfg.convertToLLM != nil {
-			llmMessages = cfg.convertToLLM(messages)
-		} else {
-			llmMessages = defaultConvertToLLM(messages)
-		}
-
 		inTurn = true
 		emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventTurnStart})
-		if cfg.materializeContent != nil {
-			materialized, err := cfg.materializeContent(ctx, llmMessages)
-			if err != nil {
-				loopErr = fmt.Errorf("materialize content: %w", err)
-				return loopErr
-			}
-			llmMessages = materialized
-		}
-
-		// Last barrier before the provider: an image/document block that still
-		// carries only an AttachmentID has no bytes behind it. AttachmentID is
-		// a moa-internal identifier no provider can resolve, so letting it
-		// through means the model silently sees nothing at all. Fail loudly
-		// instead. The very same block is legitimate in the in-memory history,
-		// on disk, in UI snapshots and before materialization — it is only
-		// illegal in a request bound for the provider, which is why the check
-		// lives here and not in the state.
-		if err := checkResolvedAttachments(llmMessages); err != nil {
+		llmMessages, err := cfg.llmMessages(ctx, messages)
+		if err != nil {
 			loopErr = err
 			return loopErr
 		}
@@ -1024,16 +1071,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 					return loopErr
 				}
 			}
-			req := core.Request{
-				Model:    cfg.model,
-				System:   cfg.systemPrompt,
-				Messages: reqMessages,
-				Options:  cfg.requestOptions(),
-			}
-			// After the settings above: deferral depends on the provider and
-			// model this request goes to.
-			req.Tools, _ = requestTools(cfg.provider, cfg.model.ID, toolSpecs, cfg.tools)
-			req.Options.AccessProgram = cfg.requestProgram
+			req := cfg.newRequest(reqMessages, toolSpecs, cfg.requestProgram)
 			shape.log(req)
 			if !bound && retrySource == nil && apiWorkOrigin != nil && apiWorkOrigin.Model == cfg.model.ID && apiWorkOrigin.OAuthNotBefore != nil && time.Now().Before(*apiWorkOrigin.OAuthNotBefore) {
 				req.Options.ProviderBinding = apiWorkOrigin

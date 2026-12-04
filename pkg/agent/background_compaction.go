@@ -127,6 +127,8 @@ func (a *Agent) bgChangedLocked() core.AgentEvent {
 // been accepted. An accepted one is settled by its save. Returns whether a
 // state event must be emitted.
 func (a *Agent) invalidateBackgroundCompactionLocked() (core.AgentEvent, bool) {
+	// Whatever replaced the conversation deserves its own prune attempt.
+	a.pruneFailed = nil
 	j := a.bgJob
 	if j == nil || j.accepted {
 		return core.AgentEvent{}, false

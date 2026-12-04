@@ -15,6 +15,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/compaction"
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/extension"
+	"github.com/e-aleixandre/moa/pkg/prune"
 	"github.com/e-aleixandre/moa/pkg/sessioncheckpoint"
 	"github.com/e-aleixandre/moa/pkg/tool"
 )
@@ -491,6 +492,9 @@ type Agent struct {
 	// can still be debited to. Cleared, with its debits, when it finishes.
 	bgOwner *loopConfig
 	bgWG    sync.WaitGroup
+	// pruneFailed is the prune that could not be applied in the current
+	// context epoch (prune.go), guarded by mu.
+	pruneFailed *pruneFailure
 
 	// keepAlive keeps the prompt cache warm between requests (keepalive.go);
 	// nil = off.
@@ -650,6 +654,14 @@ func New(cfg AgentConfig) (*Agent, error) {
 	if cfg.Compaction == nil {
 		defaults := core.DefaultCompactionSettings
 		cfg.Compaction = &defaults
+	}
+	// In prune mode every request carries the prune tool (see pruneTool).
+	if cfg.Compaction.Prune {
+		if _, ok := cfg.Tools.Get(prune.ToolName); !ok {
+			if err := cfg.Tools.Register(pruneTool()); err != nil {
+				return nil, fmt.Errorf("agent: %w", err)
+			}
+		}
 	}
 	if cfg.StreamRepairBackoff == nil {
 		cfg.StreamRepairBackoff = append([]time.Duration(nil), streamRepairBackoff...)

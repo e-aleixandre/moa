@@ -808,6 +808,8 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		InheritedCompactAt: func() int {
 			return inheritedCompactAt(sess, core.GetCompactAt(moaCfg))
 		},
+		// The mode this session was created with (read once, like its own).
+		ContextMode:               core.GetContextMode(moaCfg),
 		OnChildStart:              cfg.OnSubagentStart,
 		OnChildEvent:              cfg.OnSubagentEvent,
 		SaveChildWait:             cfg.SaveSubagentWait,

@@ -244,6 +244,10 @@ type Config struct {
 	// to the brim while the parent that spawned it compacts at 60%.
 	InheritedCompactAt func() int
 
+	// ContextMode is the parent's context mode (core.ContextModeCompact or
+	// core.ContextModePrune), which its children run under too. "" = compact.
+	ContextMode string
+
 	// TranscriptLoader loads a persisted subagent transcript by job ID,
 	// enabling the "resume" parameter to continue a finished subagent's
 	// conversation instead of starting fresh. nil = resume unsupported (the
@@ -1456,7 +1460,7 @@ func newChildAgent(cfg Config, provider core.Provider, model core.Model, thinkin
 		// and a resumed child would hand the model a different conversation
 		// with no record of why. The parent still trims the reports its
 		// children send back to it.
-		Compaction: childCompactionSettings(resolveChildCompactAt(cfg)),
+		Compaction: childCompactionSettings(resolveChildCompactAt(cfg), cfg.ContextMode),
 		// Children summarize with the same model as the main session: the
 		// setting is global, and a child's compaction is a summary too.
 		CompactSummarizer: cfg.CompactSummarizer,
@@ -1468,10 +1472,12 @@ func newChildAgent(cfg Config, provider core.Provider, model core.Model, thinkin
 }
 
 // childCompactionSettings are the session defaults with context trimming
-// disabled (see newChildAgent).
-func childCompactionSettings(compactAt int) *core.CompactionSettings {
+// disabled (see newChildAgent), in the parent's context mode. A pruning child
+// keeps only its projection, like a compacted one keeps only its summary.
+func childCompactionSettings(compactAt int, contextMode string) *core.CompactionSettings {
 	settings := core.CompactionWithDefault(compactAt)
 	settings.TrimDisabled = true
+	settings.Prune = contextMode == core.ContextModePrune
 	return settings
 }
 
