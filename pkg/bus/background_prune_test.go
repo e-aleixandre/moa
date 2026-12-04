@@ -108,6 +108,7 @@ func TestBackgroundPrune_SurvivesReload(t *testing.T) {
 	f.send(t, "next step")
 	f.waitEnded(t, "run")
 	f.ag.WaitBackgroundCompaction()
+	f.ag.Drain(bgWait) // the adoption travels through the agent's emitter first
 	f.rt.Bus.Drain(bgWait)
 	live := f.ag.Messages()
 	if bgNotes(live) != 4 {
@@ -130,6 +131,7 @@ func TestBackgroundPrune_StopMidPrunePersistsNothing(t *testing.T) {
 	f := newBGPruneFix(t, gate)
 	f.send(t, "next step")
 	f.waitEnded(t, "run")
+	f.ag.Drain(bgWait) // the adoption travels through the agent's emitter first
 	f.rt.Bus.Drain(bgWait)
 	if !f.ag.BackgroundCompaction().Active {
 		t.Fatal("harness: no prune pending")
@@ -143,6 +145,7 @@ func TestBackgroundPrune_StopMidPrunePersistsNothing(t *testing.T) {
 	f.ag.Abort()
 	close(gate)
 	f.ag.WaitBackgroundCompaction()
+	f.ag.Drain(bgWait) // the adoption travels through the agent's emitter first
 	f.rt.Bus.Drain(bgWait)
 	if bgNotes(f.ag.Messages()) != 0 || f.ag.BackgroundCompaction().Active {
 		t.Fatal("a stopped prune was applied")
