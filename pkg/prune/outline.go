@@ -18,10 +18,13 @@ func ToolSpec() core.ToolSpec {
 	return core.ToolSpec{Name: ToolName, Description: pruneDesc, Parameters: json.RawMessage(pruneSchemaRanges)}
 }
 
+// pruneSchemaRanges is the experiment's schema minus the "check" action: v15
+// ran with allow_check off, so the bench never honoured it either, and a model
+// that trusted the description lost an attempt to it.
 const pruneSchemaRanges = `{
  "type": "object",
  "properties": {
-  "action": {"type": "string", "enum": ["outline", "check", "apply"], "description": "check validates the same arguments against every rule and returns the errors (or the remaining size) without applying anything and without counting as an attempt; apply prunes."},
+  "action": {"type": "string", "enum": ["outline", "apply"], "description": "outline lists the units and foldable ranges again without counting as an attempt; apply prunes."},
   "folds": {"type": "array", "description": "Foldable ranges replaced by one note you write each. Name ranges only by the ids listed under FOLDABLE RANGES in the outline.", "items": {"type": "object", "properties": {
      "range": {"type": "string", "description": "A range id from FOLDABLE RANGES, e.g. R3."},
      "note": {"type": "string", "description": "Your own words: facts, ids, status, pending items, book pointers. Never quote or paraphrase the user."},
