@@ -1689,7 +1689,7 @@ func (a *Agent) compactNative(ctx context.Context, nc core.NativeContext, msgs [
 		TokensAfter:    after,
 		SummaryMsgID:   summary.MsgID,
 		FirstKeptMsgID: msgs[0].MsgID,
-		BoundaryID:     core.NewMsgID(),
+		BoundaryID:     summary.MsgID,
 	}
 	if commit != nil {
 		originals := append([]core.AgentMessage(nil), msgs...)
@@ -1935,8 +1935,10 @@ func (a *Agent) compactWithCheckpoint(ctx context.Context, checkpoint, focus str
 }
 
 // compactionPayload describes a compaction whose result is compacted. The
-// boundary identity is minted here, once, so every projection of this
-// compaction (the durable entry, the live marker) names the same row.
+// boundary takes the summary's ID, so every projection of this compaction
+// (the durable entry, the live marker, the summary the agent holds and the
+// one a reload rebuilds from the boundary) names the same row: a prune fold
+// anchored at the summary replays after a restart.
 func compactionPayload(result *compaction.Result, compacted []core.AgentMessage, notice string, model core.Model) *core.CompactionPayload {
 	firstKept := ""
 	if len(compacted) > 1 {
@@ -1961,7 +1963,7 @@ func compactionPayload(result *compaction.Result, compacted []core.AgentMessage,
 			OutputCap:       result.Call.OutputCap,
 			MaxOutputTokens: result.Call.MaxOutputTokens,
 		},
-		BoundaryID: core.NewMsgID(),
+		BoundaryID: compacted[0].MsgID,
 	}
 }
 
