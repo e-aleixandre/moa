@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -165,5 +166,17 @@ func TestSubagentPrune_SidecarKeepsPrunedProjection(t *testing.T) {
 	body, _ := json.Marshal(reqs[before].Messages)
 	if !strings.Contains(string(body), "[Pruned by you:") || strings.Contains(string(body), big) {
 		t.Fatalf("the resumed child does not see the notes in place of the outputs: %.300s", body)
+	}
+}
+
+func TestChildLoggerNamesParentSessionAndJob(t *testing.T) {
+	var buf strings.Builder
+	parent := slog.New(slog.NewTextHandler(&buf, nil)).With("session", "s-1")
+	childLogger(parent, "sa-42").Info("context prune")
+	if out := buf.String(); !strings.Contains(out, "session=s-1") || !strings.Contains(out, "subagent=sa-42") {
+		t.Fatalf("child log line %q", out)
+	}
+	if childLogger(nil, "sa-1") == nil {
+		t.Fatal("nil parent must fall back to slog.Default")
 	}
 }

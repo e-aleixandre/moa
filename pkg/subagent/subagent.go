@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -119,6 +120,9 @@ type Config struct {
 	// miss that prefix. Still distinct from the parent, whose tool set differs.
 	// Empty = no key.
 	PromptCacheKey string
+	// Logger is the parent session's logger; a child adds its job id. Nil
+	// uses slog.Default.
+	Logger *slog.Logger
 	// StreamRepairBackoff optionally overrides the waits before stream repair
 	// attempts for child agents. Nil uses the agent production defaults.
 	StreamRepairBackoff []time.Duration
@@ -1427,6 +1431,7 @@ func newChildAgent(cfg Config, provider core.Provider, model core.Model, thinkin
 		SystemPrompt:         systemPrompt,
 		ThinkingLevel:        effectiveThinking,
 		PromptCacheKey:       core.SubagentPromptCacheKey(cfg.PromptCacheKey),
+		Logger:               childLogger(cfg.Logger, jobID),
 		StreamRepairBackoff:  cfg.StreamRepairBackoff,
 		Tools:                childReg,
 		MaxTurns:             maxTurns,
@@ -1474,6 +1479,14 @@ func newChildAgent(cfg Config, provider core.Provider, model core.Model, thinkin
 // childCompactionSettings are the session defaults with context trimming
 // disabled (see newChildAgent), in the parent's context mode. A pruning child
 // keeps only its projection, like a compacted one keeps only its summary.
+// childLogger names the child in its agent's logs, under the parent session.
+func childLogger(parent *slog.Logger, jobID string) *slog.Logger {
+	if parent == nil {
+		parent = slog.Default()
+	}
+	return parent.With("subagent", jobID)
+}
+
 func childCompactionSettings(compactAt int, contextMode string) *core.CompactionSettings {
 	settings := core.CompactionWithDefault(compactAt)
 	settings.TrimDisabled = true

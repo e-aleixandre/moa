@@ -749,6 +749,12 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		return agentcontext.BuildSystemPrompt(opts)
 	}
 
+	// Logs of the agent and its subagents name the session they belong to.
+	sessionLogger := slog.Default()
+	if cfg.SessionID != "" {
+		sessionLogger = sessionLogger.With("session", cfg.SessionID)
+	}
+
 	// 10. Subagents.
 	subagentJobs, err := subagent.RegisterAll(toolReg, subagent.Config{
 		DefaultModel: cfg.Model,
@@ -791,6 +797,7 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		Sources:             promptSources,
 		PromptBuilder:       promptBuilder,
 		PromptCacheKey:      core.PromptCacheKey(cfg.SessionID),
+		Logger:              sessionLogger,
 		BashState:           bashState,
 		AttachmentScope:     cfg.AttachmentScope,
 		OnAsyncJobChange:    cfg.OnAsyncJobChange,
@@ -892,6 +899,7 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		Daybreak:       cfg.Daybreak,
 		CacheTTL:       core.GetCacheTTL(moaCfg),
 		PromptCacheKey: core.PromptCacheKey(cfg.SessionID),
+		Logger:         sessionLogger,
 		// nil unless MOA_DEBUG_CACHE=1: per-request body fingerprint diff.
 		OnRequestFingerprint: agent.NewCacheDiag(core.PromptCacheKey(cfg.SessionID)),
 		Tools:                toolReg,

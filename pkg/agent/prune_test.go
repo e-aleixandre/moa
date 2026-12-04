@@ -205,6 +205,11 @@ func pfSettings(prune bool) core.CompactionSettings {
 // threshold of 39K; the trim is off so the prune is what runs.
 func newPF(t *testing.T, mode bool, prov *pfProvider) *pfFix {
 	t.Helper()
+	return newPFWith(t, mode, prov, nil)
+}
+
+func newPFWith(t *testing.T, mode bool, prov *pfProvider, adjust func(*AgentConfig)) *pfFix {
+	t.Helper()
 	f := &pfFix{prov: prov, sum: &pfSummarizer{}}
 	reg := core.NewRegistry()
 	if err := reg.Register(core.Tool{Name: "quick", Parameters: []byte(`{"type":"object"}`), Effect: core.EffectReadOnly,
@@ -214,11 +219,15 @@ func newPF(t *testing.T, mode bool, prov *pfProvider) *pfFix {
 		t.Fatal(err)
 	}
 	settings := pfSettings(mode)
-	ag, err := New(AgentConfig{
+	cfg := AgentConfig{
 		Provider: prov, Model: core.Model{ID: "pf", MaxInput: 200000, Pricing: pfPricing}, Tools: reg, Compaction: &settings,
 		SystemPrompt: "You are the test agent.", MaxTurns: 10, MaxRunDuration: 20 * time.Second,
 		CompactSummarizer: func(m core.Model) (core.Provider, core.Model, string) { return f.sum, m, "" },
-	})
+	}
+	if adjust != nil {
+		adjust(&cfg)
+	}
+	ag, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

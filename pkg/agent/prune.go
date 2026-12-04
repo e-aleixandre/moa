@@ -62,6 +62,7 @@ type pruneInput struct {
 	window   int
 	settings core.CompactionSettings
 	history  bool // the history tool can read the literal messages back
+	log      *slog.Logger
 }
 
 // pruneOutcome is the result of a prune turn. spec is nil when the prune was
@@ -125,7 +126,7 @@ func (cfg *loopConfig) preparePrune(ctx context.Context, captured []core.AgentMe
 	us := prune.BuildUnits(captured, conv, v.KeepRecentUser)
 	fail := func(reason string) (*pruneInput, *core.PruneTelemetry) {
 		tel := core.PruneTelemetry{Model: cfg.model.ID, TokensBefore: estimate.Tokens, Reason: reason}
-		logPrune(tel, 0)
+		logPrune(cfg.logger(), tel, 0)
 		return nil, &tel
 	}
 	// The best any valid prune can do is keep the floor plus its notes. When
@@ -141,7 +142,7 @@ func (cfg *loopConfig) preparePrune(ctx context.Context, captured []core.AgentMe
 	llm, err := cfg.llmMessages(ctx, messages)
 	if err != nil {
 		// The ordinary request would fail the same way; let it say so.
-		slog.Warn("context prune: request not built", "error", err)
+		cfg.logger().Warn("context prune: request not built", "error", err)
 		return fail(core.PruneFallbackProviderError)
 	}
 	program := cfg.accessProgram()
@@ -158,7 +159,7 @@ func (cfg *loopConfig) preparePrune(ctx context.Context, captured []core.AgentMe
 	return &pruneInput{
 		provider: cfg.provider, req: req, msgs: captured, units: us, texts: prune.Texts(captured, us),
 		variant: v, estimate: estimate.Tokens, overhead: estimate.OverheadTokens, window: window,
-		settings: *settings, history: hasHistory,
+		settings: *settings, history: hasHistory, log: cfg.logger(),
 	}, nil
 }
 
@@ -174,7 +175,7 @@ func runPruneTurn(ctx context.Context, in *pruneInput, charge func(*core.Usage))
 	finish := func(reason string) pruneOutcome {
 		out.tel.Reason = reason
 		out.tel.DurationMS = time.Since(start).Milliseconds()
-		logPrune(out.tel, out.predicted)
+		logPrune(in.log, out.tel, out.predicted)
 		return out
 	}
 	reject := func(code string) { out.tel.Rejections = append(out.tel.Rejections, code) }
@@ -203,7 +204,7 @@ func runPruneTurn(ctx context.Context, in *pruneInput, charge func(*core.Usage))
 		}
 		if err != nil || reply == nil || reply.StopReason == "max_tokens" {
 			if err != nil {
-				slog.Warn("context prune: provider call failed", "error", err)
+				in.log.Warn("context prune: provider call failed", "error", err)
 			}
 			return finish(core.PruneFallbackProviderError)
 		}
@@ -309,9 +310,19 @@ func addUsage(dst *core.Usage, u core.Usage) {
 	dst.TotalTokens += u.TotalTokens
 }
 
+// logger is the agent's logger (AgentConfig.Logger), which names the session
+// or subagent; slog.Default for a loop built without an emitter.
+func (cfg *loopConfig) logger() *slog.Logger {
+	if cfg.emitter != nil && cfg.emitter.logger != nil {
+		return cfg.emitter.logger
+	}
+	return slog.Default()
+}
+
 // logPrune writes one line per prune decision, accepted or not, to compare
-// predicted_after with the usage the next response reports.
-func logPrune(tel core.PruneTelemetry, predicted int) {
+// predicted_after with the usage the next response reports. log carries the
+// session (and subagent) the decision belongs to.
+func logPrune(log *slog.Logger, tel core.PruneTelemetry, predicted int) {
 	gain := 0
 	if predicted > 0 {
 		gain = tel.TokensBefore - predicted
@@ -320,7 +331,7 @@ func logPrune(tel core.PruneTelemetry, predicted int) {
 	if tel.Reason != "" {
 		outcome = "fallback"
 	}
-	slog.Info("context prune",
+	log.Info("context prune",
 		"before", tel.TokensBefore,
 		"predicted_after", predicted,
 		"gain", gain,
