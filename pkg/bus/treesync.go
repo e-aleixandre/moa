@@ -331,21 +331,14 @@ func (ts *TreeSyncer) syncMessages() {
 // things down: dropping it left those actions in the transcript with their
 // cause missing, and a session reopened hours later could not explain them.
 // The frontend renders it as a system line, not as words the user typed.
+//
+// A prune note is the model's working copy of a pruned span, rebuilt from the
+// prune entry on every load. Persisting it as a message would put text nobody
+// said into the transcript and repeat it on every reopen. The list lives in
+// core so the prune's choice of fold endpoints (core.RebuiltOnReload) cannot
+// drift from what is recorded here.
 func isHiddenInternalPrompt(msg core.AgentMessage) bool {
-	if msg.Role != "user" || msg.Custom == nil {
-		return false
-	}
-	switch msg.Custom["source"] {
-	case "prepare_compact":
-		return true
-	case core.PruneNoteSource:
-		// A fold note is the model's working copy of a pruned span, rebuilt
-		// from the prune entry on every load. Persisting it as a message
-		// would put text nobody said into the transcript and repeat it on
-		// every reopen.
-		return true
-	}
-	return false
+	return core.IsHiddenInternalPrompt(msg)
 }
 
 // isSyncedLocked reports whether msg is already in the tree. Besides the IDs

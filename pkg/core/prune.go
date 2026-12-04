@@ -77,16 +77,30 @@ func IsPruneNote(m AgentMessage) bool {
 	return m.Role == "user" && customString(m.Custom, "source") == PruneNoteSource
 }
 
+// IsHiddenInternalPrompt reports a user-role message moa adds to the model's
+// context but never records in the session tree: the automatic prepare-compact
+// instruction and prune notes (rebuilt from their prune entry instead).
+func IsHiddenInternalPrompt(m AgentMessage) bool {
+	if m.Role != "user" {
+		return false
+	}
+	switch customString(m.Custom, "source") {
+	case "prepare_compact", PruneNoteSource:
+		return true
+	}
+	return false
+}
+
 // RebuiltOnReload reports whether m comes back, under the same MsgID, in the
 // context a session rebuilds from its tree, so a fold can name it as an
 // endpoint. The tree rebuilds only LLM roles (session.isLLMRole) and never
-// holds moa's hidden prepare_compact prompt (bus.isHiddenInternalPrompt).
-// A prune note qualifies: its prune entry rebuilds it, and so does the
-// compaction summary, which carries its boundary's ID.
+// records a hidden internal prompt. A prune note qualifies all the same: its
+// prune entry rebuilds it, and so does the compaction summary, which carries
+// its boundary's ID.
 func RebuiltOnReload(m AgentMessage) bool {
 	switch m.Role {
 	case "user":
-		return customString(m.Custom, "source") != "prepare_compact"
+		return !IsHiddenInternalPrompt(m) || IsPruneNote(m)
 	case "assistant", "tool_result", "compaction_summary":
 		return true
 	}

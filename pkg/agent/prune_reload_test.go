@@ -101,8 +101,15 @@ func TestPrune_FoldFromSessionEventReplaysAfterReload(t *testing.T) {
 	}
 	tree.Append(session.Entry{Type: session.EntryPrune, Prune: session.PruneData{Spec: spec}})
 	reloaded, _ := tree.BuildContext()
-	lv, rv := pfProviderView(f.ag.Messages()), pfProviderView(reloaded)
-	if !strings.HasPrefix(lv, rv) && !strings.HasPrefix(rv, lv) {
+	// The live conversation went on after the prune; compare it as it stood
+	// when the prune was applied, which is all the tree above holds.
+	live := f.ag.Messages()
+	atPrune := len(core.ApplyPrune(trims[0].TrimOriginals, spec))
+	if len(live) < atPrune {
+		t.Fatalf("live context has %d messages, fewer than the %d the prune produced", len(live), atPrune)
+	}
+	lv, rv := pfProviderView(live[:atPrune]), pfProviderView(reloaded)
+	if lv != rv {
 		t.Errorf("reloaded context differs from the live one\nlive:\n%.500s\nreloaded:\n%.500s", lv, rv)
 	}
 }
