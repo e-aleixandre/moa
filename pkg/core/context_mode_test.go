@@ -7,7 +7,7 @@ import (
 
 func TestGetContextMode(t *testing.T) {
 	for raw, want := range map[string]string{
-		`{}`:                        ContextModeCompact,
+		`{}`:                         ContextModeCompact,
 		`{"context_mode":"compact"}`: ContextModeCompact,
 		`{"context_mode":"prune"}`:   ContextModePrune,
 		`{"context_mode":"Prune"}`:   ContextModeCompact,
