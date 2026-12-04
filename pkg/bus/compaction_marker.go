@@ -30,6 +30,17 @@ func NewTrimMarker(payload *core.TrimPayload) *core.AgentMessage {
 	}
 }
 
+// NewPruneMarker returns the durable display projection for a prune by the
+// session's model: the same row as a trim, built by the same function a reload
+// uses, so live and reloaded lines cannot drift apart.
+func NewPruneMarker(payload *core.PrunePayload) *core.AgentMessage {
+	if payload == nil {
+		return nil
+	}
+	m := session.PruneMarker(core.NewMsgID(), payload.Spec, payload.PruneTelemetry)
+	return &m
+}
+
 // NewCompactionMarker returns the durable display projection for a completed
 // compaction. TreeSyncer uses its MsgID as the compaction entry ID, so the live
 // event and a later history snapshot identify the same row.

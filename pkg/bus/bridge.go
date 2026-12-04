@@ -1750,11 +1750,16 @@ func TranslateAgentEvent(sid string, gen uint64, e core.AgentEvent) []any {
 		}}
 
 	case core.AgentEventContextTrimmed:
+		marker := NewTrimMarker(e.Trim)
+		if e.Prune != nil {
+			marker = NewPruneMarker(e.Prune)
+		}
 		return []any{ContextTrimmed{
 			SessionID: sid,
 			RunGen:    gen,
 			Payload:   e.Trim,
-			Marker:    NewTrimMarker(e.Trim),
+			Prune:     e.Prune,
+			Marker:    marker,
 			Originals: e.TrimOriginals,
 		}}
 

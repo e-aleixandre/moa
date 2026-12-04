@@ -93,6 +93,13 @@ func FormatTranscript(entries []Entry) string {
 			}
 			writeHeading(&b, e, "fresh")
 			b.WriteString("The parent started fresh here: from this point its model context begins at a recent message, without a summary of what came before. The messages above remain in this file.\n")
+		case EntryPrune:
+			if e.Prune.IsEmpty() {
+				continue
+			}
+			writeHeading(&b, e, "prune")
+			fmt.Fprintf(&b, "The parent's model pruned its own context here (%d spans folded into notes, %d tool outputs elided, ~%d tokens freed). The messages above remain in this file.\n",
+				len(e.Prune.Spec.Folds), len(e.Prune.Spec.Elides), PruneTokensRemoved(e.Prune.Telemetry))
 		case EntryConfig:
 			writeHeading(&b, e, "config")
 			if e.Config.Model != "" {

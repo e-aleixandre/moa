@@ -21,6 +21,10 @@ type CompactionSettings struct {
 	// and a positive TrimEnabled would have silently disabled the feature in
 	// every one of them that was written before it existed.
 	TrimDisabled bool `json:"trim_disabled,omitempty"`
+	// Prune makes the session's own model prune its context where a
+	// compaction would run, with compaction as the fallback (context_mode =
+	// "prune"). The zero value is the long-standing behaviour.
+	Prune bool `json:"prune,omitempty"`
 }
 
 // DefaultCompactionSettings provides sensible defaults.
@@ -40,13 +44,15 @@ func CompactionWithDefault(globalCompactAt int) *CompactionSettings {
 	return &settings
 }
 
-// CompactionFromConfig is CompactionWithDefault plus the trim switch, so the
-// one setting that can turn off a feature on the critical path of every
-// session is read in the same place as the threshold it guards — and can be
-// flipped by editing the config rather than by rebuilding the binary.
-func CompactionFromConfig(globalCompactAt int, trimDisabled bool) *CompactionSettings {
+// CompactionFromConfig is CompactionWithDefault plus the trim switch and the
+// context mode, so the settings that change what happens on the critical path
+// of every session are read in the same place as the threshold they guard —
+// and can be flipped by editing the config rather than by rebuilding the
+// binary.
+func CompactionFromConfig(globalCompactAt int, trimDisabled bool, contextMode string) *CompactionSettings {
 	settings := CompactionWithDefault(globalCompactAt)
 	settings.TrimDisabled = trimDisabled
+	settings.Prune = contextMode == ContextModePrune
 	return settings
 }
 
@@ -89,6 +95,9 @@ type CompactionPayload struct {
 	// model, what it spent and why it stopped. Optional: old payloads and
 	// producers that do not know it leave it nil.
 	Summarizer *CompactionSummarizer `json:"summarizer,omitempty"`
+	// PruneFallback is set when this compaction ran because a prune could not
+	// be applied (context_mode = "prune").
+	PruneFallback *PruneTelemetry `json:"prune_fallback,omitempty"`
 	// Pricing is the rate card of the model that wrote the summary, for
 	// charging Usage. Not persisted: cost is settled when the event is seen.
 	Pricing *Pricing `json:"-"`

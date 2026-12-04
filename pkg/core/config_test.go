@@ -963,7 +963,7 @@ func TestGetTrimDisabled(t *testing.T) {
 			if got := GetTrimDisabled(tc.cfg); got != tc.want {
 				t.Fatalf("GetTrimDisabled = %v, want %v", got, tc.want)
 			}
-			settings := CompactionFromConfig(0, GetTrimDisabled(tc.cfg))
+			settings := CompactionFromConfig(0, GetTrimDisabled(tc.cfg), ContextModeCompact)
 			if settings.TrimDisabled != tc.want {
 				t.Fatalf("settings.TrimDisabled = %v, want %v", settings.TrimDisabled, tc.want)
 			}

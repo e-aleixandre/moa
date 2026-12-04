@@ -246,6 +246,9 @@ type ContextTrimmed struct {
 	SessionID string
 	RunGen    uint64
 	Payload   *core.TrimPayload
+	// Prune is set instead of Payload when the edit was a prune by the
+	// session's model (see core.AgentEvent.Prune).
+	Prune *core.PrunePayload
 	// Marker is the display projection TreeSyncer persists as the trim entry,
 	// so its MsgID is also the durable entry ID — the same arrangement
 	// compaction uses, which is what lets a live client and a reload agree on

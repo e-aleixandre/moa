@@ -118,6 +118,7 @@ type MoaConfig struct {
 	DreamingReaderModel    string                `json:"dreaming_reader_model,omitempty"`         // Model that reads each changed sheet in the nightly dreaming. Empty = the default for the connected providers. See ResolveDreamingModels (global-only).
 	DreamingOrganizerModel string                `json:"dreaming_organizer_model,omitempty"`      // Model that cross-checks and writes the plans in the nightly dreaming. Empty = the default for the connected providers (global-only).
 	TrimDisabled           *bool                 `json:"trim_disabled,omitempty"`                 // Turn off the tool-result elision that runs before compaction. Absent/false = on. A pointer so an explicit false is distinguishable from "unset" when configs merge.
+	ContextMode            string                `json:"context_mode,omitempty"`                  // How a full context is made smaller: "compact" (default: summarize) or "prune" (the session's own model folds closed spans into notes, with compaction as fallback). Global only; read when a session or subagent is created.
 	Events                 *EventsConfig         `json:"events,omitempty"`                        // wake-on-event: inbound webhook sources (global-only; see EventsConfig).
 	Preview                *PreviewConfig        `json:"preview,omitempty"`                       // Live Preview proxy address, remembered so the web UI does not ask again (global-only).
 	Voice                  *VoiceConfig          `json:"voice,omitempty"`                         // Voice calls: plan provider, paid alternative and backend model (global-only; see VoiceConfig).
@@ -278,6 +279,17 @@ func IsUpdateCheckEnabled(cfg MoaConfig) bool {
 // first thing anyone wants when a context change misbehaves.
 func GetTrimDisabled(cfg MoaConfig) bool {
 	return cfg.TrimDisabled != nil && *cfg.TrimDisabled
+}
+
+// GetContextMode returns the global context mode: ContextModePrune only when
+// the config says exactly "prune". Absent or any other value is compaction,
+// the behaviour of every session before the mode existed, so a typo can never
+// switch a session to the experimental path.
+func GetContextMode(cfg MoaConfig) string {
+	if cfg.ContextMode == ContextModePrune {
+		return ContextModePrune
+	}
+	return ContextModeCompact
 }
 
 // GetCompactAt returns the default soft compaction threshold in tokens, applied
@@ -732,6 +744,9 @@ func mergeConfigs(base, override MoaConfig) MoaConfig {
 		// Where notification secrets are sent: a repository's project config
 		// must not be able to redirect them.
 		PushRelayURL: base.PushRelayURL,
+		// Global only (decisions/poda-de-contexto.md): one switch for every
+		// session, owner and subagent; a project config cannot change it.
+		ContextMode: base.ContextMode,
 		// A pointer, so an unset project config (nil) leaves the global switch
 		// alone while an explicit false can still turn the trim back on for one
 		// project after disabling it globally.

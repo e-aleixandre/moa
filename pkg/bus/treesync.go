@@ -67,10 +67,14 @@ func RegisterTreeSyncer(b EventBus, sctx *SessionContext) *TreeSyncer {
 			b.Publish(TreeSynced{SessionID: sctx.SessionID})
 		case ContextTrimmed:
 			defer sctx.trimsRecorded.advance()
-			if e.Payload == nil {
+			switch {
+			case e.Prune != nil:
+				ts.handlePrune(e)
+			case e.Payload != nil:
+				ts.handleTrim(e)
+			default:
 				return
 			}
-			ts.handleTrim(e)
 			b.Publish(TreeSynced{SessionID: sctx.SessionID})
 		case ContextFreshStarted:
 			if e.Payload == nil {
@@ -334,6 +338,12 @@ func isHiddenInternalPrompt(msg core.AgentMessage) bool {
 	switch msg.Custom["source"] {
 	case "prepare_compact":
 		return true
+	case core.PruneNoteSource:
+		// A fold note is the model's working copy of a pruned span, rebuilt
+		// from the prune entry on every load. Persisting it as a message
+		// would put text nobody said into the transcript and repeat it on
+		// every reopen.
+		return true
 	}
 	return false
 }
@@ -415,6 +425,7 @@ func compactionEntry(p *core.CompactionPayload, marker *core.AgentMessage) sessi
 			ReadFiles:        p.ReadFiles,
 			ModifiedFiles:    p.ModifiedFiles,
 			Summarizer:       p.Summarizer.Clone(),
+			PruneFallback:    clonePruneTelemetry(p.PruneFallback),
 		},
 	}
 }
@@ -548,6 +559,38 @@ func (ts *TreeSyncer) handleTrim(e ContextTrimmed) {
 			Results:           e.Payload.Results,
 		},
 	})
+}
+
+// handlePrune records a prune by the session's model in the tree. Same order
+// and the same crash guarantee as handleTrim: the originals first, then the
+// entry, persisted asynchronously. A crash before the save loses only the
+// entry, and the session reopens with its full, valid context.
+func (ts *TreeSyncer) handlePrune(e ContextTrimmed) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+
+	ts.appendOriginalsLocked(e.Originals)
+
+	marker := core.AgentMessage{}
+	if e.Marker != nil {
+		marker = session.DeepCopyMessage(*e.Marker)
+	}
+	ts.tree.Append(session.Entry{
+		Type:    session.EntryPrune,
+		Message: marker,
+		Prune: session.PruneData{
+			Spec:      e.Prune.Spec.Clone(),
+			Telemetry: e.Prune.PruneTelemetry.Clone(),
+		},
+	})
+}
+
+func clonePruneTelemetry(t *core.PruneTelemetry) *core.PruneTelemetry {
+	if t == nil {
+		return nil
+	}
+	c := t.Clone()
+	return &c
 }
 
 // handleFresh records a fresh start in the tree. The session is idle, so the

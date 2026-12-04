@@ -138,9 +138,12 @@ func FindCutPoint(msgs []core.AgentMessage, contextTokens, contextWindow int, se
 			// orphan the provider rejects.
 			// A For you snapshot is no boundary: it follows a tool batch, and
 			// cutting at it would summarize the batch it follows.
+			// A prune note is no boundary either: it is rebuilt from its
+			// prune entry and is not itself in the session tree, so a cut
+			// naming it could not be committed.
 			for j := i; j < len(msgs); j++ {
 				r := msgs[j].Role
-				if (r == "user" && !core.IsForYouSnapshot(msgs[j])) || r == "assistant" || r == "compaction_summary" {
+				if (r == "user" && !core.IsForYouSnapshot(msgs[j]) && !core.IsPruneNote(msgs[j])) || r == "assistant" || r == "compaction_summary" {
 					return j
 				}
 			}

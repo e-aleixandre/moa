@@ -353,7 +353,9 @@ const branchTargetCtxEvery = 1024
 // above the boundary on the path, so reaching a boundary rebuilds the balance
 // from that entry; every other step adds or removes one entry's calls and is
 // undone on the way back up. Trims only rewrite the text of results, never
-// their call IDs, so they do not affect the balance.
+// their call IDs, so they do not affect the balance; a prune folds only spans
+// whose calls and results are all inside it (core.FoldBalanced), so neither
+// does it.
 //
 // It returns ctx's error as soon as ctx is cancelled. The read lock is held
 // for the whole pass.
@@ -851,7 +853,12 @@ func entriesToContext(path []Entry, cutMissing bool) ([]core.AgentMessage, int) 
 	//
 	// A fresh cut is a boundary like a compaction, only without a summary:
 	// whichever of the two came last decides where the context starts.
-	var trims []core.TrimSpan
+	//
+	// A prune is replayed like a trim, in the same chronological sequence:
+	// a prune can fold the message an earlier trim stopped at, and only the
+	// order in which they happened reproduces the live context (see
+	// core.ApplyContextEdits).
+	var edits []core.ContextEdit
 	epoch := 0
 	for i := range path {
 		switch path[i].Type {
@@ -862,10 +869,16 @@ func entriesToContext(path []Entry, cutMissing bool) ([]core.AgentMessage, int) 
 				epoch++
 			}
 		case EntryTrim:
-			trims = append(trims, core.TrimSpan{
+			edits = append(edits, core.ContextEdit{Trim: &core.TrimSpan{
 				WatermarkMsgID: path[i].Trim.WatermarkEntryID,
 				Version:        path[i].Trim.ProjectionVersion,
-			})
+			}})
+			epoch++
+		case EntryPrune:
+			if path[i].Prune.IsEmpty() {
+				continue
+			}
+			edits = append(edits, core.ContextEdit{Prune: &path[i].Prune.Spec})
 			epoch++
 		}
 	}
@@ -873,7 +886,7 @@ func entriesToContext(path []Entry, cutMissing bool) ([]core.AgentMessage, int) 
 	lastBoundary := effectiveBoundary(path)
 	if lastBoundary == nil {
 		// No compaction: emit all message entries
-		return core.ApplyTrims(collectMessages(path), trims), epoch
+		return core.ApplyContextEdits(collectMessages(path), edits), epoch
 	}
 	recovering := cutMissing && lastBoundary.Type == EntryCompaction
 
@@ -913,7 +926,7 @@ func entriesToContext(path []Entry, cutMissing bool) ([]core.AgentMessage, int) 
 		}
 	}
 
-	return withoutRepeatedSummaries(core.ApplyTrims(msgs, trims), path), epoch
+	return withoutRepeatedSummaries(core.ApplyContextEdits(msgs, edits), path), epoch
 }
 
 // withoutRepeatedSummaries drops a compaction_summary message that repeats,
@@ -1027,6 +1040,11 @@ func (t *Tree) VisitTranscript(fn func(*core.AgentMessage)) {
 				continue
 			}
 			text = FreshMarkerText
+		case EntryPrune:
+			if e.Prune.IsEmpty() {
+				continue
+			}
+			text = PruneMarkerText(e.Prune.Telemetry)
 		default:
 			continue
 		}
@@ -1129,6 +1147,11 @@ func displayMessagesOf(entries []*Entry) []core.AgentMessage {
 				continue
 			}
 			msgs = append(msgs, freshMarker(*e))
+		case EntryPrune:
+			if e.Prune.IsEmpty() {
+				continue
+			}
+			msgs = append(msgs, pruneMarker(*e))
 		}
 	}
 	if len(msgs) == 0 {
@@ -1151,6 +1174,45 @@ func freshMarker(e Entry) core.AgentMessage {
 		},
 		Custom: map[string]any{"type": "fresh_marker", "first_kept_msg_id": e.Fresh.FirstKeptEntryID, "tokens_before": e.Fresh.TokensBefore, "tokens_after": e.Fresh.TokensAfter},
 	}
+}
+
+// pruneMarker is the display projection of a prune entry. It reuses the trim
+// marker's shape on purpose: for the reader both say the same thing — the
+// messages above are still here, the model stopped seeing part of them — and
+// every client already draws that row. The notes themselves stay out of the
+// transcript; they are the model's working copy, not something it said.
+func pruneMarker(e Entry) core.AgentMessage {
+	m := PruneMarker(e.ID, e.Prune.Spec, e.Prune.Telemetry)
+	m.Timestamp = e.Timestamp.Unix()
+	return m
+}
+
+// PruneMarker builds the prune row under id. Shared by the live event and the
+// durable entry.
+func PruneMarker(id string, spec core.PruneSpec, tel core.PruneTelemetry) core.AgentMessage {
+	return core.AgentMessage{
+		Message: core.Message{
+			Role:    "session_event",
+			MsgID:   id,
+			Content: []core.Content{core.TextContent(PruneMarkerText(tel))},
+		},
+		Custom: map[string]any{"type": "trim_marker", "kind": "prune", "folds": len(spec.Folds), "elides": len(spec.Elides), "tokens_removed": PruneTokensRemoved(tel)},
+	}
+}
+
+// PruneTokensRemoved is what a prune freed, by its own estimate.
+func PruneTokensRemoved(t core.PruneTelemetry) int {
+	if t.TokensBefore <= t.TokensAfterEst {
+		return 0
+	}
+	return t.TokensBefore - t.TokensAfterEst
+}
+
+// PruneMarkerText is the one line the transcript shows where the model pruned
+// its context. Shared by the live event and the durable entry, like
+// TrimMarkerText.
+func PruneMarkerText(t core.PruneTelemetry) string {
+	return fmt.Sprintf("✂ ~%dK tokens freed from model context — pruned by the model", PruneTokensRemoved(t)/1000)
 }
 
 // FreshMarkerText is the line the transcript shows where the user started

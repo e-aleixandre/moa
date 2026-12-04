@@ -19,6 +19,10 @@ const (
 	EntryFresh  EntryType = "fresh"
 	EntryConfig EntryType = "config"
 	EntryLabel  EntryType = "label"
+	// EntryPrune is a context prune written by the session's own model
+	// (context_mode = "prune"). Versions that predate it skip the entry and
+	// rebuild the full context.
+	EntryPrune EntryType = "prune"
 )
 
 // Entry is a single immutable unit in the session log.
@@ -36,6 +40,7 @@ type Entry struct {
 	Fresh      FreshData         `json:"fresh,omitempty"`
 	Config     ConfigChangeData  `json:"config,omitempty"`
 	Label      string            `json:"label,omitempty"`
+	Prune      PruneData         `json:"prune,omitzero"`
 }
 
 // CompactionData records a non-destructive compaction event.
@@ -48,7 +53,24 @@ type CompactionData struct {
 	// Summarizer is the optional telemetry of the summarizing call; entries
 	// written before it existed load with nil.
 	Summarizer *core.CompactionSummarizer `json:"summarizer,omitempty"`
+	// PruneFallback is set when this compaction ran because a prune could not
+	// be applied (context_mode = "prune"): why, and what the attempt cost.
+	PruneFallback *core.PruneTelemetry `json:"prune_fallback,omitempty"`
 }
+
+// PruneData records a context prune. Like a trim it is a projection rule, not
+// a deletion: Spec holds the exact text that replaced each folded span and
+// each elided output, so replaying it is a pure substitution. Telemetry
+// reconstructs nothing.
+type PruneData struct {
+	Spec      core.PruneSpec      `json:"spec"`
+	Telemetry core.PruneTelemetry `json:"telemetry"`
+}
+
+// IsEmpty reports a prune that changes nothing. An empty prune entry is what
+// an older version leaves behind when it rewrites a session it does not fully
+// understand; it is ignored.
+func (p PruneData) IsEmpty() bool { return p.Spec.IsEmpty() }
 
 // TrimData records a context trim: every eligible tool result between the
 // previous trim's watermark and this one was replaced by a placeholder in the
@@ -115,6 +137,13 @@ func DeepCopyEntry(e Entry) Entry {
 			e.Compaction.ModifiedFiles = append([]string(nil), e.Compaction.ModifiedFiles...)
 		}
 		e.Compaction.Summarizer = e.Compaction.Summarizer.Clone()
+		if e.Compaction.PruneFallback != nil {
+			t := e.Compaction.PruneFallback.Clone()
+			e.Compaction.PruneFallback = &t
+		}
+	case EntryPrune:
+		e.Prune.Spec = e.Prune.Spec.Clone()
+		e.Prune.Telemetry = e.Prune.Telemetry.Clone()
 	}
 	return e
 }

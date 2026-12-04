@@ -24,6 +24,11 @@ type AgentEvent struct {
 	Messages       []AgentMessage     // agent_end (full conversation)
 	Compaction     *CompactionPayload // compaction_end
 	Trim           *TrimPayload       // context_trimmed
+	// Prune is set instead of Trim when the context edit was a prune by the
+	// session's model. It travels as a trim on purpose: both are projection
+	// rules whose originals the tree must record before any later compaction
+	// stages the edited conversation (the same trimsRecorded barrier).
+	Prune *PrunePayload // context_trimmed
 	// TrimOriginals carries the conversation as it stood BEFORE a trim, so the
 	// session tree can persist the untrimmed originals of the current run
 	// before the trim marker is appended. Internal plumbing, never payload: it
