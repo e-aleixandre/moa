@@ -179,6 +179,7 @@ type pfFix struct {
 	ag   *Agent
 	prov *pfProvider
 	sum  *pfSummarizer
+	hold chan struct{} // releases the "hold" tool (background fixture)
 
 	mu     sync.Mutex
 	events []core.AgentEvent

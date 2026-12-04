@@ -104,6 +104,7 @@ func (s *bgSummary) Stream(ctx context.Context, req core.Request) (<-chan core.A
 
 type bgCfg struct {
 	window, compactAt, reserve, keep int
+	prune                            bool // context_mode = "prune"
 	initial                          []core.AgentMessage
 	script                           func(call int, req core.Request) *core.Message
 }
@@ -172,7 +173,7 @@ func newBGFix(t *testing.T, c bgCfg) *bgFix {
 		}}); err != nil {
 		t.Fatal(err)
 	}
-	f.settings = core.CompactionSettings{Enabled: true, ReserveTokens: c.reserve, KeepRecent: c.keep, CompactAt: c.compactAt, TrimDisabled: true}
+	f.settings = core.CompactionSettings{Enabled: true, ReserveTokens: c.reserve, KeepRecent: c.keep, CompactAt: c.compactAt, TrimDisabled: true, Prune: c.prune}
 	model := core.Model{ID: "bg", MaxInput: c.window}
 	f.window = f.settings.EffectiveWindow(c.window)
 	settings := f.settings
