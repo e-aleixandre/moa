@@ -77,6 +77,22 @@ func IsPruneNote(m AgentMessage) bool {
 	return m.Role == "user" && customString(m.Custom, "source") == PruneNoteSource
 }
 
+// RebuiltOnReload reports whether m comes back, under the same MsgID, in the
+// context a session rebuilds from its tree, so a fold can name it as an
+// endpoint. The tree rebuilds only LLM roles (session.isLLMRole) and never
+// holds moa's hidden prepare_compact prompt (bus.isHiddenInternalPrompt).
+// A prune note qualifies: its prune entry rebuilds it, and so does the
+// compaction summary, which carries its boundary's ID.
+func RebuiltOnReload(m AgentMessage) bool {
+	switch m.Role {
+	case "user":
+		return customString(m.Custom, "source") != "prepare_compact"
+	case "assistant", "tool_result", "compaction_summary":
+		return true
+	}
+	return false
+}
+
 // ApplyPrune returns msgs with spec applied. Both the live prune and the
 // reconstruction from the session tree go through it.
 //

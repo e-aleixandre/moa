@@ -37,9 +37,21 @@ func Plan(msgs []core.AgentMessage, us []Unit, a ApplyArgs, res Result, pruneID 
 		if historyAvailable {
 			text += "\n[The literal messages stay in history.]"
 		}
-		last := us[e].End - 1
+		// The endpoints are found again by MsgID after a reload, so they
+		// must be messages the tree rebuilds; live-only ones at the edges
+		// stay outside the fold. A span with none cannot be replayed.
+		first, last := us[s].Start, us[e].End-1
+		for first <= last && !core.RebuiltOnReload(msgs[first]) {
+			first++
+		}
+		for last >= first && !core.RebuiltOnReload(msgs[last]) {
+			last--
+		}
+		if first > last {
+			continue
+		}
 		spec.Folds = append(spec.Folds, core.PruneFold{
-			FromMsgID: msgs[us[s].Start].MsgID,
+			FromMsgID: msgs[first].MsgID,
 			ToMsgID:   msgs[last].MsgID,
 			NoteMsgID: fmt.Sprintf("prune-%s-f%d", pruneID, fi),
 			Text:      text,
