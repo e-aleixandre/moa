@@ -68,7 +68,7 @@ test('the renderer follows the CURRENT metadata, so a republished type is not st
   expect(artifactKind({ name: 'report.png', mime: 'image/png' })).toBe('image');
 });
 
-import { previewRoute, probeImage } from './util/file-preview.js';
+import { previewRoute, probeImage, imageSrc } from './util/file-preview.js';
 import { previewKind } from './util/file-card.js';
 
 test('images and players load from their URL; only text-like kinds are read into JS', () => {
@@ -78,6 +78,21 @@ test('images and players load from their URL; only text-like kinds are read into
   for (const [n, m] of [['a.md', 'text/markdown'], ['a.html', 'text/html'], ['a.txt', 'text/plain']]) {
     expect(previewRoute(previewKind(n, m))).toBe('text');
   }
+});
+
+test('probeImage issues an uncached HEAD', async () => {
+  let seen;
+  await probeImage('/x', async (url, init) => { seen = { url, init }; return new Response(null, { status: 200 }); });
+  expect(seen.url).toBe('/x');
+  expect(seen.init).toMatchObject({ method: 'HEAD', cache: 'no-store' });
+});
+
+test('imageSrc changes with the version so a republished image is re-decoded', () => {
+  const a = imageSrc('/api/f/1', 't1.0');
+  expect(a).toBe('/api/f/1?v=t1.0');
+  expect(imageSrc('/api/f/1', 't2.0')).not.toBe(a);
+  expect(imageSrc('/api/f/1', 't1.1')).not.toBe(a);
+  expect(imageSrc('/api/f/1?x=1', 'a b')).toBe('/api/f/1?x=1&v=a%20b');
 });
 
 test('probeImage surfaces the HTTP status so 404/410 keep their messages', async () => {

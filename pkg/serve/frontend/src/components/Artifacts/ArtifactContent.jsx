@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Loader2 } from 'lucide-preact';
 import { renderMarkdown } from '../../data/util/markdown.js';
-import { readCapped, previewRoute, probeImage, MAX_PREVIEW_SIZE, MAX_HIGHLIGHT_SIZE } from '../../data/util/file-preview.js';
+import { readCapped, previewRoute, probeImage, imageSrc, MAX_PREVIEW_SIZE, MAX_HIGHLIGHT_SIZE } from '../../data/util/file-preview.js';
 import { buildHTMLSrcdoc, HTML_PREVIEW_SANDBOX } from '../../data/util/html-preview.js';
 import { looksBinary } from '../../data/util/file-card.js';
 import { usePinchZoom } from '../../hooks/usePinchZoom.js';
@@ -53,7 +53,7 @@ export function ArtifactContent({ artifact, onEscapeFrame, dn }) {
       // The browser decodes the image from its URL; JS never holds the bytes,
       // so the text cap does not apply. HEAD only recovers 404/410.
       probeImage(artifact.url).then(() => {
-        if (!cancelled) setState({ kind: 'image', url: artifact.url });
+        if (!cancelled) setState({ kind: 'image', url: imageSrc(artifact.url, `${artifact.updatedAt || ''}.${attempt}`) });
       }).catch((error) => {
         if (cancelled) return;
         if (error?.status === 410) setState({ kind: 'unavailable' });

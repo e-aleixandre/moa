@@ -40,11 +40,18 @@ export function previewRoute(kind) {
 }
 
 // probeImage is the cheap HEAD that lets an <img> keep the 404/410 messages a
-// failed fetch used to give: an <img> onerror carries no status. The server
-// answers no-store, so the <img> that follows fetches the current bytes.
+// failed fetch used to give: an <img> onerror carries no status. It does NOT
+// guarantee fresh bytes for the <img> that follows (the browser may reuse its
+// in-memory image for the same URL): imageSrc makes the URL itself change.
 export async function probeImage(url, fetchImpl = fetch) {
   const response = await fetchImpl(url, { method: 'HEAD', cache: 'no-store' });
   if (!response.ok) {
     throw Object.assign(new Error(`image failed: ${response.status}`), { status: response.status });
   }
+}
+
+// imageSrc versions the <img> URL so a republished file (same URL, new bytes)
+// is never served from the browser's image cache. The server ignores the query.
+export function imageSrc(url, version) {
+  return `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(version)}`;
 }

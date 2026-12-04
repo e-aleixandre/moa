@@ -4,7 +4,7 @@ import { MediaView } from '../MediaView/MediaView.jsx';
 import { Sheet } from '../Sheet/Sheet.jsx';
 import { renderMarkdown } from '../../data/util/markdown.js';
 import { downloadFile } from '../../data/util/file-download.js';
-import { readCapped, previewRoute, probeImage, MAX_PREVIEW_SIZE, MAX_HIGHLIGHT_SIZE } from '../../data/util/file-preview.js';
+import { readCapped, previewRoute, probeImage, imageSrc, MAX_PREVIEW_SIZE, MAX_HIGHLIGHT_SIZE } from '../../data/util/file-preview.js';
 import { buildHTMLSrcdoc, HTML_PREVIEW_SANDBOX, HTML_PREVIEW_VIEWPORT } from '../../data/util/html-preview.js';
 import { previewKind, looksBinary, mediaKind } from '../../data/util/file-card.js';
 import { usePinchZoom } from '../../hooks/usePinchZoom.js';
@@ -35,6 +35,7 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
     let cancelled = false;
     const kind = previewKind(name, mime);
     const route = previewRoute(kind);
+    const openedAt = Date.now();
     if (route === 'media') {
       setState({ kind: 'media' });
       return undefined;
@@ -44,7 +45,7 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
       // Images are decoded by the browser from the URL, not read into JS, so
       // the text cap does not apply. HEAD only recovers the expired message.
       probeImage(url).then(() => {
-        if (!cancelled) setState({ kind: 'image', url });
+        if (!cancelled) setState({ kind: 'image', url: imageSrc(url, openedAt) });
       }).catch((error) => {
         if (cancelled) return;
         setState({ kind: error?.status === 404 ? 'expired' : 'error' });
