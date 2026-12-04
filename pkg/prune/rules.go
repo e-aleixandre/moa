@@ -288,6 +288,3 @@ func checkQuotes(note string, us []Unit, texts map[string]string, policy string)
 	}
 	return errs
 }
-
-// checkBookRef is set per tramo by cmdPrune (and by the dry run).
-var checkBookRef = func(string) error { return nil }

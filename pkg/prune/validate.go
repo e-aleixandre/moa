@@ -173,7 +173,7 @@ func Validate(msgs []core.AgentMessage, us []Unit, a ApplyArgs, v Variant, texts
 			fail("elide", "elide: unknown unit "+el.Unit)
 		case !us[k].HasOutput:
 			fail("elide", "elide: "+el.Unit+" has no tool output")
-		case us[k].Protected != "" && !(us[k].Protected == "open-turn" && v.AllowElideOpenTurn):
+		case us[k].Protected != "" && (us[k].Protected != "open-turn" || !v.AllowElideOpenTurn):
 			fail("elide", "elide: "+el.Unit+" is PROTECTED")
 		default:
 			if _, f := inFold[el.Unit]; f {

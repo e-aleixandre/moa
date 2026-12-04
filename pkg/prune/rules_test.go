@@ -205,10 +205,10 @@ func TestEveryRejectionHasACode(t *testing.T) {
 
 func TestUnbalancedFold(t *testing.T) {
 	v := V15()
-	msgs, us := toolPair()
+	msgs, _ := toolPair()
 	// Fold only the assistant half of a call/result pair: units built by hand
 	// to split it, which BuildUnits never does.
-	us = []Unit{
+	us := []Unit{
 		{ID: "u001", Start: 0, End: 1, Tok: 20000},
 		{ID: "u002", Start: 1, End: 2, Tok: 20000, HasOutput: true},
 		{ID: "u003", Start: 2, End: 3, Tok: 20000},

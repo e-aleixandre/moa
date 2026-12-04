@@ -580,7 +580,7 @@ func (ts *TreeSyncer) handlePrune(e ContextTrimmed) {
 		Message: marker,
 		Prune: session.PruneData{
 			Spec:      e.Prune.Spec.Clone(),
-			Telemetry: e.Prune.PruneTelemetry.Clone(),
+			Telemetry: e.Prune.Clone(), // the embedded PruneTelemetry
 		},
 	})
 }
