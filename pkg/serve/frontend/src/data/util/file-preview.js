@@ -28,3 +28,23 @@ export async function readCapped(resp, max) {
   }
   return new Blob(chunks, { type });
 }
+
+// previewRoute decides HOW a file is opened. Media and images are loaded by the
+// browser from their URL (streamed or decoded natively, never held in JS), so
+// the text read cap does not apply to them; only text, markdown and HTML are
+// read into memory and capped.
+export function previewRoute(kind) {
+  if (kind === 'video' || kind === 'audio' || kind === 'pdf') return 'media';
+  if (kind === 'image') return 'image';
+  return 'text';
+}
+
+// probeImage is the cheap HEAD that lets an <img> keep the 404/410 messages a
+// failed fetch used to give: an <img> onerror carries no status. The server
+// answers no-store, so the <img> that follows fetches the current bytes.
+export async function probeImage(url, fetchImpl = fetch) {
+  const response = await fetchImpl(url, { method: 'HEAD', cache: 'no-store' });
+  if (!response.ok) {
+    throw Object.assign(new Error(`image failed: ${response.status}`), { status: response.status });
+  }
+}

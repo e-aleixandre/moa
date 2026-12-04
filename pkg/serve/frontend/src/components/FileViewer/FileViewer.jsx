@@ -4,7 +4,7 @@ import { MediaView } from '../MediaView/MediaView.jsx';
 import { Sheet } from '../Sheet/Sheet.jsx';
 import { renderMarkdown } from '../../data/util/markdown.js';
 import { downloadFile } from '../../data/util/file-download.js';
-import { readCapped, MAX_PREVIEW_SIZE, MAX_HIGHLIGHT_SIZE } from '../../data/util/file-preview.js';
+import { readCapped, previewRoute, probeImage, MAX_PREVIEW_SIZE, MAX_HIGHLIGHT_SIZE } from '../../data/util/file-preview.js';
 import { buildHTMLSrcdoc, HTML_PREVIEW_SANDBOX, HTML_PREVIEW_VIEWPORT } from '../../data/util/html-preview.js';
 import { previewKind, looksBinary, mediaKind } from '../../data/util/file-card.js';
 import { usePinchZoom } from '../../hooks/usePinchZoom.js';
@@ -13,7 +13,7 @@ import './FileViewer.css';
 // FileViewer — in-app preview of a send_file result (image/HTML/markdown/
 // plain text), rendered inside the shared Sheet container. Fetches the file
 // fresh (never trusts the possibly-stale size from send_file) and caps the
-// read at MAX_PREVIEW_SIZE so a large or rewritten-in-place file never blows
+// read at MAX_PREVIEW_SIZE (text only; images load natively) so a large or rewritten-in-place file never blows
 // up memory on mobile.
 export function FileViewer({ open = true, name, mime, url, size, onClose }) {
   const [state, setState] = useState({ kind: 'loading' });
@@ -33,17 +33,29 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
 
   useEffect(() => {
     let cancelled = false;
-    let imageURL;
-    if (mediaKind(name, mime)) {
+    const kind = previewKind(name, mime);
+    const route = previewRoute(kind);
+    if (route === 'media') {
       setState({ kind: 'media' });
       return undefined;
+    }
+    setState({ kind: 'loading' });
+    if (route === 'image') {
+      // Images are decoded by the browser from the URL, not read into JS, so
+      // the text cap does not apply. HEAD only recovers the expired message.
+      probeImage(url).then(() => {
+        if (!cancelled) setState({ kind: 'image', url });
+      }).catch((error) => {
+        if (cancelled) return;
+        setState({ kind: error?.status === 404 ? 'expired' : 'error' });
+      });
+      return () => { cancelled = true; };
     }
     if (size > MAX_PREVIEW_SIZE) {
       setState({ kind: 'too-large' });
       return undefined;
     }
 
-    setState({ kind: 'loading' });
     fetch(url).then(async (resp) => {
       if (!resp.ok) {
         throw Object.assign(new Error(`preview failed: ${resp.status}`), { status: resp.status });
@@ -53,14 +65,6 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
       // place since it was shared, so trusting old metadata would let a large
       // body through and blow up memory on mobile.
       const blob = await readCapped(resp, MAX_PREVIEW_SIZE);
-      const kind = previewKind(name, mime);
-      if (kind === 'image') {
-        if (cancelled) return;
-        imageURL = URL.createObjectURL(blob);
-        setState({ kind: 'image', url: imageURL });
-        return;
-      }
-
       const text = await blob.text();
       if (cancelled) return;
       if (looksBinary(text)) {
@@ -74,10 +78,7 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
       else setState({ kind: error.status === 404 ? 'expired' : 'error' });
     });
 
-    return () => {
-      cancelled = true;
-      if (imageURL) URL.revokeObjectURL(imageURL);
-    };
+    return () => { cancelled = true; };
   }, [name, mime, size, url]);
 
   const handleDownload = async () => {
@@ -120,7 +121,7 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
         {state.kind === 'media' && <MediaView kind={mediaKind(name, mime)} name={name} url={url} />}
         {state.kind === 'image' && (
           <div class={`file-viewer-image-wrap${zoomed ? ' is-zoomed' : ''}`} ref={containerRef}>
-            <img src={state.url} alt={name} ref={contentRef} draggable={false} />
+            <img src={state.url} alt={name} ref={contentRef} draggable={false} onError={() => setState({ kind: 'error' })} />
           </div>
         )}
         {state.kind === 'document' && (

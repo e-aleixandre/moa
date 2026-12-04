@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Loader2 } from 'lucide-preact';
 import { renderMarkdown } from '../../data/util/markdown.js';
-import { readCapped, MAX_PREVIEW_SIZE, MAX_HIGHLIGHT_SIZE } from '../../data/util/file-preview.js';
+import { readCapped, previewRoute, probeImage, MAX_PREVIEW_SIZE, MAX_HIGHLIGHT_SIZE } from '../../data/util/file-preview.js';
 import { buildHTMLSrcdoc, HTML_PREVIEW_SANDBOX } from '../../data/util/html-preview.js';
 import { looksBinary } from '../../data/util/file-card.js';
 import { usePinchZoom } from '../../hooks/usePinchZoom.js';
@@ -14,7 +14,6 @@ import { NOTES_BRIDGE } from '../DocNotes/notes-bridge.js';
 // ARTIFACT_ESCAPE — the message an HTML artifact may post to ask the reader to
 // close, mirroring the LivePreview inspector's bridge. Only a message coming
 // from THIS iframe's contentWindow is honoured (see ArtifactsDrawer).
-const MEDIA_KINDS = new Set(['video', 'audio', 'pdf']);
 
 export const ARTIFACT_ESCAPE = 'moa-artifact-escape';
 export const ARTIFACT_SWIPE = 'moa-artifact-swipe';
@@ -42,26 +41,33 @@ export function ArtifactContent({ artifact, onEscapeFrame, dn }) {
 
   useEffect(() => {
     let cancelled = false;
-    let imageURL;
     // Players read the URL themselves (streamed with Range); only the text
     // and image readers need the bytes up front.
-    if (MEDIA_KINDS.has(artifactKind(artifact))) {
+    const route = previewRoute(artifactKind(artifact));
+    if (route === 'media') {
       setState({ kind: 'media' });
       return undefined;
     }
     setState({ kind: 'loading' });
+    if (route === 'image') {
+      // The browser decodes the image from its URL; JS never holds the bytes,
+      // so the text cap does not apply. HEAD only recovers 404/410.
+      probeImage(artifact.url).then(() => {
+        if (!cancelled) setState({ kind: 'image', url: artifact.url });
+      }).catch((error) => {
+        if (cancelled) return;
+        if (error?.status === 410) setState({ kind: 'unavailable' });
+        else if (error?.status === 404) setState({ kind: 'missing' });
+        else setState({ kind: 'error' });
+      });
+      return () => { cancelled = true; };
+    }
     fetch(artifact.url, { cache: 'no-store' }).then(async (response) => {
       if (!response.ok) {
         throw Object.assign(new Error(`artifact failed: ${response.status}`), { status: response.status });
       }
       const blob = await readCapped(response, MAX_PREVIEW_SIZE);
       const kind = artifactKind(artifact);
-      if (kind === 'image') {
-        if (cancelled) return;
-        imageURL = URL.createObjectURL(blob);
-        setState({ kind: 'image', url: imageURL });
-        return;
-      }
       const text = await blob.text();
       if (cancelled) return;
       if (looksBinary(text)) {
@@ -86,10 +92,7 @@ export function ArtifactContent({ artifact, onEscapeFrame, dn }) {
       else if (error?.status === 404) setState({ kind: 'missing' });
       else setState({ kind: 'error' });
     });
-    return () => {
-      cancelled = true;
-      if (imageURL) URL.revokeObjectURL(imageURL);
-    };
+    return () => { cancelled = true; };
   }, [revision, attempt]);
 
   if (state.kind === 'loading') {
@@ -101,7 +104,7 @@ export function ArtifactContent({ artifact, onEscapeFrame, dn }) {
   if (state.kind === 'image') {
     return (
       <div class={`af-image-wrap${zoomed ? ' is-zoomed' : ''}`} ref={containerRef}>
-        <img src={state.url} alt={artifact.name} ref={contentRef} draggable={false} />
+        <img src={state.url} alt={artifact.name} ref={contentRef} draggable={false} onError={() => setState({ kind: 'error' })} />
       </div>
     );
   }

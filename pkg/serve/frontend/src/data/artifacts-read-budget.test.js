@@ -67,3 +67,22 @@ test('the renderer follows the CURRENT metadata, so a republished type is not st
   expect(artifactKind(after)).toBe('html');
   expect(artifactKind({ name: 'report.png', mime: 'image/png' })).toBe('image');
 });
+
+import { previewRoute, probeImage } from './util/file-preview.js';
+import { previewKind } from './util/file-card.js';
+
+test('images and players load from their URL; only text-like kinds are read into JS', () => {
+  expect(previewRoute(previewKind('a.png', 'image/png'))).toBe('image');
+  expect(previewRoute(previewKind('a.mp4', 'video/mp4'))).toBe('media');
+  expect(previewRoute(previewKind('a.pdf', 'application/pdf'))).toBe('media');
+  for (const [n, m] of [['a.md', 'text/markdown'], ['a.html', 'text/html'], ['a.txt', 'text/plain']]) {
+    expect(previewRoute(previewKind(n, m))).toBe('text');
+  }
+});
+
+test('probeImage surfaces the HTTP status so 404/410 keep their messages', async () => {
+  const res = (status) => async () => new Response(null, { status });
+  await expect(probeImage('/x', res(200))).resolves.toBeUndefined();
+  await expect(probeImage('/x', res(410))).rejects.toMatchObject({ status: 410 });
+  await expect(probeImage('/x', res(404))).rejects.toMatchObject({ status: 404 });
+});
