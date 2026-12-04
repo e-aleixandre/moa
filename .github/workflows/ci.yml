@@ -62,9 +62,9 @@ jobs:
           git diff --exit-code go.sum
 
       - name: Test
-        # pkg/serve alone takes close to go test's default 10 minutes with
-        # -race; splitting it is pending.
-        run: go test -race -count=1 -timeout=20m ./...
+        # pkg/serve alone takes 1180-1195 s with -race (Dec 2026), at the
+        # edge of 20 minutes; splitting it is pending.
+        run: go test -race -count=1 -timeout=30m ./...
 
       - name: Check Go vulnerabilities
         run: |
