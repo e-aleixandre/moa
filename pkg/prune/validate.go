@@ -106,7 +106,11 @@ func Validate(msgs []core.AgentMessage, us []Unit, a ApplyArgs, v Variant, texts
 		if v.MaxFoldUnits > 0 && nUnits > v.MaxFoldUnits {
 			fail("max_units", fmt.Sprintf("fold %d (%s..%s) spans %d units; the maximum is %d — split it", fi, f.From, f.To, nUnits, v.MaxFoldUnits))
 		}
-		if v.MaxFoldTokens > 0 && foldTok > v.MaxFoldTokens {
+		// MaxFoldTokens splits long spans into notes of a manageable size.
+		// A single unit cannot be split: FoldRanges offers one over the limit
+		// as a range of its own, so its fold is accepted (the note floor
+		// still applies) instead of asking for an impossible split.
+		if v.MaxFoldTokens > 0 && foldTok > v.MaxFoldTokens && nUnits > 1 {
 			fail("max_fold", fmt.Sprintf("fold %d (%s..%s) folds ~%s tokens; the maximum per note is %s — split it", fi, f.From, f.To, fmtK(foldTok), fmtK(v.MaxFoldTokens)))
 		}
 		if need := minNoteChars(foldTok, v); need > 0 {
