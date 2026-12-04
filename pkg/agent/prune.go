@@ -113,16 +113,12 @@ func (cfg *loopConfig) pruneFallback(epoch int) *core.PruneTelemetry {
 	return &tel
 }
 
-// preparePrune captures the conversation and builds the prune turn's request.
-// It returns nil and the telemetry of the fallback when a prune cannot free
-// enough room whatever the model writes (no call is made then).
-func (cfg *loopConfig) preparePrune(ctx context.Context, settings *core.CompactionSettings, estimate core.ContextEstimate, window int, toolSpecs []core.ToolSpec) (*pruneInput, *core.PruneTelemetry) {
-	cfg.stateMu.Lock()
-	// A fold names its endpoints by MsgID: identities must be final.
-	ensureMsgIDs(cfg.state.Messages)
-	captured := slices.Clip(cfg.state.Messages)
-	cfg.stateMu.Unlock()
-
+// preparePrune builds the prune turn over captured, the conversation as it
+// stands at this boundary (every message with its final MsgID: a fold names
+// its endpoints by it). It returns nil and the telemetry of the fallback when
+// a prune cannot free enough room whatever the model writes (no call is made
+// then).
+func (cfg *loopConfig) preparePrune(ctx context.Context, captured []core.AgentMessage, settings *core.CompactionSettings, estimate core.ContextEstimate, window int, toolSpecs []core.ToolSpec) (*pruneInput, *core.PruneTelemetry) {
 	v := prune.V15()
 	v.Attempts = pruneMaxAttempts
 	conv := max(estimate.Tokens-estimate.OverheadTokens, 0)
@@ -343,7 +339,11 @@ func logPrune(tel core.PruneTelemetry, predicted int) {
 // them before the prune. Otherwise it returns the telemetry the fallback
 // compaction records (nil when ctx was cancelled: the run stops instead).
 func tryPrune(ctx context.Context, cfg *loopConfig, settings *core.CompactionSettings, estimate core.ContextEstimate, window int, toolSpecs []core.ToolSpec) (bool, *core.PruneTelemetry) {
-	in, fallback := cfg.preparePrune(ctx, settings, estimate, window, toolSpecs)
+	cfg.stateMu.Lock()
+	ensureMsgIDs(cfg.state.Messages)
+	captured := slices.Clip(cfg.state.Messages)
+	cfg.stateMu.Unlock()
+	in, fallback := cfg.preparePrune(ctx, captured, settings, estimate, window, toolSpecs)
 	if in == nil {
 		return false, fallback
 	}

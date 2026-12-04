@@ -789,7 +789,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 
 			foreground := !cfg.background
 			if cfg.background {
-				again, fallback, err := cfg.agent.backgroundBoundary(ctx, cfg, estimate.Tokens, window, compactionSettings, &preparedEpoch)
+				again, fallback, err := cfg.agent.backgroundBoundary(ctx, cfg, estimate, window, compactionSettings, toolSpecs, &preparedEpoch)
 				if err != nil {
 					loopErr = err
 					return loopErr

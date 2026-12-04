@@ -61,6 +61,23 @@ type backgroundCompactionJob struct {
 	applying bool // an applicator owns the result (under a.mu)
 	accepted bool // its cut was accepted: the save settles it (under a.mu)
 	waiting  bool // a run waits for it at hard (under a.mu)
+
+	// prune is set for a prune job (context_mode = "prune"): the worker runs
+	// the prune turn over prefix instead of a summary, and pruned is its
+	// outcome, written like result.
+	prune  *pruneInput
+	pruned *pruneOutcome
+	// pruneFallback is the failed prune a summary job falls back from.
+	pruneFallback *core.PruneTelemetry
+}
+
+// adoptable reports whether the finished job has something to adopt. Caller
+// holds a.mu.
+func (j *backgroundCompactionJob) adoptable() bool {
+	if j.prune != nil {
+		return j.pruned != nil && j.pruned.spec != nil
+	}
+	return j.result != nil
 }
 
 func (j *backgroundCompactionJob) isDone() bool {
@@ -221,28 +238,63 @@ func cloneAgentMessage(m core.AgentMessage) core.AgentMessage {
 	return m
 }
 
+// captureBackgroundPrefix freezes P: a private deep copy of the conversation
+// with final MsgIDs, and one signature per message. ok=false when a message
+// cannot be signed, so its source could not be checked later.
+func captureBackgroundPrefix(cfg *loopConfig) (prefix []core.AgentMessage, sigs []string, epoch int, ok bool) {
+	cfg.stateMu.Lock()
+	defer cfg.stateMu.Unlock()
+	ensureMsgIDs(cfg.state.Messages)
+	src := cfg.state.Messages
+	prefix = make([]core.AgentMessage, len(src))
+	sigs = make([]string, len(src))
+	for i, m := range src {
+		prefix[i] = cloneAgentMessage(m)
+		sig, err := messageSig(m)
+		if err != nil {
+			slog.Warn("background compaction unavailable: a message cannot be serialized", "error", err)
+			return nil, nil, 0, false
+		}
+		sigs[i] = sig
+	}
+	return prefix, sigs, cfg.state.CompactionEpoch, true
+}
+
+// registerBackgroundJob makes job the pending job of the agent, owned by the
+// invocation cfg, and accounts for its worker. False when a job is already
+// pending or the agent has no background lifetime.
+func (a *Agent) registerBackgroundJob(ctx context.Context, cfg *loopConfig, job *backgroundCompactionJob) bool {
+	a.mu.Lock()
+	if a.bgJob != nil || a.bgLifetime == nil {
+		a.mu.Unlock()
+		return false
+	}
+	jobCtx, cancel := context.WithCancel(a.bgLifetime)
+	if core.APIBackupExcluded(ctx) {
+		// Summarizing a run that must not touch the API key is part of it.
+		jobCtx = core.WithoutAPIBackup(jobCtx)
+	}
+	a.bgNextID++
+	job.id, job.model = a.bgNextID, cfg.model
+	job.ctx, job.cancel, job.done = jobCtx, cancel, make(chan struct{})
+	job.owner, job.origin = cfg, ctx
+	a.bgJob = job
+	evt := a.bgChangedLocked()
+	a.bgWG.Add(1)
+	a.mu.Unlock()
+	a.emitter.Emit(evt)
+	return true
+}
+
 // startBackgroundCompaction captures P and launches its summary. Called by
 // the loop at an ordinary boundary. Returns nil when P has no cut point, and
 // unstable=true when P cannot be signed, so its source could not be checked
 // later: that compaction stays in the foreground.
 func (a *Agent) startBackgroundCompaction(ctx context.Context, cfg *loopConfig, estimate, window int, settings core.CompactionSettings) (_ *backgroundCompactionJob, unstable bool) {
-	cfg.stateMu.Lock()
-	ensureMsgIDs(cfg.state.Messages)
-	src := cfg.state.Messages
-	epoch := cfg.state.CompactionEpoch
-	prefix := make([]core.AgentMessage, len(src))
-	sigs := make([]string, len(src))
-	for i, m := range src {
-		prefix[i] = cloneAgentMessage(m)
-		sig, err := messageSig(m)
-		if err != nil {
-			cfg.stateMu.Unlock()
-			slog.Warn("background compaction unavailable: a message cannot be serialized", "error", err)
-			return nil, true
-		}
-		sigs[i] = sig
+	prefix, sigs, epoch, ok := captureBackgroundPrefix(cfg)
+	if !ok {
+		return nil, true
 	}
-	cfg.stateMu.Unlock()
 	// A cut that would only re-summarize the previous summary makes no
 	// progress: treat it as no cut, or a context that stays over hard would
 	// be summarized forever.
@@ -279,27 +331,13 @@ func (a *Agent) startBackgroundCompaction(ctx context.Context, cfg *loopConfig, 
 		checkpoint, checkpointGen, consume = cfg.readCheckpoint()
 	}
 
-	a.mu.Lock()
-	if a.bgJob != nil || a.bgLifetime == nil {
-		a.mu.Unlock()
+	job := &backgroundCompactionJob{epoch: epoch, prefix: prefix, sigs: sigs}
+	if settings.Prune {
+		job.pruneFallback = cfg.pruneFallback(epoch)
+	}
+	if !a.registerBackgroundJob(ctx, cfg, job) {
 		return nil, false
 	}
-	jobCtx, cancel := context.WithCancel(a.bgLifetime)
-	if core.APIBackupExcluded(ctx) {
-		// Summarizing a run that must not touch the API key is part of it.
-		jobCtx = core.WithoutAPIBackup(jobCtx)
-	}
-	a.bgNextID++
-	job := &backgroundCompactionJob{
-		id: a.bgNextID, epoch: epoch, model: cfg.model, prefix: prefix, sigs: sigs,
-		ctx: jobCtx, cancel: cancel, done: make(chan struct{}),
-		owner: cfg, origin: ctx,
-	}
-	a.bgJob = job
-	evt := a.bgChangedLocked()
-	a.bgWG.Add(1)
-	a.mu.Unlock()
-	a.emitter.Emit(evt)
 
 	go a.runBackgroundCompaction(job, sumProvider, sumModel, compactOpts, cfg.provider, cfg.model, sessionOpts, estimate, window, settings, fallbackNotice, checkpoint, checkpointGen, consume)
 	return job, false
@@ -326,6 +364,7 @@ func (a *Agent) runBackgroundCompaction(job *backgroundCompactionJob, provider c
 			compacted[i].EnsureMsgID()
 		}
 		payload = compactionPayload(result, compacted, notice, model)
+		payload.PruneFallback = job.pruneFallback
 	}
 
 	// Known usage is settled once, whatever becomes of the result. Emitted
@@ -379,7 +418,9 @@ func (a *Agent) applyBackgroundCompactionIdle(job *backgroundCompactionJob) {
 		a.emitter.Emit(core.AgentEvent{Type: core.AgentEventCompactionEnd, Error: err, Compaction: job.payload, BackgroundJobID: job.id})
 		return
 	}
-	if !applied {
+	// The system prompt is regenerated where the cache is lost anyway: a
+	// prune keeps system and tools warm, so it keeps the prompt too.
+	if !applied || job.prune != nil {
 		return
 	}
 	if hook := a.promptAfterCompactionHook(); hook != nil {
@@ -402,7 +443,7 @@ func (a *Agent) settleUnusableBackgroundCompaction(job *backgroundCompactionJob)
 		a.mu.Unlock()
 		return false
 	}
-	if job.result != nil {
+	if job.adoptable() {
 		a.mu.Unlock()
 		return true
 	}
@@ -418,6 +459,9 @@ func (a *Agent) settleUnusableBackgroundCompaction(job *backgroundCompactionJob)
 // applied=false with a nil error means the job is not (or no longer)
 // adoptable here; an error is a genuine storage failure.
 func (a *Agent) applyBackgroundCompaction(ctx context.Context, job *backgroundCompactionJob, cfg *loopConfig) (bool, error) {
+	if job.prune != nil {
+		return a.applyBackgroundPrune(ctx, job, cfg), nil
+	}
 	idle := cfg == nil
 	for attempt := 0; attempt < 4; attempt++ {
 		a.mu.Lock()
@@ -561,7 +605,8 @@ func sameIDs(a, b []core.AgentMessage) bool {
 // request boundary. again=true sends the loop back to the top of its
 // iteration (something changed the context); a non-nil error ends the run.
 // fallback=true hands this boundary to the foreground compaction.
-func (a *Agent) backgroundBoundary(ctx context.Context, cfg *loopConfig, estimate, window int, settings *core.CompactionSettings, preparedEpoch *int) (again, fallback bool, err error) {
+func (a *Agent) backgroundBoundary(ctx context.Context, cfg *loopConfig, est core.ContextEstimate, window int, settings *core.CompactionSettings, toolSpecs []core.ToolSpec, preparedEpoch *int) (again, fallback bool, err error) {
+	estimate := est.Tokens
 	// Skip another soft compaction before this request, as in the foreground,
 	// but still judge hard capacity after every adoption.
 	hard := cfg.model.MaxInput - settings.ReserveTokens
@@ -582,6 +627,17 @@ func (a *Agent) backgroundBoundary(ctx context.Context, cfg *loopConfig, estimat
 		if tryTrim(cfg, settings, estimate, window) {
 			return true, false, nil
 		}
+		// In prune mode the prune job comes first, once per epoch, with no
+		// preparation turn: nothing is summarized away. When it cannot run
+		// or fails, the summary below is its fallback.
+		if settings.Prune && !cfg.pruneFailedAt(cfg.state.CompactionEpoch) {
+			var unstable bool
+			if job, unstable = a.startBackgroundPrune(ctx, cfg, est, window, settings, toolSpecs); unstable {
+				return false, true, nil
+			}
+		}
+	}
+	if job == nil {
 		if strategyIsPrepare(cfg) && *preparedEpoch != cfg.state.CompactionEpoch+1 {
 			*preparedEpoch = cfg.state.CompactionEpoch + 1
 			if err := runAutoPrepare(ctx, cfg, cfg.checkpointSlot); err != nil {
@@ -651,7 +707,7 @@ func (a *Agent) backgroundOutcome(ctx context.Context, cfg *loopConfig, job *bac
 		return false, false, ctx.Err()
 	}
 	a.mu.Lock()
-	current, failed, jobErr := a.bgJob == job, job.result == nil, job.err
+	current, failed, jobErr := a.bgJob == job, !job.adoptable(), job.err
 	// Every invalidation cancels the job before clearing it; the worker's
 	// own cleanup of a failed summary never does.
 	invalidated := job.ctx.Err() != nil
@@ -665,6 +721,11 @@ func (a *Agent) backgroundOutcome(ctx context.Context, cfg *loopConfig, job *bac
 	}
 	if failed {
 		a.settleUnusableBackgroundCompaction(job)
+		if job.prune != nil {
+			// The worker recorded the failure for this epoch: judge the
+			// context again, which starts the summary it falls back to.
+			return true, false, nil
+		}
 		// Below hard the run carries on with its literal context, as a
 		// failed compaction always did; at hard it stops rather than
 		// knowingly send an oversized request. Either way this boundary
@@ -681,7 +742,7 @@ func (a *Agent) backgroundOutcome(ctx context.Context, cfg *loopConfig, job *bac
 	}
 	if applied {
 		cfg.bgJustApplied = true
-		if cfg.promptAfterCompaction != nil {
+		if job.prune == nil && cfg.promptAfterCompaction != nil {
 			if prompt, ok := cfg.promptAfterCompaction(); ok {
 				cfg.systemPrompt = prompt
 			}
@@ -719,4 +780,119 @@ func (a *Agent) CancelBackgroundCompaction() bool {
 	a.mu.Unlock()
 	a.emitBG(evt, ok)
 	return ok
+}
+
+// startBackgroundPrune captures P and launches a prune turn over it (context
+// mode prune). Returns nil when no prune can run, with the failure recorded
+// for this epoch when it is infeasible, and unstable=true when P cannot be
+// signed (the prune then runs in the foreground).
+func (a *Agent) startBackgroundPrune(ctx context.Context, cfg *loopConfig, estimate core.ContextEstimate, window int, settings *core.CompactionSettings, toolSpecs []core.ToolSpec) (_ *backgroundCompactionJob, unstable bool) {
+	prefix, sigs, epoch, ok := captureBackgroundPrefix(cfg)
+	if !ok {
+		return nil, true
+	}
+	in, fallback := cfg.preparePrune(ctx, prefix, settings, estimate, window, toolSpecs)
+	if in == nil {
+		a.mu.Lock()
+		a.markPruneFailedLocked(epoch, *fallback)
+		a.mu.Unlock()
+		return nil, false
+	}
+	job := &backgroundCompactionJob{epoch: epoch, prefix: prefix, sigs: sigs, prune: in}
+	if !a.registerBackgroundJob(ctx, cfg, job) {
+		return nil, false
+	}
+	go a.runBackgroundPrune(job)
+	return job, false
+}
+
+func (a *Agent) runBackgroundPrune(job *backgroundCompactionJob) {
+	defer a.bgWG.Done()
+	pricing := job.prune.req.Model.Pricing
+	out := runPruneTurn(job.ctx, job.prune, func(u *core.Usage) {
+		// Every call is settled once, as it happens, whatever becomes of
+		// the prune: reported for the session, and debited to the owning
+		// invocation while it still runs.
+		a.emitter.Emit(core.AgentEvent{Type: core.AgentEventCompactionUsage, BackgroundJobID: job.id, Usage: u, Pricing: pricing, Origin: job.origin})
+		if pricing == nil {
+			return
+		}
+		a.mu.Lock()
+		if usd := pricing.Cost(*u); usd > 0 && a.bgOwner == job.owner {
+			a.bgDebits = append(a.bgDebits, backgroundDebit{owner: job.owner, usd: usd})
+		}
+		a.mu.Unlock()
+	})
+	if out.err == nil && job.ctx.Err() != nil {
+		out.err = job.ctx.Err()
+	}
+	a.mu.Lock()
+	if out.err != nil {
+		out.spec = nil
+		if out.tel.Reason == "" {
+			out.tel.Reason = core.PruneFallbackProviderError
+		}
+	}
+	job.pruned = &out
+	// A failed prune that is still the pending job fails its epoch: the
+	// boundary falls back to the summary instead of pruning again. An
+	// invalidated one is not a failure; the context is judged afresh.
+	if out.spec == nil && a.bgJob == job {
+		a.markPruneFailedLocked(job.epoch, out.tel)
+	}
+	close(job.done)
+	a.mu.Unlock()
+
+	a.applyBackgroundCompactionIdle(job)
+}
+
+// applyBackgroundPrune adopts a finished prune job: P must still be the exact
+// prefix of the conversation, in the same epoch and on the same model and
+// window. The spec only names messages of P, so whatever was appended after
+// it stays literal. Like a trim, the prune is persisted by the tree syncer
+// from its event, counted in trimsEmitted so a later compaction commit waits
+// for it; nothing is committed synchronously. cfg is the loop adopting it at
+// its boundary, nil at idle.
+func (a *Agent) applyBackgroundPrune(ctx context.Context, job *backgroundCompactionJob, cfg *loopConfig) bool {
+	idle := cfg == nil
+	a.lockCut()
+	out := job.pruned
+	if a.bgJob != job || !job.isDone() || out == nil || out.spec == nil || ctx.Err() != nil || job.ctx.Err() != nil ||
+		(idle && (a.cancel != nil || (a.bgRootIdle != nil && !a.bgRootIdle()))) {
+		a.unlockCut()
+		return false
+	}
+	cur := a.state.Messages
+	if a.state.CompactionEpoch != job.epoch || !sameModel(a.config.Model, job.model) || a.config.Model.MaxInput != job.model.MaxInput || !hasPrefix(cur, job.sigs) {
+		evt, ok := a.invalidateBackgroundCompactionLocked()
+		a.unlockCut()
+		a.emitBG(evt, ok)
+		return false
+	}
+	ensureMsgIDs(cur)
+	pre := append([]core.AgentMessage(nil), cur...)
+	a.state.Messages = core.ApplyPrune(cur, *out.spec)
+	a.state.CompactionEpoch++
+	a.bgJob = nil
+	state := a.bgChangedLocked()
+	a.trimsEmitted.Add(1)
+	a.unlockCut()
+
+	evt := core.AgentEvent{
+		Type:          core.AgentEventContextTrimmed,
+		Prune:         &core.PrunePayload{ID: out.id, Spec: out.spec.Clone(), PruneTelemetry: out.tel.Clone()},
+		TrimOriginals: pre,
+	}
+	if cfg != nil {
+		tail := 0
+		for _, m := range pre[len(job.sigs):] {
+			tail += core.EstimateTokens(m.Message)
+		}
+		cfg.pendingTrimPrediction = out.predicted + tail
+		emitLifecycle(cfg, evt)
+	} else {
+		a.emitter.Emit(evt)
+	}
+	a.emitter.Emit(state)
+	return true
 }
