@@ -808,7 +808,11 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		InheritedCompactAt: func() int {
 			return inheritedCompactAt(sess, core.GetCompactAt(moaCfg))
 		},
-		// The mode this session was created with (read once, like its own).
+		// Children inherit the parent's mode as read from the config this
+		// session was built with: loaded when serve created or reopened the
+		// session, or when the CLI process started. Unlike the threshold it is
+		// not re-read per child, so a config change reaches the children of a
+		// running session only once that session is rebuilt (a restart).
 		ContextMode:               core.GetContextMode(moaCfg),
 		OnChildStart:              cfg.OnSubagentStart,
 		OnChildEvent:              cfg.OnSubagentEvent,
