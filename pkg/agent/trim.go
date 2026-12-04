@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"log/slog"
 	"slices"
 
 	"github.com/e-aleixandre/moa/pkg/core"
@@ -28,7 +27,7 @@ func tryTrim(cfg *loopConfig, settings *core.CompactionSettings, estimateBefore,
 	// One line per decision, accepted or not. Without it, tuning the minimum
 	// gain (and checking predicted_after against the usage the next response
 	// reports) would be guesswork.
-	slog.Info("context trim",
+	cfg.logger().Info("context trim",
 		"before", estimateBefore,
 		"predicted_after", estimateBefore-plan.TokensRemoved,
 		"gain", plan.TokensRemoved,

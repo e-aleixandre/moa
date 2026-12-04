@@ -225,6 +225,13 @@ func TestV15AndToolSpec(t *testing.T) {
 	if s.Name != "prune" || s.Description != pruneDesc {
 		t.Errorf("tool spec %q", s.Name)
 	}
+	// The description must not promise what v15 forbids or moa lacks: user
+	// messages are never dropped, and subagents have no history tool.
+	for _, lie := range []string{"drops user", "stays in history", "check"} {
+		if strings.Contains(s.Description, lie) || strings.Contains(string(s.Parameters), `"`+lie+`"`) {
+			t.Errorf("tool spec still says %q", lie)
+		}
+	}
 	var schema struct {
 		Properties map[string]json.RawMessage `json:"properties"`
 	}

@@ -1301,7 +1301,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 		// actually fit.
 		if cfg.pendingTrimPrediction > 0 && wrapped.Usage != nil {
 			if real := wrapped.Usage.Input + wrapped.Usage.CacheRead + wrapped.Usage.CacheWrite; real > 0 {
-				slog.Info("context trim outcome",
+				cfg.logger().Info("context trim outcome",
 					"predicted_after", cfg.pendingTrimPrediction,
 					"provider_input", real,
 					"ratio", float64(real)/float64(cfg.pendingTrimPrediction),

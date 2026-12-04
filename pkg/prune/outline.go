@@ -36,7 +36,11 @@ const pruneSchemaRanges = `{
  "required": ["action"]
 }`
 
-const pruneDesc = "Prune your own context. 'outline' lists the units of your context; 'apply' folds ranges into notes, elides tool outputs and drops user messages. Nothing is deleted from the session: everything pruned stays in history."
+// pruneDesc says only what the tool does in moa: it runs when the harness asks
+// for a prune (a call at any other time is refused), it never folds or rewords
+// a user message (v15: allow_drop_user off), and it does not promise history,
+// which subagents do not have; the notes say it where it holds.
+const pruneDesc = "Prune your own context when the harness asks for it. 'outline' lists the units and foldable ranges; 'apply' folds ranges into notes you write and elides tool outputs. User messages are never folded or reworded."
 
 // FoldRange is a precomputed span of consecutive units with no human or
 // protected unit inside, at most MaxFoldTokens.
