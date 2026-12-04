@@ -40,10 +40,11 @@ const pruneSchemaRanges = `{
 // for a prune (a call at any other time is refused), it never folds or rewords
 // a user message (v15: allow_drop_user off), and it does not promise history,
 // which subagents do not have; the notes say it where it holds.
-const pruneDesc = "Prune your own context when the harness asks for it. 'outline' lists the units and foldable ranges; 'apply' folds ranges into notes you write and elides tool outputs. User messages are never folded or reworded."
+const pruneDesc = "Prune your own context when the harness asks for it. 'outline' lists the units and foldable ranges; 'apply' folds ranges into notes you write and elides tool outputs. The user's own messages are never folded or reworded."
 
 // FoldRange is a precomputed span of consecutive units with no human or
-// protected unit inside, at most MaxFoldTokens.
+// protected unit inside, at most MaxFoldTokens unless it is a single unit
+// that alone exceeds it (a unit cannot be split; Validate accepts its fold).
 type FoldRange struct {
 	ID       string
 	From, To int // unit indexes, inclusive

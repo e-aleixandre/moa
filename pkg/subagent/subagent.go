@@ -1476,9 +1476,6 @@ func newChildAgent(cfg Config, provider core.Provider, model core.Model, thinkin
 	return child, finish, nil
 }
 
-// childCompactionSettings are the session defaults with context trimming
-// disabled (see newChildAgent), in the parent's context mode. A pruning child
-// keeps only its projection, like a compacted one keeps only its summary.
 // childLogger names the child in its agent's logs, under the parent session.
 func childLogger(parent *slog.Logger, jobID string) *slog.Logger {
 	if parent == nil {
@@ -1487,6 +1484,9 @@ func childLogger(parent *slog.Logger, jobID string) *slog.Logger {
 	return parent.With("subagent", jobID)
 }
 
+// childCompactionSettings are the session defaults with context trimming
+// disabled (see newChildAgent), in the parent's context mode. A pruning child
+// keeps only its projection, like a compacted one keeps only its summary.
 func childCompactionSettings(compactAt int, contextMode string) *core.CompactionSettings {
 	settings := core.CompactionWithDefault(compactAt)
 	settings.TrimDisabled = true
