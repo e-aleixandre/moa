@@ -13,6 +13,7 @@ import { store, setState, SESSION_PANEL_CLOSED } from './store.js';
 import { fmtCost, fmtReset, usageForSession } from './util/usage-pills.js';
 import { cacheVerdict } from './cache-usage.js';
 import { fmtTokens, sessionTitle, shortPath } from './util/format.js';
+import { childrenSummary } from './owners-model.js';
 
 // The second level. A row on the root pushes one of these INSIDE the panel;
 // "back" returns to the root. No modal ever opens over the panel.
@@ -317,4 +318,51 @@ export function splitPath(cwd) {
 // carries both; on the phone the sheet is the only place that does.
 export function ownerIdentity(owner, session) {
   return { name: owner?.name || sessionTitle(session), ...splitPath(owner?.root || session?.cwd) };
+}
+
+// ownerTelemetryStrip — compact 1-row metrics tucked directly under the owner
+// sheet header (Tokens, Spend, Context). Respects the house rule: missing or
+// zero metrics are omitted rather than invented.
+export function ownerTelemetryStrip(session) {
+  const s = session || {};
+  const items = [];
+  const totalTok = (Number(s.runTokensUp) || 0) + (Number(s.runTokensDown) || 0);
+  if (totalTok > 0) {
+    items.push({ id: 'tokens', label: 'Tokens', value: fmtTokens(totalTok) });
+  }
+  if (typeof s.costUSD === 'number' && s.costUSD > 0) {
+    items.push({ id: 'spend', label: 'Spend', value: fmtCost(s.costUSD) });
+  }
+  if (typeof s.contextPercent === 'number' && s.contextPercent > 0) {
+    const pct = Math.round(s.contextPercent);
+    items.push({ id: 'context', label: 'Context', value: `${pct}%`, warn: pct >= 85 });
+  }
+  return items;
+}
+
+// ownerOverviewVerdict — live one-line state summary for the Overview row in
+// the owner dossier. Quiet when nothing is waiting, working or unread.
+export function ownerOverviewVerdict(owner) {
+  const summary = childrenSummary(owner?.children || []);
+  const parts = [];
+  if (summary.waiting > 0) parts.push(`${summary.waiting} waiting`);
+  if (summary.working > 0) parts.push(`${summary.working} running`);
+  if (parts.length > 0) {
+    return {
+      text: parts.join(' · '),
+      warn: summary.waiting > 0,
+      tone: summary.waiting > 0 ? 'warn' : '',
+      dot: summary.waiting > 0 ? 'yellow' : 'blue',
+    };
+  }
+  if (summary.unread > 0) {
+    return { text: `${summary.unread} unread`, warn: false, tone: '', dot: 'mauve' };
+  }
+  return { text: '', warn: false, tone: '', dot: '' };
+}
+
+// ownerBookVerdict — file count for the Book row once the book list is loaded.
+export function ownerBookVerdict(files, loaded) {
+  if (!loaded || !Array.isArray(files) || files.length === 0) return '';
+  return files.length === 1 ? '1 file' : `${files.length} files`;
 }

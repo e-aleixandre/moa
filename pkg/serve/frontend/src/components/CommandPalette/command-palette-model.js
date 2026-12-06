@@ -10,6 +10,10 @@ import {
   specMatches,
 } from "../ModelSelector/model-selector-model.js";
 import { sessionDotState, waitsForYou } from "../../data/util/format.js";
+import { allTileIds, findTile } from "../../data/tileTree.js";
+import { projectStream } from "../../data/stream-model.js";
+import { plainMessageText } from "../../data/util/mentions.js";
+import { clockHHMM } from "../../data/util/clock.js";
 
 // defaultModelSpec — the model a create with no explicit choice uses: the
 // server's default when it advertises one, else the first catalogued model so
@@ -80,6 +84,131 @@ export function recentRank(sess) {
 // screen to fall into).
 export function stepBack(step, initialStep) {
   if (step === "model") return "create";
+  if (step === "milestones" || step === "sessionModel") return "search";
   if (step === "create" && initialStep !== "create") return "search";
   return "close";
+}
+
+// activePaletteSession resolves the currently visible conversation so
+// contextual verbs target what the user is actually looking at.
+export function activePaletteSession(state, context = "conversation", focusedPane = null) {
+  if (!state?.sessions) return null;
+  if (context === "mobile" || state.isMobile) {
+    return state.activeSession ? state.sessions[state.activeSession] || null : null;
+  }
+  if (state.tileTree) {
+    const ids = allTileIds(state.tileTree);
+    const tileId = (focusedPane != null && ids[focusedPane - 1]) || state.focusedTile;
+    const tile = tileId != null ? findTile(state.tileTree, tileId) : null;
+    if (tile?.sessionId && state.sessions[tile.sessionId]) {
+      return state.sessions[tile.sessionId];
+    }
+  }
+  return state.activeSession ? state.sessions[state.activeSession] || null : null;
+}
+
+function clipText(raw, max = 96) {
+  const s = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+// extractSessionMilestones derives the real Jump-to index from the session's
+// projected stream blocks (so every milestone id matches a real
+// `data-stream-anchor` element in ConversationStream).
+export function extractSessionMilestones(session) {
+  if (!session || !Array.isArray(session.messages) || session.messages.length === 0) return [];
+  const blocks = projectStream(session);
+  const out = [];
+  for (const block of blocks) {
+    if (!block?.id) continue;
+    const when = clockHHMM(block.time) || "";
+    if (block.kind === "waypoint") {
+      const text = clipText(plainMessageText(block.text) || block.text);
+      if (!text) continue;
+      out.push({
+        id: block.id,
+        kind: "user",
+        label: block.fromOwner ? block.fromOwner.name : "You",
+        text,
+        when,
+      });
+      continue;
+    }
+    if (block.kind === "compaction") {
+      out.push({
+        id: block.id,
+        kind: "compact",
+        label: "Compact",
+        text: clipText(block.summary || block.label || "Context compacted"),
+        when,
+      });
+      continue;
+    }
+    if (block.kind === "event") {
+      const text = clipText(block.title || block.text || block.detail || "");
+      const isErr = block.tone === "error" || block.level === "error" || /\b(error|failed|aborted)\b/i.test(text);
+      if (isErr && text) {
+        out.push({ id: block.id, kind: "error", label: "Error", text, when });
+      }
+      continue;
+    }
+    if ((block.kind === "document" || block.kind === "streaming") && Array.isArray(block.blocks)) {
+      let addedVerify = false;
+      let addedError = false;
+      for (const child of block.blocks) {
+        if (child?.type !== "ledger" || !Array.isArray(child.rows)) continue;
+        for (const row of child.rows) {
+          const toolName = String(row?.tool || row?.name || "").toLowerCase();
+          const rowText = clipText(row?.summary || row?.detail || row?.label || row?.arg || "");
+          if (!addedVerify && (toolName === "verify" || toolName.endsWith("_verify"))) {
+            addedVerify = true;
+            out.push({
+              id: block.id,
+              kind: row?.status === "error" || row?.isError ? "error" : "verify",
+              label: "Verify",
+              text: rowText || "Verification check",
+              when,
+            });
+          } else if (!addedError && (row?.status === "error" || row?.isError)) {
+            addedError = true;
+            out.push({
+              id: block.id,
+              kind: "error",
+              label: "Error",
+              text: rowText || `${row?.tool || "Tool"} failed`,
+              when,
+            });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function filterMilestones(milestones = [], query = "") {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return milestones;
+  return milestones.filter((m) =>
+    String(m.text || "").toLowerCase().includes(q)
+    || String(m.label || "").toLowerCase().includes(q)
+    || String(m.kind || "").toLowerCase().includes(q),
+  );
+}
+
+// scrollToMilestone scrolls the rendered ConversationStream block whose
+// `data-stream-anchor` matches `anchorId` smoothly into view.
+export function scrollToMilestone(anchorId) {
+  if (!anchorId || typeof document === "undefined" || !document.querySelectorAll) return false;
+  const nodes = document.querySelectorAll("[data-stream-anchor]");
+  for (const node of nodes) {
+    if (node?.dataset?.streamAnchor === anchorId) {
+      node.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      node.classList?.add("zl-milestone-flash");
+      setTimeout(() => node.classList?.remove("zl-milestone-flash"), 1400);
+      return true;
+    }
+  }
+  return false;
 }

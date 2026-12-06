@@ -116,6 +116,18 @@ export function openProviderSettings(provider = '', returnSessionId = '') {
   openListeners.forEach((fn) => fn(openRequest));
 }
 
+// openGlobalSettings — opens the Settings sheet on its root page (used by the
+// CommandPalette "Settings" verb on both desktop and mobile).
+export function openGlobalSettings() {
+  openRequest = {
+    seq: ++openSeq,
+    root: true,
+    provider: '',
+    returnSessionId: '',
+  };
+  openListeners.forEach((fn) => fn(openRequest));
+}
+
 // consumeProviderSettings — a host that has acted on the request clears it so
 // a later mount does not reopen Settings by itself.
 export function consumeProviderSettings(seq) {

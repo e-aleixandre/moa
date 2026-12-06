@@ -85,7 +85,94 @@
   padding: 16px 12px 8px 20px;
   flex: none;
 }
-.zl-side-right .zl-side-head.is-sub { padding-left: 12px; gap: 6px; }
+.zl-side-right .zl-side-head.is-sub { padding-left: 12px; gap: 6px; border-bottom: 1px solid var(--zl-line); padding-bottom: 10px; }
+.zl-side-right .zl-side-head.is-owner { padding: 12px 12px 10px 16px; gap: 10px; }
+.zl-side-right.is-sheet .zl-side-head.is-owner { padding: 8px 14px 10px 16px; }
+
+.zl-owner-head-id {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.zl-owner-head-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.zl-owner-head-name {
+  font-size: var(--zl-fs-title);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--zl-t1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zl-owner-role {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--zl-t3);
+}
+.zl-owner-head-path {
+  color: var(--zl-t3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zl-side-right .zl-head-ico {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: transparent;
+  color: var(--zl-t2);
+  cursor: pointer;
+  appearance: none;
+  font: inherit;
+  transition: background var(--motion-hover) ease, color var(--motion-hover) ease;
+}
+.zl-side-right .zl-head-ico:hover { background: var(--zl-hi); color: var(--zl-t1); }
+.zl-side-right .zl-head-ico:focus-visible,
+.zl-side-right .zl-head-act:focus-visible {
+  outline: 2px solid var(--zl-accent);
+  outline-offset: 2px;
+}
+
+.zl-side-right .zl-head-act {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim);
+  color: var(--zl-t1);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--motion-hover) ease;
+}
+.zl-side-right .zl-head-act:hover { background: var(--zl-control); }
 
 .zl-side-right .zl-side-title.is-eyebrow {
   flex: 1;
@@ -168,9 +255,113 @@
   overscroll-behavior: contain;
 }
 .zl-panel-body.is-sub {
-  padding: 4px 12px 16px;
+  padding: 8px 12px 16px;
   animation: zl-push var(--motion-fast) var(--motion-ease);
 }
+.zl-panel-body.is-sub.is-edit {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.zl-panel-body.is-owner-root {
+  padding: 0 16px 18px;
+}
+
+/* Compact 1-row telemetry strip under the owner sheet header. */
+.zl-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 2px 16px 12px;
+  padding: 7px 4px;
+  border-radius: var(--zl-r-md);
+  background: var(--zl-canvas);
+  box-shadow: var(--zl-rim);
+  flex: none;
+}
+.zl-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 0 6px;
+  position: relative;
+}
+.zl-stat + .zl-stat::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--zl-line);
+}
+.zl-stat-k {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--zl-t4);
+  letter-spacing: 0.02em;
+}
+.zl-stat-v {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--zl-t1);
+}
+.zl-stat-v.is-warn { color: var(--zl-yellow); }
+
+.zl-section-label {
+  padding: 10px 4px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--zl-t4);
+}
+.zl-section-label:first-child { padding-top: 2px; }
+
+/* Grouped inset list (hairline-divided rows inside a single raised surface). */
+.zl-prows-group {
+  border-radius: 12px;
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim);
+  overflow: hidden;
+}
+.zl-prows-group.is-session { margin: 14px 0 8px; }
+.zl-prows-group .zl-prow {
+  min-height: 44px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  position: relative;
+}
+.zl-prows-group .zl-prow + .zl-prow::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 38px;
+  right: 0;
+  height: 1px;
+  background: var(--zl-line);
+}
+.zl-prows-group .zl-prow:hover { background: var(--zl-hi); }
+
+.zl-prow-v {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.zl-prow-v.is-good { color: var(--zl-green); }
+.zl-prow-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.zl-prow-dot.is-yellow { background: var(--zl-yellow); box-shadow: 0 0 0 3px rgba(249, 226, 175, 0.2); }
+.zl-prow-dot.is-blue { background: var(--blue); box-shadow: 0 0 0 3px rgba(137, 180, 250, 0.18); }
+.zl-prow-dot.is-green { background: var(--zl-green); box-shadow: 0 0 0 3px rgba(166, 227, 161, 0.16); }
+.zl-prow-dot.is-mauve { background: var(--zl-accent); box-shadow: 0 0 0 3px rgba(203, 166, 247, 0.18); }
 /* A page pushed INSIDE a panel travels --motion-push, not --motion-rise: it
    is arriving from the side it came from, not surfacing. */
 @keyframes zl-push { from { opacity: 0; transform: translateX(var(--motion-push)); } }
@@ -698,8 +889,11 @@
    `.zl-phone`; production has no frame, so it hangs on the sheet variant
    and on a coarse pointer. */
 .zl-side-right.is-sheet .zl-back,
+.zl-side-right.is-sheet .zl-head-ico,
 .zl-side-right.is-sheet .zl-x { width: 44px; height: 44px; }
-.zl-side-right.is-sheet .zl-prow { min-height: 52px; }
+.zl-side-right.is-sheet .zl-head-act { height: 38px; padding: 0 13px; }
+.zl-side-right.is-sheet .zl-prow { min-height: 48px; }
+.zl-side-right.is-sheet .zl-prows-group .zl-prow { min-height: 48px; }
 .zl-side-right.is-sheet .zl-kv-row.is-btn { min-height: 48px; }
 .zl-side-right.is-sheet .zl-btn { height: 44px; }
 .zl-side-right.is-sheet .zl-mcp-oauth-link { min-height: 44px; }

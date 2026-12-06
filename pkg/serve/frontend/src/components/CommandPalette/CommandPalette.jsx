@@ -2,7 +2,8 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "preact/hooks"
 import {
   Search, Plus, LayoutGrid, MessageSquare, CornerDownLeft,
   ArrowLeft, Folder, FolderOpen, ChevronRight, Smartphone, Check,
-  Paperclip, Link2,
+  Paperclip, Link2, BookOpen, CheckSquare, Copy, Cpu, Flag, Inbox,
+  Layers, Pencil, Settings, Sparkles,
 } from "lucide-preact";
 import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
@@ -14,9 +15,13 @@ import { openDrawer } from "../../data/drawer.js";
 import { chooseShareSession } from "../../data/share.js";
 import { shareComposerText } from "../../data/share-target.js";
 import { openPulsePairing } from "../../data/pulse-pairing-panel.js";
+import { openSessionPanel, ownerOverviewVerdict } from "../../data/session-panel.js";
+import { openForYouView, forYouCount } from "../../data/for-you.js";
+import { openTasksView } from "../../data/tasks-view.js";
+import { openGlobalSettings } from "../../data/providers.js";
 import { fuzzyMatch, fuzzyMatchIndices } from "../../data/fuzzy.js";
 import {
-  createSession, resumeSession,
+  configureSession, createSession, execCommand, resumeSession,
 } from "../../data/session-actions.js";
 import { assignToTile, openSession } from "../../data/tile-actions.js";
 import { navigate } from "../../data/router.js";
@@ -24,14 +29,17 @@ import { allTileIds, findTile } from "../../data/tileTree.js";
 import { addToast } from "../../data/notifications.js";
 import {
   sessionTitle, sessionDisplayDotState, isRecentSession, projectLabel,
-  tildify, expandHome, basename,
+  tildify, expandHome, basename, modelCodename,
 } from "../../data/util/format.js";
 import { ordinarySessions, sessionSearchMatch } from "../../data/util/project-sessions.js";
 import { modLabel } from "../../data/util/shortcut.js";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
-import { ownerState } from "../../data/owners-model.js";
+import { ownerRows, ownerState } from "../../data/owners-model.js";
 import { deriveModelSpecs } from "../../data/selectors.js";
-import { defaultModelSpec, modelStepItems, ownerPaletteFacts, recentRank, stepBack } from "./command-palette-model.js";
+import {
+  activePaletteSession, defaultModelSpec, extractSessionMilestones, filterMilestones,
+  modelStepItems, ownerPaletteFacts, recentRank, scrollToMilestone, stepBack,
+} from "./command-palette-model.js";
 import "./CommandPalette.css";
 
 // ── Cached capabilities (workspaceRoot / homeDir / defaultModel). Module-level
@@ -223,6 +231,7 @@ export function CommandPalette({
 
   const [step, setStep] = useState(initialStep);
   const [query, setQuery] = useState("");
+  const [scope, setScope] = useState("all");
   const [selectedIdx, setSelectedIdx] = useState(0);
 
   // create-step state
@@ -263,6 +272,7 @@ export function CommandPalette({
     openerRef.current = document.activeElement;
     setStep(sharing ? "search" : initialStep);
     setQuery("");
+    setScope("all");
     setSelectedIdx(0);
     setCreating(false);
     inFlightRef.current = false;
@@ -306,11 +316,11 @@ export function CommandPalette({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, step]);
 
-  // Entering the model step: the pinned list is the only datum create doesn't
-  // already have.
+  // Entering a model step: fetch catalog/pinned if not yet loaded.
   useEffect(() => {
-    if (!open || step !== "model") return;
+    if (!open || (step !== "model" && step !== "sessionModel")) return;
     getPinnedIDs().then(setPinnedIDs);
+    if (!models.length) getModels().then(setModels);
   }, [open, step]);
 
   // ── SEARCH: recent-projects for the create step (dedupe basename) ───────────
@@ -371,10 +381,137 @@ export function CommandPalette({
     setStep("create");
   }, []);
 
-  // ── Actions catalogue (context-aware). CORE set only; NICE-TO-HAVE presets
-  // left as TODO (spec §3).
+  // Active conversation context for contextual verbs & Jump-to-milestone.
+  const activeSession = useMemo(
+    () => (sharing ? null : activePaletteSession(state, context, focusedPane)),
+    [state, context, focusedPane, sharing],
+  );
+  const activeOwner = useMemo(() => {
+    if (!activeSession || activeSession.kind !== "owner") return null;
+    return ownerRows(state.owners?.list || [], state.sessions).find((o) => o.session_id === activeSession.id) || null;
+  }, [activeSession, state.owners, state.sessions]);
+  const milestones = useMemo(
+    () => (activeSession ? extractSessionMilestones(activeSession) : []),
+    [activeSession],
+  );
+  const forYouPending = useMemo(() => forYouCount(state), [state]);
+
+  const goToMilestones = useCallback(() => {
+    setQuery("");
+    setSelectedIdx(0);
+    setStep("milestones");
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
+
+  const goToSessionModel = useCallback(() => {
+    setQuery("");
+    setSelectedIdx(0);
+    syncModelSelectionRef.current = true;
+    setStep("sessionModel");
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
+
+  // ── Contextual verbs for the active session / owner ────────────────────────
+  const contextActions = useMemo(() => {
+    if (!activeSession || sharing) return [];
+    const sid = activeSession.id;
+    const list = [];
+    if (activeOwner) {
+      const ov = ownerOverviewVerdict(activeOwner);
+      list.push({
+        id: "__ctx-overview",
+        label: "Open Overview",
+        sublabel: ov.text || "Owner sessions",
+        metaAttn: ov.warn,
+        icon: <Layers size={14} />,
+        run: () => { onClose(); openSessionPanel(sid, "overview"); },
+      });
+    }
+    list.push({
+      id: "__ctx-tasks",
+      label: "Open Tasks",
+      sublabel: "Session checklist",
+      icon: <CheckSquare size={14} />,
+      run: () => { onClose(); openSessionPanel(sid, "tasks"); },
+    });
+    if (activeOwner) {
+      list.push({
+        id: "__ctx-book",
+        label: "Open Book",
+        sublabel: "PROJECT.md",
+        icon: <BookOpen size={14} />,
+        run: () => { onClose(); openSessionPanel(sid, "book"); },
+      });
+    }
+    if (milestones.length > 0) {
+      list.push({
+        id: "__ctx-milestones",
+        label: "Jump to milestone…",
+        sublabel: `${milestones.length} milestone${milestones.length === 1 ? "" : "s"}`,
+        icon: <Flag size={14} />,
+        run: goToMilestones,
+      });
+    }
+    list.push({
+      id: "__ctx-model",
+      label: "Change model",
+      sublabel: activeSession.model ? modelCodename(activeSession.model) : "Switch model",
+      icon: <Cpu size={14} />,
+      run: goToSessionModel,
+    });
+    list.push({
+      id: "__ctx-compact",
+      label: "Compact context",
+      sublabel: typeof activeSession.contextPercent === "number" && activeSession.contextPercent > 0
+        ? `${Math.round(activeSession.contextPercent)}% used`
+        : "Summarize history",
+      icon: <Sparkles size={14} />,
+      run: () => {
+        onClose();
+        execCommand(sid, "/compact")
+          .then(() => addToast({ title: "Compacting context…", type: "info" }))
+          .catch((e) => addToast({ title: "Could not compact context", detail: String(e?.message || e), type: "error" }));
+      },
+    });
+    if (activeOwner) {
+      list.push({
+        id: "__ctx-edit-owner",
+        label: "Edit owner",
+        sublabel: "Name, face, calls",
+        icon: <Pencil size={14} />,
+        run: () => { onClose(); openSessionPanel(sid, "ownerEdit"); },
+      });
+    }
+    list.push({
+      id: "__ctx-copy-id",
+      label: "Copy session ID",
+      sublabel: sid.slice(0, 12),
+      icon: <Copy size={14} />,
+      run: () => {
+        onClose();
+        const copy = globalThis.navigator?.clipboard?.writeText?.(sid);
+        Promise.resolve(copy)
+          .then(() => addToast({ title: "Copied session ID", detail: sid, type: "info" }))
+          .catch(() => addToast({ title: "Session ID", detail: sid, type: "info" }));
+      },
+    });
+    return list;
+  }, [activeSession, activeOwner, milestones.length, sharing, onClose, goToMilestones, goToSessionModel]);
+
+  // ── Global navigation & utility actions ────────────────────────────────────
   const actions = useMemo(() => {
     const list = [];
+    list.push({
+      id: "__foryou", label: "For you", sublabel: "Questions & updates",
+      badge: forYouPending > 0 ? String(forYouPending) : null,
+      icon: <Inbox size={14} />, accent: "", shortcut: null,
+      run: () => { onClose(); openForYouView(); },
+    });
+    list.push({
+      id: "__all-tasks", label: "All tasks", sublabel: "Global checklist",
+      icon: <CheckSquare size={14} />, accent: "", shortcut: null,
+      run: () => { onClose(); openTasksView(); },
+    });
     list.push({
       id: "__new", label: "New session…", sublabel: "pick project & model",
       icon: <Plus size={14} />, accent: "", shortcut: [modLabel, "N"],
@@ -393,18 +530,18 @@ export function CommandPalette({
         run: () => { onClose(); navigate("grid"); },
       });
     }
-    // Pair Pulse — opens the QR pairing panel. Available in every context;
-    // pairing is a device-wide action, not session- or view-scoped.
+    list.push({
+      id: "__settings", label: "Settings", sublabel: "Providers, voice, compaction",
+      icon: <Settings size={14} />, accent: "", shortcut: null,
+      run: () => { onClose(); openGlobalSettings(); },
+    });
     list.push({
       id: "__pair-pulse", label: "Pair Pulse…", sublabel: "connect a phone via QR",
       icon: <Smartphone size={14} />, accent: "", shortcut: null,
       run: () => { onClose(); openPulsePairing(); },
     });
-    // TODO nice-to-have: Layout preset actions (grid only), Archive current,
-    // Settings — cheap via this action.run() pattern, left out to keep CORE tight.
     return list;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context, onClose, goToCreate]);
+  }, [context, forYouPending, onClose, goToCreate]);
 
   // ── Build the flat item list for the SEARCH step ───────────────────────────
   const searchItems = useMemo(() => {
@@ -480,30 +617,47 @@ export function CommandPalette({
     } else {
       cappedSessions = [...sessRows, ...ownerRows].sort(byRankThenRecency).slice(0, CAP_NO_QUERY);
     }
-    if (cappedSessions.length) {
+    const showCtx = !sharing && contextActions.length > 0 && (scope === "all" || scope === "context");
+    const showGoTo = !sharing && scope === "all";
+    const showSessions = sharing || scope === "all" || scope === "sessions";
+
+    const ctxMatches = showCtx
+      ? contextActions.filter((a) => !q || fuzzyMatch(q, a.label.toLowerCase()) || (a.sublabel && fuzzyMatch(q, a.sublabel.toLowerCase())))
+      : [];
+    const ctxShown = q || scope === "context" ? ctxMatches : ctxMatches.slice(0, 5);
+    if (ctxShown.length) {
+      const ctxTitle = activeOwner ? `This owner · ${activeOwner.name}` : "This session";
+      out.push({ kind: "group", label: ctxTitle });
+      for (const a of ctxShown) out.push({ kind: "action", ...a });
+    }
+
+    const actRows = showGoTo ? actions.filter((a) => !q || fuzzyMatch(q, a.label.toLowerCase())) : [];
+    const goToBeforeRecent = !q && ctxShown.length > 0;
+    if (actRows.length && goToBeforeRecent) {
+      out.push({ kind: "group", label: "Go to" });
+      for (const a of actRows) out.push({ kind: "action", ...a });
+    }
+
+    if (showSessions && cappedSessions.length) {
       out.push({ kind: "group", label: q ? "Sessions" : "Recent" });
       out.push(...cappedSessions);
     }
 
-    // Actions (fuzzy over label when there's a query; all when empty). A share
-    // has one verb — pick the conversation — so the palette's own actions are
-    // not offered next to it.
-    const actRows = sharing ? [] : actions.filter((a) => !q || fuzzyMatch(q, a.label.toLowerCase()));
-    if (actRows.length) {
-      out.push({ kind: "group", label: "Actions" });
+    if (actRows.length && !goToBeforeRecent) {
+      out.push({ kind: "group", label: "Go to" });
       for (const a of actRows) out.push({ kind: "action", ...a });
     }
 
     // Empty state (spec §7): zero session AND zero action hits → one selectable
     // "create from query" row (CORE fallback = open create with the query).
-    const hasHits = cappedSessions.length > 0 || actRows.length > 0;
+    const hasHits = (showSessions && cappedSessions.length > 0) || ctxShown.length > 0 || actRows.length > 0;
     if (q && !hasHits) {
       out.push(sharing
         ? { kind: "note", text: `No session matches “${query}”` }
         : { kind: "create-from-query", query });
     }
     return out;
-  }, [state.sessions, state.owners, state.tileTree, query, actions, sharing]);
+  }, [state.sessions, state.owners, state.tileTree, query, actions, contextActions, activeOwner, scope, sharing]);
 
   // ── Build the flat item list for the CREATE step ───────────────────────────
   const createItems = useMemo(() => {
@@ -561,8 +715,24 @@ export function CommandPalette({
     () => modelStepItems(modelSpecs, pinnedIDs, query),
     [modelSpecs, pinnedIDs, query],
   );
+  const milestoneItems = useMemo(() => {
+    const hits = filterMilestones(milestones, query);
+    if (!hits.length) {
+      return [{ kind: "note", text: query.trim() ? `No milestones match “${query.trim()}”` : "No milestones in this conversation yet" }];
+    }
+    return [
+      { kind: "group", label: `Milestones · ${hits.length}` },
+      ...hits.map((m) => ({ kind: "milestone", ...m })),
+    ];
+  }, [milestones, query]);
 
-  const items = step === "create" ? createItems : step === "model" ? modelItems : searchItems;
+  const items = step === "create"
+    ? createItems
+    : (step === "model" || step === "sessionModel")
+      ? modelItems
+      : step === "milestones"
+        ? milestoneItems
+        : searchItems;
 
   // Selectable indices (skip groups / notes). selectedIdx indexes into this.
   const selectable = useMemo(
@@ -576,10 +746,11 @@ export function CommandPalette({
   // the rows) and stops the moment the user takes over the cursor by typing,
   // navigating or hovering.
   useEffect(() => {
-    if (step !== "model" || !syncModelSelectionRef.current || !selectable.length) return;
-    const at = selectable.findIndex((it) => it.spec?.id === model);
+    if ((step !== "model" && step !== "sessionModel") || !syncModelSelectionRef.current || !selectable.length) return;
+    const currentSpec = step === "sessionModel" ? (activeSession?.model || "") : model;
+    const at = selectable.findIndex((it) => it.spec?.id === currentSpec);
     setSelectedIdx(at > 0 ? at : 0);
-  }, [step, selectable, model]);
+  }, [step, selectable, model, activeSession?.model]);
 
   // The search footer says WHAT it counts: the sessions (owners included) and
   // the actions below them, not one opaque total.
@@ -721,12 +892,24 @@ export function CommandPalette({
     requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
 
-  // Choose a model and return to create — the selection is the whole point of
-  // the step, so there is nothing else to confirm.
+  // Choose a model: in "create" it updates the draft model and returns to
+  // create; in "sessionModel" it switches the active session's model live.
   const chooseModel = useCallback((spec) => {
+    if (step === "sessionModel" && activeSession?.id) {
+      onClose();
+      configureSession(activeSession.id, { model: spec })
+        .then(() => addToast({ title: `Model switched to ${modelCodename(spec)}`, type: "info" }))
+        .catch((e) => addToast({ title: "Could not switch model", detail: String(e?.message || e), type: "error" }));
+      return;
+    }
     setModel(spec);
     backToCreate();
-  }, [backToCreate]);
+  }, [step, activeSession?.id, onClose, backToCreate]);
+
+  const activateMilestone = useCallback((item) => {
+    onClose();
+    requestAnimationFrame(() => scrollToMilestone(item.id));
+  }, [onClose]);
 
   // Primary (⏎) / secondary (⌘⏎) verb on the current selection.
   const activateSelected = useCallback((secondary) => {
@@ -747,11 +930,12 @@ export function CommandPalette({
     }
     if (sel.kind === "project") { doCreate(sel.cwd); return; }
     if (sel.kind === "model") { chooseModel(sel.spec.id); return; }
+    if (sel.kind === "milestone") { activateMilestone(sel); return; }
     if (sel.kind === "dir") {
       if (secondary) doCreate(exploreDir); else goToDir(sel.path);
       return;
     }
-  }, [selectable, selectedIdx, step, activateSession, doCreate, goToDir, exploreDir, goToCreate, chooseModel]);
+  }, [selectable, selectedIdx, step, activateSession, doCreate, goToDir, exploreDir, goToCreate, chooseModel, activateMilestone]);
 
   // create-step input handler (recents filter vs path explorer — ported from
   // NewSessionSheet.onInput).
@@ -800,9 +984,8 @@ export function CommandPalette({
     if (e.key === "Tab") { e.preventDefault(); return; }
     if (e.key === "Escape") {
       e.preventDefault();
-      // The model step is a sub-step: Escape backs out of it (keeping the
-      // create it was opened from) instead of throwing the whole flow away.
-      if (step === "model") goBack(); else onClose();
+      // Sub-steps back out instead of throwing the whole flow away.
+      if (step === "model" || step === "milestones" || step === "sessionModel") goBack(); else onClose();
       return;
     }
     if (meta && (e.key === "n" || e.key === "N") && step === "search" && !sharing) {
@@ -832,7 +1015,7 @@ export function CommandPalette({
       activateSelected(meta);
       return;
     }
-    if (e.key === "Backspace" && (step === "create" || step === "model") && query === "") {
+    if (e.key === "Backspace" && (step === "create" || step === "model" || step === "milestones" || step === "sessionModel") && query === "") {
       e.preventDefault();
       goBack();
       return;
@@ -846,14 +1029,65 @@ export function CommandPalette({
     ? "Search the conversation to put this in…"
     : step === "create"
       ? "Search a project or type a path…"
-      : step === "model"
+      : (step === "model" || step === "sessionModel")
         ? "Search models…"
-        : "Jump to session or type a command…";
+        : step === "milestones"
+          ? "Filter milestones…"
+          : "Run a command or jump to session…";
 
   // The share banner: what is being placed, above the list of where it can go.
   // The copy instructs the next action rather than explaining the feature —
   // the owner already knows he shared something; what he does not know is that
   // it lands in a composer for him to send, not on its way to the agent.
+  const contextStrip = !sharing && activeSession && (step === "search" || step === "milestones" || step === "sessionModel") ? (
+    <div class="pal-ctx">
+      {step === "milestones" || step === "sessionModel" ? (
+        <>
+          <button type="button" class="pal-ctx-back" onClick={goBack}>
+            <ArrowLeft size={12} aria-hidden="true" />
+            <span>Back</span>
+          </button>
+          <span class="pal-ctx-name">{step === "milestones" ? "Jump to milestone" : "Switch model"}</span>
+          <span class="pal-ctx-path">{activeOwner ? activeOwner.name : sessionTitle(activeSession)}</span>
+        </>
+      ) : (
+        <>
+          {activeOwner && (
+            <span class="pal-ctx-face">
+              <OwnerAvatarFor owner={activeOwner} state={ownerState(activeOwner)} size={18} />
+            </span>
+          )}
+          <span class="pal-ctx-name">{activeOwner ? activeOwner.name : sessionTitle(activeSession)}</span>
+          {activeSession.cwd && <span class="pal-ctx-path">{tildify(activeSession.cwd, homeDir)}</span>}
+          {typeof activeSession.contextPercent === "number" && activeSession.contextPercent > 0 && (
+            <span class="pal-ctx-pct">{Math.round(activeSession.contextPercent)}% ctx</span>
+          )}
+        </>
+      )}
+    </div>
+  ) : null;
+
+  const mobileScopePills = isMobile && !sharing && step === "search" && activeSession ? (
+    <div class="pal-scope-pills" role="tablist" aria-label="Palette scope">
+      {[
+        { id: "all", label: "All" },
+        { id: "context", label: `${activeOwner ? "This owner" : "This session"} (${contextActions.length})` },
+        { id: "sessions", label: "Sessions" },
+      ].map((tab) => (
+        <button
+          key={tab.id}
+          type="button"
+          role="tab"
+          aria-selected={scope === tab.id}
+          class={`pal-scope-pill${scope === tab.id ? " is-on" : ""}`}
+          onClick={() => { setScope(tab.id); setSelectedIdx(0); }}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
   const shareBanner = sharing ? (
     <div class="pal-share">
       <span class="pal-share-ico" aria-hidden="true">
@@ -945,10 +1179,20 @@ export function CommandPalette({
         <div {...common} key={it.id}>
           <span class={`act-ic${it.accent ? " " + it.accent : ""}`}>{it.icon}</span>
           <span class="act-name"><Highlight text={it.label} query={query.toLowerCase().trim()} /></span>
-          {it.sublabel && !isMobile && <span class="act-sub">{it.sublabel}</span>}
+          {it.badge && <span class="pal-count-badge">{it.badge}</span>}
+          {it.sublabel && <span class={`act-sub${it.metaAttn ? " is-attn" : ""}`}>{it.sublabel}</span>}
           {it.shortcut && !isMobile && (
             <span class="shortcut">{it.shortcut.map((k, ki) => <kbd class="kbd" key={ki}>{k}</kbd>)}</span>
           )}
+        </div>
+      );
+    }
+    if (it.kind === "milestone") {
+      return (
+        <div {...common} key={`ms:${it.id}:${it.kind}:${si}`}>
+          <span class={`pal-ms-tag is-${it.kind}`}>{it.label}</span>
+          <span class="name"><Highlight text={it.text} query={query.toLowerCase().trim()} /></span>
+          {it.when && <span class="when">{it.when}</span>}
         </div>
       );
     }
@@ -973,7 +1217,8 @@ export function CommandPalette({
     }
     if (it.kind === "model") {
       const spec = it.spec;
-      const on = spec.id === model;
+      const activeSpec = step === "sessionModel" ? (activeSession?.model || "") : model;
+      const on = spec.id === activeSpec;
       return (
         <div {...common} key={spec.id}>
           <span class="model-dot" style={{ background: `var(--${spec.accent})` }} />
@@ -1007,6 +1252,7 @@ export function CommandPalette({
     if (sel.kind === "create-from-query") { goToCreate(); return; }
     if (sel.kind === "project") { doCreate(sel.cwd); return; }
     if (sel.kind === "model") { chooseModel(sel.spec.id); return; }
+    if (sel.kind === "milestone") { activateMilestone(sel); return; }
     if (sel.kind === "dir") { goToDir(sel.path); return; }
   }
 
@@ -1024,8 +1270,10 @@ export function CommandPalette({
     } else if (context === "conversation") {
       secondaryHint = "open in pane";
     }
-  } else if (step === "model") {
+  } else if (step === "model" || step === "sessionModel") {
     primaryHint = "use model";
+  } else if (step === "milestones") {
+    primaryHint = "jump";
   }
 
   const onVeil = (e) => { if (e.target === e.currentTarget) onClose(); };
@@ -1063,6 +1311,7 @@ export function CommandPalette({
         >
           <div class="grab" aria-hidden="true" />
           {shareBanner}
+          {contextStrip}
           <div class="m-input-row">
             {step === "create"
               ? <button type="button" class="crumb-chip" onClick={onCrumbBack}><ArrowLeft size={11} /> New session</button>
@@ -1081,6 +1330,7 @@ export function CommandPalette({
               onInput={(e) => onInput(e.target.value)}
             />
           </div>
+          {mobileScopePills}
           <div class="m-list" id="pal-listbox" role="listbox" aria-label="Results" ref={listRef}>
             {rows}
           </div>
@@ -1124,8 +1374,9 @@ export function CommandPalette({
         onKeyDown={onKeyDown}
       >
         {shareBanner}
+        {contextStrip}
         <div class="pal-input-row">
-          {step === "search"
+          {step === "search" || step === "milestones" || step === "sessionModel"
             ? <Search size={16} aria-hidden="true" />
             : (
               <button type="button" class="crumb-chip" onClick={goBack}>
@@ -1177,7 +1428,7 @@ export function CommandPalette({
           <div class="pal-foot">
             <span class="f"><kbd class="kbd">⏎</kbd> {primaryHint}</span>
             {secondaryHint && <span class="f"><kbd class="kbd">{modLabel}⏎</kbd> {secondaryHint}</span>}
-            {step === "model" && <span class="f"><kbd class="kbd">⌫</kbd> back</span>}
+            {(step === "model" || step === "milestones" || step === "sessionModel") && <span class="f"><kbd class="kbd">⌫</kbd> back</span>}
             <span class="spring" />
             <span class="ctxhint" aria-live="polite">
               {context === "grid" && focusedPane != null && step === "search"

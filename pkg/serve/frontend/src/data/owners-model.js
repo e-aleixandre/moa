@@ -379,3 +379,47 @@ export function ownerEditBody(owner, { name, avatar, sendTo }) {
   if (sendTo && !sameSendTargets(sendTo, owner?.can_send_tasks_to || [])) body.can_send_tasks_to = [...new Set(sendTo)];
   return body;
 }
+
+// overviewFilterCounts — counts powering the filterable pills in OwnerOverview.
+// `idle` folds both unread-finished and idle sessions into the secondary
+// "Idle & finished" bucket so active work (waiting + running) stays prominent.
+export function overviewFilterCounts(children = []) {
+  const list = Array.isArray(children) ? children : [];
+  let waiting = 0;
+  let working = 0;
+  let unread = 0;
+  let idle = 0;
+  for (const child of list) {
+    const g = childGroup(child);
+    if (g === "waiting") waiting += 1;
+    else if (g === "working") working += 1;
+    else if (g === "unread") unread += 1;
+    else idle += 1;
+  }
+  return {
+    all: list.length,
+    waiting,
+    working,
+    unread,
+    idle: unread + idle,
+  };
+}
+
+// filterOverviewChildren — splits an owner's children into the active groups
+// (waiting, working) and the collapsible idle/finished bucket for Overview.
+export function filterOverviewChildren(children = [], filter = "all") {
+  const groups = groupChildren(children);
+  const waiting = groups.find((g) => g.key === "waiting") || null;
+  const working = groups.find((g) => g.key === "working") || null;
+  const unread = groups.find((g) => g.key === "unread")?.children || [];
+  const parked = groups.find((g) => g.key === "idle")?.children || [];
+  const idleChildren = [...unread, ...parked];
+
+  return {
+    waiting: (filter === "all" || filter === "waiting") ? waiting : null,
+    working: (filter === "all" || filter === "working") ? working : null,
+    idleChildren: (filter === "all" || filter === "idle") ? idleChildren : [],
+    unreadCount: unread.length,
+    hasActive: !!(waiting || working),
+  };
+}

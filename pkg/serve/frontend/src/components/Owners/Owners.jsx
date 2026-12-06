@@ -11,7 +11,8 @@ import { ensureModelCatalog, modelCatalog } from "../../data/model-catalog.js";
 import { useStore } from "../../hooks/useStore.js";
 import { modelCodename } from "../../data/util/format.js";
 import { api } from "../../data/api.js";
-import { bookTree, groupChildren, ownerLine, ownerRows, ownerState } from "../../data/owners-model.js";
+import { ChevronDown } from "lucide-preact";
+import { bookTree, filterOverviewChildren, groupChildren, overviewFilterCounts, ownerLine, ownerRows, ownerState } from "../../data/owners-model.js";
 import { AVATAR_COLORS, AVATAR_SHAPES, OwnerAvatar, OwnerAvatarFor, ownerAvatar, proposeAvatar, storedAvatar } from "./OwnerAvatar.jsx";
 import { loadOwnerBook, openBookFile, ownersSlice, saveBookFile, updateOwner } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
@@ -528,18 +529,122 @@ function ChildRow({ child, onOpen }) {
 }
 
 export function OwnerOverview({ owner, onOpenChild, onEdit }) {
-  const groups = groupChildren(owner.children || []);
+  const children = owner?.children || [];
+  const [filter, setFilter] = useState("all");
+  const [showIdle, setShowIdle] = useState(false);
+
+  const counts = overviewFilterCounts(children);
+  const { waiting, working, idleChildren, unreadCount, hasActive } = filterOverviewChildren(children, filter);
+  const idleExpanded = filter === "idle" || !hasActive || showIdle;
+
   return (
-    <div class="ow-page">
-      <button type="button" class="ow-btn ow-edit-owner" onClick={() => onEdit?.()}>Edit owner</button>
-      <OwnerStateSummary owner={owner} />
-      {groups.length === 0 && <p class="ow-quiet">No session has run in this project yet.</p>}
-      {groups.map((group) => (
-        <div class="ow-cgroup" key={group.key}>
-          <Group label={group.label} n={group.children.length} attn={group.attn} />
-          {group.children.map((child) => <ChildRow child={child} onOpen={onOpenChild} key={child.id} />)}
-        </div>
-      ))}
+    <div class="ow-page ow-overview">
+      {children.length === 0 ? (
+        <>
+          <OwnerStateSummary owner={owner} />
+          <p class="ow-quiet">No session has run in this project yet.</p>
+          {onEdit && (
+            <button type="button" class="ow-btn ow-edit-owner" onClick={() => onEdit()}>Edit owner</button>
+          )}
+        </>
+      ) : (
+        <>
+          <div class="ow-filter-bar" role="tablist" aria-label="Filter sessions">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === "all"}
+              class={`ow-filter-pill${filter === "all" ? " is-on" : ""}`}
+              onClick={() => setFilter("all")}
+            >
+              All · {counts.all}
+            </button>
+            {counts.waiting > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === "waiting"}
+                class={`ow-filter-pill is-attn${filter === "waiting" ? " is-on" : ""}`}
+                onClick={() => setFilter(filter === "waiting" ? "all" : "waiting")}
+              >
+                <span class="ow-fdot is-yellow" aria-hidden="true" />
+                {counts.waiting} waiting
+              </button>
+            )}
+            {counts.working > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === "working"}
+                class={`ow-filter-pill${filter === "working" ? " is-on" : ""}`}
+                onClick={() => setFilter(filter === "working" ? "all" : "working")}
+              >
+                <span class="ow-fdot is-blue" aria-hidden="true" />
+                {counts.working} running
+              </button>
+            )}
+            {counts.idle > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === "idle"}
+                class={`ow-filter-pill${filter === "idle" ? " is-on" : ""}`}
+                onClick={() => setFilter(filter === "idle" ? "all" : "idle")}
+              >
+                {counts.idle} idle
+              </button>
+            )}
+          </div>
+
+          {waiting && (
+            <div class="ow-cgroup">
+              <Group label="Needs you" n={waiting.children.length} attn />
+              <div class="ow-cgroup-card is-attn">
+                {waiting.children.map((child) => <ChildRow child={child} onOpen={onOpenChild} key={child.id} />)}
+              </div>
+            </div>
+          )}
+
+          {working && (
+            <div class="ow-cgroup">
+              <Group label="Running" n={working.children.length} />
+              <div class="ow-cgroup-card">
+                {working.children.map((child) => <ChildRow child={child} onOpen={onOpenChild} key={child.id} />)}
+              </div>
+            </div>
+          )}
+
+          {idleChildren.length > 0 && (
+            <div class="ow-cgroup">
+              {filter === "all" && hasActive ? (
+                <button
+                  type="button"
+                  class="ow-disclosure"
+                  aria-expanded={idleExpanded}
+                  onClick={() => setShowIdle((v) => !v)}
+                >
+                  <span>
+                    Idle &amp; finished · {idleChildren.length}
+                    {unreadCount > 0 ? ` (${unreadCount} unread)` : ""}
+                  </span>
+                  <ChevronDown
+                    size={15}
+                    aria-hidden="true"
+                    class={`ow-disclosure-chev${idleExpanded ? " is-open" : ""}`}
+                  />
+                </button>
+              ) : (
+                <Group label="Idle & finished" n={idleChildren.length} />
+              )}
+              {idleExpanded && (
+                <div class="ow-cgroup-card">
+                  {idleChildren.map((child) => <ChildRow child={child} onOpen={onOpenChild} key={child.id} />)}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -733,11 +838,11 @@ export function OwnerPanelPage({ session, page, phone = false }) {
   );
 }
 
-export function OwnerPanelAvatar({ session }) {
+export function OwnerPanelAvatar({ session, size = 24 }) {
   const slice = useStore(ownersSlice);
   const sessions = useStore((s) => rosterSessions(s.sessions));
   const owner = ownerRows(slice.list, sessions).find((row) => row.session_id === session?.id) || null;
-  return owner ? <OwnerAvatarFor owner={owner} state={ownerState(owner)} size={24} /> : null;
+  return owner ? <OwnerAvatarFor owner={owner} state={ownerState(owner)} size={size} /> : null;
 }
 
 /* ── The chip in a child ─────────────────────────────────────────────── */

@@ -11,7 +11,7 @@ import "./CallLevel.css";
    per-minute cost, in place — no modal over the owner's panel — and only
    Confirm sends it; Cancel leaves the level as it was. */
 
-export function CallLevelField({ owner, status, onProviders, onRejected, label = true, hint = true }) {
+export function CallLevelField({ owner, status, onProviders, onRejected, label = true, hint = true, instantNote = false }) {
   const current = ownerCallLevel(owner);
   const [pending, setPending] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -51,7 +51,16 @@ export function CallLevelField({ owner, status, onProviders, onRejected, label =
 
   return (
     <div class="ow-field cl-field">
-      {label && <span class="ow-label" id={`cl-${owner.id}`}>Calls from this owner</span>}
+      {label && (
+        instantNote ? (
+          <div class="ow-card-head">
+            <span class="ow-label" id={`cl-${owner.id}`}>Calls from this owner</span>
+            <span class="ow-card-meta">Applies immediately</span>
+          </div>
+        ) : (
+          <span class="ow-label" id={`cl-${owner.id}`}>Calls from this owner</span>
+        )
+      )}
       <div class="cl-seg" role="radiogroup" aria-label={`Calls from ${owner.name}`} aria-labelledby={label ? `cl-${owner.id}` : undefined}>
         {CALL_LEVELS.map((l) => (
           <button
@@ -93,7 +102,7 @@ export function CallLevelField({ owner, status, onProviders, onRejected, label =
 
 // OwnerCallLevel — the field on Edit owner, which reads the voice status
 // itself: it names the paid provider and its price when no plan is signed in.
-export function OwnerCallLevel({ owner }) {
+export function OwnerCallLevel({ owner, instantNote = false }) {
   const [status, setStatus] = useState(null);
   const [reads, setReads] = useState(0);
   useEffect(() => {
@@ -105,6 +114,7 @@ export function OwnerCallLevel({ owner }) {
     <CallLevelField
       owner={owner}
       status={status}
+      instantNote={instantNote}
       onRejected={() => setReads((n) => n + 1)}
       onProviders={() => openProviderSettings(status?.owner_calls_paid_provider || "")}
     />

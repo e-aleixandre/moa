@@ -1,5 +1,14 @@
 import { test, expect } from "bun:test";
-import { defaultModelSpec, modelStepItems, ownerPaletteFacts, recentRank, stepBack } from "./command-palette-model.js";
+import {
+  activePaletteSession,
+  defaultModelSpec,
+  extractSessionMilestones,
+  filterMilestones,
+  modelStepItems,
+  ownerPaletteFacts,
+  recentRank,
+  stepBack,
+} from "./command-palette-model.js";
 
 const SPECS = [
   { id: "anthropic/opus", catalogId: "opus", codename: "Opus", name: "Claude Opus", provider: "anthropic", alias: "opus", accent: "mauve", sub: "4.8" },
@@ -70,4 +79,49 @@ test("recent ranks what waits for you above what runs above the rest", () => {
   expect(recentRank({ state: "running" })).toBe(1);
   expect(recentRank({ state: "idle" })).toBe(0);
   expect(recentRank(undefined)).toBe(0);
+});
+
+test("stepBack returns from milestones and sessionModel to search", () => {
+  expect(stepBack("milestones", "search")).toBe("search");
+  expect(stepBack("sessionModel", "search")).toBe("search");
+});
+
+test("activePaletteSession resolves mobile activeSession and desktop focusedTile", () => {
+  const s1 = { id: "s1", title: "One" };
+  const s2 = { id: "s2", title: "Two" };
+  const state = {
+    sessions: { s1, s2 },
+    activeSession: "s1",
+    focusedTile: 2,
+    tileTree: {
+      type: "split",
+      children: [
+        { type: "tile", id: 1, sessionId: "s1" },
+        { type: "tile", id: 2, sessionId: "s2" },
+      ],
+    },
+  };
+  expect(activePaletteSession(state, "mobile")).toBe(s1);
+  expect(activePaletteSession(state, "conversation")).toBe(s2);
+  expect(activePaletteSession(state, "grid", 1)).toBe(s1);
+});
+
+test("extractSessionMilestones extracts waypoints, compactions, and errors with stream anchor ids", () => {
+  const session = {
+    id: "s-ms",
+    messages: [
+      { msg_id: "u1", role: "user", content: [{ type: "text", text: "Implement the owner sheet redesign" }], timestamp: Math.floor(Date.UTC(2026, 11, 6, 21, 10) / 1000) },
+      { msg_id: "a1", role: "assistant", content: [{ type: "text", text: "Done implementing." }] },
+      { _type: "compaction", text: "Compacted 80% to 35%" },
+      { msg_id: "u2", role: "user", content: [{ type: "text", text: "Run verification checks" }], timestamp: Math.floor(Date.UTC(2026, 11, 6, 21, 20) / 1000) },
+    ],
+  };
+  const ms = extractSessionMilestones(session);
+  expect(ms.length).toBeGreaterThanOrEqual(2);
+  expect(ms.some((m) => m.kind === "user" && m.text.includes("owner sheet redesign"))).toBe(true);
+  expect(ms.some((m) => m.kind === "user" && m.text.includes("verification checks"))).toBe(true);
+  for (const m of ms) expect(typeof m.id).toBe("string");
+
+  expect(filterMilestones(ms, "verification")).toHaveLength(1);
+  expect(filterMilestones(ms, "nope")).toHaveLength(0);
 });

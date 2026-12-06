@@ -5,7 +5,7 @@ import { Button } from "../../primitives/Button/Button.jsx";
 import { useStore } from "../../hooks/useStore.js";
 import { ownersSlice } from "../../data/owners.js";
 import { ownerEditBody, ownerState, sameSendTargets, sendCandidates, sendTargets } from "../../data/owners-model.js";
-import { OwnerAvatarFor, ownerAvatar, storedAvatar } from "./OwnerAvatar.jsx";
+import { OwnerAvatar, OwnerAvatarFor, ownerAvatar, storedAvatar } from "./OwnerAvatar.jsx";
 import { OwnerCallLevel } from "./CallLevel.jsx";
 import { OwnerIdentityPicker } from "./OwnerIdentityPicker.jsx";
 
@@ -33,52 +33,67 @@ import { OwnerIdentityPicker } from "./OwnerIdentityPicker.jsx";
    other owners. It saves with the rest of the form: removing an owner there
    is a revocation, and one Save is the moment it is decided. */
 
-// SendTo — the owners this one can send tasks to, × to take one out, and
-// "+ Add" opening the others in place (no popover over the panel).
+// SendTo — the owners this one can send tasks to, as compact chips with × to
+// take one out, and "+ Add" revealing candidate chips inline (no popover over
+// the panel).
 function SendTo({ owner, owners, ids, onChange, phone }) {
   const [adding, setAdding] = useState(false);
   const targets = sendTargets(owner, owners, ids);
   const candidates = sendCandidates(owner, owners, ids);
-  const size = phone ? 24 : 20;
+  const size = phone ? 22 : 20;
   return (
-    <div class="ow-field">
-      <span class="ow-label">Can send tasks to</span>
-      <div class="ow-sendto" role="group" aria-label="Can send tasks to">
+    <div class="ow-card">
+      <div class="ow-card-head">
+        <span class="ow-label">Can send tasks to</span>
+        {(targets.length > 0 || candidates.length > 0) && (
+          <span class="ow-card-meta">{targets.length} allowed</span>
+        )}
+      </div>
+      <div class="ow-chips" role="group" aria-label="Can send tasks to">
         {targets.map((o) => (
-          <div class="ow-sendto-row" key={o.id}>
+          <span class="ow-chip" key={o.id}>
             <OwnerAvatarFor owner={o} state={ownerState(o)} size={size} />
-            <span class="ow-entry-t">{o.name}</span>
+            <span class="ow-chip-t">{o.name}</span>
             <button
               type="button"
-              class="ow-sendto-x"
+              class="ow-chip-x"
               aria-label={`Remove ${o.name}`}
               title={`Remove ${o.name}`}
               onClick={() => onChange(ids.filter((id) => id !== o.id))}
             >
-              <X aria-hidden="true" />
+              <X size={13} aria-hidden="true" />
             </button>
-          </div>
-        ))}
-        {adding && candidates.map((o) => (
-          <button
-            type="button"
-            class="ow-entry ow-sendto-pick"
-            key={o.id}
-            onClick={() => { onChange([...ids, o.id]); setAdding(false); }}
-          >
-            <OwnerAvatarFor owner={o} state={ownerState(o)} size={size} />
-            <span class="ow-entry-t">{o.name}</span>
-            <Plus aria-hidden="true" />
-          </button>
+          </span>
         ))}
         {candidates.length > 0 && (
-          <button type="button" class="ow-entry ow-sendto-add" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-            {adding ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
-            <span class="ow-entry-t">{adding ? "Cancel" : "Add"}</span>
+          <button
+            type="button"
+            class="ow-chip-add"
+            aria-expanded={adding}
+            onClick={() => setAdding(!adding)}
+          >
+            {adding ? <X size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
+            <span>{adding ? "Done" : "Add"}</span>
           </button>
         )}
-        {!targets.length && !candidates.length && <p class="ow-hint ow-sendto-none">There are no other owners yet.</p>}
+        {!targets.length && !candidates.length && <p class="ow-hint">There are no other owners yet.</p>}
       </div>
+      {adding && candidates.length > 0 && (
+        <div class="ow-chips ow-chips-pick">
+          {candidates.map((o) => (
+            <button
+              type="button"
+              class="ow-chip-add is-pick"
+              key={o.id}
+              onClick={() => { onChange([...ids, o.id]); if (candidates.length === 1) setAdding(false); }}
+            >
+              <OwnerAvatarFor owner={o} state={ownerState(o)} size={18} />
+              <span>{o.name}</span>
+              <Plus size={12} aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      )}
       {!targets.length && candidates.length > 0 && !adding && (
         <p class="ow-hint">Add the owners it can send tasks to without asking you.</p>
       )}
@@ -108,55 +123,95 @@ export function EditOwner({ owner, onSave, onClose, phone }) {
     || avatar.color !== current.color
     || avatar.tone !== current.tone
     || !sameSendTargets(sendTo, savedSendTo);
+  const resetDraft = () => {
+    setName(owner.name);
+    setAvatar(current);
+    setSendTo(savedSendTo);
+    setFailure(null);
+  };
+
   return (
-    <div class="ow-form">
-      <OwnerIdentityPicker
-        name={name}
-        shape={avatar.shape}
-        color={avatar.color}
-        tone={avatar.tone}
-        seedKey={owner.codebase_key || owner.name}
-        onShape={(shape) => setAvatar({ ...avatar, shape })}
-        onColor={(color) => setAvatar({ ...avatar, color })}
-        onTone={(tone) => setAvatar({ ...avatar, tone })}
-      />
-      <label class="ow-field">
-        <span class="ow-label">Name</span>
-        <Field
-          variant="box"
-          size="lg"
-          value={name}
-          onInput={(event) => setName(event.currentTarget.value)}
-          aria-label="Owner name"
+    <div class="ow-edit-shell">
+      <div class="ow-edit-scroll">
+        <div class="ow-id-card">
+          <div class="ow-id-avatar-wrap">
+            <OwnerAvatar
+              shape={avatar.shape}
+              color={avatar.color}
+              tone={avatar.tone}
+              seedKey={owner.codebase_key || owner.name}
+              state="idle"
+              size={44}
+              follow
+            />
+          </div>
+          <label class="ow-id-name-col">
+            <span class="ow-label">Name</span>
+            <Field
+              variant="box"
+              size="lg"
+              value={name}
+              onInput={(event) => setName(event.currentTarget.value)}
+              aria-label="Owner name"
+            />
+          </label>
+        </div>
+
+        <OwnerIdentityPicker
+          tabbed
+          name={name}
+          shape={avatar.shape}
+          color={avatar.color}
+          tone={avatar.tone}
+          seedKey={owner.codebase_key || owner.name}
+          onShape={(shape) => setAvatar({ ...avatar, shape })}
+          onColor={(color) => setAvatar({ ...avatar, color })}
+          onTone={(tone) => setAvatar({ ...avatar, tone })}
         />
-      </label>
-      <SendTo owner={owner} owners={owners} ids={sendTo} onChange={setSendTo} phone={phone} />
-      <OwnerCallLevel owner={owner} />
-      <div class="ow-form-foot">
-        {failure && <p class="ow-fail" role="alert">{failure}</p>}
-        <Button
-          variant="accent"
-          size="lg"
-          className="ow-cta"
-          disabled={busy || !cleanName || !changed}
-          onClick={async () => {
-            setBusy(true);
-            setFailure(null);
-            try {
-              await onSave?.(ownerEditBody(owner, { name: cleanName, avatar: storedAvatar(avatar), sendTo }));
-              onClose?.();
-            } catch (error) {
-              // Owners' errors are plain text after the status.
-              setFailure(String(error.message || error).replace(/^\d{3}:\s*/, ""));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {busy ? "Saving…" : "Save changes"}
-        </Button>
+
+        <SendTo owner={owner} owners={owners} ids={sendTo} onChange={setSendTo} phone={phone} />
+
+        <div class="ow-card">
+          <OwnerCallLevel owner={owner} instantNote />
+        </div>
       </div>
-      {phone && <div class="ow-form-pad" aria-hidden="true" />}
+
+      <div class="ow-sticky-foot">
+        {failure && <p class="ow-fail" role="alert">{failure}</p>}
+        <div class="ow-sticky-row">
+          {changed && (
+            <button
+              type="button"
+              class="ow-btn ow-reset-btn"
+              disabled={busy}
+              onClick={resetDraft}
+            >
+              Reset
+            </button>
+          )}
+          <Button
+            variant="accent"
+            size="lg"
+            className="ow-cta"
+            disabled={busy || !cleanName || !changed}
+            onClick={async () => {
+              setBusy(true);
+              setFailure(null);
+              try {
+                await onSave?.(ownerEditBody(owner, { name: cleanName, avatar: storedAvatar(avatar), sendTo }));
+                onClose?.();
+              } catch (error) {
+                // Owners' errors are plain text after the status.
+                setFailure(String(error.message || error).replace(/^\d{3}:\s*/, ""));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? "Saving…" : changed ? "Save changes" : "Saved"}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -41,7 +41,7 @@ export function DesktopShell({ version, children }) {
   const [providerFocus, setProviderFocus] = useState(null);
   useEffect(() => subscribeProviderSettings((request) => {
     consumeProviderSettings(request.seq);
-    setProviderFocus(request);
+    setProviderFocus(request.root ? null : request);
     setGlobalSettingsOpen(true);
   }), []);
   // New owner is a centred modal here, not a page of the sidebar: the column

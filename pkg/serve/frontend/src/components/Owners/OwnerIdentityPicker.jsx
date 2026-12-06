@@ -1,3 +1,4 @@
+import { useState } from "preact/hooks";
 import { AVATAR_COLORS, AVATAR_SHAPES, AVATAR_TONES, OwnerAvatar } from "./OwnerAvatar.jsx";
 import { OwnerFace, faceBodyColor } from "./OwnerFace.jsx";
 
@@ -26,7 +27,100 @@ import { OwnerFace, faceBodyColor } from "./OwnerFace.jsx";
    performing instead of offering. Unchosen shapes are grey so the one in
    colour IS the choice, and the colour dots are the body colour the face
    actually wears, not the palette token behind it. */
-export function OwnerIdentityPicker({ name, shape, color, tone = "deep", seedKey, onShape, onColor, onTone }) {
+export function OwnerIdentityPicker({
+  name, shape, color, tone = "deep", seedKey, onShape, onColor, onTone, tabbed = false,
+}) {
+  const [tab, setTab] = useState("shape");
+
+  if (tabbed) {
+    return (
+      <div class="ow-card ow-idp-card">
+        <div class="ow-card-head">
+          <span class="ow-label">Appearance</span>
+          <div class="ow-tabs-sm" role="tablist" aria-label="Appearance attribute">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "shape"}
+              class={`ow-tab-sm${tab === "shape" ? " is-on" : ""}`}
+              onClick={() => setTab("shape")}
+            >
+              Shape
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "color"}
+              class={`ow-tab-sm${tab === "color" ? " is-on" : ""}`}
+              onClick={() => setTab("color")}
+            >
+              Colour &amp; tone
+            </button>
+          </div>
+        </div>
+        {tab === "shape" ? (
+          <div class="ow-idp-row is-shapes" role="radiogroup" aria-label="Avatar shape">
+            {AVATAR_SHAPES.map((s) => (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={s === shape}
+                aria-label={s}
+                class={`ow-swatch${s === shape ? " is-on" : ""}`}
+                key={s}
+                onClick={() => onShape(s)}
+              >
+                <OwnerFace
+                  shape={s}
+                  color={color}
+                  tone={tone}
+                  seedKey={seedKey}
+                  muted={s !== shape}
+                  gaze={[0, 0]}
+                  size={28}
+                />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div class="ow-idp-color-stack">
+            <div class="ow-idp-row is-colours" role="radiogroup" aria-label="Avatar colour">
+              {AVATAR_COLORS.map((c) => (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={c.id === color}
+                  aria-label={c.id}
+                  class={`ow-swatch is-colour${c.id === color ? " is-on" : ""}`}
+                  key={c.id}
+                  onClick={() => onColor(c.id)}
+                >
+                  <span class="ow-swatch-c" style={`--ow-sw-c:${faceBodyColor(c.id, tone)}`} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+            <div class="ow-tone-row" role="radiogroup" aria-label="Avatar tone">
+              {AVATAR_TONES.map((t) => (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={t === tone}
+                  aria-label={t}
+                  class={`ow-tone-btn${t === tone ? " is-on" : ""}`}
+                  key={t}
+                  onClick={() => onTone(t)}
+                >
+                  <span class="ow-swatch-c is-sm" style={`--ow-sw-c:${faceBodyColor(color, t)}`} aria-hidden="true" />
+                  <span>{t}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div class="ow-idp">
       <div class="ow-idp-preview">

@@ -494,7 +494,7 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
   const [providerFocus, setProviderFocus] = useState(null);
   useEffect(() => subscribeProviderSettings((request) => {
     consumeProviderSettings(request.seq);
-    setProviderFocus(request);
+    setProviderFocus(request.root ? null : request);
     if (store.get().drawerOpen) {
       settingsPendingRef.current = true;
       closeDrawer();

@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "preact/hooks";
+import { Pencil } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { registerOverlay } from "../../data/overlays.js";
 import {
-  artifactsVerdict, closeSessionPanel, mcpVerdict, panelPageParent, panelPageTitle, parsePanelPage, runFacts,
+  artifactsVerdict, closeSessionPanel, mcpVerdict, ownerBookVerdict, ownerOverviewVerdict,
+  ownerTelemetryStrip, panelPageParent, panelPageTitle, parsePanelPage, runFacts,
   focusPanelSubpage, ownerIdentity, panelAccessibleName, setSessionPanelPage, splitPath, usageVerdict,
 } from "../../data/session-panel.js";
+import { ownerRows } from "../../data/owners-model.js";
 import { endListVisit, listMark, markListSeen, selectSessionTasks, tasksSlice, watchSessionTasks } from "../../data/tasks.js";
 import { sessionTasksVerdict } from "../../data/tasks-model.js";
 import { SessionTasksPage } from "../Tasks/SessionTasksPage.jsx";
@@ -16,7 +19,7 @@ import { sessionTitle, shortPath } from "../../data/util/format.js";
 import { renameSession } from "../../data/session-actions.js";
 import { addToast } from "../../data/notifications.js";
 import { OwnerPanelAvatar, OwnerPanelPage } from "../Owners/Owners.jsx";
-import { ownersSlice } from "../../data/owners.js";
+import { loadOwnerBook, ownersSlice } from "../../data/owners.js";
 import "./SessionPanel.css";
 
 // SessionPanel — the session's DOSSIER, in a right-hand drawer.
@@ -67,13 +70,18 @@ function GoIcon() {
   );
 }
 
-function PanelRow({ id, title, verdict = "", warn, tone, onOpen }) {
-  const verdictTone = warn ? (tone === "warn" ? " is-warn-soft" : " is-warn") : "";
+function PanelRow({ id, title, verdict = "", warn, tone, dot = "", onOpen }) {
+  const verdictTone = warn ? (tone === "warn" ? " is-warn-soft" : " is-warn") : (tone === "good" ? " is-good" : "");
   return (
     <button type="button" class="zl-prow" onClick={() => onOpen(id)} aria-label={verdict ? `${title}: ${verdict}` : title}>
       <svg class="zl-prow-ico" viewBox="0 0 16 16" aria-hidden="true">{PANEL_ICONS[id]}</svg>
       <span class="zl-prow-t">{title}</span>
-      {verdict && <span class={`zl-prow-v zl-data${verdictTone}`}>{verdict}</span>}
+      {verdict && (
+        <span class={`zl-prow-v zl-data${verdictTone}`}>
+          {dot && <span class={`zl-prow-dot is-${dot}`} aria-hidden="true" />}
+          {verdict}
+        </span>
+      )}
       <GoIcon />
     </button>
   );
@@ -223,9 +231,27 @@ export function SessionPanel({
   if (!session) return null;
 
   const isOwner = session.kind === "owner";
+  const ownersData = useStore(ownersSlice);
+  const allSessions = useStore((s) => s.sessions);
+  const ownerRow = isOwner
+    ? ownerRows(ownersData.list, allSessions).find((o) => o.session_id === session.id) || null
+    : null;
+  const ownerId = isOwner ? ownerIdentity(ownerRow, session) : null;
+  const overviewRow = isOwner ? ownerOverviewVerdict(ownerRow) : null;
+  const bookLoaded = isOwner && ownerRow && ownersData.bookOwnerId === ownerRow.id && ownersData.bookStatus === "ready";
+  const bookText = isOwner ? ownerBookVerdict(ownersData.bookFiles, bookLoaded) : "";
+  const ownerStats = isOwner ? ownerTelemetryStrip(session) : [];
+
+  useEffect(() => {
+    if (!open || sub || !isOwner || !ownerRow?.id || inline) return;
+    if (ownersData.bookOwnerId === ownerRow.id && ownersData.bookStatus !== "idle") return;
+    loadOwnerBook(ownerRow.id);
+  }, [open, sub, isOwner, ownerRow?.id, inline]);
+
   const panelName = panelAccessibleName(session, page);
   const facts = factList || runFacts(session);
   const mcp = mcpVerdict(session);
+  const mcpDot = mcp && !mcp.warn ? "green" : "";
   const usageRow = usageVerdict(session, usage);
 
   return (
@@ -245,7 +271,7 @@ export function SessionPanel({
       inert={!open}
       style={style}
     >
-      <div class={`zl-side-head${sub ? " is-sub" : ""}`}>
+      <div class={`zl-side-head${sub ? " is-sub" : ""}${!sub && isOwner ? " is-owner" : ""}`}>
         {sub ? (
           <>
             {parent && (
@@ -262,12 +288,43 @@ export function SessionPanel({
               </button>
             )}
             <h2 class="zl-side-title is-page" key={page}>{panelPageTitle(page)}</h2>
+            {page === "overview" && isOwner && (
+              <button
+                type="button"
+                class="zl-head-act"
+                onClick={() => goPage("ownerEdit")}
+                aria-label="Edit owner"
+              >
+                <Pencil size={13} aria-hidden="true" />
+                <span>Edit</span>
+              </button>
+            )}
+          </>
+        ) : isOwner ? (
+          <>
+            <OwnerPanelAvatar session={session} size={36} />
+            <div class="zl-owner-head-id">
+              <div class="zl-owner-head-row">
+                <span class="zl-owner-head-name">{ownerId.name}</span>
+                <span class="zl-owner-role">Owner</span>
+              </div>
+              <div class="zl-owner-head-path zl-data">
+                {ownerId.dir && <span class="zl-path-dir">{ownerId.dir}</span>}
+                {ownerId.base}
+              </div>
+            </div>
+            <button
+              type="button"
+              class="zl-head-ico"
+              onClick={() => goPage("ownerEdit")}
+              aria-label="Edit owner"
+              title="Edit owner"
+            >
+              <Pencil size={15} aria-hidden="true" />
+            </button>
           </>
         ) : (
-          <>
-            {isOwner && <OwnerPanelAvatar session={session} />}
-            <span class="zl-side-title is-eyebrow">{isOwner ? "This owner" : "This session"}</span>
-          </>
+          <span class="zl-side-title is-eyebrow">This session</span>
         )}
         <button type="button" class="zl-x" onClick={close} aria-label="Close">
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -279,7 +336,7 @@ export function SessionPanel({
       {sub && TASK_PAGE_KINDS.has(parsePanelPage(page).kind) ? (
         <SessionTasksPage key={page} session={session} page={page} sheet={sheet} goPage={goPage} />
       ) : sub ? (
-        <div class="zl-panel-body is-sub" key={page}>
+        <div class={`zl-panel-body is-sub${page === "ownerEdit" ? " is-edit" : ""}`} key={page}>
           {page === "usage" && (
             <UsagePage
               session={session}
@@ -295,11 +352,62 @@ export function SessionPanel({
             <OwnerPanelPage session={session} page={page} phone={variant === "sheet"} />
           )}
         </div>
+      ) : isOwner ? (
+        <>
+          {ownerStats.length > 0 && (
+            <div class="zl-stats" style={{ gridTemplateColumns: `repeat(${ownerStats.length}, 1fr)` }} aria-label="Owner telemetry">
+              {ownerStats.map((stat) => (
+                <div class="zl-stat" key={stat.id}>
+                  <span class="zl-stat-k">{stat.label}</span>
+                  <span class={`zl-stat-v zl-data${stat.warn ? " is-warn" : ""}`}>{stat.value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div class="zl-panel-body is-owner-root">
+            <div class="zl-section-label">Workspace</div>
+            <div class="zl-prows-group">
+              <PanelRow
+                id="overview"
+                title="Overview"
+                verdict={overviewRow?.text || ""}
+                warn={overviewRow?.warn}
+                tone={overviewRow?.tone}
+                dot={overviewRow?.dot || ""}
+                onOpen={goPage}
+              />
+              <TasksRow sessionId={session.id} onOpen={goPage} />
+              <PanelRow id="book" title="Book" verdict={bookText} onOpen={goPage} />
+            </div>
+            <div class="zl-section-label">Session</div>
+            <div class="zl-prows-group">
+              <PanelRow
+                id="usage"
+                title="Usage"
+                verdict={usageRow.text}
+                warn={usageRow.warn}
+                tone={usageRow.tone}
+                onOpen={goPage}
+              />
+              {mcp && (
+                <PanelRow
+                  id="mcp"
+                  title="MCP"
+                  verdict={mcp.text}
+                  warn={mcp.warn}
+                  tone={mcp.warn ? mcp.tone : "good"}
+                  dot={mcpDot}
+                  onOpen={goPage}
+                />
+              )}
+              <ArtifactsRow sessionId={session.id} items={artifacts} />
+            </div>
+          </div>
+        </>
       ) : (
         <>
           <div class="zl-panel-body">
-            {!isOwner && <SessionIdentity session={session} inline={inline} />}
-            {isOwner && <OwnerIdentity session={session} />}
+            <SessionIdentity session={session} inline={inline} />
             {facts.length > 0 && (
               <dl class="zl-facts is-run">
                 {facts.map((fact) => (
@@ -310,10 +418,8 @@ export function SessionPanel({
                 ))}
               </dl>
             )}
-            <div class="zl-prows">
+            <div class="zl-prows-group is-session">
               <TasksRow sessionId={session.id} onOpen={goPage} />
-              {isOwner && <PanelRow id="overview" title="Overview" onOpen={goPage} />}
-              {isOwner && <PanelRow id="book" title="Book" onOpen={goPage} />}
               <PanelRow
                 id="usage"
                 title="Usage"
@@ -323,12 +429,20 @@ export function SessionPanel({
                 onOpen={goPage}
               />
               {mcp && (
-                <PanelRow id="mcp" title="MCP" verdict={mcp.text} warn={mcp.warn} tone={mcp.tone} onOpen={goPage} />
+                <PanelRow
+                  id="mcp"
+                  title="MCP"
+                  verdict={mcp.text}
+                  warn={mcp.warn}
+                  tone={mcp.warn ? mcp.tone : "good"}
+                  dot={mcpDot}
+                  onOpen={goPage}
+                />
               )}
               <ArtifactsRow sessionId={session.id} items={artifacts} />
             </div>
           </div>
-          {!isOwner && <LifecycleActions session={session} inline={inline} />}
+          <LifecycleActions session={session} inline={inline} />
         </>
       )}
     </aside>
