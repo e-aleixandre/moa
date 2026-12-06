@@ -21,7 +21,7 @@ mock.module("preact/hooks", () => ({
   useMemo(f) { return f(); },
 }));
 
-const { ProviderRow } = await import("./ProvidersPage.jsx");
+const { AntigravityRow, ProviderRow } = await import("./ProvidersPage.jsx");
 const { IDLE } = await import("./provider-row-controller.js");
 const { PROVIDER_ROWS } = await import("./providers-model.js");
 
@@ -299,4 +299,42 @@ test("an account label is cut by the layout and whole in the title, never by cod
   expect(text(name)).toBe(long);
   const css = readFileSync(new URL("./ProvidersPage.css", import.meta.url), "utf8");
   expect(css).toMatch(/\.zl-prov-acct-n \{[^}]*text-overflow: ellipsis/);
+});
+
+function renderAntigravity({ initialUsage = null, initialReading = false } = {}) {
+  return expand({ type: AntigravityRow, props: { initialUsage, initialReading } });
+}
+
+test("AntigravityRow renders quota bars, signed_out, not_installed, unavailable, and reading states", () => {
+  const ready = renderAntigravity({
+    initialUsage: {
+      available: true,
+      providers: {
+        antigravity: {
+          quotas: [
+            { id: "gemini-5h", period_kind: "five_hour", utilization: 10 },
+            { id: "gemini-weekly", period_kind: "week", utilization: 2 },
+          ],
+        },
+      },
+    },
+  });
+  expect(text(ready)).toContain("Antigravity (Gemini)");
+  expect(text(ready)).toContain("Signed in via agy CLI");
+  expect(text(ready)).toContain("10%");
+  expect(text(ready)).toContain("2%");
+  expect(buttons(ready).map((b) => text(b).trim())).toEqual(["Refresh"]);
+
+  const signedOut = renderAntigravity({ initialUsage: { provider_status: { antigravity: { reason: "signed_out" } } } });
+  expect(text(signedOut)).toContain("agy acp --login");
+
+  const notInstalled = renderAntigravity({ initialUsage: { provider_status: { antigravity: { reason: "not_installed" } } } });
+  expect(text(notInstalled)).toContain("not installed");
+
+  const unavailable = renderAntigravity({ initialUsage: { provider_status: { antigravity: { reason: "temporarily_unavailable" } } } });
+  expect(text(unavailable)).toContain("temporarily unavailable");
+
+  const reading = renderAntigravity({ initialUsage: null, initialReading: true });
+  expect(text(reading)).toContain("Reading quota…");
+  expect(buttons(reading)[0].props.disabled).toBe(true);
 });

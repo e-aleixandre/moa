@@ -1,7 +1,7 @@
 // providers-model.test.js — what each row says and offers, owner vs device.
 import { test, expect } from "bun:test";
 import {
-  REPLACE_NOTICE, accountBars, accountReading, accountUsageNote, removeAccountWarning, flowErrorCopy, providersValue, replaceNotice, rowActions, rowReading,
+  REPLACE_NOTICE, accountBars, accountReading, accountUsageNote, antigravityQuotaView, antigravityStatusLine, removeAccountWarning, flowErrorCopy, providersValue, replaceNotice, rowActions, rowReading,
 } from "./providers-model.js";
 
 const row = (over = {}) => ({
@@ -119,4 +119,44 @@ test("only the last account with a key beside it warns on removal", () => {
   expect(removeAccountWarning(one)).toMatch(/paid with the API key/);
   expect(removeAccountWarning({ ...one, accounts: ACCOUNTS })).toBe("");
   expect(removeAccountWarning({ ...one, plan_api_key: undefined })).toBe("");
+});
+
+test("antigravityQuotaView maps quotas and provider statuses cleanly", () => {
+  const ready = antigravityQuotaView({
+    available: true,
+    providers: {
+      antigravity: {
+        stale: false,
+        quotas: [
+          { id: "gemini-5h", period_kind: "five_hour", utilization: 10.4, period_end: "2026-12-06T12:00:00Z" },
+          { id: "gemini-weekly", period_kind: "week", utilization: 2.6, period_end: "2026-12-13T08:00:00Z" },
+          { id: "3p-5h", label: "Claude/GPT 5h", period_kind: "five_hour", utilization: 40 },
+        ],
+      },
+    },
+  });
+  expect(ready).toEqual({
+    state: "ready",
+    stale: false,
+    bars: [
+      { id: "gemini-5h", label: "5h", pct: 10, resetsAt: "2026-12-06T12:00:00Z" },
+      { id: "gemini-weekly", label: "Week", pct: 3, resetsAt: "2026-12-13T08:00:00Z" },
+      { id: "3p-5h", label: "Claude/GPT 5h", pct: 40, resetsAt: null },
+    ],
+  });
+  expect(antigravityStatusLine(ready, false)).toEqual({ text: "Signed in via agy CLI", tone: "ok" });
+
+  const signedOut = antigravityQuotaView({ available: false, provider_status: { antigravity: { reason: "signed_out" } } });
+  expect(signedOut.state).toBe("signed_out");
+  expect(antigravityStatusLine(signedOut, false).text).toContain("agy acp --login");
+
+  const notInstalled = antigravityQuotaView({ provider_status: { antigravity: { reason: "not_installed" } } });
+  expect(notInstalled.state).toBe("not_installed");
+  expect(antigravityStatusLine(notInstalled, false).text).toContain("not installed");
+
+  const unavail = antigravityQuotaView({ provider_status: { antigravity: { reason: "temporarily_unavailable" } } });
+  expect(unavail.state).toBe("unavailable");
+  expect(antigravityStatusLine(unavail, false).text).toContain("temporarily unavailable");
+
+  expect(antigravityStatusLine({ state: "idle", bars: [], stale: false }, true)).toEqual({ text: "Reading quota…", tone: "muted" });
 });

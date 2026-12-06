@@ -22,12 +22,15 @@ func Installed() bool {
 
 var signedOutText = regexp.MustCompile(`(?i)log ?in|sign ?in|not authenticated|unauthenticated|authenticate`)
 
-// ReadUsage is the plan quota agy reports for /usage in print mode, which
+// ReadUsage is the plan quota agy reports via `agy usage --json`, which
 // answers without a turn: no quota spent and no conversation opened. The
 // Gemini group comes first (its 5h, then its week); the Claude and GPT group
 // follows only once it has been used.
 func ReadUsage(ctx context.Context) (*usage.Snapshot, error) {
-	cmd := exec.CommandContext(ctx, agyBinary(), "-p", "/usage", "--output-format", "json")
+	if !Installed() {
+		return nil, usage.ErrNotInstalled
+	}
+	cmd := exec.CommandContext(ctx, agyBinary(), "usage", "--json")
 	cmd.Dir, _ = os.UserHomeDir()
 	// At the deadline the whole process group goes where the platform has
 	// one (killGroupOnCancel), helpers that hold the output included, and Run
@@ -37,6 +40,9 @@ func ReadUsage(ctx context.Context) (*usage.Snapshot, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
+	if errors.Is(runErr, exec.ErrNotFound) || errors.Is(runErr, os.ErrNotExist) {
+		return nil, usage.ErrNotInstalled
+	}
 	var out struct {
 		Status  string `json:"status"`
 		Command struct {
@@ -60,7 +66,7 @@ func ReadUsage(ctx context.Context) (*usage.Snapshot, error) {
 		if signedOutText.Match(stdout.Bytes()) || signedOutText.Match(stderr.Bytes()) {
 			return nil, usage.ErrSignedOut
 		}
-		return nil, errors.Join(errors.New("antigravity: /usage gave no quota"), runErr, parseErr)
+		return nil, errors.Join(errors.New("antigravity: usage gave no quota"), runErr, parseErr)
 	}
 	s := &usage.Snapshot{Provider: ProviderName, AuthKind: "oauth", Stability: "private_best_effort", FetchedAt: time.Now()}
 	for _, third := range []bool{false, true} {
@@ -105,7 +111,7 @@ func ReadUsage(ctx context.Context) (*usage.Snapshot, error) {
 		}
 	}
 	if len(s.Quotas) == 0 {
-		return nil, fmt.Errorf("antigravity: /usage gave no Gemini quota")
+		return nil, fmt.Errorf("antigravity: usage gave no Gemini quota")
 	}
 	return s, nil
 }

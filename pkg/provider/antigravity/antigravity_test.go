@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -423,5 +424,10 @@ func TestReadUsage(t *testing.T) {
 	t.Setenv("FAKE_AGY_USAGE", "signed_out")
 	if _, err := ReadUsage(context.Background()); !errors.Is(err, usage.ErrSignedOut) {
 		t.Errorf("signed out: %v", err)
+	}
+
+	t.Setenv("MOA_AGY_BIN", filepath.Join(t.TempDir(), "missing-agy"))
+	if _, err := ReadUsage(context.Background()); !errors.Is(err, usage.ErrNotInstalled) {
+		t.Errorf("not installed: %v", err)
 	}
 }

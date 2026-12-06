@@ -1061,6 +1061,7 @@ func (m *Manager) deleteSession(id string) (err error) {
 		}
 		m.forgetUnseen(id)
 		m.forgetSecretBatches(id)
+		m.antigravityMCP.revoke(id)
 		_ = removeSessionAttachDir(id)
 		if m.attachStore != nil {
 			if err := m.attachStore.ReleaseSession(id); err != nil {
@@ -1135,6 +1136,7 @@ func (m *Manager) deleteSession(id string) (err error) {
 	sess.mcpLifecycleMu.Lock()
 	sess.closeMCP()
 	sess.mcpLifecycleMu.Unlock()
+	m.antigravityMCP.revoke(id)
 
 	// Cancel session context — stops bridges, subagent jobs, and in-flight runs.
 	// closeMCP already cancelled it; this is idempotent.
@@ -1351,6 +1353,7 @@ func (m *Manager) CloseSession(id string) error {
 	sess.mcpLifecycleMu.Lock()
 	sess.closeMCP()
 	sess.mcpLifecycleMu.Unlock()
+	m.antigravityMCP.revoke(id)
 	sess.infra.sessionCancel()
 	// Close drains the bus's async persistence reactor, so no delayed save can
 	// still be writing when the deferred unreserve lets a resume rebuild this
@@ -1681,6 +1684,7 @@ func (m *Manager) Shutdown() {
 	if m.attention != nil {
 		m.attention.Close()
 	}
+	m.antigravityMCP.close()
 }
 
 // flushOwnerReports hands this session's completed but unreported turns to the

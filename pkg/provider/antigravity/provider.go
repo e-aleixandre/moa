@@ -35,6 +35,10 @@ type Provider struct {
 	// itself (permission mode yolo). agy then runs with its documented
 	// --dangerously-skip-permissions instead of asking. Set by the server.
 	FullAccess func(sessionID string) bool
+	// SessionSetup returns optional official ACP extensions (loopback domain
+	// MCP servers and additive systemPrompt.append context) for a session.
+	// Set by the server.
+	SessionSetup func(sessionID string) SessionConfig
 
 	mu       sync.Mutex
 	sessions map[string]*agySession
@@ -72,27 +76,33 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 		mark = s.mark
 		s.mu.Unlock()
 	}
-	next, ok := newPrompt(req.Messages, mark)
-	if !ok {
-		return nil, core.NoAutoRetry(ErrHistoryDiverged)
+	next, needFreshACP, err := planPrompt(req.Messages, mark)
+	if err != nil {
+		return nil, core.NoAutoRetry(err)
 	}
 	p.rejectDenied(sessionID, req.Messages)
 
-	// A changed permission mode takes effect at the next prompt: agy reads
-	// it at start, so its process is restarted and resumes the conversation.
+	// A changed permission mode, bridged switch back to Antigravity, or updated
+	// MCP/prompt setup takes effect at the next prompt, reopening agy cleanly.
 	fullAccess := p.FullAccess != nil && p.FullAccess(sessionID)
-	if s != nil && next != nil && s.fullAccess != fullAccess && s.quiet() {
+	var setup SessionConfig
+	if p.SessionSetup != nil {
+		setup = p.SessionSetup(sessionID)
+	}
+	if s != nil && next != nil && s.quiet() && (s.fullAccess != fullAccess || needFreshACP || s.configDigest != setup.ConfigDigest) {
 		p.drop(sessionID, s)
 		s = nil
 	}
+	opened := false
 	if s == nil {
 		if next == nil {
 			return nil, core.NoAutoRetry(ErrNothingToSend)
 		}
 		var err error
-		if s, err = p.open(ctx, sessionID, fullAccess); err != nil {
+		if s, err = p.open(ctx, sessionID, fullAccess, needFreshACP, setup); err != nil {
 			return nil, core.NoAutoRetry(err)
 		}
+		opened = true
 	}
 	s.mu.Lock()
 	s.lastUsed = time.Now()
@@ -115,21 +125,33 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 	}
 	if next != nil {
 		s.mu.Lock()
-		// Recomputed under the lock that decides: the turn may have ended
-		// meanwhile and sent the earlier waiting prompt, moving the mark.
-		next, ok = newPrompt(req.Messages, s.mark)
+		if !opened {
+			// Recomputed under the lock that decides: the turn may have ended
+			// meanwhile and sent the earlier waiting prompt, moving the mark.
+			// Avoid overwriting a freshly bridged prompt whose open cleared mark.
+			next, _, err = planPrompt(req.Messages, s.mark)
+			if err != nil {
+				s.mu.Unlock()
+				return nil, core.NoAutoRetry(err)
+			}
+		}
 		switch {
-		case !ok:
-			s.mu.Unlock()
-			return nil, core.NoAutoRetry(ErrHistoryDiverged)
 		case next == nil:
 		case s.turn:
+			if s.fallbackSystemPrefix != "" {
+				next = prependFallbackSystemPrefix(next, s.fallbackSystemPrefix)
+				s.fallbackSystemPrefix = ""
+			}
 			// A message that arrives during a turn waits for it to end: a
 			// session/prompt sent mid-turn can kill the session
 			// (antigravity-cli #1448). It replaces an earlier waiting one,
 			// since it carries every message after the mark.
 			s.waiting = next
 		default:
+			if s.fallbackSystemPrefix != "" {
+				next = prependFallbackSystemPrefix(next, s.fallbackSystemPrefix)
+				s.fallbackSystemPrefix = ""
+			}
 			s.startPrompt(*next)
 		}
 		s.mu.Unlock()
@@ -480,8 +502,9 @@ func (p *Provider) existing(sessionID string) *agySession {
 }
 
 // open starts agy for a moa session and resumes its previous Antigravity
-// conversation when there is one.
-func (p *Provider) open(ctx context.Context, sessionID string, fullAccess bool) (*agySession, error) {
+// conversation when there is one, unless forceNew starts a fresh ACP
+// conversation (e.g. after switching back from another model).
+func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, forceNew bool, setup SessionConfig) (*agySession, error) {
 	p.reaper.Do(func() { go p.reap() })
 	var cwd string
 	if p.CWD != nil {
@@ -491,11 +514,16 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess bool) 
 		cwd, _ = os.UserHomeDir()
 	}
 	args := []string{"acp"}
+	if len(setup.MCPServers) > 0 {
+		// agy only exposes mcpCapabilities.http when running one worker per session.
+		args = append(args, "--process-per-session")
+	}
 	if fullAccess {
 		args = append(args, "--dangerously-skip-permissions")
 	}
 	cmd := exec.Command(agyBinary(), args...)
 	cmd.Dir = cwd
+	setProcessGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -508,8 +536,18 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess bool) 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("antigravity: start agy: %w (install Antigravity CLI and run `agy acp --login`)", err)
 	}
-	entry := loadEntry(sessionID)
-	s := &agySession{key: sessionID, cwd: cwd, cmd: cmd, fullAccess: fullAccess, signal: make(chan struct{}, 1), tools: map[string]*toolState{}, lastUsed: time.Now(), mark: entry.Mark}
+	saved := loadEntry(sessionID)
+	s := &agySession{
+		key:          sessionID,
+		cwd:          cwd,
+		cmd:          cmd,
+		fullAccess:   fullAccess,
+		signal:       make(chan struct{}, 1),
+		tools:        map[string]*toolState{},
+		lastUsed:     time.Now(),
+		mark:         saved.Mark,
+		configDigest: setup.ConfigDigest,
+	}
 	s.onUsage = func(used, size int) {
 		p.mu.Lock()
 		p.usage[sessionID] = [2]int{used, size}
@@ -522,40 +560,112 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess bool) 
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	var initRes struct {
+		AgentCapabilities struct {
+			MCPCapabilities struct {
+				HTTP bool `json:"http"`
+			} `json:"mcpCapabilities"`
+			MCPCapabilitiesSnake struct {
+				HTTP bool `json:"http"`
+			} `json:"mcp_capabilities"`
+			Meta struct {
+				Antigravity struct {
+					SystemPrompt struct {
+						Append bool `json:"append"`
+					} `json:"systemPrompt"`
+				} `json:"antigravity"`
+			} `json:"_meta"`
+		} `json:"agentCapabilities"`
+	}
 	if err := s.conn.call(initCtx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
 		"clientInfo":         map[string]any{"name": "moa", "version": p.Version},
-	}, nil); err != nil {
+	}, &initRes); err != nil {
 		return fail(fmt.Errorf("antigravity: initialize: %w", err))
 	}
-	var res struct {
+	supportsHTTPMCP := initRes.AgentCapabilities.MCPCapabilities.HTTP || initRes.AgentCapabilities.MCPCapabilitiesSnake.HTTP
+	supportsSystemAppend := initRes.AgentCapabilities.Meta.Antigravity.SystemPrompt.Append
+
+	type openRes struct {
 		SessionID     string         `json:"sessionId"`
 		ConfigOptions []configOption `json:"configOptions"`
 	}
+	var res openRes
 	params := map[string]any{"cwd": cwd, "mcpServers": []any{}}
-	resumed := false
-	if prev := entry.ACP; prev != "" {
-		params["sessionId"] = prev
-		if err := s.conn.call(initCtx, "session/resume", params, &res); err == nil {
-			res.SessionID = prev
-			resumed = true
-		} else if entry.Mark != "" {
-			// A new conversation would not know what moa's transcript shows.
-			slog.Warn("antigravity: resume failed", "session", sessionID, "error", err)
-			return fail(ErrResumeFailed)
+	if len(setup.MCPServers) > 0 {
+		if supportsHTTPMCP {
+			servers := make([]MCPServer, len(setup.MCPServers))
+			for i, srv := range setup.MCPServers {
+				if srv.Headers == nil {
+					srv.Headers = []MCPHeader{}
+				}
+				servers[i] = srv
+			}
+			params["mcpServers"] = servers
+		} else {
+			slog.Warn("antigravity: agent did not advertise mcpCapabilities.http; omitting mcpServers", "session", sessionID)
 		}
-		delete(params, "sessionId")
+	}
+	agyMeta := map[string]any{}
+	if supportsHTTPMCP && len(setup.EagerMCPServers) > 0 {
+		agyMeta["eagerMcpServers"] = setup.EagerMCPServers
+	}
+	if setup.SystemAppend != "" {
+		if supportsSystemAppend {
+			agyMeta["systemPrompt"] = map[string]any{"append": setup.SystemAppend}
+		} else {
+			s.fallbackSystemPrefix = setup.SystemAppend
+		}
+	}
+	if len(agyMeta) > 0 {
+		params["_meta"] = map[string]any{"antigravity": agyMeta}
+	}
+
+	callSessionOpen := func(method string) error {
+		err := s.conn.call(initCtx, method, params, &res)
+		var re *rpcError
+		if err != nil && errors.As(err, &re) && re.Code == -32602 && params["_meta"] != nil {
+			slog.Warn("antigravity: session open rejected _meta; retrying without _meta", "method", method, "session", sessionID, "error", err)
+			delete(params, "_meta")
+			if setup.SystemAppend != "" {
+				s.fallbackSystemPrefix = setup.SystemAppend
+			}
+			res = openRes{}
+			err = s.conn.call(initCtx, method, params, &res)
+		}
+		return err
+	}
+
+	resumed := false
+	if !forceNew {
+		if prev := saved.ACP; prev != "" {
+			params["sessionId"] = prev
+			if err := callSessionOpen("session/resume"); err == nil {
+				res.SessionID = prev
+				resumed = true
+			} else if saved.Mark != "" {
+				// A new conversation would not know what moa's transcript shows.
+				slog.Warn("antigravity: resume failed", "session", sessionID, "error", err)
+				return fail(ErrResumeFailed)
+			}
+			delete(params, "sessionId")
+		}
 	}
 	if !resumed {
-		if err := s.conn.call(initCtx, "session/new", params, &res); err != nil {
+		if err := callSessionOpen("session/new"); err != nil {
 			var re *rpcError
 			if errors.As(err, &re) && re.Code == -32000 {
 				return fail(fmt.Errorf("the Antigravity CLI is not signed in: run `agy acp --login` on the server"))
 			}
 			return fail(fmt.Errorf("antigravity: session/new: %w", err))
 		}
-		saveACP(sessionID, res.SessionID)
+		if forceNew {
+			updateEntry(sessionID, func(e *entry) { e.ACP, e.Mark = res.SessionID, "" })
+			s.mark = ""
+		} else {
+			saveACP(sessionID, res.SessionID)
+		}
 	}
 	s.id = res.SessionID
 	s.options = res.ConfigOptions
@@ -683,8 +793,12 @@ func (p *Provider) CompactContext(ctx context.Context, key string) error {
 		if loadEntry(sessionID).Mark == "" {
 			return errors.New("nothing to compact: Gemini has not received a message yet")
 		}
+		var setup SessionConfig
+		if p.SessionSetup != nil {
+			setup = p.SessionSetup(sessionID)
+		}
 		var err error
-		if s, err = p.open(ctx, sessionID, p.FullAccess != nil && p.FullAccess(sessionID)); err != nil {
+		if s, err = p.open(ctx, sessionID, p.FullAccess != nil && p.FullAccess(sessionID), false, setup); err != nil {
 			return core.NoAutoRetry(err)
 		}
 	}

@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -309,5 +310,66 @@ func TestOnDemandPollerReadsOnlyWhenAsked(t *testing.T) {
 		func(context.Context, *http.Client, string) (*Snapshot, error) { return nil, ErrSignedOut })}}
 	if _, st := signedOut.GetAllRefreshing(ctx, refresh); st["antigravity"].Reason != "signed_out" || st["antigravity"].Error != "" {
 		t.Errorf("signed out = %+v", st["antigravity"])
+	}
+
+	notInstalled := &MultiPoller{OnDemand: map[string]*Poller{"antigravity": NewProviderPoller(func(context.Context) (string, bool, error) { return "", true, nil },
+		func(context.Context, *http.Client, string) (*Snapshot, error) { return nil, ErrNotInstalled })}}
+	if _, st := notInstalled.GetAllRefreshing(ctx, refresh); st["antigravity"].Reason != "not_installed" || st["antigravity"].Error != "" {
+		t.Errorf("not installed = %+v", st["antigravity"])
+	}
+}
+
+func TestOnDemandPollerForceGetAndSignedOutClearsStale(t *testing.T) {
+	var runs int
+	var fetchErr error
+	p := NewProviderPollerWithInterval(
+		func(context.Context) (string, bool, error) { return "", true, nil },
+		func(context.Context, *http.Client, string) (*Snapshot, error) {
+			runs++
+			if fetchErr != nil {
+				return nil, fetchErr
+			}
+			return &Snapshot{Provider: "antigravity", AuthKind: "oauth", Quotas: []Quota{{ID: "gemini-5h"}}}, nil
+		},
+		2*time.Minute,
+	)
+	m := &MultiPoller{OnDemand: map[string]*Poller{"antigravity": p}}
+	ctx := context.Background()
+	refresh := map[string]bool{"antigravity": true}
+
+	// First read caches for 2 minutes.
+	if snaps, _ := m.GetAllRefreshing(ctx, refresh); runs != 1 || snaps["antigravity"] == nil {
+		t.Fatalf("first read: runs=%d snap=%v", runs, snaps["antigravity"])
+	}
+	// Normal refresh within 2 minutes reuses cache.
+	if _, _ = m.GetAllRefreshing(ctx, refresh); runs != 1 {
+		t.Fatalf("cached refresh ran fetch: runs=%d", runs)
+	}
+	// ForceGet within 5s debounce still debounces.
+	if _, _ = m.GetAllRefreshingWithForce(ctx, refresh, refresh); runs != 1 {
+		t.Fatalf("force within debounce ran fetch: runs=%d", runs)
+	}
+	// Simulate 6s elapsed: normal Get still caches (2m), ForceGet refreshes!
+	p.mu.Lock()
+	p.fetchedAt = time.Now().Add(-6 * time.Second)
+	p.mu.Unlock()
+	if _, _ = m.GetAllRefreshing(ctx, refresh); runs != 1 {
+		t.Fatalf("normal Get at 6s ran fetch: runs=%d", runs)
+	}
+	if _, _ = m.GetAllRefreshingWithForce(ctx, refresh, refresh); runs != 2 {
+		t.Fatalf("ForceGet at 6s did not refresh: runs=%d", runs)
+	}
+
+	// ErrSignedOut clears any previously cached snapshot instead of serving stale.
+	p.mu.Lock()
+	p.fetchedAt = time.Now().Add(-6 * time.Second)
+	p.mu.Unlock()
+	fetchErr = ErrSignedOut
+	snaps, st := m.GetAllRefreshingWithForce(ctx, refresh, refresh)
+	if snaps["antigravity"] != nil || st["antigravity"].Reason != "signed_out" {
+		t.Fatalf("signed_out after prior snapshot: snaps=%+v st=%+v", snaps, st)
+	}
+	if !errors.Is(p.lastErr, ErrSignedOut) {
+		t.Errorf("lastErr = %v, want ErrSignedOut", p.lastErr)
 	}
 }

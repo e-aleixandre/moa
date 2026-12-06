@@ -5,6 +5,7 @@ package antigravity
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -204,9 +205,9 @@ func TestReviewQueuedMessageLostOnTurnError(t *testing.T) {
 	}
 }
 
-// A model switch is refused once a session has history (bus.SwitchModel); if
-// another assistant's answer is in the history anyway, agy still receives
-// every user message after the last one it got.
+// Returning to Gemini after another provider's turns starts a fresh ACP
+// session and bridges the prior conversation (including both B-to-claude and
+// Claude's answer) so agy does not silently drop Claude's part.
 func TestReviewModelSwitchBackDropsClaudeContext(t *testing.T) {
 	p, wire := startFake(t)
 	t.Setenv("FAKE_AGY_MODE", "plain")
@@ -220,9 +221,39 @@ func TestReviewModelSwitchBackDropsClaudeContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	drain(t, ch)
-	if countPrompts(readWire(wire), "B-to-claude") == 0 {
-		t.Logf("agy never saw B or Claude's answer: its context silently skips the Claude part")
-		t.Fail()
+	w := readWire(wire)
+	if news := strings.Count(w, `"session/new"`); news != 2 {
+		t.Fatalf("session/new count = %d, want 2 after foreign turn:\n%s", news, w)
+	}
+	var prompts []string
+	for _, l := range strings.Split(w, "\n") {
+		if strings.Contains(l, `"session/prompt"`) {
+			prompts = append(prompts, l)
+		}
+	}
+	if len(prompts) < 2 {
+		t.Fatalf("prompts = %d, want >= 2:\n%s", len(prompts), w)
+	}
+	var decoded struct {
+		Params struct {
+			Prompt []struct {
+				Text string `json:"text"`
+			} `json:"prompt"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(prompts[len(prompts)-1]), &decoded); err != nil {
+		t.Fatalf("unmarshal prompt: %v", err)
+	}
+	if len(decoded.Params.Prompt) != 2 {
+		t.Fatalf("prompt blocks = %#v, want 2", decoded.Params.Prompt)
+	}
+	for _, want := range []string{`<prior_conversation_context>`, `B-to-claude`, `claude did work`} {
+		if !strings.Contains(decoded.Params.Prompt[0].Text, want) {
+			t.Errorf("bridge block missing %q:\n%s", want, decoded.Params.Prompt[0].Text)
+		}
+	}
+	if decoded.Params.Prompt[1].Text != "C" {
+		t.Errorf("second block = %q, want C", decoded.Params.Prompt[1].Text)
 	}
 }
 

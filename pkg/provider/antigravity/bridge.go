@@ -1,0 +1,420 @@
+package antigravity
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/e-aleixandre/moa/pkg/core"
+)
+
+const (
+	maxBridgeChars           = 120_000
+	maxBridgeToolResultChars = 2_500
+	maxBridgeToolArgsChars   = 240
+	// nativeCompactionPlaceholder is recorded by pkg/agent.compactNative when
+	// Antigravity compacts its own context. It is not a foreign compaction.
+	nativeCompactionPlaceholder = "Gemini compacted its own context (/compact)."
+
+	bridgeContextOpen  = "<prior_conversation_context>\nThe following is the earlier history of this conversation from before switching to you. Continue naturally from the user's latest message below.\n\n"
+	bridgeContextClose = "</prior_conversation_context>"
+)
+
+// planPrompt decides whether to send only incremental user messages after mark
+// or bridge prior conversation history into a fresh ACP session.
+func planPrompt(msgs []core.Message, mark string) (p *prompt, needFreshACP bool, err error) {
+	if mark != "" {
+		markIdx := -1
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if msgs[i].Role == "user" && messageKey(msgs[i]) == mark {
+				markIdx = i
+				break
+			}
+		}
+		if markIdx >= 0 {
+			for _, m := range msgs[markIdx+1:] {
+				if isForeignAssistant(m) || isRealCompactionSummary(m) {
+					return buildBridgedPrompt(msgs)
+				}
+			}
+			next, _ := newPrompt(msgs, mark)
+			return next, false, nil
+		}
+		if !hasForeignContext(msgs) {
+			return nil, false, ErrHistoryDiverged
+		}
+		return buildBridgedPrompt(msgs)
+	}
+
+	if hasPriorContext(msgs) {
+		return buildBridgedPrompt(msgs)
+	}
+	next, _ := newPrompt(msgs, "")
+	return next, false, nil
+}
+
+func isRealCompactionSummary(m core.Message) bool {
+	if m.Role != "compaction_summary" {
+		return false
+	}
+	text := strings.TrimSpace(extractPlainText(m))
+	return text != "" && text != nativeCompactionPlaceholder
+}
+
+func isForeignAssistant(m core.Message) bool {
+	if m.Role != "assistant" || m.Provider == ProviderName {
+		return false
+	}
+	if m.Provider != "" {
+		return true
+	}
+	if m.RequestedModel != "" && !strings.HasPrefix(m.RequestedModel, modelPrefix) && m.RequestedModel != ProviderName {
+		return true
+	}
+	if m.Model != "" && !strings.HasPrefix(m.Model, modelPrefix) && m.Model != ProviderName {
+		return true
+	}
+	return false
+}
+
+func hasForeignContext(msgs []core.Message) bool {
+	for _, m := range msgs {
+		if isForeignAssistant(m) || isRealCompactionSummary(m) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPriorContext(msgs []core.Message) bool {
+	for _, m := range msgs {
+		if m.Role == "assistant" || isRealCompactionSummary(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildBridgedPrompt packages history prior to the trailing user turns into a
+// <prior_conversation_context> block prepended to the newest user message(s).
+// If no new user prompt blocks follow the last non-user message, it returns
+// (nil, false, nil) so callers return ErrNothingToSend without resetting ACP.
+func buildBridgedPrompt(msgs []core.Message) (*prompt, bool, error) {
+	lastNonUser := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role != "user" {
+			lastNonUser = i
+			break
+		}
+	}
+	if lastNonUser < 0 {
+		next, _ := newPrompt(msgs, "")
+		return next, false, nil
+	}
+
+	prior := msgs[:lastNonUser+1]
+	tail := msgs[lastNonUser+1:]
+
+	var tailBlocks []any
+	lastMark := ""
+	for _, m := range tail {
+		if b := promptBlocks(m); len(b) > 0 {
+			tailBlocks = append(tailBlocks, b...)
+			lastMark = messageKey(m)
+		}
+	}
+	if len(tailBlocks) == 0 {
+		return nil, false, nil
+	}
+
+	transcript := renderBridgedTranscript(prior)
+	if transcript == "" {
+		return &prompt{blocks: tailBlocks, mark: lastMark}, true, nil
+	}
+
+	bridgeBlock := map[string]any{
+		"type": "text",
+		"text": bridgeContextOpen + transcript + bridgeContextClose,
+	}
+	combined := make([]any, 0, 1+len(tailBlocks))
+	combined = append(combined, bridgeBlock)
+	combined = append(combined, tailBlocks...)
+	return &prompt{blocks: combined, mark: lastMark}, true, nil
+}
+
+func renderBridgedTranscript(prior []core.Message) string {
+	const omissionReserve = 80
+	contentLimit := maxBridgeChars - len(bridgeContextOpen) - len(bridgeContextClose) - omissionReserve
+	if contentLimit < 1024 {
+		contentLimit = maxBridgeChars
+	}
+
+	toolBudget := maxBridgeChars / 2
+	// Walk newest-first so recent turns and tool outputs keep the budget.
+	keptRev := make([]string, 0, len(prior))
+	total := 0
+	omitted := 0
+	overflowed := false
+
+	for i := len(prior) - 1; i >= 0; i-- {
+		s := renderBridgeMessage(prior[i], &toolBudget)
+		if s == "" {
+			continue
+		}
+		if overflowed {
+			omitted++
+			continue
+		}
+		if total+len(s) > contentLimit {
+			if total == 0 {
+				keptRev = append(keptRev, bridgeElideMiddleUTF8(s, contentLimit))
+				overflowed = true
+				continue
+			}
+			omitted++
+			overflowed = true
+			continue
+		}
+		keptRev = append(keptRev, s)
+		total += len(s)
+	}
+
+	if len(keptRev) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	if omitted > 0 {
+		fmt.Fprintf(&b, "[...%d earlier messages omitted due to context budget...]\n", omitted)
+	}
+	for i := len(keptRev) - 1; i >= 0; i-- {
+		b.WriteString(keptRev[i])
+	}
+	res := b.String()
+	if !strings.HasSuffix(res, "\n") {
+		res += "\n"
+	}
+	return res
+}
+
+func renderBridgeMessage(m core.Message, toolBudget *int) string {
+	switch m.Role {
+	case "compaction_summary":
+		text := strings.TrimSpace(extractPlainText(m))
+		if text == "" || text == nativeCompactionPlaceholder {
+			return ""
+		}
+		return "[Summary of earlier conversation]: " + text + "\n"
+
+	case "user":
+		var parts []string
+		images := 0
+		for _, c := range m.Content {
+			switch c.Type {
+			case "text":
+				if c.Text != "" && !moaNote(c.Text) {
+					parts = append(parts, c.Text)
+				}
+			case "image":
+				images++
+			}
+		}
+		if len(parts) == 0 && images == 0 {
+			return ""
+		}
+		var b strings.Builder
+		b.WriteString("[User]: ")
+		if len(parts) > 0 {
+			b.WriteString(strings.Join(parts, "\n"))
+		}
+		for i := 0; i < images; i++ {
+			if len(parts) > 0 || i > 0 {
+				b.WriteByte(' ')
+			}
+			b.WriteString("[image attached]")
+		}
+		b.WriteByte('\n')
+		return b.String()
+
+	case "assistant":
+		text := strings.TrimSpace(extractPlainText(m))
+		var toolLines []string
+		for _, c := range m.Content {
+			if c.Type == "tool_call" {
+				toolLines = append(toolLines, formatBridgeToolCall(c))
+			}
+		}
+		if text == "" && len(toolLines) == 0 {
+			return ""
+		}
+		var b strings.Builder
+		b.WriteString("[Assistant]:")
+		if text != "" {
+			b.WriteByte(' ')
+			b.WriteString(text)
+		}
+		b.WriteByte('\n')
+		for _, line := range toolLines {
+			b.WriteString("  ")
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+		return b.String()
+
+	case "tool_result":
+		body := strings.TrimSpace(extractPlainText(m))
+		name := m.ToolName
+		if name == "" {
+			name = "tool"
+		}
+		tag := "Tool result"
+		if m.IsError {
+			tag = "Tool error"
+		}
+		allow := maxBridgeToolResultChars
+		if toolBudget != nil {
+			if *toolBudget <= 0 {
+				allow = 0
+			} else if *toolBudget < allow {
+				allow = *toolBudget
+			}
+		}
+		var rendered string
+		switch {
+		case body == "":
+			if m.IsError {
+				rendered = "failed"
+			} else {
+				rendered = "ok"
+			}
+		case allow == 0:
+			rendered = "[omitted due to tool output budget]"
+		default:
+			rendered = bridgeElideMiddleUTF8(body, allow)
+			if toolBudget != nil {
+				*toolBudget -= len(rendered)
+				if *toolBudget < 0 {
+					*toolBudget = 0
+				}
+			}
+		}
+		return fmt.Sprintf("[%s (%s): %s]\n", tag, name, rendered)
+	}
+	return ""
+}
+
+func formatBridgeToolCall(c core.Content) string {
+	if c.ToolName == MirrorTool || c.ToolName == ApprovalTool {
+		title, _ := c.Arguments["title"].(string)
+		title = strings.TrimSpace(title)
+		var args string
+		if in, ok := c.Arguments["input"]; ok && in != nil {
+			if b, err := json.Marshal(in); err == nil {
+				s := string(b)
+				if s != "" && s != "null" && s != "{}" {
+					args = bridgeTruncateUTF8(s, maxBridgeToolArgsChars)
+				}
+			}
+		}
+		name := title
+		if name == "" {
+			name = c.ToolName
+		}
+		if args != "" {
+			return fmt.Sprintf("[Tool: %s %s]", name, args)
+		}
+		return fmt.Sprintf("[Tool: %s]", name)
+	}
+
+	var args string
+	if len(c.Arguments) > 0 {
+		if b, err := json.Marshal(c.Arguments); err == nil {
+			s := string(b)
+			if s != "" && s != "null" && s != "{}" {
+				args = bridgeTruncateUTF8(s, maxBridgeToolArgsChars)
+			}
+		}
+	}
+	if args != "" {
+		return fmt.Sprintf("[Tool: %s %s]", c.ToolName, args)
+	}
+	return fmt.Sprintf("[Tool: %s]", c.ToolName)
+}
+
+func extractPlainText(m core.Message) string {
+	var parts []string
+	for _, c := range m.Content {
+		if c.Type == "text" && c.Text != "" {
+			parts = append(parts, c.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func bridgeTruncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	const ellipsis = "..."
+	if maxBytes <= len(ellipsis) {
+		return s[:bridgeRuneSafeEnd(s, maxBytes)]
+	}
+	return s[:bridgeRuneSafeEnd(s, maxBytes-len(ellipsis))] + ellipsis
+}
+
+func bridgeElideMiddleUTF8(text string, budget int) string {
+	if budget <= 0 || len(text) <= budget {
+		return text
+	}
+	const markerReserve = 32
+	usable := budget - markerReserve
+	if usable < 2 {
+		return text[:bridgeRuneSafeEnd(text, budget)]
+	}
+	tail := usable * 2 / 5
+	head := usable - tail
+	omitted := len(text) - head - tail
+	if head <= 0 || tail <= 0 || omitted <= 0 {
+		return text[:bridgeRuneSafeEnd(text, budget)]
+	}
+	headEnd := bridgeRuneSafeEnd(text, head)
+	tailStart := bridgeRuneSafeStart(text, len(text)-tail)
+	return text[:headEnd] +
+		fmt.Sprintf("\n… [%d chars elided] …\n", omitted) +
+		text[tailStart:]
+}
+
+func bridgeRuneSafeEnd(s string, i int) int {
+	if i >= len(s) {
+		return len(s)
+	}
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return i
+}
+
+func prependFallbackSystemPrefix(p *prompt, sys string) *prompt {
+	if p == nil || strings.TrimSpace(sys) == "" {
+		return p
+	}
+	block := map[string]any{
+		"type": "text",
+		"text": "<moa_session_context>\n" + sys + "\n</moa_session_context>",
+	}
+	blocks := make([]any, 0, 1+len(p.blocks))
+	blocks = append(blocks, block)
+	blocks = append(blocks, p.blocks...)
+	return &prompt{blocks: blocks, mark: p.mark}
+}
+
+func bridgeRuneSafeStart(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return i
+}

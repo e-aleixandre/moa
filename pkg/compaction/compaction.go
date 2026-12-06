@@ -348,6 +348,12 @@ func renderMessage(m core.AgentMessage, toolBudget *int, perResult int) string {
 		b.WriteByte('\n')
 		for _, c := range m.Content {
 			if c.Type == "tool_call" {
+				if c.ToolName == "antigravity" || c.ToolName == "antigravity_approval" {
+					if title, _ := c.Arguments["title"].(string); strings.TrimSpace(title) != "" {
+						fmt.Fprintf(&b, "  [Tool call: %s — %s]\n", c.ToolName, strings.TrimSpace(title))
+						continue
+					}
+				}
 				fmt.Fprintf(&b, "  [Tool call: %s]\n", c.ToolName)
 			}
 		}

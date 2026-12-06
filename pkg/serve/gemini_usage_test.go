@@ -42,7 +42,7 @@ func TestGeminiUsageReadOnlyWhenAsked(t *testing.T) {
 	}
 	runs := func() int {
 		b, _ := os.ReadFile(wire)
-		return strings.Count(string(b), `{"print":["-p","/usage","--output-format","json"]}`)
+		return strings.Count(string(b), `{"print":["usage","--json"]}`)
 	}
 
 	if body := get("/api/usage"); runs() != 0 || body.Providers["antigravity"] != nil || body.ProviderStatus["antigravity"].Reason != "pending" {
