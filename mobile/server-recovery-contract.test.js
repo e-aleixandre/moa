@@ -40,4 +40,12 @@ test("iOS bridges keep WKHTTPCookieStore on MainActor, offload share inbox I/O, 
 
   expect(recovery).toContain('DispatchQueue(label: "moa.share-inbox"');
   expect(recovery).toContain("DocumentGeneration.shared.current == generation");
+  // bindServer and clearServer bump DocumentGeneration synchronously, so their
+  // responses must read the post-bump generation rather than the pre-switch one.
+  const bindCase = recovery.slice(recovery.indexOf('case "bindServer":'), recovery.indexOf('case "clearServer":'));
+  expect(bindCase).toContain("NativeServerBinding.bind(origin)");
+  expect(bindCase).toContain("respond(id: id, value: [:], generation: DocumentGeneration.shared.current)");
+  const clearCase = recovery.slice(recovery.indexOf('case "clearServer":'), recovery.indexOf('case "peek":'));
+  expect(clearCase).toContain("NativeServerBinding.clear()");
+  expect(clearCase).toContain("respond(id: id, value: [:], generation: DocumentGeneration.shared.current)");
 });

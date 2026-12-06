@@ -395,11 +395,11 @@ private final class ShareInboxMessageHandler: NSObject, WKScriptMessageHandler {
                 guard isLocal(message.frameInfo.securityOrigin) else { throw BridgeError.notAuthorized }
                 let origin = try validatedOrigin(options["origin"] as? String)
                 NativeServerBinding.bind(origin)
-                respond(id: id, value: [:], generation: docGeneration)
+                respond(id: id, value: [:], generation: DocumentGeneration.shared.current)
             case "clearServer":
                 guard isLocal(message.frameInfo.securityOrigin) else { throw BridgeError.notAuthorized }
                 NativeServerBinding.clear()
-                respond(id: id, value: [:], generation: docGeneration)
+                respond(id: id, value: [:], generation: DocumentGeneration.shared.current)
             case "peek":
                 try requireBoundServer(message.frameInfo.securityOrigin)
                 workQueue.async { [weak self] in
