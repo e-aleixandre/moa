@@ -30,6 +30,7 @@ import { LPLab } from "./catalog/lp-lab.jsx";
 import { LP2Lab } from "./catalog/lp2-lab.jsx";
 import { HomeLab } from "./catalog/home-lab.jsx";
 import { ToolsLab, ToolsPhone, LedgerIcons } from "./catalog/tools-lab.jsx";
+import { OwnerSheetLab } from "./catalog/owner-sheet-lab.jsx";
 import { seedCatalogStore } from "./catalog/specimen.js";
 import { installCatalogBackend } from "./catalog/catalog-backend.js";
 import { announceArrivals } from "./data/events.js"; // wake-on-event
@@ -43,6 +44,7 @@ installCatalogBackend({ getSessions: () => store.get().sessions });
 seedCatalogStore();
 
 const LINKS = [
+  { key: "owner-sheet", label: "Owner sheet (new)", href: "?view=owner-sheet" },
   { key: "desktop", label: "Desktop", href: "?view=desktop" },
   { key: "mobile", label: "Phone", href: "?view=mobile" },
   { key: "grid", label: "Grid", href: "?view=grid" },
@@ -112,7 +114,8 @@ function useCatalogBootstrap() {
   useEffect(() => {
     const t = setTimeout(() => {
       const pending = store.get().events.find((e) => (e.state || "new") === "new");
-      if (pending && !new URLSearchParams(location.search).has("quote")) announceArrivals([pending], { visible: [] });
+      const sp = new URLSearchParams(location.search);
+      if (pending && !sp.has("quote") && sp.get("view") !== "owner-sheet") announceArrivals([pending], { visible: [] });
     }, 700);
     return () => clearTimeout(t);
   }, []);
@@ -215,6 +218,7 @@ function CatalogApp() {
   else if (view === "tools") body = <ToolsLab />;
   else if (view === "toolsphone") body = <ToolsPhone />;
   else if (view === "ledgericons") body = <LedgerIcons />;
+  else if (view === "owner-sheet") body = <OwnerSheetLab />;
   else if (view === "mobile") {
     body = (
       <PhoneLab>
@@ -257,6 +261,8 @@ function CatalogApp() {
 const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
 if (params.get("view") === "scene") {
   render(<Scene />, document.getElementById("root"));
+} else if (params.get("view") === "owner-sheet" && params.get("bare") === "1") {
+  render(<OwnerSheetLab />, document.getElementById("root"));
 } else {
   render(<CatalogApp />, document.getElementById("root"));
 }
