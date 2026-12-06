@@ -405,6 +405,13 @@ export function overviewFilterCounts(children = []) {
   };
 }
 
+// resolveOverviewFilter falls back to "all" when the selected filter bucket
+// empties live (e.g. the last waiting session finishes), avoiding a blank view.
+export function resolveOverviewFilter(filter, counts) {
+  if (!filter || filter === "all") return "all";
+  return (counts?.[filter] || 0) > 0 ? filter : "all";
+}
+
 // filterOverviewChildren — splits an owner's children into the active groups
 // (waiting, working) and the collapsible idle/finished bucket for Overview.
 export function filterOverviewChildren(children = [], filter = "all") {

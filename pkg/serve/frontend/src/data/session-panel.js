@@ -98,8 +98,10 @@ export const PANEL_PAGE_PARENT = {
 };
 
 // panelPageParent — where "back" goes from a page. The root's parent is the
-// root: the panel itself is what closes from there.
-export function panelPageParent(page) {
+// root: the panel itself is what closes from there. Edit owner remembers
+// whether it was entered from the root pencil or from Overview.
+export function panelPageParent(page, editFrom = sessionPanelSlice(store.get()).editFrom) {
+  if (page === 'ownerEdit' && editFrom === 'root') return 'root';
   if (PANEL_PAGE_PARENT[page]) return PANEL_PAGE_PARENT[page];
   const { kind, id } = parsePanelPage(page);
   if (id != null) return PANEL_PAGE_KINDS[kind].parent(id);
@@ -167,16 +169,20 @@ export function openSessionPanel(sessionId, page = 'root') {
   const slice = sessionPanelSlice(store.get());
   const wasHere = slice.open && slice.ownerSessionId === sessionId;
   const next = isPanelPage(page) ? page : 'root';
+  const editFrom = next === 'ownerEdit'
+    ? (wasHere && slice.page === 'root' ? 'root' : 'overview')
+    : undefined;
   patch({
     ownerSessionId: sessionId,
     open: true,
     page: next,
     direct: next === 'usage' && !wasHere,
+    editFrom,
   });
 }
 
 export function closeSessionPanel() {
-  patch({ open: false, page: 'root', direct: false });
+  patch({ open: false, page: 'root', direct: false, editFrom: undefined });
 }
 
 // toggleSessionPanel — the crumb is a toggle: the same tap that opened the
@@ -193,7 +199,12 @@ export function toggleSessionPanel(sessionId, page = 'root') {
 }
 
 export function setSessionPanelPage(page) {
-  patch({ page: isPanelPage(page) ? page : 'root', direct: false });
+  const slice = sessionPanelSlice(store.get());
+  const next = isPanelPage(page) ? page : 'root';
+  const editFrom = next === 'ownerEdit'
+    ? (slice.page === 'root' ? 'root' : 'overview')
+    : undefined;
+  patch({ page: next, direct: false, editFrom });
 }
 
 // closeSessionPanelForSession — a deleted conversation cannot keep a dossier

@@ -106,22 +106,52 @@ test("activePaletteSession resolves mobile activeSession and desktop focusedTile
   expect(activePaletteSession(state, "grid", 1)).toBe(s1);
 });
 
-test("extractSessionMilestones extracts waypoints, compactions, and errors with stream anchor ids", () => {
+test("extractSessionMilestones handles tool_start (verify ok/err, bash err) without [object Object] and compaction_marker timestamps", () => {
+  const ts = Math.floor(Date.UTC(2026, 11, 6, 21, 15) / 1000);
   const session = {
-    id: "s-ms",
+    id: "s-tools",
     messages: [
-      { msg_id: "u1", role: "user", content: [{ type: "text", text: "Implement the owner sheet redesign" }], timestamp: Math.floor(Date.UTC(2026, 11, 6, 21, 10) / 1000) },
-      { msg_id: "a1", role: "assistant", content: [{ type: "text", text: "Done implementing." }] },
-      { _type: "compaction", text: "Compacted 80% to 35%" },
-      { msg_id: "u2", role: "user", content: [{ type: "text", text: "Run verification checks" }], timestamp: Math.floor(Date.UTC(2026, 11, 6, 21, 20) / 1000) },
+      { msg_id: "u1", role: "user", content: [{ type: "text", text: "Check build" }], timestamp: ts },
+      {
+        _type: "tool_start",
+        tool_call_id: "tc-verify-ok",
+        tool_name: "verify",
+        args: { checks: ["test"] },
+        status: "done",
+        result: "all checks passed",
+      },
+      {
+        _type: "tool_start",
+        tool_call_id: "tc-bash-err",
+        tool_name: "bash",
+        args: { command: "go test ./pkg/serve/..." },
+        status: "error",
+        result: "FAIL pkg/serve",
+      },
+      { _type: "compaction_marker", _msg_id: "cm1", summary: "Compacted 80% to 35%", tokensBefore: 120000, timestamp: ts },
+      { msg_id: "u2", role: "user", content: [{ type: "text", text: "Retry verify" }], timestamp: ts + 60 },
+      {
+        _type: "tool_start",
+        tool_call_id: "tc-verify-err",
+        tool_name: "verify",
+        args: { checks: ["lint"] },
+        status: "error",
+        result: "lint failed",
+      },
     ],
   };
   const ms = extractSessionMilestones(session);
-  expect(ms.length).toBeGreaterThanOrEqual(2);
-  expect(ms.some((m) => m.kind === "user" && m.text.includes("owner sheet redesign"))).toBe(true);
-  expect(ms.some((m) => m.kind === "user" && m.text.includes("verification checks"))).toBe(true);
-  for (const m of ms) expect(typeof m.id).toBe("string");
+  const verifyOk = ms.find((m) => m.kind === "verify" && m.label === "Verify");
+  const bashErr = ms.find((m) => m.kind === "error" && m.label === "Error");
+  const verifyErr = ms.find((m) => m.kind === "error" && m.label === "Verify");
+  const compact = ms.find((m) => m.kind === "compact");
 
-  expect(filterMilestones(ms, "verification")).toHaveLength(1);
-  expect(filterMilestones(ms, "nope")).toHaveLength(0);
+  expect(verifyOk).toBeTruthy();
+  expect(verifyOk.text).not.toContain("[object Object]");
+  expect(bashErr).toBeTruthy();
+  expect(bashErr.text).not.toContain("[object Object]");
+  expect(verifyErr).toBeTruthy();
+  expect(compact).toBeTruthy();
+  expect(compact.text).toContain("Compacted 80% to 35%");
+  expect(compact.when).toMatch(/^\d{2}:\d{2}$/);
 });

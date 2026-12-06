@@ -411,6 +411,16 @@ export function CommandPalette({
     requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
 
+  // Contextual panel/milestone actions need the conversation view mounted
+  // (grid, tasks, and For you have no dossier or transcript of their own).
+  const openInConversation = useCallback((sid, page) => {
+    onClose();
+    if (context === "grid" || store.get().view) {
+      navigate(null, { session: sid });
+    }
+    if (page) openSessionPanel(sid, page);
+  }, [context, onClose]);
+
   // ── Contextual verbs for the active session / owner ────────────────────────
   const contextActions = useMemo(() => {
     if (!activeSession || sharing) return [];
@@ -424,7 +434,7 @@ export function CommandPalette({
         sublabel: ov.text || "Owner sessions",
         metaAttn: ov.warn,
         icon: <Layers size={14} />,
-        run: () => { onClose(); openSessionPanel(sid, "overview"); },
+        run: () => openInConversation(sid, "overview"),
       });
     }
     list.push({
@@ -432,7 +442,7 @@ export function CommandPalette({
       label: "Open Tasks",
       sublabel: "Session checklist",
       icon: <CheckSquare size={14} />,
-      run: () => { onClose(); openSessionPanel(sid, "tasks"); },
+      run: () => openInConversation(sid, "tasks"),
     });
     if (activeOwner) {
       list.push({
@@ -440,7 +450,7 @@ export function CommandPalette({
         label: "Open Book",
         sublabel: "PROJECT.md",
         icon: <BookOpen size={14} />,
-        run: () => { onClose(); openSessionPanel(sid, "book"); },
+        run: () => openInConversation(sid, "book"),
       });
     }
     if (milestones.length > 0) {
@@ -469,7 +479,13 @@ export function CommandPalette({
       run: () => {
         onClose();
         execCommand(sid, "/compact")
-          .then(() => addToast({ title: "Compacting context…", type: "info" }))
+          .then((res) => {
+            if (res && res.ok === false) {
+              addToast({ title: "Command failed", detail: res.message || "Could not compact context", type: "error" });
+            } else {
+              addToast({ title: "Compacting context…", type: "info" });
+            }
+          })
           .catch((e) => addToast({ title: "Could not compact context", detail: String(e?.message || e), type: "error" }));
       },
     });
@@ -479,7 +495,7 @@ export function CommandPalette({
         label: "Edit owner",
         sublabel: "Name, face, calls",
         icon: <Pencil size={14} />,
-        run: () => { onClose(); openSessionPanel(sid, "ownerEdit"); },
+        run: () => openInConversation(sid, "ownerEdit"),
       });
     }
     list.push({
@@ -489,14 +505,18 @@ export function CommandPalette({
       icon: <Copy size={14} />,
       run: () => {
         onClose();
-        const copy = globalThis.navigator?.clipboard?.writeText?.(sid);
-        Promise.resolve(copy)
+        const writeText = globalThis.navigator?.clipboard?.writeText;
+        if (typeof writeText !== "function") {
+          addToast({ title: "Clipboard unavailable", detail: sid, type: "error" });
+          return;
+        }
+        Promise.resolve(writeText.call(globalThis.navigator.clipboard, sid))
           .then(() => addToast({ title: "Copied session ID", detail: sid, type: "info" }))
-          .catch(() => addToast({ title: "Session ID", detail: sid, type: "info" }));
+          .catch(() => addToast({ title: "Could not copy session ID", detail: sid, type: "error" }));
       },
     });
     return list;
-  }, [activeSession, activeOwner, milestones.length, sharing, onClose, goToMilestones, goToSessionModel]);
+  }, [activeSession, activeOwner, milestones.length, sharing, onClose, openInConversation, goToMilestones, goToSessionModel]);
 
   // ── Global navigation & utility actions ────────────────────────────────────
   const actions = useMemo(() => {
@@ -908,8 +928,11 @@ export function CommandPalette({
 
   const activateMilestone = useCallback((item) => {
     onClose();
+    if (activeSession?.id && (context === "grid" || store.get().view)) {
+      navigate(null, { session: activeSession.id });
+    }
     requestAnimationFrame(() => scrollToMilestone(item.id));
-  }, [onClose]);
+  }, [onClose, activeSession?.id, context]);
 
   // Primary (⏎) / secondary (⌘⏎) verb on the current selection.
   const activateSelected = useCallback((secondary) => {

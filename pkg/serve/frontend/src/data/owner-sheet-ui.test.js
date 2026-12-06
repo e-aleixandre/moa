@@ -1,6 +1,14 @@
 import { test, expect } from "bun:test";
-import { ownerBookVerdict, ownerOverviewVerdict, ownerTelemetryStrip } from "./session-panel.js";
-import { filterOverviewChildren, overviewFilterCounts } from "./owners-model.js";
+import {
+  closeSessionPanel,
+  openSessionPanel,
+  ownerBookVerdict,
+  ownerOverviewVerdict,
+  ownerTelemetryStrip,
+  panelPageParent,
+  setSessionPanelPage,
+} from "./session-panel.js";
+import { filterOverviewChildren, overviewFilterCounts, resolveOverviewFilter } from "./owners-model.js";
 
 test("ownerTelemetryStrip formats real metrics and omits missing or zero values", () => {
   expect(ownerTelemetryStrip({})).toEqual([]);
@@ -76,4 +84,25 @@ test("overviewFilterCounts and filterOverviewChildren partition active and idle 
   expect(onlyIdle.waiting).toBeNull();
   expect(onlyIdle.working).toBeNull();
   expect(onlyIdle.idleChildren).toHaveLength(2);
+});
+
+test("resolveOverviewFilter falls back to all when the active bucket empties live", () => {
+  expect(resolveOverviewFilter("waiting", { all: 3, waiting: 1, working: 2, idle: 0 })).toBe("waiting");
+  expect(resolveOverviewFilter("waiting", { all: 2, waiting: 0, working: 2, idle: 0 })).toBe("all");
+  expect(resolveOverviewFilter("working", { all: 1, waiting: 0, working: 0, idle: 1 })).toBe("all");
+  expect(resolveOverviewFilter("idle", { all: 1, waiting: 1, working: 0, idle: 0 })).toBe("all");
+  expect(resolveOverviewFilter("all", { all: 0, waiting: 0, working: 0, idle: 0 })).toBe("all");
+});
+
+test("Edit owner remembers whether it was opened from root pencil or Overview", () => {
+  openSessionPanel("s-own", "root");
+  setSessionPanelPage("ownerEdit");
+  expect(panelPageParent("ownerEdit")).toBe("root");
+
+  openSessionPanel("s-own", "overview");
+  setSessionPanelPage("ownerEdit");
+  expect(panelPageParent("ownerEdit")).toBe("overview");
+
+  closeSessionPanel();
+  expect(panelPageParent("ownerEdit")).toBe("overview");
 });

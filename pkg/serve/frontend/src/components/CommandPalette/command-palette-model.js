@@ -122,7 +122,7 @@ export function extractSessionMilestones(session) {
   const out = [];
   for (const block of blocks) {
     if (!block?.id) continue;
-    const when = clockHHMM(block.time) || "";
+    const when = clockHHMM(block.time ?? block.timestamp) || "";
     if (block.kind === "waypoint") {
       const text = clipText(plainMessageText(block.text) || block.text);
       if (!text) continue;
@@ -160,17 +160,19 @@ export function extractSessionMilestones(session) {
         if (child?.type !== "ledger" || !Array.isArray(child.rows)) continue;
         for (const row of child.rows) {
           const toolName = String(row?.tool || row?.name || "").toLowerCase();
-          const rowText = clipText(row?.summary || row?.detail || row?.label || row?.arg || "");
+          const isErr = row?.status === "err" || row?.status === "error" || !!row?.isError;
+          const argText = typeof row?.arg === "string" ? row.arg : (row?.arg?.text || "");
+          const rowText = clipText(row?.echo || argText || row?.out || row?.summary || row?.detail || row?.label || "");
           if (!addedVerify && (toolName === "verify" || toolName.endsWith("_verify"))) {
             addedVerify = true;
             out.push({
               id: block.id,
-              kind: row?.status === "error" || row?.isError ? "error" : "verify",
+              kind: isErr ? "error" : "verify",
               label: "Verify",
               text: rowText || "Verification check",
               when,
             });
-          } else if (!addedError && (row?.status === "error" || row?.isError)) {
+          } else if (!addedError && isErr) {
             addedError = true;
             out.push({
               id: block.id,
@@ -198,17 +200,25 @@ export function filterMilestones(milestones = [], query = "") {
 }
 
 // scrollToMilestone scrolls the rendered ConversationStream block whose
-// `data-stream-anchor` matches `anchorId` smoothly into view.
-export function scrollToMilestone(anchorId) {
+// `data-stream-anchor` matches `anchorId` smoothly into view. Retries across
+// animation frames when transitioning from another view (grid/tasks/for-you).
+export function scrollToMilestone(anchorId, { attempts = 12 } = {}) {
   if (!anchorId || typeof document === "undefined" || !document.querySelectorAll) return false;
-  const nodes = document.querySelectorAll("[data-stream-anchor]");
-  for (const node of nodes) {
-    if (node?.dataset?.streamAnchor === anchorId) {
-      node.scrollIntoView?.({ behavior: "smooth", block: "start" });
-      node.classList?.add("zl-milestone-flash");
-      setTimeout(() => node.classList?.remove("zl-milestone-flash"), 1400);
-      return true;
+  const tryFind = () => {
+    const nodes = document.querySelectorAll("[data-stream-anchor]");
+    for (const node of nodes) {
+      if (node?.dataset?.streamAnchor === anchorId) {
+        node.scrollIntoView?.({ behavior: "smooth", block: "start" });
+        node.classList?.add("zl-milestone-flash");
+        setTimeout(() => node.classList?.remove("zl-milestone-flash"), 1400);
+        return true;
+      }
     }
+    return false;
+  };
+  if (tryFind()) return true;
+  if (attempts > 1 && typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => scrollToMilestone(anchorId, { attempts: attempts - 1 }));
   }
   return false;
 }

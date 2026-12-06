@@ -15,7 +15,7 @@ import { artifactsSlice, listArtifactsInPanel, openArtifactsList } from "../../d
 import { UsagePage } from "./UsagePage.jsx";
 import { McpPage } from "./McpPage.jsx";
 import { closeSession, deleteSession, resumeSession, setOwnerDetached } from "../../data/session-actions.js";
-import { sessionTitle, shortPath } from "../../data/util/format.js";
+import { sessionTitle } from "../../data/util/format.js";
 import { renameSession } from "../../data/session-actions.js";
 import { addToast } from "../../data/notifications.js";
 import { OwnerPanelAvatar, OwnerPanelPage } from "../Owners/Owners.jsx";
@@ -190,14 +190,27 @@ export function SessionPanel({
   const panelRef = useRef(null);
   const backRef = useRef(null);
   const sub = page !== "root";
+  const ownersData = useStore(ownersSlice);
+  const allSessions = useStore((s) => s.sessions);
+  const isOwner = session?.kind === "owner";
+  const ownerRow = isOwner
+    ? ownerRows(ownersData.list, allSessions).find((o) => o.session_id === session.id) || null
+    : null;
+
   // One visit to this session's Tasks, from the first Tasks page to leaving
   // them: the pages inside (a task's detail) remount, the visit does not.
-  const inTasks = open && sub && TASK_PAGE_KINDS.has(parsePanelPage(page).kind);
+  const inTasks = open && sub && !!session?.id && TASK_PAGE_KINDS.has(parsePanelPage(page).kind);
   useEffect(() => {
-    if (!inTasks) return undefined;
+    if (!inTasks || !session?.id) return undefined;
     markListSeen(session.id);
     return () => endListVisit(session.id);
-  }, [inTasks, session.id]);
+  }, [inTasks, session?.id]);
+
+  useEffect(() => {
+    if (!open || sub || !isOwner || !ownerRow?.id || inline) return;
+    if (ownersData.bookOwnerId === ownerRow.id && ownersData.bookStatus !== "idle") return;
+    loadOwnerBook(ownerRow.id);
+  }, [open, sub, isOwner, ownerRow?.id, inline]);
   // A page opened straight from its door (Usage from the ring) has no root
   // behind it: no ‹, and Escape closes.
   const parent = direct ? null : panelPageParent(page);
@@ -230,23 +243,11 @@ export function SessionPanel({
 
   if (!session) return null;
 
-  const isOwner = session.kind === "owner";
-  const ownersData = useStore(ownersSlice);
-  const allSessions = useStore((s) => s.sessions);
-  const ownerRow = isOwner
-    ? ownerRows(ownersData.list, allSessions).find((o) => o.session_id === session.id) || null
-    : null;
   const ownerId = isOwner ? ownerIdentity(ownerRow, session) : null;
   const overviewRow = isOwner ? ownerOverviewVerdict(ownerRow) : null;
   const bookLoaded = isOwner && ownerRow && ownersData.bookOwnerId === ownerRow.id && ownersData.bookStatus === "ready";
   const bookText = isOwner ? ownerBookVerdict(ownersData.bookFiles, bookLoaded) : "";
   const ownerStats = isOwner ? ownerTelemetryStrip(session) : [];
-
-  useEffect(() => {
-    if (!open || sub || !isOwner || !ownerRow?.id || inline) return;
-    if (ownersData.bookOwnerId === ownerRow.id && ownersData.bookStatus !== "idle") return;
-    loadOwnerBook(ownerRow.id);
-  }, [open, sub, isOwner, ownerRow?.id, inline]);
 
   const panelName = panelAccessibleName(session, page);
   const facts = factList || runFacts(session);
@@ -349,7 +350,7 @@ export function SessionPanel({
             <McpPage sessionId={session.id} mcpTick={session.mcpTick} servers={mcpServers} inline={inline} />
           )}
           {(page === "overview" || page === "book" || page === "ownerEdit") && (
-            <OwnerPanelPage session={session} page={page} phone={variant === "sheet"} />
+            <OwnerPanelPage session={session} page={page} phone={variant === "sheet"} headerHasEdit />
           )}
         </div>
       ) : isOwner ? (
@@ -487,22 +488,6 @@ function ArtifactsRow({ sessionId, items }) {
       warn={verdict.warn}
       onOpen={() => { if (sessionId) openArtifactsList(sessionId); }}
     />
-  );
-}
-
-// An owner is renamed on its Overview page; here it only says whose panel this
-// is and where it lives, so the phone gives what the desktop head gives.
-function OwnerIdentity({ session }) {
-  const owner = useStore((s) => ownersSlice(s).list.find((o) => o.session_id === session.id));
-  const { name, dir, base } = ownerIdentity(owner, session);
-  return (
-    <div class="zl-owner-id">
-      <div class="zl-owner-id-name">{name}</div>
-      <div class="zl-owner-id-path zl-data">
-        {dir && <span class="zl-path-dir">{dir}</span>}
-        {base}
-      </div>
-    </div>
   );
 }
 

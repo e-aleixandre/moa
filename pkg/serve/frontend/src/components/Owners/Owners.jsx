@@ -12,12 +12,12 @@ import { useStore } from "../../hooks/useStore.js";
 import { modelCodename } from "../../data/util/format.js";
 import { api } from "../../data/api.js";
 import { ChevronDown } from "lucide-preact";
-import { bookTree, filterOverviewChildren, groupChildren, overviewFilterCounts, ownerLine, ownerRows, ownerState } from "../../data/owners-model.js";
+import { bookTree, filterOverviewChildren, groupChildren, overviewFilterCounts, ownerLine, ownerRows, ownerState, resolveOverviewFilter } from "../../data/owners-model.js";
 import { AVATAR_COLORS, AVATAR_SHAPES, OwnerAvatar, OwnerAvatarFor, ownerAvatar, proposeAvatar, storedAvatar } from "./OwnerAvatar.jsx";
 import { loadOwnerBook, openBookFile, ownersSlice, saveBookFile, updateOwner } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
 import { openSession } from "../../data/tile-actions.js";
-import { setSessionPanelPage } from "../../data/session-panel.js";
+import { panelPageParent, setSessionPanelPage } from "../../data/session-panel.js";
 import { addToast } from "../../data/notifications.js";
 import { EditOwner } from "./EditOwner.jsx";
 import { folderListing, startingFolder } from "./owner-folder.js";
@@ -528,14 +528,15 @@ function ChildRow({ child, onOpen }) {
   );
 }
 
-export function OwnerOverview({ owner, onOpenChild, onEdit }) {
+export function OwnerOverview({ owner, onOpenChild, onEdit, headerHasEdit = false }) {
   const children = owner?.children || [];
   const [filter, setFilter] = useState("all");
   const [showIdle, setShowIdle] = useState(false);
 
   const counts = overviewFilterCounts(children);
-  const { waiting, working, idleChildren, unreadCount, hasActive } = filterOverviewChildren(children, filter);
-  const idleExpanded = filter === "idle" || !hasActive || showIdle;
+  const effectiveFilter = resolveOverviewFilter(filter, counts);
+  const { waiting, working, idleChildren, unreadCount, hasActive } = filterOverviewChildren(children, effectiveFilter);
+  const idleExpanded = effectiveFilter === "idle" || !hasActive || showIdle;
 
   return (
     <div class="ow-page ow-overview">
@@ -543,7 +544,7 @@ export function OwnerOverview({ owner, onOpenChild, onEdit }) {
         <>
           <OwnerStateSummary owner={owner} />
           <p class="ow-quiet">No session has run in this project yet.</p>
-          {onEdit && (
+          {onEdit && !headerHasEdit && (
             <button type="button" class="ow-btn ow-edit-owner" onClick={() => onEdit()}>Edit owner</button>
           )}
         </>
@@ -553,8 +554,8 @@ export function OwnerOverview({ owner, onOpenChild, onEdit }) {
             <button
               type="button"
               role="tab"
-              aria-selected={filter === "all"}
-              class={`ow-filter-pill${filter === "all" ? " is-on" : ""}`}
+              aria-selected={effectiveFilter === "all"}
+              class={`ow-filter-pill${effectiveFilter === "all" ? " is-on" : ""}`}
               onClick={() => setFilter("all")}
             >
               All · {counts.all}
@@ -563,9 +564,9 @@ export function OwnerOverview({ owner, onOpenChild, onEdit }) {
               <button
                 type="button"
                 role="tab"
-                aria-selected={filter === "waiting"}
-                class={`ow-filter-pill is-attn${filter === "waiting" ? " is-on" : ""}`}
-                onClick={() => setFilter(filter === "waiting" ? "all" : "waiting")}
+                aria-selected={effectiveFilter === "waiting"}
+                class={`ow-filter-pill is-attn${effectiveFilter === "waiting" ? " is-on" : ""}`}
+                onClick={() => setFilter(effectiveFilter === "waiting" ? "all" : "waiting")}
               >
                 <span class="ow-fdot is-yellow" aria-hidden="true" />
                 {counts.waiting} waiting
@@ -575,9 +576,9 @@ export function OwnerOverview({ owner, onOpenChild, onEdit }) {
               <button
                 type="button"
                 role="tab"
-                aria-selected={filter === "working"}
-                class={`ow-filter-pill${filter === "working" ? " is-on" : ""}`}
-                onClick={() => setFilter(filter === "working" ? "all" : "working")}
+                aria-selected={effectiveFilter === "working"}
+                class={`ow-filter-pill${effectiveFilter === "working" ? " is-on" : ""}`}
+                onClick={() => setFilter(effectiveFilter === "working" ? "all" : "working")}
               >
                 <span class="ow-fdot is-blue" aria-hidden="true" />
                 {counts.working} running
@@ -587,9 +588,9 @@ export function OwnerOverview({ owner, onOpenChild, onEdit }) {
               <button
                 type="button"
                 role="tab"
-                aria-selected={filter === "idle"}
-                class={`ow-filter-pill${filter === "idle" ? " is-on" : ""}`}
-                onClick={() => setFilter(filter === "idle" ? "all" : "idle")}
+                aria-selected={effectiveFilter === "idle"}
+                class={`ow-filter-pill${effectiveFilter === "idle" ? " is-on" : ""}`}
+                onClick={() => setFilter(effectiveFilter === "idle" ? "all" : "idle")}
               >
                 {counts.idle} idle
               </button>
@@ -616,7 +617,7 @@ export function OwnerOverview({ owner, onOpenChild, onEdit }) {
 
           {idleChildren.length > 0 && (
             <div class="ow-cgroup">
-              {filter === "all" && hasActive ? (
+              {effectiveFilter === "all" && hasActive ? (
                 <button
                   type="button"
                   class="ow-disclosure"
@@ -774,7 +775,7 @@ function BookFile({ file, onSave }) {
   );
 }
 
-export function OwnerPanelPage({ session, page, phone = false }) {
+export function OwnerPanelPage({ session, page, phone = false, headerHasEdit = false }) {
   const slice = useStore(ownersSlice);
   const sessions = useStore((s) => rosterSessions(s.sessions));
   const owner = ownerRows(slice.list, sessions).find((row) => row.session_id === session?.id) || null;
@@ -792,6 +793,7 @@ export function OwnerPanelPage({ session, page, phone = false }) {
     return (
       <OwnerOverview
         owner={owner}
+        headerHasEdit={headerHasEdit}
         onOpenChild={(child) => openSession(child.id)}
         onEdit={() => setSessionPanelPage("ownerEdit")}
       />
@@ -806,7 +808,10 @@ export function OwnerPanelPage({ session, page, phone = false }) {
         owner={owner}
         phone={phone}
         onSave={(identity) => updateOwner(owner.id, identity)}
-        onClose={() => setSessionPanelPage("overview")}
+        onClose={() => {
+          if (panelPageParent("ownerEdit") === "root") setSessionPanelPage("root");
+          else setSessionPanelPage("overview");
+        }}
       />
     );
   }
