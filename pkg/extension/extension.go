@@ -17,6 +17,7 @@ type Extension interface {
 type API interface {
 	// Typed hook registration
 	OnBeforeAgentStart(fn BeforeAgentStartHook)
+	OnBeforeAgentEnd(fn BeforeAgentEndHook)
 	OnAgentEnd(fn ObserverHook)
 	OnTurnStart(fn ObserverHook)
 	OnTurnEnd(fn ObserverHook)

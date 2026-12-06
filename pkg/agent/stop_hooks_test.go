@@ -1,0 +1,193 @@
+package agent
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/extension"
+)
+
+func TestAgent_StopHook_RetryCapOfTwo(t *testing.T) {
+	dir := t.TempDir()
+	var stopCalls atomic.Int32
+	var seenRetries []int
+
+	stopExt := &testExtension{initFunc: func(api extension.API) error {
+		api.OnBeforeAgentEnd(func(_ context.Context, info core.StopContext) *core.BeforeAgentEndDecision {
+			stopCalls.Add(1)
+			seenRetries = append(seenRetries, info.RetryCount)
+			return &core.BeforeAgentEndDecision{
+				Block:  true,
+				Reason: "still failing checks",
+			}
+		})
+		return nil
+	}}
+
+	// Provider always tries to stop with plain text (3 turns total: initial + 2 retries).
+	prov := NewMockProvider(
+		simpleTextResponse("first attempt"),
+		simpleTextResponse("second attempt"),
+		simpleTextResponse("third attempt"),
+	)
+
+	ag, err := New(AgentConfig{
+		Provider:      prov,
+		Model:         core.Model{ID: "test-model"},
+		Tools:         core.NewRegistry(),
+		WorkspaceRoot: dir,
+		Extensions:    []extension.Extension{stopExt},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, err := ag.Run(context.Background(), "finish the task")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if got := stopCalls.Load(); got != 2 {
+		t.Fatalf("expected Stop hook to fire exactly 2 times (retry cap), got %d", got)
+	}
+	if len(seenRetries) != 2 || seenRetries[0] != 0 || seenRetries[1] != 1 {
+		t.Fatalf("expected retry counts [0 1], got %v", seenRetries)
+	}
+	if prov.calls != 3 {
+		t.Fatalf("expected 3 provider turns (1 initial + 2 retries), got %d", prov.calls)
+	}
+
+	feedbackCount := 0
+	for _, m := range msgs {
+		if m.Custom["source"] == "stop_hook" && len(m.Content) > 0 && strings.Contains(m.Content[0].Text, "still failing checks") {
+			feedbackCount++
+		}
+	}
+	if feedbackCount != 2 {
+		t.Fatalf("expected 2 stop hook feedback messages in transcript, got %d", feedbackCount)
+	}
+}
+
+func TestAgent_StopHook_DeclarativeAllowAfterRetryAndToolsUsed(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &extension.DeclarativeConfig{
+		Stop: []extension.HookRule{
+			{
+				Command: `if [ "$MOA_STOP_RETRY" = "0" ]; then echo "please verify" >&2; exit 2; fi; exit 0`,
+				Timeout: "5s",
+			},
+		},
+	}
+
+	prov := NewMockProvider(
+		simpleTextResponse("done without verify"),
+		simpleTextResponse("verified and done"),
+	)
+
+	ag, err := New(AgentConfig{
+		Provider:      prov,
+		Model:         core.Model{ID: "test-model"},
+		Tools:         core.NewRegistry(),
+		WorkspaceRoot: dir,
+		Extensions:    []extension.Extension{extension.NewDeclarativeExtension(cfg, dir, nil, nil)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = ag.Run(context.Background(), "work")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if prov.calls != 2 {
+		t.Fatalf("expected 2 provider calls (1 retry then allow), got %d", prov.calls)
+	}
+}
+
+func TestAgent_StopHook_CancelDuringHookUnwindsImmediately(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &extension.DeclarativeConfig{
+		Stop: []extension.HookRule{
+			{
+				Command: `sleep 30`,
+				Timeout: "10s",
+			},
+		},
+	}
+
+	prov := NewMockProvider(simpleTextResponse("done"))
+	ag, err := New(AgentConfig{
+		Provider:      prov,
+		Model:         core.Model{ID: "test-model"},
+		Tools:         core.NewRegistry(),
+		WorkspaceRoot: dir,
+		Extensions:    []extension.Extension{extension.NewDeclarativeExtension(cfg, dir, nil, nil)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err = ag.Run(ctx, "work")
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected cancellation error")
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("cancelled Stop hook took too long: %v", elapsed)
+	}
+}
+
+func TestAgent_PreToolUseRunsAfterPermissionCheck(t *testing.T) {
+	dir := t.TempDir()
+	var hookRan atomic.Bool
+	ext := &testExtension{initFunc: func(api extension.API) error {
+		api.OnToolCall(func(_ context.Context, name string, _ map[string]any) *core.ToolCallDecision {
+			hookRan.Store(true)
+			return &core.ToolCallDecision{Block: true, Reason: "hook blocked"}
+		})
+		return nil
+	}}
+
+	reg := core.NewRegistry()
+	_ = reg.Register(core.Tool{
+		Name: "echo",
+		Execute: func(_ context.Context, _ map[string]any, _ func(core.Result)) (core.Result, error) {
+			return core.TextResult("ran"), nil
+		},
+	})
+
+	prov := NewMockProvider(
+		toolCallResponse("tc1", "echo", map[string]any{}),
+		simpleTextResponse("ok"),
+	)
+
+	ag, err := New(AgentConfig{
+		Provider:      prov,
+		Model:         core.Model{ID: "test-model"},
+		Tools:         reg,
+		WorkspaceRoot: dir,
+		PermissionCheck: func(_ context.Context, _ string, _ map[string]any) *core.ToolCallDecision {
+			return &core.ToolCallDecision{Block: true, Reason: "denied by permission"}
+		},
+		Extensions: []extension.Extension{ext},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = ag.Run(context.Background(), "call echo")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if hookRan.Load() {
+		t.Fatal("expected PreToolUse hook not to run when PermissionCheck already denied the call")
+	}
+}

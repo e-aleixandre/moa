@@ -411,6 +411,13 @@ func buildAntigravityMCPServer(sess *ManagedSession, reqCtx context.Context) *sd
 					Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: err.Error()}},
 				}, nil
 			}
+			if sess.runtime != nil {
+				if hooker, ok := sess.runtime.Context().Agent.(interface {
+					FireToolResult(context.Context, string, core.Result, bool) core.Result
+				}); ok {
+					res = hooker.FireToolResult(callCtx, t.Name, res, res.IsError)
+				}
+			}
 			return mcpCallToolResult(res), nil
 		})
 	}

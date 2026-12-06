@@ -26,3 +26,8 @@ type ToolResultHook func(ctx context.Context, toolName string, result core.Resul
 // ContextHook: can modify the message list before convertToLLM.
 // Blocking, 500ms deadline (context manipulation may be heavier).
 type ContextHook func(ctx context.Context, messages []core.AgentMessage) ([]core.AgentMessage, error)
+
+// BeforeAgentEndHook: can block normal completion of an agent run and feed
+// back a reason for the model to continue (capped by the loop's retry limit).
+// Blocking, 200ms default deadline (declarative hooks carry their own bounded deadline).
+type BeforeAgentEndHook func(ctx context.Context, info core.StopContext) *core.BeforeAgentEndDecision

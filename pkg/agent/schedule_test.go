@@ -18,6 +18,9 @@ import (
 type schedHooks struct{}
 
 func (h schedHooks) FireBeforeAgentStart(context.Context) []core.AgentMessage { return nil }
+func (h schedHooks) FireBeforeAgentEnd(context.Context, core.StopContext) *core.BeforeAgentEndDecision {
+	return nil
+}
 func (h schedHooks) FireToolCall(context.Context, string, map[string]any) *core.ToolCallDecision {
 	return nil
 }

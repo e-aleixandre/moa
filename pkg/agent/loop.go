@@ -76,10 +76,15 @@ const maxEmptyRetries = 1
 // limit before yielding visible text or a complete tool call.
 const maxTruncationRetries = 1
 
+// maxStopHookRetries caps how many times BeforeAgentEnd (Stop) hooks can
+// block normal completion within a single agent run, preventing infinite loops.
+const maxStopHookRetries = 2
+
 // Hooks is the interface the agent loop needs from the extension system.
 // Defined here (consumer-side) so the loop doesn't depend on extension internals.
 type Hooks interface {
 	FireBeforeAgentStart(ctx context.Context) []core.AgentMessage
+	FireBeforeAgentEnd(ctx context.Context, info core.StopContext) *core.BeforeAgentEndDecision
 	FireToolCall(ctx context.Context, name string, args map[string]any) *core.ToolCallDecision
 	FireToolResult(ctx context.Context, name string, result core.Result, isError bool) core.Result
 	FireContext(ctx context.Context, msgs []core.AgentMessage) []core.AgentMessage
@@ -673,6 +678,9 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 	emptyContinuations := 0
 	emptyRetries := 0
 	truncationRetries := 0
+	stopRetries := 0
+	toolsUsedSet := map[string]bool{}
+	var toolsUsed []string
 
 	var loopErr error
 	defer func() {
@@ -1449,9 +1457,42 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 				emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventTurnEnd})
 				return loopErr
 			}
+			// Lightweight Stop hooks: capped strictly at maxStopHookRetries
+			// per run to prevent infinite retry loops.
+			if stopRetries < maxStopHookRetries && ctx.Err() == nil {
+				decision := cfg.hooks.FireBeforeAgentEnd(ctx, core.StopContext{
+					RetryCount: stopRetries,
+					ToolsUsed:  append([]string(nil), toolsUsed...),
+				})
+				if err := ctx.Err(); err != nil {
+					inTurn = false
+					emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventTurnEnd})
+					return err
+				}
+				if decision != nil && decision.Block {
+					stopRetries++
+					reason := strings.TrimSpace(decision.Reason)
+					if reason == "" {
+						reason = "Stop hook blocked completion."
+					}
+					feedbackMsg := core.WrapMessage(core.NewUserMessage("[Stop hook feedback]\n" + reason))
+					feedbackMsg.Custom = map[string]any{"source": "stop_hook"}
+					cfg.appendState(feedbackMsg)
+					inTurn = false
+					emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventTurnEnd})
+					continue
+				}
+			}
 			inTurn = false
 			emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventTurnEnd})
 			break // No tools → done
+		}
+
+		for _, tc := range toolCalls {
+			if !toolsUsedSet[tc.ToolName] {
+				toolsUsedSet[tc.ToolName] = true
+				toolsUsed = append(toolsUsed, tc.ToolName)
+			}
 		}
 
 		// Execute tool calls concurrently.

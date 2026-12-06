@@ -18,11 +18,27 @@ const (
 	maxObservers     = 64 // max concurrent observer goroutines
 )
 
+type toolCallEntry struct {
+	fn       ToolCallHook
+	deadline time.Duration
+}
+
+type toolResultEntry struct {
+	fn       ToolResultHook
+	deadline time.Duration
+}
+
+type beforeAgentEndEntry struct {
+	fn       BeforeAgentEndHook
+	deadline time.Duration
+}
+
 // Host manages loaded extensions and dispatches hooks with deadlines and panic recovery.
 type Host struct {
 	beforeAgentStart []BeforeAgentStartHook
-	toolCall         []ToolCallHook
-	toolResult       []ToolResultHook
+	beforeAgentEnd   []beforeAgentEndEntry
+	toolCall         []toolCallEntry
+	toolResult       []toolResultEntry
 	contextHooks     []ContextHook
 	observers        map[string][]ObserverHook
 	observerSem      chan struct{} // limits concurrent observer goroutines
@@ -59,6 +75,7 @@ func (h *Host) Load(ext Extension) error {
 // loadSnapshot captures the current hook/observer counts and tool names for rollback.
 type loadSnapshot struct {
 	beforeAgentStart int
+	beforeAgentEnd   int
 	toolCall         int
 	toolResult       int
 	contextHooks     int
@@ -80,6 +97,7 @@ func (h *Host) snapshot() loadSnapshot {
 	}
 	return loadSnapshot{
 		beforeAgentStart: len(h.beforeAgentStart),
+		beforeAgentEnd:   len(h.beforeAgentEnd),
 		toolCall:         len(h.toolCall),
 		toolResult:       len(h.toolResult),
 		contextHooks:     len(h.contextHooks),
@@ -93,6 +111,9 @@ func (h *Host) restore(s loadSnapshot) {
 	defer h.mu.Unlock()
 	if len(h.beforeAgentStart) > s.beforeAgentStart {
 		h.beforeAgentStart = h.beforeAgentStart[:s.beforeAgentStart]
+	}
+	if len(h.beforeAgentEnd) > s.beforeAgentEnd {
+		h.beforeAgentEnd = h.beforeAgentEnd[:s.beforeAgentEnd]
 	}
 	if len(h.toolCall) > s.toolCall {
 		h.toolCall = h.toolCall[:s.toolCall]
@@ -134,14 +155,35 @@ func (h *Host) FireBeforeAgentStart(ctx context.Context) []core.AgentMessage {
 	return all
 }
 
+// FireBeforeAgentEnd runs before_agent_end (Stop) hooks. Returns first blocking decision, or nil.
+func (h *Host) FireBeforeAgentEnd(ctx context.Context, info core.StopContext) *core.BeforeAgentEndDecision {
+	h.mu.RLock()
+	hooks := h.beforeAgentEnd
+	h.mu.RUnlock()
+
+	for _, entry := range hooks {
+		if ctx.Err() != nil {
+			return nil
+		}
+		decision := h.runBeforeAgentEnd(ctx, entry, info)
+		if decision != nil && decision.Block {
+			return decision
+		}
+	}
+	return nil
+}
+
 // FireToolCall runs tool_call hooks. Returns first blocking decision, or nil.
 func (h *Host) FireToolCall(ctx context.Context, name string, args map[string]any) *core.ToolCallDecision {
 	h.mu.RLock()
 	hooks := h.toolCall
 	h.mu.RUnlock()
 
-	for _, fn := range hooks {
-		decision := h.runToolCall(ctx, fn, name, args)
+	for _, entry := range hooks {
+		if ctx.Err() != nil {
+			return nil
+		}
+		decision := h.runToolCall(ctx, entry, name, args)
 		if decision != nil && decision.Block {
 			return decision
 		}
@@ -156,8 +198,11 @@ func (h *Host) FireToolResult(ctx context.Context, name string, result core.Resu
 	h.mu.RUnlock()
 
 	current := result
-	for _, fn := range hooks {
-		modified := h.runToolResult(ctx, fn, name, current, isError)
+	for _, entry := range hooks {
+		if ctx.Err() != nil {
+			return current
+		}
+		modified := h.runToolResult(ctx, entry, name, current, isError)
 		if modified != nil {
 			current = *modified
 		}
@@ -257,15 +302,28 @@ func (h *Host) runBeforeAgentStart(ctx context.Context, fn BeforeAgentStartHook)
 	})
 }
 
-func (h *Host) runToolCall(ctx context.Context, fn ToolCallHook, name string, args map[string]any) *core.ToolCallDecision {
-	return runWithTimeout(ctx, shortDeadline, h.logger, "tool_call:"+name, func(ctx context.Context) *core.ToolCallDecision {
-		return fn(ctx, name, args)
+func effectiveDeadline(d time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return shortDeadline
+}
+
+func (h *Host) runBeforeAgentEnd(ctx context.Context, entry beforeAgentEndEntry, info core.StopContext) *core.BeforeAgentEndDecision {
+	return runWithTimeout(ctx, effectiveDeadline(entry.deadline), h.logger, "before_agent_end", func(ctx context.Context) *core.BeforeAgentEndDecision {
+		return entry.fn(ctx, info)
 	})
 }
 
-func (h *Host) runToolResult(ctx context.Context, fn ToolResultHook, name string, res core.Result, isError bool) *core.Result {
-	return runWithTimeout(ctx, shortDeadline, h.logger, "tool_result:"+name, func(ctx context.Context) *core.Result {
-		modified, err := fn(ctx, name, res, isError)
+func (h *Host) runToolCall(ctx context.Context, entry toolCallEntry, name string, args map[string]any) *core.ToolCallDecision {
+	return runWithTimeout(ctx, effectiveDeadline(entry.deadline), h.logger, "tool_call:"+name, func(ctx context.Context) *core.ToolCallDecision {
+		return entry.fn(ctx, name, args)
+	})
+}
+
+func (h *Host) runToolResult(ctx context.Context, entry toolResultEntry, name string, res core.Result, isError bool) *core.Result {
+	return runWithTimeout(ctx, effectiveDeadline(entry.deadline), h.logger, "tool_result:"+name, func(ctx context.Context) *core.Result {
+		modified, err := entry.fn(ctx, name, res, isError)
 		if err != nil {
 			h.logger.Error("tool_result hook error", "tool", name, "error", err)
 			return nil
@@ -297,6 +355,16 @@ func (a *hostAPI) OnBeforeAgentStart(fn BeforeAgentStartHook) {
 	a.host.mu.Unlock()
 }
 
+func (a *hostAPI) OnBeforeAgentEnd(fn BeforeAgentEndHook) {
+	a.onBeforeAgentEndWithDeadline(fn, 0)
+}
+
+func (a *hostAPI) onBeforeAgentEndWithDeadline(fn BeforeAgentEndHook, deadline time.Duration) {
+	a.host.mu.Lock()
+	a.host.beforeAgentEnd = append(a.host.beforeAgentEnd, beforeAgentEndEntry{fn: fn, deadline: deadline})
+	a.host.mu.Unlock()
+}
+
 func (a *hostAPI) OnAgentEnd(fn ObserverHook) {
 	a.host.mu.Lock()
 	a.host.observers[core.AgentEventEnd] = append(a.host.observers[core.AgentEventEnd], fn)
@@ -316,14 +384,22 @@ func (a *hostAPI) OnTurnEnd(fn ObserverHook) {
 }
 
 func (a *hostAPI) OnToolCall(fn ToolCallHook) {
+	a.onToolCallWithDeadline(fn, 0)
+}
+
+func (a *hostAPI) onToolCallWithDeadline(fn ToolCallHook, deadline time.Duration) {
 	a.host.mu.Lock()
-	a.host.toolCall = append(a.host.toolCall, fn)
+	a.host.toolCall = append(a.host.toolCall, toolCallEntry{fn: fn, deadline: deadline})
 	a.host.mu.Unlock()
 }
 
 func (a *hostAPI) OnToolResult(fn ToolResultHook) {
+	a.onToolResultWithDeadline(fn, 0)
+}
+
+func (a *hostAPI) onToolResultWithDeadline(fn ToolResultHook, deadline time.Duration) {
 	a.host.mu.Lock()
-	a.host.toolResult = append(a.host.toolResult, fn)
+	a.host.toolResult = append(a.host.toolResult, toolResultEntry{fn: fn, deadline: deadline})
 	a.host.mu.Unlock()
 }
 

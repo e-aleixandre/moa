@@ -109,6 +109,19 @@ type ToolCallDecision struct {
 	Kind   string // optional classification (e.g. permission, policy)
 }
 
+// StopContext carries lightweight metadata for BeforeAgentEnd (Stop) hooks.
+type StopContext struct {
+	RetryCount int      // Number of Stop hook retries already triggered in this run (0 on first check).
+	ToolsUsed  []string // Distinct tool names executed during this run.
+}
+
+// BeforeAgentEndDecision is returned by BeforeAgentEnd (Stop) hooks to block
+// the agent from finishing and inject feedback for another turn.
+type BeforeAgentEndDecision struct {
+	Block  bool
+	Reason string
+}
+
 // Registry holds registered tools. Thread-safe.
 type Registry struct {
 	mu    sync.RWMutex

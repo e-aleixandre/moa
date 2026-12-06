@@ -1535,12 +1535,23 @@ func (a *Agent) PermissionCheck() func(ctx context.Context, name string, args ma
 }
 
 // FireToolCall runs registered extension OnToolCall hooks (such as owner
-// book/action gates) for callers invoking tools outside the native agent loop.
+// book/action gates and declarative PreToolUse hooks) for callers invoking
+// tools outside the native agent loop.
 func (a *Agent) FireToolCall(ctx context.Context, name string, args map[string]any) *core.ToolCallDecision {
 	if a == nil || a.hooks == nil {
 		return nil
 	}
 	return a.hooks.FireToolCall(ctx, name, args)
+}
+
+// FireToolResult runs registered extension OnToolResult hooks (such as
+// declarative PostToolUse hooks) for callers invoking tools outside the native
+// agent loop.
+func (a *Agent) FireToolResult(ctx context.Context, name string, result core.Result, isError bool) core.Result {
+	if a == nil || a.hooks == nil {
+		return result
+	}
+	return a.hooks.FireToolResult(ctx, name, result, isError)
 }
 
 // stripThinkingFromHistory returns msgs without thinking content blocks on

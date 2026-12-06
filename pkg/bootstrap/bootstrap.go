@@ -759,9 +759,22 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		sessionLogger = sessionLogger.With("session", cfg.SessionID)
 	}
 
+	// Declarative hooks from ~/.config/moa/hooks.json (global) and
+	// <cwd>/.moa/hooks.json (project). Shared with subagents so project
+	// guardrails apply consistently to child runs as well.
+	var declarativeHooks extension.Extension
+	if h := extension.LoadDeclarativeHooks(cfg.CWD, pathPolicy, sessionLogger); h != nil {
+		declarativeHooks = h
+	}
+	var childExtensions []extension.Extension
+	if declarativeHooks != nil {
+		childExtensions = append(childExtensions, declarativeHooks)
+	}
+
 	// 10. Subagents.
 	subagentJobs, err := subagent.RegisterAll(toolReg, subagent.Config{
 		DefaultModel: cfg.Model,
+		Extensions:   childExtensions,
 		CurrentModel: func() core.Model {
 			if a := sess.agentHolder.Load(); a != nil {
 				return a.Model()
@@ -936,6 +949,9 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 	}
 	if actionGate != nil {
 		agentCfg.Extensions = append(agentCfg.Extensions, actionGate)
+	}
+	if declarativeHooks != nil {
+		agentCfg.Extensions = append(agentCfg.Extensions, declarativeHooks)
 	}
 	ag, err := agent.New(agentCfg)
 	if err != nil {

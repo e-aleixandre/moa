@@ -19,6 +19,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/bus"
 	agentcontext "github.com/e-aleixandre/moa/pkg/context"
 	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/extension"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 	"github.com/e-aleixandre/moa/pkg/tool"
 )
@@ -108,6 +109,7 @@ type Config struct {
 	CurrentModel           func() core.Model
 	CurrentThinkingLevel   func() string
 	CurrentPermissionCheck func() func(ctx context.Context, name string, args map[string]any) *core.ToolCallDecision
+	Extensions             []extension.Extension // Extensions inherited by child agents (e.g. declarative .moa/hooks.json).
 	ProviderFactory        func(core.Model) (core.Provider, error)
 	// CompactSummarizer optionally routes compaction summaries to the globally
 	// configured model instead of the child's own. nil = the child's model.
@@ -1416,6 +1418,7 @@ func newChildAgent(cfg Config, provider core.Provider, model core.Model, thinkin
 		// Children summarize with the same model as the main session: the
 		// setting is global, and a child's compaction is a summary too.
 		CompactSummarizer: cfg.CompactSummarizer,
+		Extensions:        cfg.Extensions,
 	})
 	if err != nil {
 		return nil, nil, err

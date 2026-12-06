@@ -273,6 +273,7 @@ Project-specific files live in `<cwd>/.moa/`:
 |------|---------|
 | `config.json` | Project config (merged with global) |
 | `verify.json` | Verification commands for the `verify` tool |
+| `hooks.json` | Declarative lifecycle hooks (`PreToolUse`, `PostToolUse`, `Stop`) |
 | `tools/*.json` | Custom [script tools](./tools.md#custom-script-tools) |
 | `skills/<name>/SKILL.md` | Project [skills](./serve.md#skills-and-reload) |
 
@@ -281,6 +282,63 @@ global `trusted_project_paths`; `.mcp.json` needs `trusted_mcp_paths`. Until a
 path is trusted, moa uses the global config alone. In the web UI, the MCP banner
 offers **Trust & Load** to add the current directory to `trusted_mcp_paths`;
 `trusted_project_paths` is edited by hand in `~/.config/moa/config.json`.
+
+## Declarative hooks (`.moa/hooks.json`)
+
+Project hooks live in `<cwd>/.moa/hooks.json` (and optional global hooks in
+`~/.config/moa/hooks.json`). Global rules run before project rules so global
+guardrails cannot be bypassed by repository rules.
+
+Three events are supported:
+
+```json
+{
+  "PreToolUse": [
+    {
+      "matcher": "bash",
+      "command": "scripts/check-bash.sh",
+      "timeout": "5s"
+    }
+  ],
+  "PostToolUse": [
+    {
+      "matcher": "edit|write|multiedit|apply_patch",
+      "command": "gofmt -w .",
+      "timeout": "10s"
+    }
+  ],
+  "Stop": [
+    {
+      "command": "scripts/check-stop.sh",
+      "timeout": "15s"
+    }
+  ]
+}
+```
+
+- **`matcher`**: tool name pattern for `PreToolUse` / `PostToolUse` (`""` or `"*"`
+  matches all tools; `|` separates exact names or glob patterns such as
+  `"edit|write|multiedit|apply_patch"` or `"mcp_*"`). Optional for `Stop`.
+- **`command`**: shell command run via `bash -c` inside the workspace root. Each
+  hook receives a JSON event payload on `stdin` (`event`, `tool_name`,
+  `tool_input`/`tool_output`, `cwd`, and for `Stop`: `stop_hook_active`,
+  `retry_count`, `tools_used`) plus `MOA_HOOK_EVENT`, `MOA_TOOL_NAME`, `MOA_CWD`,
+  and `MOA_STOP_RETRY` environment variables.
+- **`timeout`**: positive Go duration string (default `10s`, maximum `60s`).
+  Exceeding the timeout or cancelling the run kills the hook's entire process
+  group immediately.
+- **Exit codes**:
+  - `PreToolUse`: `0` allows execution; non-zero blocks the tool call and returns
+    trimmed `stderr`/`stdout` (capped at 4 KiB) to the model. Runs after
+    permission checks and applies to subagents and Antigravity MCP calls too.
+  - `PostToolUse`: non-empty `stderr`/`stdout` (capped at 4 KiB) is appended as
+    feedback to the tool result.
+  - `Stop`: `0` allows the run to finish; non-zero injects trimmed
+    `stderr`/`stdout` as feedback and continues the loop, strictly capped at **2
+    retries per run** to prevent infinite loops.
+- **Safety & degradation**: project `hooks.json` is resolved with symlinks
+  checked against the workspace and active path policy. Missing or invalid files
+  log a warning and degrade cleanly without breaking session startup.
 
 ## Your project state
 
