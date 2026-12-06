@@ -193,7 +193,6 @@ export function UsagePage({ session, usage, ctxPercent, costUSD }) {
   const u = usageForSession(session, usage);
   const busy = session?.state === "running" || session?.state === "permission";
   // Gemini's quota is read from agy only when asked: on opening this page.
-  // The read takes some 20 seconds, and the page says so meanwhile.
   const provider = session?.provider;
   const gemini = provider === "antigravity";
   const [reading, setReading] = useState(false);
@@ -204,6 +203,12 @@ export function UsagePage({ session, usage, ctxPercent, costUSD }) {
     loadUsage({ refresh: provider }).finally(() => { if (live) setReading(false); });
     return () => { live = false; };
   }, [gemini, provider]);
+
+  const refreshGemini = () => {
+    if (!gemini || reading) return;
+    setReading(true);
+    loadUsage({ refresh: provider, force: true }).finally(() => setReading(false));
+  };
 
   const hasCost = typeof costUSD === "number" && costUSD > 0;
   const keepAlive = keepAliveLine(session);
@@ -286,6 +291,9 @@ export function UsagePage({ session, usage, ctxPercent, costUSD }) {
           <div class="zl-group">
             <span>Plan · {providerName(session?.provider)}</span>
             {reading && (u.fiveHour || u.week) && <span class="zl-group-n zl-data" role="status">updating…</span>}
+            {gemini && !reading && (
+              <button type="button" class="zl-group-btn" onClick={refreshGemini}>Refresh</button>
+            )}
           </div>
           <div class="zl-kv">
             {reading && !u.fiveHour && !u.week && (
@@ -367,6 +375,20 @@ export function UsagePage({ session, usage, ctxPercent, costUSD }) {
 
       {u.providerStatus && u.providerStatus.reason === "signed_out" && (
         <p class="zl-page-sum">Sign in to Antigravity on the server (<code>agy acp --login</code>) to see the quota.</p>
+      )}
+
+      {u.providerStatus && u.providerStatus.reason === "not_installed" && (
+        <p class="zl-page-sum">Antigravity CLI (<code>agy</code>) is not installed on the server.</p>
+      )}
+
+      {u.providerStatus && u.providerStatus.reason === "temporarily_unavailable" && gemini && (
+        <p class="zl-page-sum">Gemini quota is temporarily unavailable.</p>
+      )}
+
+      {gemini && !hasPlan && !reading && (
+        <div class="zl-page-acts">
+          <button type="button" class="zl-btn" onClick={refreshGemini}>Refresh</button>
+        </div>
       )}
 
       {u.providerStatus && u.providerStatus.reason === "plan_unsupported" && (

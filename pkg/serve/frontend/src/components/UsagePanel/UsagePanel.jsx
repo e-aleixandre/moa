@@ -1,3 +1,4 @@
+import { useEffect, useState } from "preact/hooks";
 import { AccountName } from "../AccountName/AccountName.jsx";
 import "./UsagePanel.css";
 import { Copy } from "lucide-preact";
@@ -9,6 +10,7 @@ import {
   money,
 } from "../../data/util/usage-pills.js";
 import { copyToClipboard } from "../../data/util/format.js";
+import { loadUsage } from "../../data/session-actions.js";
 
 // UsagePanel — level 2 of the redesigned telemetry (TELEMETRY-SETTINGS-REDESIGN
 // spec §2). It is the read-only accounting the StatusStrip no longer keeps on
@@ -49,6 +51,16 @@ function planReset(m) {
 
 export function UsagePanel({ session, usage, ctxPercent, costUSD }) {
   const u = usageForSession(session, usage);
+  const provider = session?.provider;
+  const gemini = provider === "antigravity";
+  const [reading, setReading] = useState(false);
+  useEffect(() => {
+    if (!gemini) return undefined;
+    let live = true;
+    setReading(true);
+    loadUsage({ refresh: provider }).finally(() => { if (live) setReading(false); });
+    return () => { live = false; };
+  }, [gemini, provider]);
 
   const hasCost = typeof costUSD === "number" && costUSD > 0;
   const hasCtx = typeof ctxPercent === "number" && ctxPercent >= 0;
@@ -87,8 +99,14 @@ export function UsagePanel({ session, usage, ctxPercent, costUSD }) {
         </div>
       )}
 
-      {!!(u.fiveHour || u.week || extra || (u.moneyBuckets || []).length) && (
+      {(!!(u.fiveHour || u.week || (u.moreQuotas || []).length || extra || (u.moneyBuckets || []).length) || reading) && (
         <div class="usage-panel-group">
+          {reading && !u.fiveHour && !u.week && (
+            <div class="usage-panel-row" role="status">
+              <span class="usage-panel-key">Plan · Gemini</span>
+              <span class="usage-panel-note">reading…</span>
+            </div>
+          )}
           {u.account && (
             <div class="usage-panel-row">
               <span class="usage-panel-key">Account</span>
@@ -111,6 +129,14 @@ export function UsagePanel({ session, usage, ctxPercent, costUSD }) {
               {planReset(u.week) && <span class="usage-panel-note">{planReset(u.week)}</span>}
             </div>
           )}
+          {(u.moreQuotas || []).map((q) => (
+            <div class="usage-panel-row usage-panel-meter-row" key={q.id}>
+              <span class="usage-panel-key">{q.label}</span>
+              <Meter pct={q.pct} level={usageLevel(q.pct)} />
+              <span class="usage-panel-val">{q.pct}%</span>
+              {planReset(q) && <span class="usage-panel-note">{planReset(q)}</span>}
+            </div>
+          ))}
           {extra && (
             <div class="usage-panel-row">
               <span class="usage-panel-key">Extra</span>
@@ -131,6 +157,21 @@ export function UsagePanel({ session, usage, ctxPercent, costUSD }) {
       )}
 
       {(u.tier || u.stale) && <div class="usage-panel-group"><div class="usage-panel-row">{u.tier && <><span class="usage-panel-key">Plan</span><span class="usage-panel-val">{u.tier}</span></>}{u.stale && <span class="usage-panel-note">stale</span>}</div></div>}
+      {u.providerStatus && u.providerStatus.reason === "signed_out" && (
+        <div class="usage-panel-group">
+          <div class="usage-panel-row"><span class="usage-panel-note is-wrap">Sign in to Antigravity on the server (agy acp --login) to see the quota.</span></div>
+        </div>
+      )}
+      {u.providerStatus && u.providerStatus.reason === "not_installed" && (
+        <div class="usage-panel-group">
+          <div class="usage-panel-row"><span class="usage-panel-note is-wrap">Antigravity CLI (agy) is not installed on the server.</span></div>
+        </div>
+      )}
+      {u.providerStatus && u.providerStatus.reason === "temporarily_unavailable" && gemini && (
+        <div class="usage-panel-group">
+          <div class="usage-panel-row"><span class="usage-panel-note is-wrap">Gemini quota is temporarily unavailable.</span></div>
+        </div>
+      )}
       {u.providerStatus && u.providerStatus.reason === "plan_unsupported" && (
         <div class="usage-panel-group">
           <div class="usage-panel-row"><span class="usage-panel-note">Consumer plan quota is unavailable for an xAI API key.</span></div>

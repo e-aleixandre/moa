@@ -180,6 +180,23 @@ func (g *Gate) AddRule(rule string) {
 	g.mu.Unlock()
 }
 
+// CheckDeny evaluates only explicit deny policy rules without prompting the user.
+// Used by MCP bridges (such as Antigravity) to enforce permissions.deny while
+// avoiding duplicate interactive prompts for self-approving or ACP-approved tools.
+func (g *Gate) CheckDeny(name string, args map[string]any) *core.ToolCallDecision {
+	g.mu.RLock()
+	mode := g.mode
+	deny := append([]string(nil), g.deny...)
+	g.mu.RUnlock()
+	if mode == ModeYolo {
+		return nil
+	}
+	if matchPolicy(deny, name, args, true) {
+		return &core.ToolCallDecision{Block: true, Reason: "denied by policy", Kind: core.ToolCallDecisionKindPermission}
+	}
+	return nil
+}
+
 // Check decides whether a tool call may proceed. May block waiting for user
 // approval. Returns nil to approve, or a blocking ToolCallDecision to reject.
 // Called from the agent loop goroutine.

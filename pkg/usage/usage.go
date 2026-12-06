@@ -11,6 +11,7 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -164,8 +165,27 @@ func NewPoller(tokenFn TokenFunc) *Poller {
 // tracking is unavailable (no OAuth token). On a transient fetch error it
 // serves the last good snapshot when one exists; otherwise it returns the error.
 func (p *Poller) Get(ctx context.Context) (*Snapshot, error) {
+	return p.getWithin(ctx, p.minInterval)
+}
+
+// forceDebounce avoids hammering an expensive CLI/endpoint on rapid repeated
+// Refresh clicks while still letting an explicit refresh bypass a multi-minute
+// cache interval.
+const forceDebounce = 5 * time.Second
+
+// ForceGet refreshes the snapshot bypassing minInterval, subject to a short
+// debounce when the poller's interval allows it.
+func (p *Poller) ForceGet(ctx context.Context) (*Snapshot, error) {
+	debounce := forceDebounce
+	if p.minInterval < debounce {
+		debounce = p.minInterval
+	}
+	return p.getWithin(ctx, debounce)
+}
+
+func (p *Poller) getWithin(ctx context.Context, maxAge time.Duration) (*Snapshot, error) {
 	p.mu.Lock()
-	if snap, err, ok := p.cachedLocked(); ok {
+	if snap, err, ok := p.cachedWithinLocked(maxAge); ok {
 		p.mu.Unlock()
 		return cloneSnapshot(snap), err
 	}
@@ -176,7 +196,7 @@ func (p *Poller) Get(ctx context.Context) (*Snapshot, error) {
 
 	// Another caller may have refreshed while we waited for the fetch lock.
 	p.mu.Lock()
-	if snap, err, ok := p.cachedLocked(); ok {
+	if snap, err, ok := p.cachedWithinLocked(maxAge); ok {
 		p.mu.Unlock()
 		return cloneSnapshot(snap), err
 	}
@@ -189,6 +209,12 @@ func (p *Poller) Get(ctx context.Context) (*Snapshot, error) {
 	p.fetchedAt = time.Now() // throttle the next attempt even on failure
 	if err != nil {
 		p.lastErr = err
+		// A signed-out or uninstalled CLI invalidates any previous reading
+		// instead of letting a stale snapshot hide the loss of access.
+		if errors.Is(err, ErrSignedOut) || errors.Is(err, ErrNotInstalled) {
+			p.latest = nil
+			return nil, err
+		}
 		if p.latest != nil {
 			p.latest.Stale = true
 			return cloneSnapshot(p.latest), nil // serve stale on transient error
@@ -227,10 +253,10 @@ func cloneSnapshot(s *Snapshot) *Snapshot {
 	return &out
 }
 
-// cachedLocked returns the cached response when the last fetch is still fresh.
+// cachedWithinLocked returns the cached response when the last fetch is within maxAge.
 // Caller must hold p.mu.
-func (p *Poller) cachedLocked() (*Snapshot, error, bool) {
-	if p.fetchedAt.IsZero() || time.Since(p.fetchedAt) >= p.minInterval {
+func (p *Poller) cachedWithinLocked(maxAge time.Duration) (*Snapshot, error, bool) {
+	if p.fetchedAt.IsZero() || time.Since(p.fetchedAt) >= maxAge {
 		return nil, nil, false
 	}
 	if p.latest == nil && p.lastErr != nil {

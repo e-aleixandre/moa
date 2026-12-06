@@ -1534,6 +1534,15 @@ func (a *Agent) PermissionCheck() func(ctx context.Context, name string, args ma
 	return a.config.PermissionCheck
 }
 
+// FireToolCall runs registered extension OnToolCall hooks (such as owner
+// book/action gates) for callers invoking tools outside the native agent loop.
+func (a *Agent) FireToolCall(ctx context.Context, name string, args map[string]any) *core.ToolCallDecision {
+	if a == nil || a.hooks == nil {
+		return nil
+	}
+	return a.hooks.FireToolCall(ctx, name, args)
+}
+
 // stripThinkingFromHistory returns msgs without thinking content blocks on
 // assistant messages. Thinking signatures are model-specific — sending stale
 // signatures to a different model causes errors.

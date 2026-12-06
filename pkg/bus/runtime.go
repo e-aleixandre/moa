@@ -249,7 +249,7 @@ func NewSessionRuntime(cfg RuntimeConfig) (*SessionRuntime, error) {
 		am.StartAskBridge(cfg.Ctx, cfg.AskBridge)
 	}
 	if cfg.SecretBroker != nil {
-		wireSecretBroker(cfg.SecretBroker, b, sm, cfg.SessionID)
+		wireSecretBroker(cfg.SecretBroker, b, sm, cfg.SessionID, sctx)
 	}
 
 	return rt, nil
@@ -764,17 +764,22 @@ func (sctx *SessionContext) rootIdleForCompaction() bool {
 // published on the bus and the session waits in StatePermission. Only the
 // request metadata travels here; an answer goes from the HTTP handler to the
 // waiting tool through the broker itself.
-func wireSecretBroker(broker *secretaction.Broker, b EventBus, sm *StateMachine, sid string) {
+func wireSecretBroker(broker *secretaction.Broker, b EventBus, sm *StateMachine, sid string, sctx *SessionContext) {
 	broker.SetHooks(
 		func(req secretaction.Request) {
 			_ = sm.Transition(StatePermission)
 			b.Publish(SecretRequested{SessionID: sid, Request: req})
 		},
 		func(id string, answered bool) {
-			// A cancelled request belongs to a run that is ending: moving it
-			// back to running would race the run's own end.
-			if answered && sm.Current() == StatePermission {
-				_ = sm.Transition(StateRunning)
+			if sm.Current() == StatePermission {
+				if answered {
+					_ = sm.Transition(StateRunning)
+				} else if sctx != nil && sctx.ActiveRunStillRunning() && len(broker.Pending()) == 0 &&
+					(sctx.Approvals == nil || !sctx.Approvals.hasBlockingPending()) {
+					// A tool-level cancellation (such as ACP's 3-minute MCP timeout)
+					// cancelled the secret card while the run itself is still active.
+					_ = sm.Transition(StateRunning)
+				}
 			}
 			b.Publish(SecretResolved{SessionID: sid, ID: id})
 		},

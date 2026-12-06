@@ -1050,6 +1050,9 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			// only tree keeps it. Only the request drops it; history keeps it.
 			cfg.requestProgram = cfg.accessProgram()
 			reqMessages = withoutForeignThinking(reqMessages, cfg.model, cfg.requestProgram)
+			if _, ok := core.ProviderTool(cfg.provider, mirrorToolName); !ok {
+				reqMessages = withoutForeignMirrorTools(reqMessages)
+			}
 			// Whatever got this request here (an unstable-source fallback, a
 			// compaction that found no cut, a transport repair appending the
 			// partial and a hint), it never leaves over the model window minus

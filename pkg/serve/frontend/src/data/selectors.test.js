@@ -154,3 +154,28 @@ test('thinkingOptionsFor: each Antigravity model shows its own levels, from low'
   expect(thinkingPositionFor('off', carbon)).toBe('low');
   expect(thinkingOptionsFor(orchestrator)).toEqual([]);
 });
+
+test('deriveModelSpecs: Antigravity models strip redundant provider/family text from codename and sub', () => {
+  const specs = deriveModelSpecs([
+    { id: 'agy.gemini-4-neon', name: 'Gemini 4 Neon (Antigravity)', provider: 'antigravity', max_input: 1_000_000 },
+    { id: 'agy.gemini-4-carbon', name: 'Gemini 4 Carbon (Antigravity)', provider: 'antigravity' },
+    { id: 'agy.gemini-4-hydrogen', name: 'Gemini 4 Hydrogen (Antigravity)', provider: 'antigravity' },
+    { id: 'agy.gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon) (Antigravity)', provider: 'antigravity' },
+    { id: 'agy.gemini-pro-orchestrator-carbon', name: 'Orchestrator (Carbon) (Antigravity)', provider: 'antigravity' },
+    { id: 'agy.gemini-pro-orchestrator-argon', name: 'Orchestrator (Argon) (Antigravity)', provider: 'antigravity' },
+    { id: 'agy.gemini-pro-orchestrator', name: 'Orchestrator (Antigravity)', provider: 'antigravity' },
+    { id: 'antigravity', name: 'Gemini (Antigravity default)', provider: 'antigravity' },
+    { id: 'agy.claude-opus-5-5', name: 'Claude Opus 5.5 (Antigravity)', provider: 'antigravity' },
+  ]);
+  expect(specs.map(({ codename, sub }) => ({ codename, sub }))).toEqual([
+    { codename: 'Neon', sub: '4 · 1M ctx' },
+    { codename: 'Carbon', sub: '4' },
+    { codename: 'Hydrogen', sub: '4' },
+    { codename: 'Neon · Orch', sub: '' },
+    { codename: 'Carbon · Orch', sub: '' },
+    { codename: 'Argon · Orch', sub: '' },
+    { codename: 'Orch', sub: '' },
+    { codename: 'Gemini', sub: 'default' },
+    { codename: 'Opus', sub: '5.5 · Antigravity' },
+  ]);
+});

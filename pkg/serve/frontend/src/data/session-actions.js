@@ -449,12 +449,15 @@ export function stopPolling() {
 
 // loadUsage refreshes the global plan usage snapshot. Failures keep the
 // previous snapshot rather than clearing the widget.
-// refresh names an on-demand provider to read now (Gemini's runs agy, which
-// takes some 20 seconds): only the Usage page asks for it, on opening.
-export async function loadUsage({ refresh } = {}) {
+// refresh names an on-demand provider to read now (Gemini's runs `agy usage`);
+// force=true bypasses the provider poller's multi-minute cache interval.
+export async function loadUsage({ refresh, force } = {}) {
   try {
+    const query = refresh
+      ? `?refresh=${encodeURIComponent(refresh)}${force ? '&force=1' : ''}`
+      : '';
     const usage = refresh
-      ? await api('GET', `/api/usage?refresh=${encodeURIComponent(refresh)}`, null, { timeoutMs: 90000 })
+      ? await api('GET', `/api/usage${query}`, null, { timeoutMs: 45000 })
       : await api('GET', '/api/usage');
     const prev = store.get().usage;
     if (usageUnchanged(prev, usage)) return;
@@ -1365,6 +1368,7 @@ export async function configureSession(id, { model, thinking, permissionMode, co
   if (res) {
     const patch = {};
     if (res.model) patch.model = res.model;
+    if (res.provider) patch.provider = res.provider;
     if (res.thinking) patch.thinking = res.thinking;
     if (res.permission_mode) patch.permissionMode = res.permission_mode;
     if (res.compact_at != null) patch.compactAt = res.compact_at;

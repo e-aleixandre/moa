@@ -270,7 +270,7 @@ export function ModelSelector({
     ? (selectedSpec.codename || selectedSpec.name)
     : (sessionModel || selected || "");
   const currentSub = selectedSpec
-    ? `${selectedSpec.provider} · ${selectedSpec.sub}`
+    ? [selectedSpec.provider, selectedSpec.sub].filter(Boolean).join(" · ")
     : (sessionModel || selected ? "custom · not in catalog" : "");
   const thinkOpts = thinkingButtonsFor(selectedSpec, sessionProvider);
   const thinkValue = thinkingPositionFor(thinking, selectedSpec, sessionProvider);

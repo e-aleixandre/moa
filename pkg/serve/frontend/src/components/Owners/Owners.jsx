@@ -467,7 +467,7 @@ export function NewOwner({ defaultDir = "", onCreate, phone = false, onCreated, 
               {modelSpec?.codename || modelCodename(chosenModel) || (models.length ? "Choose a model" : "Loading models…")}
             </span>
             <span class="ow-modelrow-sub ow-data">
-              {modelSpec ? `${modelSpec.provider} · ${modelSpec.sub} · thinking ${thinkingLabel}` : `thinking ${thinkingLabel}`}
+              {modelSpec ? [modelSpec.provider, modelSpec.sub, `thinking ${thinkingLabel}`].filter(Boolean).join(" · ") : `thinking ${thinkingLabel}`}
             </span>
           </span>
           <GoIcon />

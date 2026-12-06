@@ -37,11 +37,13 @@ type agySession struct {
 	// waiting is the prompt that arrived during a turn, sent when it ends.
 	waiting *prompt
 	// mark is the last user message agy received (see messageKey).
-	mark      string
-	options   []configOption
-	lastUsed  time.Time
-	closeOnce sync.Once
-	runSeq    int // numbers the requests; the last one owns the open turn
+	mark                 string
+	options              []configOption
+	lastUsed             time.Time
+	closeOnce            sync.Once
+	runSeq               int // numbers the requests; the last one owns the open turn
+	configDigest         string
+	fallbackSystemPrefix string
 }
 
 type prompt struct {
@@ -409,7 +411,7 @@ func (s *agySession) setModel(ctx context.Context, configID, value string) ([]co
 func (s *agySession) close() {
 	s.closeOnce.Do(func() {
 		if s.cmd != nil && s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill()
+			killProcessGroup(s.cmd)
 			_ = s.cmd.Wait()
 		}
 	})

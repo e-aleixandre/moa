@@ -205,14 +205,25 @@ func FetchXAI(ctx context.Context, client *http.Client, token string) (*Snapshot
 // status is signed_out, never an error.
 var ErrSignedOut = errors.New("usage: provider not signed in")
 
+// ErrNotInstalled is a provider's fetch saying its CLI binary is missing: the
+// status is not_installed, never an error.
+var ErrNotInstalled = errors.New("usage: provider CLI not installed")
+
 // Fetcher permits provider-specific pollers.
 type Fetcher func(context.Context, *http.Client, string) (*Snapshot, error)
 
 // NewProviderPoller creates a generic provider poller. NewPoller remains the
 // Anthropic compatibility constructor.
 func NewProviderPoller(tokenFn TokenFunc, fetch Fetcher) *Poller {
+	return NewProviderPollerWithInterval(tokenFn, fetch, time.Minute)
+}
+
+// NewProviderPollerWithInterval creates a generic provider poller with a
+// custom minimum refresh interval.
+func NewProviderPollerWithInterval(tokenFn TokenFunc, fetch Fetcher, minInterval time.Duration) *Poller {
 	p := NewPoller(tokenFn)
 	p.fetch = fetch
+	p.minInterval = minInterval
 	return p
 }
 
@@ -311,14 +322,23 @@ func (m *MultiPoller) GetAll(ctx context.Context) (map[string]*Snapshot, map[str
 // GetAllRefreshing is GetAll that also reads the on-demand pollers in
 // refresh whose reading is older than their interval.
 func (m *MultiPoller) GetAllRefreshing(ctx context.Context, refresh map[string]bool) (map[string]*Snapshot, map[string]ProviderStatus) {
+	return m.GetAllRefreshingWithForce(ctx, refresh, nil)
+}
+
+// GetAllRefreshingWithForce is GetAllRefreshing that also allows force-refreshing
+// named on-demand pollers (bypassing their cache interval up to a short debounce).
+func (m *MultiPoller) GetAllRefreshingWithForce(ctx context.Context, refresh, force map[string]bool) (map[string]*Snapshot, map[string]ProviderStatus) {
 	snaps := map[string]*Snapshot{}
 	statuses := map[string]ProviderStatus{}
 	for name, p := range m.OnDemand {
 		var s *Snapshot
 		var err error
-		if refresh[name] {
+		switch {
+		case force[name]:
+			s, err = p.ForceGet(ctx)
+		case refresh[name]:
 			s, err = p.Get(ctx)
-		} else {
+		default:
 			s, err = p.Peek()
 		}
 		switch {
@@ -327,6 +347,8 @@ func (m *MultiPoller) GetAllRefreshing(ctx context.Context, refresh map[string]b
 			statuses[name] = ProviderStatus{Available: true, AuthKind: s.AuthKind}
 		case errors.Is(err, ErrSignedOut):
 			statuses[name] = ProviderStatus{Reason: "signed_out"}
+		case errors.Is(err, ErrNotInstalled):
+			statuses[name] = ProviderStatus{Reason: "not_installed"}
 		case err != nil:
 			statuses[name] = ProviderStatus{Reason: "temporarily_unavailable", Error: "usage temporarily unavailable"}
 		default:

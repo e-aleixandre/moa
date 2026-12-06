@@ -304,6 +304,7 @@ type SessionContext struct {
 	// without ever being returned to the client that needs to recall it.
 	abortMu    sync.Mutex
 	runMu      sync.Mutex
+	runCtx     context.Context         // active run context; nil when idle
 	runCancel  context.CancelCauseFunc // cancels the current run context; nil when idle
 	runGen     uint64                  // incremented each run; used to avoid clearing a newer run's cancel
 	runStatsMu sync.Mutex
@@ -1016,6 +1017,7 @@ func (sctx *SessionContext) SetGate(g *permission.Gate) {
 // Returns the context and a generation token. Caller must hold runMu.
 func (sctx *SessionContext) newRunContext() (context.Context, uint64) {
 	ctx, cancel := context.WithCancelCause(sctx.SessionCtx)
+	sctx.runCtx = ctx
 	sctx.runCancel = cancel
 	sctx.runGen++
 	ctx = context.WithValue(ctx, runGenKey{}, sctx.runGen)
@@ -1179,12 +1181,31 @@ func (sctx *SessionContext) cancelRun(cause error) {
 	}
 }
 
+// ActiveRunContext returns the context of the currently active run, or nil if
+// no run is active. Callers such as MCP tool bridges tie their execution
+// context to it so Stop cancels in-flight tool calls immediately.
+func (sctx *SessionContext) ActiveRunContext() context.Context {
+	if sctx == nil {
+		return nil
+	}
+	sctx.runMu.Lock()
+	defer sctx.runMu.Unlock()
+	return sctx.runCtx
+}
+
+// ActiveRunStillRunning reports whether a run is active and has not been cancelled.
+func (sctx *SessionContext) ActiveRunStillRunning() bool {
+	ctx := sctx.ActiveRunContext()
+	return ctx != nil && ctx.Err() == nil
+}
+
 // clearRunCancel clears the run cancel func only if the generation matches.
 // This prevents a finishing run from clearing a newer run's cancel.
 func (sctx *SessionContext) clearRunCancel(gen uint64) {
 	sctx.runMu.Lock()
 	defer sctx.runMu.Unlock()
 	if sctx.runGen == gen {
+		sctx.runCtx = nil
 		sctx.runCancel = nil
 	}
 	sctx.clearRunStartedAt(gen)
@@ -1205,6 +1226,7 @@ func (sctx *SessionContext) settleRunCancel(gen uint64, ctx context.Context) (bo
 	defer sctx.runMu.Unlock()
 	cancelled := ctx.Err() != nil
 	if sctx.runGen == gen {
+		sctx.runCtx = nil
 		sctx.runCancel = nil
 	}
 	if !cancelled {

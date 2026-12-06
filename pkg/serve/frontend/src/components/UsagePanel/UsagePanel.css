@@ -78,6 +78,10 @@
   color: var(--overlay0);
   white-space: nowrap;
 }
+.usage-panel-note.is-wrap {
+  margin-left: 0;
+  white-space: normal;
+}
 
 /* Meter rows: the key, then the bar, then the percent, then (optionally) the
    reset note pushed to the right. */

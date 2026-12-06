@@ -57,6 +57,7 @@ func (m *Manager) ReconfigureSession(sessionID, modelSpec, thinking string) (map
 		model, _ := bus.QueryTyped[bus.GetModel, core.Model](sess.runtime.Bus, bus.GetModel{})
 		sess.setProviderName(model.Provider)
 		result["model"] = modelDisplayName(model)
+		result["provider"] = model.Provider
 	} else if thinking != "" {
 		normalized := normalizeThinkingLevel(thinking)
 		if err := sess.runtime.Bus.Execute(bus.SetThinking{Level: normalized, Application: &application}); err != nil {
@@ -66,9 +67,14 @@ func (m *Manager) ReconfigureSession(sessionID, modelSpec, thinking string) (map
 	}
 
 	// Fill in current values for non-changed fields.
-	if result["model"] == "" {
+	if result["model"] == "" || result["provider"] == "" {
 		model, _ := bus.QueryTyped[bus.GetModel, core.Model](sess.runtime.Bus, bus.GetModel{})
-		result["model"] = modelDisplayName(model)
+		if result["model"] == "" {
+			result["model"] = modelDisplayName(model)
+		}
+		if result["provider"] == "" {
+			result["provider"] = model.Provider
+		}
 	}
 	if result["thinking"] == "" {
 		t, _ := bus.QueryTyped[bus.GetThinkingLevel, string](sess.runtime.Bus, bus.GetThinkingLevel{})

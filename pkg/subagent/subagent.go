@@ -1676,6 +1676,10 @@ const antigravityProvider = "antigravity"
 func resolveModel(defaultModel core.Model, defaultDaybreak bool, params map[string]any, allowedModels []string) (core.Model, bool, *core.Result) {
 	modelSpec, _ := params["model"].(string)
 	if strings.TrimSpace(modelSpec) == "" {
+		if defaultModel.Provider == antigravityProvider {
+			res := core.ErrorResult(modelErrorMessage("", fmt.Sprintf("model %q runs as a session of its own, not as a subagent", defaultModel.ID), allowedModels))
+			return core.Model{}, false, &res
+		}
 		return defaultModel, defaultDaybreak, nil
 	}
 	model, daybreak, ok := core.ResolveModelDaybreak(modelSpec)

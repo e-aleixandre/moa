@@ -168,6 +168,7 @@ func runServe(args []string) {
 		return ""
 	}
 	agy.FullAccess = mgr.FullAccess
+	agy.SessionSetup = mgr.AntigravitySessionSetup
 
 	// Settings → Providers administers the same live store every provider
 	// request resolves from, so a saved login applies on the next request.
@@ -357,18 +358,17 @@ func newAnthropicUsagePoller(authStore *auth.Store, client *http.Client) *usage.
 		return token, true, nil
 	}, usage.FetchXAI)
 	multi := &usage.MultiPoller{Pollers: map[string]*usage.Poller{"anthropic": anthropic, "xai": xaiPoller}}
-	// Gemini's quota comes from agy itself, a process of some 20 seconds,
-	// so it is read only when a client asks (the Usage page opening) and kept
-	// a minute. A client that leaves does not cut the read short.
-	if antigravity.Installed() {
-		multi.OnDemand = map[string]*usage.Poller{"antigravity": usage.NewProviderPoller(
-			func(context.Context) (string, bool, error) { return "", true, nil },
-			func(ctx context.Context, _ *http.Client, _ string) (*usage.Snapshot, error) {
-				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-				defer cancel()
-				return antigravity.ReadUsage(ctx)
-			})}
-	}
+	// Gemini's quota comes from `agy usage --json`, read on demand when the
+	// user opens Usage or Settings → Providers and cached for 2 minutes. A
+	// client leaving does not abort the read, and missing agy returns
+	// ErrNotInstalled cleanly even if agy is installed later without restarting.
+	multi.OnDemand = map[string]*usage.Poller{"antigravity": usage.NewProviderPollerWithInterval(
+		func(context.Context) (string, bool, error) { return "", true, nil },
+		func(ctx context.Context, _ *http.Client, _ string) (*usage.Snapshot, error) {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			return antigravity.ReadUsage(ctx)
+		}, 2*time.Minute)}
 	multi.Accounts = &usage.AccountPollers{New: func(generation string) *usage.Poller {
 		return usage.NewPollerWithClient(func(context.Context) (string, bool, error) {
 			token, found, valid := authStore.PeekAnthropicAccountToken(generation)

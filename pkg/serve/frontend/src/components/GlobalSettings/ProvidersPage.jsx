@@ -3,11 +3,13 @@ import { ArrowDown, ArrowUp, Copy } from "lucide-preact";
 import { api } from "../../data/api.js";
 import { Field } from "../../primitives/index.js";
 import { applyProviderStatus, loadProviderStatus, useProviderStatus } from "../../data/providers.js";
+import { loadUsage } from "../../data/session-actions.js";
+import { useStore } from "../../hooks/useStore.js";
 import { createRowController, IDLE, newRowScope } from "./provider-row-controller.js";
 import { PROGRESS_INTERVAL_MS, accountsUsage, copyText, listProviders } from "./providers-flow.js";
-import { usageLevel } from "../../data/util/usage-pills.js";
+import { fmtReset, usageLevel } from "../../data/util/usage-pills.js";
 import {
-  PROVIDER_ROWS, accountBars, accountList, accountReading, accountUsageNote, removeAccountWarning, deadlineLabel, flowCopy, planKeyNote, replaceNotice, rowActions, rowKind, rowReading,
+  PROVIDER_ROWS, accountBars, accountList, accountReading, accountUsageNote, antigravityQuotaView, antigravityStatusLine, removeAccountWarning, deadlineLabel, flowCopy, planKeyNote, replaceNotice, rowActions, rowKind, rowReading,
 } from "./providers-model.js";
 import { providerHue } from "./settings-rows.js";
 import "./ProvidersPage.css";
@@ -87,8 +89,103 @@ export function ProvidersPage({ focusProvider = "", returnSessionId = "", onRetu
             onChanged={onChanged}
           />
         ))}
+        <AntigravityRow focused={focusProvider === "antigravity"} />
       </div>
     </>
+  );
+}
+
+// AntigravityRow — read-only Antigravity (Gemini) quota row in Settings →
+// Providers. Credentials belong solely to `agy` on the host; moa only asks
+// `agy usage --json` via /api/usage?refresh=antigravity so the user can check
+// quota from any device without opening a Gemini session or SSH.
+export function AntigravityRow({ focused = false, initialUsage, initialReading = false }) {
+  const storeUsage = useStore((s) => s.usage);
+  const usage = initialUsage !== undefined ? initialUsage : storeUsage;
+  const [readingState, setReadingState] = useState(initialReading);
+  const reading = initialReading || readingState;
+  const hostRef = useRef(null);
+  const liveRef = useRef(true);
+
+  useEffect(() => {
+    liveRef.current = true;
+    return () => { liveRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (initialUsage !== undefined) return undefined;
+    let active = true;
+    setReadingState(true);
+    loadUsage({ refresh: "antigravity" }).finally(() => {
+      if (active && liveRef.current) setReadingState(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!focused) return;
+    hostRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focused]);
+
+  const refresh = () => {
+    if (reading) return;
+    setReadingState(true);
+    loadUsage({ refresh: "antigravity", force: true }).finally(() => {
+      if (liveRef.current) setReadingState(false);
+    });
+  };
+
+  const view = antigravityQuotaView(usage);
+  const statusLine = antigravityStatusLine(view, reading);
+
+  return (
+    <div
+      class={`zl-prov${focused ? " is-focus" : ""}`}
+      role="listitem"
+      data-provider="antigravity"
+      ref={hostRef}
+    >
+      <div class="zl-prov-head">
+        <span class="zl-set-prov-mark" style={`--h:${providerHue("antigravity")}`} aria-hidden="true">
+          A
+        </span>
+        <span class="zl-prov-txt">
+          <span class="zl-prov-n">Antigravity (Gemini)</span>
+          <span class={`zl-prov-d is-${statusLine.tone}`}>
+            <span class="zl-prov-kind">CLI · </span>
+            {statusLine.text}
+          </span>
+        </span>
+      </div>
+
+      {view.bars.length > 0 && (
+        <div class="zl-prov-bars is-row">
+          {view.bars.map((bar) => (
+            <span class="zl-prov-bar" key={bar.id}>
+              <span class="zl-prov-bar-k">{bar.label}</span>
+              <span
+                class="zl-prov-bar-track"
+                role="meter"
+                aria-label={`Antigravity ${bar.label}`}
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow={bar.pct}
+              >
+                <i class={`is-${usageLevel(bar.pct)}`} style={{ width: `${Math.min(100, bar.pct)}%` }} />
+              </span>
+              <span class="zl-prov-bar-v">{bar.pct}%</span>
+              {bar.resetsAt && <span class="zl-prov-bar-reset">resets in {fmtReset(bar.resetsAt)}</span>}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div class="zl-prov-acts">
+        <button type="button" class="zl-prov-btn" disabled={reading} onClick={refresh}>
+          {reading ? "Reading…" : "Refresh"}
+        </button>
+      </div>
+    </div>
   );
 }
 

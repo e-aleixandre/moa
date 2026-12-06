@@ -431,18 +431,34 @@ export function shortModel(model) {
 // MODEL_CODENAMES — the friendly one-word names moa gives its models across
 // providers. Detected as a substring of the model string (case-insensitive) and
 // rendered capitalized, so "Claude Opus 4.8" → "Opus", "Claude Fable 5" →
-// "Fable", "GPT-5.6 Sol" → "Sol", "Grok 4.6" → "Grok". None is a substring of
-// another, so order doesn't matter. Anthropic: opus/sonnet/haiku/fable;
-// OpenAI: astra/sol/terra/luna; xAI: grok; Meta: muse.
-const MODEL_CODENAMES = ['opus', 'sonnet', 'haiku', 'fable', 'astra', 'sol', 'terra', 'luna', 'grok', 'muse'];
+// "Fable", "GPT-5.6 Sol" → "Sol", "Grok 4.6" → "Grok", "Gemini 4 Neon
+// (Antigravity)" → "Neon". None is a substring of another, so order doesn't
+// matter. Anthropic: opus/sonnet/haiku/fable; OpenAI: astra/sol/terra/luna;
+// xAI: grok; Meta: muse; Google/Antigravity: neon/carbon/hydrogen/argon.
+const MODEL_CODENAMES = [
+  'opus', 'sonnet', 'haiku', 'fable',
+  'astra', 'sol', 'terra', 'luna',
+  'grok', 'muse',
+  'neon', 'carbon', 'hydrogen', 'argon',
+];
 
-/** modelCodename → the friendly one-word model name (capitalized) when the model
- *  string carries a known codename; "" when it doesn't (caller falls back). */
+/** modelCodename → the friendly short model name (capitalized) when the model
+ *  string carries a known codename (or Antigravity orchestrator/default); ""
+ *  when it doesn't (caller falls back).
+ *  Orchestrator variants keep the submodel first ("Neon · Orch") so compact
+ *  two-letter avatars (Owners.jsx .slice(0, 2)) stay distinct ("Ne"/"Ca"/"Ar")
+ *  instead of collapsing every orchestrator to "Or". */
 export function modelCodename(model) {
   const lower = (model || '').toLowerCase();
+  const isOrchestrator = lower.includes('orchestrator');
   for (const c of MODEL_CODENAMES) {
-    if (lower.includes(c)) return c.charAt(0).toUpperCase() + c.slice(1);
+    if (lower.includes(c)) {
+      const name = c.charAt(0).toUpperCase() + c.slice(1);
+      return isOrchestrator ? `${name} \u00b7 Orch` : name;
+    }
   }
+  if (isOrchestrator) return 'Orch';
+  if (lower.includes('gemini')) return 'Gemini';
   return '';
 }
 

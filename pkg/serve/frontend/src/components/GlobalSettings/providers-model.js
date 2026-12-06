@@ -294,3 +294,56 @@ export function flowCopy(id) {
       };
   }
 }
+
+// antigravityQuotaView — projects the read-only Antigravity (Gemini) quota
+// from the global /api/usage snapshot without requiring a Gemini session.
+export function antigravityQuotaView(globalUsage) {
+  const snap = globalUsage?.providers?.antigravity || null;
+  const status = globalUsage?.provider_status?.antigravity || null;
+  const quotas = Array.isArray(snap?.quotas) ? snap.quotas : [];
+  const bars = quotas
+    .filter((q) => q && Number.isFinite(q.utilization))
+    .map((q) => {
+      const label = q.label || (q.period_kind === "five_hour" ? "5h" : "Week");
+      return {
+        id: q.id || label,
+        label,
+        pct: Math.round(q.utilization),
+        resetsAt: q.period_end || null,
+      };
+    });
+
+  let state = "idle";
+  if (bars.length > 0) {
+    state = "ready";
+  } else if (status?.reason === "signed_out") {
+    state = "signed_out";
+  } else if (status?.reason === "not_installed") {
+    state = "not_installed";
+  } else if (status?.reason === "temporarily_unavailable") {
+    state = "unavailable";
+  }
+  return { state, bars, stale: !!snap?.stale };
+}
+
+// antigravityStatusLine — the state line for the read-only Antigravity row.
+export function antigravityStatusLine(view, reading) {
+  if (reading && view.bars.length === 0) {
+    return { text: "Reading quota…", tone: "muted" };
+  }
+  switch (view.state) {
+    case "ready":
+      return {
+        text: view.stale ? "Signed in via agy CLI · stale" : "Signed in via agy CLI",
+        tone: view.stale ? "warn" : "ok",
+      };
+    case "signed_out":
+      return { text: "Not signed in — run agy acp --login on the server", tone: "warn" };
+    case "not_installed":
+      return { text: "Antigravity CLI (agy) not installed on the server", tone: "muted" };
+    case "unavailable":
+      return { text: "Quota temporarily unavailable", tone: "warn" };
+    default:
+      return { text: "On-demand via agy CLI", tone: "muted" };
+  }
+}

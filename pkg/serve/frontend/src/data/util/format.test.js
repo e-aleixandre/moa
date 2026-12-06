@@ -193,6 +193,22 @@ test('modelCodename: capitalizes a known codename anywhere in the string', () =>
   expect(modelCodename('anthropic/claude-opus-4-8')).toBe('Opus');
 });
 
+test('modelCodename: Antigravity models, orchestrators, and default', () => {
+  expect(modelCodename('Gemini 4 Neon (Antigravity)')).toBe('Neon');
+  expect(modelCodename('Gemini 4 Carbon (Antigravity)')).toBe('Carbon');
+  expect(modelCodename('Gemini 4 Hydrogen (Antigravity)')).toBe('Hydrogen');
+  expect(modelCodename('Gemini 4 Argon (Antigravity)')).toBe('Argon');
+  expect(modelCodename('agy.gemini-4-neon')).toBe('Neon');
+  expect(modelCodename('Orchestrator (Neon) (Antigravity)')).toBe('Neon · Orch');
+  expect(modelCodename('Orchestrator (Carbon) (Antigravity)')).toBe('Carbon · Orch');
+  expect(modelCodename('Orchestrator (Argon) (Antigravity)')).toBe('Argon · Orch');
+  expect(modelCodename('agy.gemini-pro-orchestrator-neon')).toBe('Neon · Orch');
+  expect(modelCodename('Orchestrator (Antigravity)')).toBe('Orch');
+  expect(modelCodename('agy.gemini-pro-orchestrator')).toBe('Orch');
+  expect(modelCodename('Gemini (Antigravity default)')).toBe('Gemini');
+  expect(modelCodename('Claude Opus 5.5 (Antigravity)')).toBe('Opus');
+});
+
 test('modelCodename: empty when no known codename / nullish', () => {
   expect(modelCodename('gpt-5-turbo-preview')).toBe('');
   expect(modelCodename('')).toBe('');

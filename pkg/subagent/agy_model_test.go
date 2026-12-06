@@ -28,5 +28,10 @@ func TestAntigravityModelsAreNotSubagentModels(t *testing.T) {
 				t.Errorf("allowed=%v spec=%q: not rejected clearly: %+v", allowed, spec, res)
 			}
 		}
+		agyDefault := core.Model{ID: "agy.gemini-4-neon", Provider: "antigravity"}
+		_, _, res := resolveModel(agyDefault, false, map[string]any{}, allowed)
+		if res == nil || !strings.Contains(res.Content[0].Text, "runs as a session of its own") {
+			t.Errorf("allowed=%v inherited antigravity model: not rejected clearly: %+v", allowed, res)
+		}
 	}
 }

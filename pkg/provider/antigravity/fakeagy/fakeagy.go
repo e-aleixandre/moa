@@ -16,6 +16,7 @@ type message struct {
 	Method string          `json:"method,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Params struct {
+		Meta   json.RawMessage `json:"_meta,omitempty"`
 		Prompt []struct {
 			Text string `json:"text"`
 		} `json:"prompt"`
@@ -57,7 +58,7 @@ func Active() bool { return os.Getenv("FAKE_AGY") == "1" }
 // with a tool call that needs permission. Every line it receives is appended
 // to the file named by FAKE_AGY_LOG, so tests can check the wire.
 func Serve() {
-	if slices.Contains(os.Args, "-p") {
+	if slices.Contains(os.Args, "-p") || (len(os.Args) > 1 && os.Args[1] == "usage") {
 		printMode()
 		return
 	}
@@ -177,8 +178,30 @@ func Serve() {
 		}
 		switch m.Method {
 		case "initialize":
-			send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"protocolVersion": 1}})
+			caps := map[string]any{}
+			if slices.Contains(os.Args, "--process-per-session") {
+				caps["mcpCapabilities"] = map[string]any{"http": true}
+			}
+			if os.Getenv("FAKE_AGY_NO_APPEND") != "1" {
+				caps["_meta"] = map[string]any{
+					"antigravity": map[string]any{
+						"systemPrompt": map[string]any{"append": true},
+					},
+				}
+			}
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      m.ID,
+				"result": map[string]any{
+					"protocolVersion":   1,
+					"agentCapabilities": caps,
+				},
+			})
 		case "session/resume", "session/new":
+			if len(m.Params.Meta) > 0 && os.Getenv("FAKE_AGY_REJECT_META") == "1" {
+				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32602, "message": "unsupported _meta"}})
+				continue
+			}
 			if m.Method == "session/resume" && os.Getenv("FAKE_AGY_NORESUME") == "1" { // REVIEW2
 				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32002, "message": "conversation not found"}})
 				continue

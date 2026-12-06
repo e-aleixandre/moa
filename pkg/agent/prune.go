@@ -146,7 +146,11 @@ func (cfg *loopConfig) preparePrune(ctx context.Context, captured []core.AgentMe
 		return fail(core.PruneFallbackProviderError)
 	}
 	program := cfg.accessProgram()
-	llm = slices.Clip(withoutForeignThinking(llm, cfg.model, program))
+	llm = withoutForeignThinking(llm, cfg.model, program)
+	if _, ok := core.ProviderTool(cfg.provider, mirrorToolName); !ok {
+		llm = withoutForeignMirrorTools(llm)
+	}
+	llm = slices.Clip(llm)
 	trigger := core.NewUserMessage(prune.Trigger(us, estimate.Tokens, v))
 	trigger.Timestamp = time.Now().UnixMilli()
 	req := cfg.newRequest(append(llm, trigger), toolSpecs, program)

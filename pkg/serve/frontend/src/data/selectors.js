@@ -57,7 +57,7 @@ export function deriveModelSpecs(models) {
   return (models || []).map((m) => {
     const codename = modelCodename(m.name) || m.name || m.id;
     const usedKnownCodename = codename !== (m.name || m.id);
-    const rest = usedKnownCodename ? stripWords(m.name, [codename, 'Claude']) : '';
+    const rest = usedKnownCodename ? residualModelSub(m.name, codename, m.provider) : '';
     const ctx = contextWindowLabel(m.max_input);
     const sub = [rest, ctx].filter(Boolean).join(' \u00b7 ');
     return {
@@ -75,6 +75,25 @@ export function deriveModelSpecs(models) {
       daybreakPending: !!m.daybreak_pending,
     };
   });
+}
+
+// residualModelSub turns a full display name into the residual version/qualifier
+// once the codename and redundant provider/family words are pulled out into
+// their own slots of the model chip:
+//   "Claude Opus 4.8"                   → "4.8"
+//   "Gemini 4 Neon (Antigravity)"       → "4"
+//   "Orchestrator (Neon) (Antigravity)" → ""
+//   "Gemini (Antigravity default)"      → "default"
+//   "Claude Opus 5.5 (Antigravity)"     → "5.5 · Antigravity" (keeps provider
+//     distinction in ungrouped views like Pinned and mobile creation)
+function residualModelSub(name, codename, provider) {
+  const raw = name || '';
+  const withoutProvider = raw.replace(/\(\s*Antigravity(?:\s+([^)]+))?\s*\)/ig, (_, extra) => (extra ? ` ${extra} ` : ' '));
+  const baseCodename = codename.split(' \u00b7 ')[0];
+  const words = [baseCodename, 'Claude', 'Gemini', 'Orchestrator'];
+  const stripped = stripWords(withoutProvider, words).replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim();
+  const isNonGeminiAntigravity = provider === 'antigravity' && !/(gemini|orchestrator)/i.test(raw);
+  return isNonGeminiAntigravity ? [stripped, 'Antigravity'].filter(Boolean).join(' \u00b7 ') : stripped;
 }
 
 // stripWords removes each given word (whole-word, case-insensitive) from

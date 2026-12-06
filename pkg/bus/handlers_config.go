@@ -49,10 +49,13 @@ func registerConfigHandlers(sctx *SessionContext) {
 		if daybreak && availability.Rejects(newModel) {
 			return fmt.Errorf("%s doesn't support Daybreak. Turn off Daybreak or choose GPT-6 Sol", modelLabel(newModel))
 		}
-		// Antigravity keeps its own history: neither side could see what the
-		// other did, so a conversation stays on one side of the switch.
-		if (newModel.Provider == "antigravity") != (sctx.Agent.Model().Provider == "antigravity") && len(sctx.Agent.Messages()) > 0 {
-			return fmt.Errorf("a session with messages can't switch between Gemini and another model: start a new session to switch")
+		// Switching across Antigravity changes the execution backend (ACP vs API
+		// loop); allow it when idle (including sessions with history), and refuse
+		// only while a turn or approval is in flight.
+		if (newModel.Provider == "antigravity") != (sctx.Agent.Model().Provider == "antigravity") && sctx.State != nil {
+			if st := sctx.State.Current(); st != StateIdle && st != StateError {
+				return fmt.Errorf("cannot switch between Gemini and another model while the session is busy (%s)", st)
+			}
 		}
 		newProvider, err := sctx.ProviderFactory(newModel)
 		if err != nil {
