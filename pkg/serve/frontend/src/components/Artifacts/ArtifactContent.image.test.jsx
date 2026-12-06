@@ -138,3 +138,26 @@ test('Retry increments attempt and remounts <img> with a new version parameter',
   expect(retriedImg).not.toBeNull();
   expect(retriedImg.src || retriedImg.getAttribute('src')).toBe('/api/sessions/s1/files/a-retry?preview=1&v=t1.1');
 });
+
+test('provisional artifact without updatedAt omits v= so it is not cached for 1 hour', () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 200 });
+  };
+
+  const artifact = {
+    id: 'a-seed',
+    name: 'photo.png',
+    mime: 'image/png',
+    url: '/api/sessions/s1/files/a-seed',
+    updatedAt: '',
+  };
+
+  act(() => render(h(ArtifactContent, { artifact }), root));
+
+  expect(calls.length).toBe(0);
+  const img = findTag(root, 'img');
+  expect(img).not.toBeNull();
+  expect(img.src || img.getAttribute('src')).toBe('/api/sessions/s1/files/a-seed?preview=1');
+});

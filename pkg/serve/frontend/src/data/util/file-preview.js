@@ -51,10 +51,14 @@ export async function probeImage(url, fetchImpl = fetch) {
 }
 
 // imageSrc builds the preview URL for an <img>: asks the server for a
-// lightweight raster preview (?preview=1) and versions it with ?v= so a
-// republished file (same URL, new bytes) gets a fresh URL while unchanged
-// opens hit the browser's private cache.
+// lightweight raster preview (?preview=1) and, when a non-empty version is
+// known, appends &v= so a republished file gets a fresh URL while unchanged
+// opens hit the browser's private cache. Omitting version keeps Cache-Control
+// private, no-store on provisional (unversioned) opens.
 export function imageSrc(url, version) {
   const sep = url.includes('?') ? '&' : '?';
+  if (version === undefined || version === null || version === '') {
+    return `${url}${sep}preview=1`;
+  }
   return `${url}${sep}preview=1&v=${encodeURIComponent(version)}`;
 }

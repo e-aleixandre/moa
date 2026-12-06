@@ -53,7 +53,8 @@ export function ArtifactContent({ artifact, onEscapeFrame, dn }) {
       return undefined;
     }
     if (route === 'image') {
-      setState({ kind: 'image', url: imageSrc(artifact.url, `${artifact.updatedAt || ''}.${attempt}`) });
+      const version = artifact.updatedAt ? `${artifact.updatedAt}.${attempt}` : '';
+      setState({ kind: 'image', url: imageSrc(artifact.url, version) });
       return () => {
         probeCancelRef.current?.();
         probeCancelRef.current = null;

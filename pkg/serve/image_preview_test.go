@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/gif"
@@ -277,4 +278,250 @@ func TestDownloadFile_PreviewFallbacks(t *testing.T) {
 		t.Errorf("corrupt PNG fallback mismatch: ct=%q len=%d want=%d", resp.Header.Get("Content-Type"), len(body), len(corruptPNG))
 	}
 	assertSecurityHeaders(t, resp.Header)
+}
+
+func makeEXIFOrientationPayload(orient uint16, bigEndian bool) []byte {
+	var bo binary.ByteOrder = binary.LittleEndian
+	order := "II"
+	if bigEndian {
+		bo = binary.BigEndian
+		order = "MM"
+	}
+	buf := make([]byte, 6+8+2+12+4)
+	copy(buf[0:6], "Exif\x00\x00")
+	tiff := buf[6:]
+	copy(tiff[0:2], order)
+	bo.PutUint16(tiff[2:4], 42)
+	bo.PutUint32(tiff[4:8], 8) // IFD0 offset
+	bo.PutUint16(tiff[8:10], 1) // 1 entry
+	bo.PutUint16(tiff[10:12], 0x0112) // Orientation tag
+	bo.PutUint16(tiff[12:14], 3)      // SHORT
+	bo.PutUint32(tiff[14:18], 1)      // count = 1
+	bo.PutUint16(tiff[18:20], orient)
+	return buf
+}
+
+func injectJPEGAPP1(jpegBytes, app1Payload []byte) []byte {
+	segLen := len(app1Payload) + 2
+	out := make([]byte, 0, len(jpegBytes)+4+len(app1Payload))
+	out = append(out, jpegBytes[:2]...) // SOI (FF D8)
+	out = append(out, 0xFF, 0xE1, byte(segLen>>8), byte(segLen))
+	out = append(out, app1Payload...)
+	out = append(out, jpegBytes[2:]...)
+	return out
+}
+
+func makeLargeTestJPEG(t *testing.T, w, h, quality int, markTopLeftRed bool) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			off := y*img.Stride + x*4
+			if markTopLeftRed && x < w/5 && y < h/5 {
+				img.Pix[off] = 240
+				img.Pix[off+1] = 20
+				img.Pix[off+2] = 20
+				img.Pix[off+3] = 255
+				continue
+			}
+			// Deterministic high-frequency pattern so JPEG stays >300 KB.
+			v := uint8(((x*53 + y*97) ^ (x * y)) & 0x7f)
+			img.Pix[off] = 20 + (v >> 1)
+			img.Pix[off+1] = 40 + (v >> 1)
+			img.Pix[off+2] = 160 + (v >> 2)
+			img.Pix[off+3] = 255
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestDownloadFile_PreviewLargeJPEG_AndEXIFOrientation(t *testing.T) {
+	srv, mgr, cancel := newTestServer(t)
+	defer cancel()
+	tmp := t.TempDir()
+	sess := newSendFileTestSession(t, mgr, tmp)
+	tool := sendFileTool(t, sess)
+
+	baseJPEG := makeLargeTestJPEG(t, 2400, 1800, 95, true)
+	if len(baseJPEG) <= previewMinBytes {
+		t.Fatalf("test fixture JPEG too small: %d bytes", len(baseJPEG))
+	}
+
+	// 1. Plain large JPEG without EXIF: downscaled to 1600x1200 and shrunk.
+	plainPath := filepath.Join(tmp, "landscape.jpg")
+	if err := os.WriteFile(plainPath, baseJPEG, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plainURL := srv.URL + lastLineJSON(t, resultText(execSendFile(t, tool, map[string]any{"path": plainPath})))["url"].(string)
+	resp, err := http.Get(plainURL + "?preview=1&v=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previewBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("plain JPEG preview: status=%d ct=%q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(previewBytes))
+	if err != nil {
+		t.Fatalf("decode plain JPEG preview: %v", err)
+	}
+	if cfg.Width != 1600 || cfg.Height != 1200 {
+		t.Errorf("plain JPEG preview dims = %dx%d, want 1600x1200", cfg.Width, cfg.Height)
+	}
+	if len(previewBytes) >= len(baseJPEG) {
+		t.Errorf("plain JPEG preview did not shrink: %d >= %d", len(previewBytes), len(baseJPEG))
+	}
+
+	// 2. JPEG with EXIF Orientation=6 (90° CW): landscape-stored 2400x1800
+	// becomes portrait 1200x1600 and the red top-left marker moves to top-right.
+	orientedJPEG := injectJPEGAPP1(baseJPEG, makeEXIFOrientationPayload(6, false))
+	orientPath := filepath.Join(tmp, "iphone-portrait.jpg")
+	if err := os.WriteFile(orientPath, orientedJPEG, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orientURL := srv.URL + lastLineJSON(t, resultText(execSendFile(t, tool, map[string]any{"path": orientPath})))["url"].(string)
+	resp, err = http.Get(orientURL + "?preview=1&v=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("oriented JPEG preview: status=%d ct=%q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	decoded, err := jpeg.Decode(bytes.NewReader(rotBytes))
+	if err != nil {
+		t.Fatalf("decode oriented preview: %v", err)
+	}
+	b := decoded.Bounds()
+	if b.Dx() != 1200 || b.Dy() != 1600 {
+		t.Fatalf("oriented preview dims = %dx%d, want 1200x1600 (portrait)", b.Dx(), b.Dy())
+	}
+	// Top-right corner should be red (rotated 90° CW from top-left).
+	trR, trG, trB, _ := decoded.At(b.Dx()-50, 50).RGBA()
+	if trR>>8 < 180 || trG>>8 > 80 || trB>>8 > 80 {
+		t.Errorf("top-right pixel after 90° CW = (%d,%d,%d), want red", trR>>8, trG>>8, trB>>8)
+	}
+	// Top-left corner should be bluish (not red).
+	tlR, _, tlB, _ := decoded.At(50, 50).RGBA()
+	if tlB>>8 <= tlR>>8 {
+		t.Errorf("top-left pixel after 90° CW = (R=%d,B=%d), want blue", tlR>>8, tlB>>8)
+	}
+
+	// 3. JPEG with corrupt EXIF APP1 segment: falls back cleanly to original bytes.
+	corruptEXIF := injectJPEGAPP1(baseJPEG, []byte("Exif\x00\x00BAD_TIFF"))
+	corruptPath := filepath.Join(tmp, "bad-exif.jpg")
+	if err := os.WriteFile(corruptPath, corruptEXIF, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	corruptURL := srv.URL + lastLineJSON(t, resultText(execSendFile(t, tool, map[string]any{"path": corruptPath})))["url"].(string)
+	resp, err = http.Get(corruptURL + "?preview=1&v=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, corruptEXIF) {
+		t.Errorf("corrupt EXIF did not fall back to original: status=%d len=%d want=%d", resp.StatusCode, len(body), len(corruptEXIF))
+	}
+}
+
+func TestDownloadFile_PreviewEdgeCases(t *testing.T) {
+	srv, mgr, cancel := newTestServer(t)
+	defer cancel()
+	tmp := t.TempDir()
+	sess := newSendFileTestSession(t, mgr, tmp)
+	tool := sendFileTool(t, sess)
+
+	// 1. HEAD with ?preview=1 does not transcode and returns original Content-Type.
+	largePNG := makeLargeTestPNG(t, 1800, 1200, false)
+	pngPath := filepath.Join(tmp, "head-check.png")
+	if err := os.WriteFile(pngPath, largePNG, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pngURL := srv.URL + lastLineJSON(t, resultText(execSendFile(t, tool, map[string]any{"path": pngPath})))["url"].(string)
+	headResp, err := http.Head(pngURL + "?preview=1&v=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	headBody, _ := io.ReadAll(headResp.Body)
+	headResp.Body.Close() //nolint:errcheck
+	if headResp.StatusCode != http.StatusOK {
+		t.Fatalf("HEAD ?preview=1 status = %d, want 200", headResp.StatusCode)
+	}
+	if got := headResp.Header.Get("Content-Type"); got != "image/png" {
+		t.Errorf("HEAD ?preview=1 Content-Type = %q, want image/png", got)
+	}
+	if len(headBody) != 0 {
+		t.Errorf("HEAD ?preview=1 body len = %d, want 0", len(headBody))
+	}
+	assertSecurityHeaders(t, headResp.Header)
+
+	// 2. Spoofed .png containing HTML (>300 KB) with ?preview=1 stays attachment.
+	spoofHTML := []byte("<!doctype html><html><body>" + strings.Repeat("<script>alert(1)</script>", 15000) + "</body></html>")
+	spoofPath := filepath.Join(tmp, "spoof.png")
+	if err := os.WriteFile(spoofPath, spoofHTML, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spoofURL := srv.URL + lastLineJSON(t, resultText(execSendFile(t, tool, map[string]any{"path": spoofPath})))["url"].(string)
+	resp, err := http.Get(spoofURL + "?preview=1&v=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("spoofed PNG status = %d, want 200", resp.StatusCode)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment;") {
+		t.Errorf("spoofed PNG Content-Disposition = %q, want attachment", resp.Header.Get("Content-Disposition"))
+	}
+	if !bytes.Equal(body, spoofHTML) {
+		t.Errorf("spoofed PNG bytes modified: got %d, want %d", len(body), len(spoofHTML))
+	}
+	assertSecurityHeaders(t, resp.Header)
+
+	// 3. Fallback when re-encoded preview is >= original size:
+	// A 1600x1600 high-entropy JPEG already compressed at low quality (quality 30)
+	// expands when re-encoded at quality 82, so the server must return the
+	// exact original bytes instead of sending a larger preview.
+	noisy := image.NewRGBA(image.Rect(0, 0, 1600, 1600))
+	var seed uint32 = 0x12345678
+	for i := 0; i < len(noisy.Pix); i += 4 {
+		seed = seed*1664525 + 1013904223
+		noisy.Pix[i] = uint8(seed >> 24)
+		noisy.Pix[i+1] = uint8(seed >> 16)
+		noisy.Pix[i+2] = uint8(seed >> 8)
+		noisy.Pix[i+3] = 255
+	}
+	var lowQBuf bytes.Buffer
+	if err := jpeg.Encode(&lowQBuf, noisy, &jpeg.Options{Quality: 30}); err != nil {
+		t.Fatal(err)
+	}
+	lowQJPEG := lowQBuf.Bytes()
+	if len(lowQJPEG) <= previewMinBytes {
+		t.Fatalf("low-quality JPEG fixture too small: %d bytes (need > %d)", len(lowQJPEG), previewMinBytes)
+	}
+	lowQPath := filepath.Join(tmp, "already-compressed.jpg")
+	if err := os.WriteFile(lowQPath, lowQJPEG, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lowQURL := srv.URL + lastLineJSON(t, resultText(execSendFile(t, tool, map[string]any{"path": lowQPath})))["url"].(string)
+	resp, err = http.Get(lowQURL + "?preview=1&v=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("low-Q JPEG preview status = %d, want 200", resp.StatusCode)
+	}
+	if !bytes.Equal(body, lowQJPEG) {
+		t.Errorf("expected fallback to original when preview >= original: got %d bytes, want %d", len(body), len(lowQJPEG))
+	}
 }

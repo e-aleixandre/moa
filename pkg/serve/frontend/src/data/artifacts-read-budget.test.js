@@ -93,6 +93,10 @@ test('imageSrc requests preview=1 and changes with the version so a republished 
   expect(imageSrc('/api/f/1', 't2.0')).not.toBe(a);
   expect(imageSrc('/api/f/1', 't1.1')).not.toBe(a);
   expect(imageSrc('/api/f/1?x=1', 'a b')).toBe('/api/f/1?x=1&preview=1&v=a%20b');
+  // Provisional opens without a known version omit v= so the server keeps private, no-store.
+  expect(imageSrc('/api/f/1', '')).toBe('/api/f/1?preview=1');
+  expect(imageSrc('/api/f/1', undefined)).toBe('/api/f/1?preview=1');
+  expect(imageSrc('/api/f/1?x=1', '')).toBe('/api/f/1?x=1&preview=1');
 });
 
 test('probeImage surfaces the HTTP status so 404/410 keep their messages', async () => {
