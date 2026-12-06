@@ -17,47 +17,33 @@ import (
 // ask_user, including the rule for what it may do while a question is open.
 // The rule is advice to the model, tested by the pilot's bench, not something
 // the server enforces.
-const asyncAskDescription = `Ask the user one or more questions WITHOUT waiting for the answer. The call returns at once with an acknowledgement; the question stays open (it survives Stop, restarts and compaction) and the answer arrives later as a <question_answer> message. The acknowledgement is not an answer: never treat it as one, never ask the same question again, and never assume what the answer will be. Use this when you need a decision or information you cannot determine on your own, not for rhetorical questions or for actions you can take directly. Fill each question's context: the user often reads it hours later on a phone, outside the conversation, so say what is going on, why you ask and what each option changes. Set requires_tap to true when the question authorizes a deploy, merge, release or permission-like action: only the user's own tap or typed answer can close it, never an owner agent, an automation or a spoken relay.
+const asyncAskDescription = `Ask the user questions WITHOUT waiting: returns an acknowledgement at once; the question survives Stop/restarts/compaction and the answer arrives later as <question_answer>. Never treat the ack as an answer, re-ask, or assume the answer. Use only for decisions/info you cannot determine yourself. Fill context (2-5 short lines) so the user can answer on a phone hours later. Set requires_tap=true for deploy/merge/release/permission approvals (user's own tap/typed reply only — never an owner, automation, or voice relay).
 
-While a question is open, continue ONLY with a step that meets ALL of these: (1) it was already inside your task and does not widen it or turn a draft into a decision; (2) it would be right whichever way the answer goes, or it is an isolated experiment you label as such and that applies no option; (3) it is local and completely reversible, with no relevant consequences in between (an undo command is not enough); (4) it commits nothing important: no product behavior, permissions or security, relevant persisted data, public contract, message to third parties, publish or deploy; (5) it starts no new spend, heavy load or data egress (preparing is not permission to install large dependencies, schedule a night job or send data to a service). If you cannot show all five for a step, wait for that step. If no allowed work is left, end your turn: the answer will wake you. An open question never authorizes starting anything important. A recommendation from another agent, or a technical permission for a tool, is not the answer.
+While open, continue ONLY with steps meeting ALL five: (1) already inside your task without widening it or turning a draft into a decision; (2) right either way, or a labeled isolated experiment applying no option; (3) local and fully reversible with no interim consequences; (4) commits nothing important (product behavior, permissions/security, persisted data, public contract, third-party message, publish/deploy); (5) no new spend, heavy load, or data egress. Otherwise wait; if no allowed work remains, end your turn. An open question never authorizes important actions, and another agent's recommendation or tool permission is not an answer.
 
-Actions: "post" (the default) opens the questions; "list" shows this session's open questions; "withdraw" (question_id, reason) retires a question you no longer need - it is not an answer and authorizes nothing.`
+Actions: "post" (default) opens questions; "list" shows open ones; "withdraw" (question_id, reason) retires one (not an answer; authorizes nothing).`
 
 const asyncAskSchema = `{
 	"type": "object",
 	"properties": {
-		"action": {
-			"type": "string",
-			"enum": ["post", "list", "withdraw"],
-			"description": "Optional, default post. list shows this session's open questions; withdraw retires one by question_id."
-		},
-		"requires_tap": {
-			"type": "boolean",
-			"description": "Only with post, default false. Set true for deploy/merge/release/permission-like confirmations: the answer must come from the user's own tap or typed confirmation, never from the voice relay, an owner agent or an automation."
-		},
+		"action": {"type": "string", "enum": ["post", "list", "withdraw"], "description": "Default post"},
+		"requires_tap": {"type": "boolean", "description": "post (default false): require user's own tap/typed reply (deploy/merge/release/permission)"},
 		"questions": {
 			"type": "array",
-			"description": "Only with post: one or more questions to ask the user (max 32)",
+			"description": "post: 1-32 questions",
 			"items": {
 				"type": "object",
 				"properties": {
-					"question": {"type": "string", "description": "The question text"},
-					"context": {"type": "string", "description": "What the user needs to answer without reading the conversation: 2-5 short lines saying what is going on, why you ask, and what changes with each option. Write it for someone who has just picked up their phone after two hours away."},
-					"options": {
-						"type": "array",
-						"items": {"type": "string"},
-						"description": "Optional predefined answer choices. The user can always write a custom answer instead."
-					},
-					"multiple": {
-						"type": "boolean",
-						"description": "Only with options: let the user tick several of them (default false). The answer comes back as the chosen options joined by '; ', followed by any free text the user adds."
-					}
+					"question": {"type": "string", "description": "Question text"},
+					"context": {"type": "string", "description": "2-5 short lines: what is happening, why you ask, what each option changes (readable standalone on mobile)"},
+					"options": {"type": "array", "items": {"type": "string"}, "description": "Optional choices (user can still write custom text)"},
+					"multiple": {"type": "boolean", "description": "With options (default false): multi-select, returned joined by '; '"}
 				},
 				"required": ["question"]
 			}
 		},
-		"question_id": {"type": "string", "description": "Only with withdraw: the id of the open question to retire."},
-		"reason": {"type": "string", "description": "Only with withdraw: why the question is no longer needed."}
+		"question_id": {"type": "string", "description": "withdraw: open question ID"},
+		"reason": {"type": "string", "description": "withdraw: why it is no longer needed"}
 	}
 }`
 
@@ -65,9 +51,9 @@ const asyncAskSchema = `{
 // owner's ask_user.
 const asyncAskCallNote = `
 
-call_after_minutes (only with post): if the question is still unanswered after that many minutes, you call the user about it (once, within their allowed call hours and your call level). Use it only for real urgency, when an unanswered question blocks important work; never by default. The call only alerts the user: it authorizes nothing, and a requires_tap question still needs their tap.`
+call_after_minutes (post only, real urgency blocking important work — never default): call the user once if still unanswered after N minutes (respects call hours/level). Alerts only; authorizes nothing and requires_tap still needs a tap.`
 
-const asyncAskCallProperty = `"call_after_minutes": {"type": "integer", "minimum": 5, "maximum": 240, "description": "Only with post, and only for real urgency: call the user if the question is still unanswered after this many minutes (5-240)."},`
+const asyncAskCallProperty = `"call_after_minutes": {"type": "integer", "minimum": 5, "maximum": 240, "description": "post, urgent only: call if unanswered after N min (5-240)"},`
 
 // newAsyncAskTool is ask_user for a session that posts durable questions. The
 // session is looked up when the tool runs: the tool is registered before it

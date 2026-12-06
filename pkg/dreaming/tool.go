@@ -20,10 +20,8 @@ func NewUndoTool(codebaseDir string) core.Tool {
 	return core.Tool{
 		Name:  UndoToolName,
 		Label: "Undo dreaming",
-		Description: "Undo one night of the book's nightly consolidation (\"dreaming\"), by the commit its " +
-			"morning news gives. Every sheet goes back to what it was before that night, except one someone " +
-			"edited since, which is left as it is and listed. Use it only when the user asks.",
-		Parameters: json.RawMessage(`{"type":"object","properties":{"commit":{"type":"string","description":"The commit from the morning news (7+ hex characters)."}},"required":["commit"]}`),
+		Description: "Undo one night of book dreaming by the commit from morning news (skips sheets edited since). Use only when the user asks.",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"commit":{"type":"string","description":"Commit hex ID from morning news (7+ chars)"}},"required":["commit"]}`),
 		Effect:     core.EffectWritePath,
 		LockKey:    func(map[string]any) string { return "dreaming:" + codebaseDir },
 		Execute: func(_ context.Context, params map[string]any, _ func(core.Result)) (core.Result, error) {

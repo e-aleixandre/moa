@@ -16,23 +16,13 @@ func NewFind(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:        "find",
 		Label:       "Find",
-		Description: "Search for files by glob pattern. Respects .gitignore when fd is available. Truncated to 1000 results or 50KB.",
+		Description: "Find files by glob pattern (respects .gitignore with fd; max 1000 results or 50KB).",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"pattern": {
-					"type": "string",
-					"description": "Glob pattern to search for (e.g. '*.go', 'main.*')"
-				},
-				"path": {
-					"type": "string",
-					"description": "Directory to search in (default: workspace root)"
-				},
-				"type": {
-					"type": "string",
-					"enum": ["f", "d"],
-					"description": "Filter by type: f=files, d=directories"
-				}
+				"pattern": {"type": "string", "description": "Glob pattern (e.g. '*.go')"},
+				"path": {"type": "string", "description": "Search dir (default: workspace root)"},
+				"type": {"type": "string", "enum": ["f", "d"], "description": "f=files, d=dirs"}
 			},
 			"required": ["pattern"]
 		}`),

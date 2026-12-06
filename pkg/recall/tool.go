@@ -45,28 +45,26 @@ func (s *Service) Tool(c Caller) core.Tool {
 	return core.Tool{
 		Name:  toolName,
 		Label: "Recall",
-		Description: "Search everything said in this project's past sessions and subagents, not only this one: what the user asked or decided, " +
-			"what was answered, compaction summaries, ask_user answers (with who answered) and what each subagent was asked and found. " +
-			"search ranks by relevance (words must all appear; \"quoted phrase\"; prefix*), filters by role, session or date, and gives a citation sess:<id>#<msg_id> per hit. " +
-			"sessions lists the project's sessions. read returns one message or subagent (ref from a hit); around shows the messages before and after it. " +
-			"Use it when the user refers to earlier work or you need why something was decided; check the date and whether a later message changed it. " +
-			"Raw tool output is not searchable but read shows it. Zero matches does not prove absence: try other words.",
+		Description: "Search past sessions and subagents of this project (user/assistant messages, compactions, ask_user answers, subagent tasks/findings). " +
+			"search: relevance-ranked (all words required; \"phrase\"; prefix*), returns sess:<id>#<msg_id> citations. " +
+			"sessions: list project sessions. read: fetch one message/subagent by ref. around: neighboring messages. " +
+			"Check dates for later overrides; raw tool output is unindexed (visible via read); zero hits ≠ absence.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"action": {"type": "string", "enum": ["search", "sessions", "read", "around"]},
-				"query": {"type": "string", "description": "search: words that must all appear; \"quoted phrase\"; word* for a prefix. sessions: words of the title."},
-				"role": {"type": "string", "enum": ["all", "user", "assistant", "ask_user", "compaction", "subagent"], "description": "search: only this kind (default all)"},
-				"session": {"type": "string", "description": "search: only this session id (without it, search skips the current session). read/around: the session of id"},
-				"from": {"type": "string", "description": "search/sessions: on or after this date (YYYY-MM-DD)"},
-				"to": {"type": "string", "description": "search/sessions: before this date (YYYY-MM-DD)"},
-				"order": {"type": "string", "enum": ["relevance", "newest"], "description": "search: default relevance"},
-				"limit": {"type": "integer", "description": "search: 1-40 (default 10); sessions: 1-50 (default 20)"},
-				"offset": {"type": "integer", "description": "search/sessions: skip this many results. read: byte offset to continue a long message"},
-				"ref": {"type": "string", "description": "read/around: a citation, sess:<id>#<msg_id>, or sess:<id>:<job> for a subagent"},
-				"id": {"type": "string", "description": "read/around: message id, with session"},
-				"before": {"type": "integer", "description": "around: messages before (0-20, default 5)"},
-				"after": {"type": "integer", "description": "around: messages after (0-20, default 5)"}
+				"query": {"type": "string", "description": "search: words/\"phrase\"/prefix*; sessions: title words"},
+				"role": {"type": "string", "enum": ["all", "user", "assistant", "ask_user", "compaction", "subagent"], "description": "search filter (default all)"},
+				"session": {"type": "string", "description": "search: restrict to session ID (omitted skips current); read/around: session of id"},
+				"from": {"type": "string", "description": "search/sessions: >= YYYY-MM-DD"},
+				"to": {"type": "string", "description": "search/sessions: < YYYY-MM-DD"},
+				"order": {"type": "string", "enum": ["relevance", "newest"], "description": "search sort (default relevance)"},
+				"limit": {"type": "integer", "description": "search: 1-40 (def 10); sessions: 1-50 (def 20)"},
+				"offset": {"type": "integer", "description": "search/sessions: skip N; read: byte offset"},
+				"ref": {"type": "string", "description": "read/around: sess:<id>#<msg_id> or sess:<id>:<job>"},
+				"id": {"type": "string", "description": "read/around: message id (with session)"},
+				"before": {"type": "integer", "description": "around: messages before (0-20, def 5)"},
+				"after": {"type": "integer", "description": "around: messages after (0-20, def 5)"}
 			},
 			"required": ["action"]
 		}`),

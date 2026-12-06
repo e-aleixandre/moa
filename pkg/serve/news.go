@@ -95,7 +95,7 @@ func notifyAllowed(ownerSession, hasProjectOwner bool) bool {
 	return ownerSession || !hasProjectOwner
 }
 
-const notifyDescription = `Tell the user something worth keeping, outside this conversation: it lands in their For you › News, unread until they read it, and it survives restarts. Use it on purpose, for what a project lead would report: something finished that matters, a deploy, a problem, or a short digest of several changes. Not for every step, and never for a question (use ask_user). Title: the fact in one line ("Webhook retries fix deployed to production"). Body: 2-4 short lines of what happened and why it matters. Pass a key to update the same item later instead of adding another (e.g. "deploy/webhook-retries": "in preflight", then "deployed"). Kind "problem" also sends a notification to the user's phone; use it only for something they need to act on. When the user later asks about something you already notified, say so and point to it ("I left it in For you at 10:40: ...") instead of reporting it as new. Action "list" shows what this session already notified and whether the user read it.`
+const notifyDescription = `Post durable updates to the user's For you › News (survives restarts; stays unread until viewed). Use selectively for milestones a project lead reports (done, deploy, problem, digest) — never every step or questions (use ask_user). Kind "problem" sends a mobile push (use only if action is needed). Reuse key to update an existing item. If the user later asks about something already notified, point to it instead of reporting it as new. action="list" shows this session's posted items and read status.`
 
 func (m *Manager) newNotifyTool(sessionID string) core.Tool {
 	return core.Tool{
@@ -105,11 +105,11 @@ func (m *Manager) newNotifyTool(sessionID string) core.Tool {
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"action": {"type": "string", "enum": ["post", "list"], "description": "Optional, default post."},
-				"kind": {"type": "string", "enum": ["done", "deployed", "problem", "info"], "description": "Only with post: what kind of news it is."},
-				"title": {"type": "string", "description": "Only with post: the fact, in one line (max 120 characters)."},
-				"body": {"type": "string", "description": "Only with post: 2-4 short lines, what happened and why it matters to the user."},
-				"key": {"type": "string", "description": "Optional: reuse it to update the same item instead of adding another."}
+				"action": {"type": "string", "enum": ["post", "list"], "description": "Default post"},
+				"kind": {"type": "string", "enum": ["done", "deployed", "problem", "info"], "description": "post: news kind"},
+				"title": {"type": "string", "description": "post: one-line fact (<=120 chars)"},
+				"body": {"type": "string", "description": "post: 2-4 short lines (what happened, why it matters)"},
+				"key": {"type": "string", "description": "Optional stable key to update an existing item"}
 			}
 		}`),
 		Effect: core.EffectReadOnly,

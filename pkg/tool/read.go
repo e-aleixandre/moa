@@ -38,22 +38,13 @@ func NewRead(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:        "read",
 		Label:       "Read",
-		Description: "Read a file. Supports text, images (jpg, png, gif, webp), and PDF (requires pdftotext). Text/PDF truncated to 2000 lines or 50KB. Use offset/limit for large files. Images must be at most 8000 px per side.",
+		Description: "Read a file (text, jpg/png/gif/webp <=8000px/side, or PDF via pdftotext). Text/PDF capped at 2000 lines or 50KB; use offset/limit for large files.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": {
-					"type": "string",
-					"description": "Path to the file to read"
-				},
-				"offset": {
-					"type": "integer",
-					"description": "Line number to start reading from (1-indexed)"
-				},
-				"limit": {
-					"type": "integer",
-					"description": "Maximum number of lines to read"
-				}
+				"path": {"type": "string", "description": "File path"},
+				"offset": {"type": "integer", "description": "Start line (1-indexed)"},
+				"limit": {"type": "integer", "description": "Max lines"}
 			},
 			"required": ["path"]
 		}`),

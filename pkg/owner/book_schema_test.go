@@ -189,23 +189,24 @@ func TestRolePromptLetsOwnerMDGovern(t *testing.T) {
 // Every report is read, decided and acted on — not merely mined for a delta.
 func TestRolePromptGivesAnOperatingSequence(t *testing.T) {
 	prompt := RolePrompt("Winerim", "master", "")
-	actAt := strings.Index(prompt, "act on what is actionable before reporting")
-	balanceAt := strings.Index(prompt, "report only what\nchanged since your last balance")
+	flat := strings.Join(strings.Fields(prompt), " ")
+	actAt := strings.Index(flat, "act on what is actionable before reporting")
+	balanceAt := strings.Index(flat, "report only what changed since your last balance")
 	if actAt < 0 || balanceAt < actAt {
 		t.Fatalf("the operating sequence is not act → balance:\n%s", prompt)
 	}
 	for _, want := range []string{
 		"one or two lines",
-		"do not repeat an\nunchanged inventory",
+		"do not repeat an unchanged inventory",
 		"read it, decide what it means for the project, and act",
-		"not\nfrom memory",
+		"not from memory",
 		"no sheets under areas/",
 	} {
-		if !strings.Contains(prompt, want) {
+		if !strings.Contains(flat, want) {
 			t.Fatalf("role prompt missing %q", want)
 		}
 	}
-	if strings.Contains(prompt, "End EVERY turn") || strings.Contains(prompt, "Only\n  what is in the book survives") {
+	if strings.Contains(flat, "End EVERY turn") || strings.Contains(flat, "Only what is in the book survives") {
 		t.Fatal("the role prompt still demands the per-turn ritual or claims only the book survives a restart")
 	}
 }

@@ -52,77 +52,24 @@ func newTool(scope *Scope, ownerSession bool) core.Tool {
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"action": {
-					"type": "string",
-					"enum": [` + actions + `],
-					"description": "Action to perform"
-				},
-				"id": {
-					"type": "integer",
-					"description": "Task ID (required for update/done/get/claim/comment/pause/resume/delete/withdraw)"
-				},
-				"title": {
-					"type": "string",
-					"description": "Task title (required for create/ask, optional for update; empty or omitted = unchanged)"
-				},
-				"description": {
-					"type": "string",
-					"description": "Task description (optional; empty or omitted on update = unchanged)"
-				},
-				"when": {
-					"type": ["string", "null"],
-					"description": "Optional, create only. Omit it, or leave it empty or null, unless the user asks to schedule the task. Then it is plain text (\"in 20m\", \"tomorrow at 09:00\", \"every monday at 09:00\"), read in the session's timezone (UTC when unknown)"
-				},
-				"target": {
-					"type": ["string", "null"],
-					"description": "Optional. Omit it, or leave it empty or null, unless the user asks to schedule the task: it is always this session"
-				},
-				"body": {
-					"type": "string",
-					"description": "Comment text (required for comment)"
-				},
-				"outcome": {
-					"type": "string",
-					"enum": ["done", "cant_do"],
-					"description": "For done on a task another owner sent you: done (default) or cant_do"
-				},
-				"note": {
-					"type": "string",
-					"description": "For withdraw, required: why the user no longer needs to do it. For done, required: 1-4 lines. The first says what is true now (\"Deployed X at 22:25 UTC\"); the next ones, how you checked it and the evidence (commit, PR, time). For a task another owner sent you: the result, or the reason for cant_do"
-				},
-				"search": {
-					"type": "string",
-					"description": "For list: only tasks whose title, description, subtasks or closing note contain this text (accents and case ignored). Also finds done and archived tasks"
-				},
-				"limit": {
-					"type": "integer",
-					"description": "For list: at most this many tasks (default 50, maximum 200)"
-				},
-				"archived": {
-					"type": "boolean",
-					"description": "For list: also include archived tasks (done more than 7 days ago); default false"
-				},` + toParam(ownerSession) + placeParam(ownerSession) + `
-				"status": {
-					"type": "string",
-					"enum": ["pending", "in_progress", "open", "done", "all"],
-					"description": "For update: pending or in_progress (use the done action to complete). For list: open, done or all (omitted: open tasks plus those done in the last 24 hours, one line each)"
-				},
-				"depends_on": {
-					"type": "array",
-					"items": { "type": "integer" },
-					"description": "IDs of tasks this waits for (optional for create/update; replaces the ones you can see; empty or omitted on update = unchanged)"
-				},
+				"action": {"type": "string", "enum": [` + actions + `]},
+				"id": {"type": "integer", "description": "Task ID (update/done/get/claim/comment/pause/resume/delete/withdraw)"},
+				"title": {"type": "string", "description": "Title (required for create/ask; update: empty/omitted=unchanged)"},
+				"description": {"type": "string", "description": "Description (update: empty/omitted=unchanged)"},
+				"when": {"type": ["string", "null"], "description": "create only. Omit it, or leave it empty or null, unless the user asks to schedule. Plain text (\"in 20m\", \"tomorrow at 09:00\", \"every monday at 09:00\"), session TZ (UTC fallback)"},
+				"target": {"type": ["string", "null"], "description": "Omit it, or leave it empty or null, unless the user asks to schedule (always this session)"},
+				"body": {"type": "string", "description": "Comment text (comment)"},
+				"outcome": {"type": "string", "enum": ["done", "cant_do"], "description": "For done on a task from another owner (default done)"},
+				"note": {"type": "string", "description": "Required for withdraw (reason) and done (1-4 lines: what is true now, then verification/evidence; or result/reason for another owner's task)"},
+				"search": {"type": "string", "description": "list: substring filter on title/description/subtasks/note (case/accent-insensitive; includes done/archived)"},
+				"limit": {"type": "integer", "description": "list: max results (default 50, max 200)"},
+				"archived": {"type": "boolean", "description": "list: include archived tasks >7d done (default false)"},` + toParam(ownerSession) + placeParam(ownerSession) + `
+				"status": {"type": "string", "enum": ["pending", "in_progress", "open", "done", "all"], "description": "update: pending|in_progress (use done to complete). list: open|done|all (omitted: open + done in last 24h)"},
+				"depends_on": {"type": "array", "items": {"type": "integer"}, "description": "Task IDs this waits for (create/update; replaces visible deps; empty/omitted on update=unchanged)"},
 				"subtasks": {
 					"type": "array",
-					"items": {
-						"type": "object",
-						"properties": {
-							"title": { "type": "string" },
-							"done": { "type": "boolean" }
-						},
-						"required": ["title"]
-					},
-					"description": "One level of subtasks (optional for create/ask/update; replaces the list; empty or omitted on update = unchanged)"
+					"items": {"type": "object", "properties": {"title": {"type": "string"}, "done": {"type": "boolean"}}, "required": ["title"]},
+					"description": "One-level subtasks (create/ask/update; replaces list; empty/omitted on update=unchanged)"
 				}
 			},
 			"required": ["action"]
@@ -185,25 +132,19 @@ func newTool(scope *Scope, ownerSession bool) core.Tool {
 	}
 }
 
-const toolDescription = "Your task checklist and your requests to the owner. " +
-	"create adds to your checklist; ask files a request to the owner without blocking you (ask_user is for a decision only the user can make; its description says whether it waits); " +
-	"list before creating to avoid duplicates. " +
-	"create with when schedules the task to run later or repeat, in this session only; only when the user asks to schedule, otherwise omit when. when is plain text such as " +
-	"\"in 20m\", \"tomorrow at 09:00\", \"monday at 09:00\", \"2026-10-05 15:30\" or \"every weekday at 08:30\" " +
-	"(use 09:00-style hours: a bare \"at 9\" is ambiguous and nothing is scheduled). Each run arrives in this session as a new task. " +
-	"list shows what is open and what was done in the last 24 hours, one line each; use status, search, limit or archived to look further and get for one task in full. " +
-	"done needs a note of 1-4 lines: the first says what is true now, the next ones how you checked it and the evidence (commit, PR, time). " +
-	"comment writes in the thread of any task on your checklist, of a task between owners or of your request: use it for milestones the user would want to read later (a decision, a deploy, a check), not every step. " +
-	"A task another owner sent you is closed with done, an outcome and a note. " +
-	"pause, resume and delete act only on a task you scheduled (the schedule itself, not one of its runs): pause stops a recurring task until resume, delete removes the schedule; runs already on your checklist stay there and are closed with done. " +
-	"withdraw closes a request to the user that is no longer needed (one this session asked), with a note saying why; it stays in Done with that note. " +
-	"You only ever see your own checklist and requests plus the tasks you scheduled."
+const toolDescription = "Your task checklist and requests to the owner (only your own tasks, requests, and schedules are visible). " +
+	"create adds to checklist (list first to avoid duplicates); ask files a non-blocking owner request (use ask_user for user-only decisions). " +
+	"create+when schedules in this session only when asked (use 09:00-style hours, never bare \"at 9\"); each run arrives as a new task. " +
+	"list shows open + last-24h done (one line each); get reads one task in full. " +
+	"done requires a 1-4 line note (what is true now + evidence); tasks from another owner also take outcome. " +
+	"comment logs key milestones (decision, deploy, check), not every step. " +
+	"pause/resume/delete act on schedules only (existing runs close with done). " +
+	"withdraw closes an unneeded request (with note; stays in Done)."
 
-const toolOwnerDescription = " send gives a task to another project's owner (to, title, description, subtasks); " +
-	"without the user's permission it waits for them first. list shows what you sent under Sent, and the requests to the user that your project's sessions made, which you can withdraw too. " +
-	"create with place=backlog writes down an idea the user floated without deciding it: it is not work, nobody else sees it, and list only counts the ideas (list place=backlog shows them). " +
-	"claim promotes an idea to your checklist once the user decided it. " +
-	"Each open task of your checklist shows its session: → id «title» · working, stopped <age>, delegated, not started, or no executor (link one with the sessions tool's task)."
+const toolOwnerDescription = " send assigns a task to another owner (to, title, description, subtasks; waits for user permission if unapproved). " +
+	"list also shows Sent tasks and project sessions' user requests (which you can withdraw). " +
+	"place=backlog records/lists undecided ideas (only counted in default list); claim promotes one to checklist once decided. " +
+	"Open checklist tasks show their linked session status (link via sessions tool's task)."
 
 // placeParam is create's and list's place, offered only to an owner's
 // conversation: the backlog holds the ideas only it reads.
@@ -212,10 +153,7 @@ func placeParam(owner bool) string {
 		return ""
 	}
 	return `
-				"place": {
-					"type": ["string", "null"],
-					"description": "Optional. For create: backlog writes down an idea the user floated without deciding it, instead of a task on your checklist. For list: backlog lists the ideas"
-				},`
+				"place": {"type": ["string", "null"], "description": "create/list: \"backlog\" for undecided ideas instead of checklist"},`
 }
 
 // actsForOwner refuses what a subagent (a context tagged with an agent id)
@@ -246,10 +184,7 @@ func toParam(owner bool) string {
 		return ""
 	}
 	return `
-				"to": {
-					"type": "string",
-					"description": "For send: the other owner's name or ID"
-				},`
+				"to": {"type": "string", "description": "For send: the other owner's name or ID"},`
 }
 
 func toolErrorText(err error) string {

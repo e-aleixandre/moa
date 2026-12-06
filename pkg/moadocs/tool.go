@@ -16,7 +16,7 @@ import (
 // memory instead of looking it up, which is the whole failure being fixed.
 func Description() string {
 	var sb strings.Builder
-	sb.WriteString("Read moa's own documentation (this agent). Use it when the user asks how moa works, or wants to configure, extend or integrate it — do not answer such questions from memory. Pages: ")
+	sb.WriteString("Read moa's own docs when asked how moa works or how to configure/extend/integrate it (do not answer from memory). Pages: ")
 	pages := Pages()
 	names := make([]string, 0, len(pages))
 	for _, p := range pages {
@@ -32,16 +32,7 @@ func NewTool() core.Tool {
 	return core.Tool{
 		Name:        "moa_docs",
 		Description: Description(),
-		Parameters: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"page": {
-					"type": "string",
-					"description": "Page name, e.g. \"configuration\" or \"recipes/linear\""
-				}
-			},
-			"required": ["page"]
-		}`),
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"page":{"type":"string","description":"Page name (e.g. \"configuration\", \"recipes/linear\")"}},"required":["page"]}`),
 		Effect: core.EffectReadOnly,
 		Execute: func(ctx context.Context, params map[string]any, onUpdate func(core.Result)) (core.Result, error) {
 			page, _ := params["page"].(string)

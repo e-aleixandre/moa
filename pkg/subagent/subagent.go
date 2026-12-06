@@ -382,35 +382,13 @@ func newSubagent(cfg Config, jobs *jobStore) core.Tool {
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"task": {
-					"type": "string",
-					"description": "The task for the subagent to complete"
-				},
-				"tools": {
-					"type": "array",
-					"items": { "type": "string" },
-					"description": "Tool names the subagent can use. Omit for all available tools."
-				},
-				"model": {
-					"type": "string",
-					"description": ` + modelParamDescription(currentAllowedModels(cfg)) + `
-				},
-				"thinking": {
-					"type": "string",
-					"description": "Thinking level for the subagent: off, low, medium, high, xhigh. Defaults to the current parent thinking level, or to the resumed subagent's own level when 'resume' is set."
-				},
-				"max_duration": {
-					"type": "string",
-					"description": "Max wall-clock time for the subagent as a Go duration (e.g. \"20m\", \"1h\"). Omit for the default (10m). Raise it for long tasks so the child is not killed mid-work."
-				},
-				"resume": {
-					"type": "string",
-					"description": "Job ID of a previous subagent to resume: its saved transcript is reloaded and 'task' is sent as the next message, continuing that conversation instead of starting fresh. It keeps the model and thinking level it ran under unless you pass 'model'/'thinking' explicitly."
-				},
-				"async": {
-					"type": "boolean",
-					"description": "Run in background and return a job ID. Use subagent_wait to block until it finishes, subagent_status to peek at progress, and subagent_cancel to stop."
-				}
+				"task": {"type": "string", "description": "Task for the subagent"},
+				"tools": {"type": "array", "items": {"type": "string"}, "description": "Allowed tool names (omit for all)"},
+				"model": {"type": "string", "description": ` + modelParamDescription(currentAllowedModels(cfg)) + `},
+				"thinking": {"type": "string", "description": "off|low|medium|high|xhigh (default: parent level, or resumed job's level)"},
+				"max_duration": {"type": "string", "description": "Go duration wall-clock cap (e.g. \"20m\", \"1h\"; default 10m)"},
+				"resume": {"type": "string", "description": "Previous job ID to resume (reloads transcript and sends task; keeps model/thinking unless overridden)"},
+				"async": {"type": "boolean", "description": "Run in background and return job ID (use subagent_wait/status/cancel)"}
 			},
 			"required": ["task"]
 		}`),
@@ -514,7 +492,7 @@ func newSubagent(cfg Config, jobs *jobStore) core.Tool {
 					go generateTitle(cfg, jobs, job.id, task)
 				}
 				go runJob(jobCtx, cfg, jobs, job, provider, model, thinkingLevel, maxRunDuration, systemPrompt, childReg, task, seedMsgs, nil, true, resumedFrom, owner)
-				started := "Subagent started in background.\nJob ID: " + job.id + "\nUse subagent_wait to block until it finishes, subagent_status to peek at progress, or subagent_cancel to stop. You'll also be notified when it completes."
+				started := "Job ID: " + job.id + "\nSubagent started in background. Use subagent_wait to block, subagent_status/cancel to check or stop. You'll also be notified on completion."
 				return taggedWithJob(withDaybreakNote(core.TextResult(started), daybreakNote), job.id), nil
 			}
 
@@ -605,18 +583,9 @@ func newSubagentStatus(jobs *jobStore, cfg Config) core.Tool {
 	return core.Tool{
 		Name:        "subagent_status",
 		Label:       "Subagent Status",
-		Description: "Check the status of an async subagent job, or recover the result of one that already finished.",
+		Description: "Check an async subagent's status or recover a finished job's result.",
 		Effect:      core.EffectReadOnly,
-		Parameters: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"job_id": {
-					"type": "string",
-					"description": "The job ID returned by an async subagent call"
-				}
-			},
-			"required": ["job_id"]
-		}`),
+		Parameters: json.RawMessage(`{"type":"object","properties":{"job_id":{"type":"string","description":"Subagent job ID"}},"required":["job_id"]}`),
 		Execute: func(ctx context.Context, params map[string]any, onUpdate func(core.Result)) (core.Result, error) {
 			jobs.cleanup(jobTTL)
 			jobID, _ := params["job_id"].(string)
@@ -689,22 +658,9 @@ func newSubagentWait(jobs *jobStore) core.Tool {
 	return core.Tool{
 		Name:        "subagent_wait",
 		Label:       "Subagent Wait",
-		Description: "Wait for an async subagent job to finish and return its result. Use this instead of polling subagent_status when you need the result to continue.",
+		Description: "Block until an async subagent finishes and return its result (use instead of polling subagent_status).",
 		Effect:      core.EffectReadOnly,
-		Parameters: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"job_id": {
-					"type": "string",
-					"description": "The job ID returned by an async subagent call"
-				},
-				"timeout": {
-					"type": "integer",
-					"description": "Max seconds to wait (default 600). On timeout returns the current status without failing."
-				}
-			},
-			"required": ["job_id"]
-		}`),
+		Parameters: json.RawMessage(`{"type":"object","properties":{"job_id":{"type":"string","description":"Subagent job ID"},"timeout":{"type":"integer","description":"Max wait seconds (default 600; returns status on timeout)"}},"required":["job_id"]}`),
 		Execute: func(ctx context.Context, params map[string]any, onUpdate func(core.Result)) (core.Result, error) {
 			jobs.cleanup(jobTTL)
 			jobID, _ := params["job_id"].(string)
@@ -757,16 +713,7 @@ func newSubagentCancel(jobs *jobStore) core.Tool {
 		Name:        "subagent_cancel",
 		Label:       "Subagent Cancel",
 		Description: "Cancel a running async subagent job.",
-		Parameters: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"job_id": {
-					"type": "string",
-					"description": "The job ID returned by an async subagent call"
-				}
-			},
-			"required": ["job_id"]
-		}`),
+		Parameters: json.RawMessage(`{"type":"object","properties":{"job_id":{"type":"string","description":"Subagent job ID"}},"required":["job_id"]}`),
 		Execute: func(ctx context.Context, params map[string]any, onUpdate func(core.Result)) (core.Result, error) {
 			jobs.cleanup(jobTTL)
 			jobID, _ := params["job_id"].(string)
@@ -819,24 +766,13 @@ func newSubagentSteer(jobs *jobStore) core.Tool {
 	return core.Tool{
 		Name:  "subagent_steer",
 		Label: "Subagent Steer",
-		Description: "Send a message to a RUNNING subagent job: extra instructions, a correction or an answer it is waiting for. " +
-			"The message is queued and the subagent reads it between steps, keeping the work it has already done. " +
-			"Use it instead of cancelling and relaunching a job that is merely going the wrong way.",
+		Description: "Queue a message for a RUNNING subagent (correction, extra instructions, or answer) between steps without discarding its work.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"job_id": {
-					"type": "string",
-					"description": "The job ID returned by an async subagent call"
-				},
-				"message": {
-					"type": "string",
-					"description": "What to tell the subagent. Be explicit about what changes: it has its own context and cannot see this conversation."
-				},
-				"redirect": {
-					"type": "boolean",
-					"description": "True only if what it is doing now is wrong: its pending tool calls are withdrawn and it reads your message first. Default false: it reads the message after its current step."
-				}
+				"job_id": {"type": "string", "description": "Subagent job ID"},
+				"message": {"type": "string", "description": "Explicit instructions (subagent cannot see this conversation)"},
+				"redirect": {"type": "boolean", "description": "Default false (read after current step); true only if current work is wrong (withdraws pending tool calls; reads first)"}
 			},
 			"required": ["job_id", "message"]
 		}`),
@@ -951,7 +887,7 @@ func syncResult(cfg Config, jobs *jobStore, j *job, task string, model core.Mode
 		if cfg.OnAsyncJobChange != nil {
 			cfg.OnAsyncJobChange(jobs.runningCount())
 		}
-		return core.TextResult("Subagent promoted to background.\nJob ID: " + j.id + "\nYou'll be notified when it finishes; use subagent_wait to block on it or subagent_status to peek at progress."), nil
+		return core.TextResult("Job ID: " + j.id + "\nSubagent promoted to background (notified on completion; use subagent_wait/status)."), nil
 	}
 
 	snap, ok := jobs.snapshot(j.id)

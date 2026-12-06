@@ -51,24 +51,21 @@ func NewTool(visit Visitor) core.Tool {
 	return core.Tool{
 		Name:  toolName,
 		Label: "History",
-		Description: "Search the original messages of this session, including those no longer in your context " +
-			"(before a compaction or a fresh start, or trimmed tool outputs). " +
-			"search finds messages containing every word of query (case- and accent-insensitive; put a phrase in double quotes), oldest first, " +
-			"with each message's id, author and a snippet; role narrows to user, assistant, tool or ask_user (the answers to ask_user, with who answered). " +
-			"read returns one message by id; around shows the messages before and after it. " +
-			"Use it to check what was actually said or decided before relying on a summary. Zero matches does not prove absence: try other words.",
+		Description: "Search this session's original transcript, including compacted/trimmed messages. " +
+			"search: oldest-first match of all query words (case/accent-insensitive; \"phrase\"), returning id, author, snippet. " +
+			"read: one message by id. around: messages before/after id. Zero matches ≠ absence.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"action": {"type": "string", "enum": ["search", "read", "around"]},
-				"query": {"type": "string", "description": "search: words that must all appear in the message; \"quoted phrase\" for an exact phrase. Optional when role is set."},
-				"role": {"type": "string", "enum": ["all", "user", "assistant", "tool", "ask_user"], "description": "search: only messages of this kind (default all)"},
-				"after": {"type": "string", "description": "search: only messages after this id (to continue a long result)"},
-				"limit": {"type": "integer", "description": "search: max matches to show (1-50, default 20)"},
+				"query": {"type": "string", "description": "search: words/\"phrase\" (optional if role is set)"},
+				"role": {"type": "string", "enum": ["all", "user", "assistant", "tool", "ask_user"], "description": "search filter (default all; ask_user = answers with who answered)"},
+				"after": {"type": "string", "description": "search: only messages after this id"},
+				"limit": {"type": "integer", "description": "search: max matches (1-50, def 20)"},
 				"id": {"type": "string", "description": "read/around: message id"},
-				"offset": {"type": "integer", "description": "read: byte offset to continue a long message"},
-				"before": {"type": "integer", "description": "around: messages before (0-20, default 5)"},
-				"after_count": {"type": "integer", "description": "around: messages after (0-20, default 5)"}
+				"offset": {"type": "integer", "description": "read: byte offset"},
+				"before": {"type": "integer", "description": "around: messages before (0-20, def 5)"},
+				"after_count": {"type": "integer", "description": "around: messages after (0-20, def 5)"}
 			},
 			"required": ["action"]
 		}`),

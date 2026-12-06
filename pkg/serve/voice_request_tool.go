@@ -15,9 +15,9 @@ import (
 	"github.com/e-aleixandre/moa/pkg/tasks"
 )
 
-var requestCallDescription = "Ask to talk to the user by voice.\n\n" + owner.CallCriterion + "\n\n" +
-	"It rings once. If the user answers, you are told they are on a call with you: end your turn; what you agree arrives as call minutes and relayed tasks. " +
-	"If no call happens (not answered, they prefer writing, calls are off, paused or outside hours, or the plan fails), written_fallback is asked in writing instead and you get the answer. Do not call again about the same thing."
+var requestCallDescription = "Call the user by voice.\n\n" + owner.CallCriterion + "\n\n" +
+	"Rings once. If answered, end your turn (agreements arrive as minutes/tasks). " +
+	"If no call happens (unanswered, off/paused/outside hours, or failed), written_fallback is asked in writing and you get the answer. Do not re-call about the same issue."
 
 // requestCallAsyncNote is what a session whose questions are asynchronous is
 // told the fallback does.
@@ -38,15 +38,15 @@ func (m *Manager) newRequestCallTool(sessionID string, bridge *askuser.Bridge, a
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"reason": {"type": "string", "description": "Why you need to talk, in one line the user sees before answering (e.g. \"OK to deploy 0.47; it interrupts 6 sessions\")."},
-				"urgency": {"type": "string", "enum": ["normal", "urgent"], "description": "urgent only for a real time window."},
+				"reason": {"type": "string", "description": "One-line reason shown before answering (e.g. \"OK to deploy 0.47; cuts 6 sessions\")"},
+				"urgency": {"type": "string", "enum": ["normal", "urgent"], "description": "urgent only for broken prod or a real time window"},
 				"written_fallback": {
 					"type": "object",
-					"description": "The question asked in writing when no call happens.",
+					"description": "Question asked in writing if no call happens",
 					"properties": {
 						"question": {"type": "string"},
 						"options": {"type": "array", "items": {"type": "string"}},
-						"requires_tap": {"type": "boolean", "description": "true when the answer approves a deployment, a release, a merge or a permission: it then needs the user's tap or typed answer, never a voice relay. Same rule as ask_user."}
+						"requires_tap": {"type": "boolean", "description": "true for deploy/release/merge/permission approvals (user tap/typed reply only, same as ask_user)"}
 					},
 					"required": ["question"]
 				}

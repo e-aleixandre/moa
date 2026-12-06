@@ -79,50 +79,35 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 	// What send does about a question depends on the session's contract: only
 	// a session whose own ask_user is asynchronous has questions that send
 	// leaves alone, and only it is told so.
-	actionHelp := "list, read, send, new, stop, close or answer. send skips a pending question in the owner's own sessions and is refused in the user's; to answer it, use answer."
+	actionHelp := "send skips a pending question in owner sessions and is refused in user sessions; use answer."
 	if asyncQuestions {
-		actionHelp = "list, read, send, new, stop, close or answer. send skips a blocking question in the owner's own sessions and is refused in the user's; an open (asynchronous) question is neither skipped nor in the way. To answer a question, use answer."
+		actionHelp = "send skips a blocking question in owner sessions and is refused in user sessions (async questions stay open); use answer."
 	}
 	actionHelpJSON, _ := json.Marshal(actionHelp)
 	return core.Tool{
 		Name:  SessionsToolName,
 		Label: "Sessions",
-		Description: "See and direct the moa sessions working on this project. list: who is " +
-			"working, on what and what they are waiting for. read: the last messages of one " +
-			"session, each abridged to its beginning and end with a notice of what was cut; " +
-			"message_id reads one message whole (offset pages a very long one), and tools=true " +
-			"adds the tool calls. send: a message or a correction to a session. new: start a session in a " +
-			"directory of this project with a prompt; it needs task: the id of the task of your checklist it " +
-			"works on (create it first), or \"none\" for a question or an exploration. send with task makes that " +
-			"session the task's executor. stop: to halt a session's current work; prefer this over sending 'stop' as a message. answer: answer a question a session asked " +
-			"the user, when the book or your instructions let you decide it. You cannot approve permissions: those " +
-			"are the user's.",
+		Description: "Inspect and direct this project's moa sessions. list: active/waiting roster. read: abridged recent messages (message_id reads one whole; tools=true adds tool calls). " +
+			"send: message/steer a session (with task links it as executor). new: start a session in a project dir (requires task ID or \"none\" for questions/exploration). " +
+			"stop: halt current work (prefer over sending 'stop'). close: close session. answer: answer a session's question when the book or your instructions let you decide it. You cannot approve permissions.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"action": {
-					"type": "string",
-					"enum": ["list", "read", "send", "new", "stop", "close", "answer"],
-					"description": ` + string(actionHelpJSON) + `
-				},
-				"session_id": {"type": "string", "description": "Target session (read, send, stop, close, answer)."},
-				"text": {"type": "string", "description": "Message to send (send), or the prompt for a new session (new)."},
-				"redirect": {"type": "boolean", "description": "For send to a working session: true only if what it is doing now is wrong; its pending tool calls are withdrawn and it reads your message first. Default false: it reads the message after its current step."},
-				"limit": {"type": "integer", "description": "For read: how many recent messages (default 20, max 60)."},
-				"message_id": {"type": "string", "description": "For read: read this one message (or tool call) whole instead of the abridged list. \"last\" is the session's latest assistant message."},
-				"offset": {"type": "integer", "description": "For read with message_id: character to start from, for a message longer than one read returns."},
-				"tools": {"type": "boolean", "description": "For read: also list the tool calls, with abridged arguments and results (default false)."},
-				"cwd": {"type": "string", "description": "For new: the directory to work in. Must belong to this project."},
-				"title": {"type": "string", "description": "For new: an explicit title."},
-				"task": {"type": ["integer", "string"], "description": "Required for new, optional for send: the id of the task of your checklist this session works on, so the task follows it (create it with tasks create first). \"none\" for new when it is not a commitment: a question or an exploration."},
-				"model": {"type": "string", "description": "For new: model spec (default: the usual default). \"daybreak\" is GPT-6 Sol with the Daybreak cyber program, only if the user's OpenAI plan has it; otherwise new fails."},
-				"thinking": {"type": "string", "description": "For new: thinking level."},
-				"ask_id": {"type": "string", "description": "For answer: the id of the question, as reported."},
-				"answers": {
-					"type": "array",
-					"items": {"type": "string"},
-					"description": "For answer: one answer per question asked, in order. For a multiple-choice question, join the chosen options with '; '."
-				}
+				"action": {"type": "string", "enum": ["list", "read", "send", "new", "stop", "close", "answer"], "description": ` + string(actionHelpJSON) + `},
+				"session_id": {"type": "string", "description": "Target session (read/send/stop/close/answer)"},
+				"text": {"type": "string", "description": "Message (send) or prompt (new)"},
+				"redirect": {"type": "boolean", "description": "send to working session (default false): true only if current work is wrong (withdraws pending tool calls; reads message first)"},
+				"limit": {"type": "integer", "description": "read: recent messages (default 20, max 60)"},
+				"message_id": {"type": "string", "description": "read: one message/tool call whole (\"last\" = latest assistant message)"},
+				"offset": {"type": "integer", "description": "read+message_id: char offset for paging"},
+				"tools": {"type": "boolean", "description": "read: include abridged tool calls (default false)"},
+				"cwd": {"type": "string", "description": "new: working directory inside this project"},
+				"title": {"type": "string", "description": "new: explicit title"},
+				"task": {"type": ["integer", "string"], "description": "new (required) / send (optional): checklist task ID to link (create first), or \"none\" for new if not a commitment"},
+				"model": {"type": "string", "description": "new: model spec (\"daybreak\" = GPT-6 Sol Daybreak if on user's OpenAI plan)"},
+				"thinking": {"type": "string", "description": "new: thinking level"},
+				"ask_id": {"type": "string", "description": "answer: reported question ID"},
+				"answers": {"type": "array", "items": {"type": "string"}, "description": "answer: one per question in order (join multi-select with '; ')"}
 			},
 			"required": ["action"]
 		}`),

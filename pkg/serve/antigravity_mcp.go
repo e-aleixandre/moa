@@ -28,10 +28,9 @@ import (
 const (
 	antigravityMCPServerName = "moa"
 	antigravitySystemFraming = "## Integration with moa\n\n" +
-		"You are running inside moa. Keep using your own built-in tools for repository files, search, and commands. " +
-		"moa exposes its session-scoped domain tools through the `moa` MCP server — including `run_with_secret` (always use it for commands that prompt for passwords or secrets; never ask for or pass secrets in chat, flags, env vars, or files), " +
-		"`load_skill`, `memory`, `history`, `verify`, `book`, `sessions`, `tasks`, `recall`, `send_file`, `read_session`, `notify`, `moa_docs`, `dreaming_undo`, and `ask_user`/`request_call` when enabled. " +
-		"Use those MCP tools for moa state and workflows instead of accessing internal moa files."
+		"You are running inside moa. Keep using your built-in tools for repo files, search, and commands. " +
+		"Use the `moa` MCP server's session-scoped tools (`load_skill`, `memory`, `history`, `verify`, `book`, `tasks`, etc.) instead of internal moa files — " +
+		"and always use `run_with_secret` for commands prompting for passwords or secrets (never ask for or pass secrets in chat, flags, env vars, or files)."
 )
 
 var antigravityAlwaysAllowedTools = []string{

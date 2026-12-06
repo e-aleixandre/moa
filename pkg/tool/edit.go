@@ -14,26 +14,14 @@ func NewEdit(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:        "edit",
 		Label:       "Edit",
-		Description: "Edit a file by replacing text. Supports fuzzy matching for whitespace/indentation differences. Returns error if not found or ambiguous.",
+		Description: "Replace text in a file (fuzzy whitespace matching; errors if not found or ambiguous).",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": {
-					"type": "string",
-					"description": "Path to the file to edit"
-				},
-				"oldText": {
-					"type": "string",
-					"description": "Text to find and replace"
-				},
-				"newText": {
-					"type": "string",
-					"description": "New text to replace the old text with"
-				},
-				"replaceAll": {
-					"type": "boolean",
-					"description": "Replace all occurrences of oldText (default false)"
-				}
+				"path": {"type": "string", "description": "File path"},
+				"oldText": {"type": "string", "description": "Text to find"},
+				"newText": {"type": "string", "description": "Replacement text"},
+				"replaceAll": {"type": "boolean", "description": "Replace all matches (default false)"}
 			},
 			"required": ["path", "oldText", "newText"]
 		}`),

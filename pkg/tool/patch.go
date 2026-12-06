@@ -17,24 +17,13 @@ func NewApplyPatch(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:  "apply_patch",
 		Label: "Apply Patch",
-		Description: `Apply changes using the *** Begin Patch format. Efficient for large or multi-file changes.
-
-Format:
-  *** Begin Patch
-  *** Add File: path      (then +lines for content)
-  *** Delete File: path   (no body needed)
-  *** Update File: path   (then @@ context, +/- /space lines)
-  *** End Patch`,
-		Parameters: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"patch": {
-					"type": "string",
-					"description": "The full patch text using the *** Begin Patch format"
-				}
-			},
-			"required": ["patch"]
-		}`),
+		Description: `Apply multi-file patch:
+*** Begin Patch
+*** Add File: path (+lines)
+*** Delete File: path
+*** Update File: path (@@ context, +/-/space lines)
+*** End Patch`,
+		Parameters: json.RawMessage(`{"type":"object","properties":{"patch":{"type":"string","description":"Patch text in *** Begin Patch format"}},"required":["patch"]}`),
 		Effect: core.EffectShell, // multi-file → barrier in scheduler
 		Execute: func(ctx context.Context, params map[string]any, onUpdate func(core.Result)) (core.Result, error) {
 			patchText := getString(params, "patch", "")

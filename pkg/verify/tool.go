@@ -17,21 +17,12 @@ func NewTool(sessionCWD string, allowed PathChecker) core.Tool {
 	return core.Tool{
 		Name:  "verify",
 		Label: "Verify",
-		Description: "Run project verification checks (build, test, lint) defined in .moa/verify.json. " +
-			"Call this after completing coding tasks to validate your work. " +
-			"Pass cwd to verify a different repository or worktree — its own .moa/verify.json is used.",
+		Description: "Run project verification checks (build/test/lint) from .moa/verify.json after coding tasks. Pass cwd to verify another repo/worktree.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"checks": {
-					"type": "array",
-					"items": { "type": "string" },
-					"description": "Run only these named checks (default: all)"
-				},
-				"cwd": {
-					"type": "string",
-					"description": "Directory whose .moa/verify.json to run (default: the session's working directory). Use it when the code you changed lives in another repository or worktree; relative paths resolve against the session directory."
-				}
+				"checks": {"type": "array", "items": {"type": "string"}, "description": "Named checks to run (default: all)"},
+				"cwd": {"type": "string", "description": "Dir whose .moa/verify.json to run (default: session CWD; relative paths resolve against it)"}
 			}
 		}`),
 		Effect: core.EffectShell,

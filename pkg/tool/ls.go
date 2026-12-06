@@ -61,16 +61,8 @@ func NewLs(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:        "ls",
 		Label:       "List",
-		Description: "List directory contents. Sorted alphabetically. Directories have '/' suffix. Includes dotfiles. Truncated to 500 entries.",
-		Parameters: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"path": {
-					"type": "string",
-					"description": "Directory to list (default: workspace root)"
-				}
-			}
-		}`),
+		Description: "List directory contents (sorted, dotfiles included, dirs end with '/', max 500 entries).",
+		Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"Dir to list (default: workspace root)"}}}`),
 		Effect: core.EffectReadOnly,
 		Execute: func(ctx context.Context, params map[string]any, onUpdate func(core.Result)) (core.Result, error) {
 			path := getString(params, "path", ".")

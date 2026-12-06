@@ -14,37 +14,23 @@ func NewMultiEdit(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:  "multiedit",
 		Label: "MultiEdit",
-		Description: "Make multiple edits to a single file atomically. " +
-			"Edits are applied sequentially; if any edit fails, none are written. " +
-			"Prefer over edit when making several changes to the same file.",
+		Description: "Apply multiple edits to one file atomically and sequentially (all-or-nothing). Prefer over multiple edit calls.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": {
-					"type": "string",
-					"description": "Path to the file to modify"
-				},
+				"path": {"type": "string", "description": "File path"},
 				"edits": {
 					"type": "array",
 					"items": {
 						"type": "object",
 						"properties": {
-							"oldText": {
-								"type": "string",
-								"description": "Text to find"
-							},
-							"newText": {
-								"type": "string",
-								"description": "Replacement text"
-							},
-							"replaceAll": {
-								"type": "boolean",
-								"description": "Replace all occurrences (default false)"
-							}
+							"oldText": {"type": "string", "description": "Text to find"},
+							"newText": {"type": "string", "description": "Replacement text"},
+							"replaceAll": {"type": "boolean", "description": "Replace all matches (default false)"}
 						},
 						"required": ["oldText", "newText"]
 					},
-					"description": "Array of edit operations applied sequentially"
+					"description": "Sequential edit operations"
 				}
 			},
 			"required": ["path", "edits"]

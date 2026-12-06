@@ -141,18 +141,15 @@ func newReadSessionTool(mgr *Manager, callerID string, caller func() *ManagedSes
 	return core.Tool{
 		Name:  ReadSessionToolName,
 		Label: "Read session",
-		Description: "Read another session of this project that the user mentioned with @ in this " +
-			"conversation. Returns its last messages, each abridged to its beginning and end with " +
-			"a notice of what was cut; message_id reads one message whole (offset pages a very long " +
-			"one), and tools=true adds the tool calls. Only sessions the user mentioned here can be read.",
+		Description: "Read another project session the user @-mentioned here. Returns abridged recent messages; message_id reads one whole (offset pages), tools=true adds tool calls.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"session_id": {"type": "string", "description": "The full ID of a session the user mentioned."},
-				"limit": {"type": "integer", "description": "How many recent messages (default 20, max 60)."},
-				"message_id": {"type": "string", "description": "Read this one message (or tool call) whole instead of the abridged list. \"last\" is the session's latest assistant message."},
-				"offset": {"type": "integer", "description": "With message_id: character to start from, for a message longer than one read returns."},
-				"tools": {"type": "boolean", "description": "Also list the tool calls, with abridged arguments and results (default false)."}
+				"session_id": {"type": "string", "description": "Full ID of an @-mentioned session"},
+				"limit": {"type": "integer", "description": "Recent messages (default 20, max 60)"},
+				"message_id": {"type": "string", "description": "Read one message/tool call whole (\"last\" = latest assistant)"},
+				"offset": {"type": "integer", "description": "With message_id: char offset"},
+				"tools": {"type": "boolean", "description": "Include abridged tool calls (default false)"}
 			},
 			"required": ["session_id"]
 		}`),

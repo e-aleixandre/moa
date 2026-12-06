@@ -15,21 +15,8 @@ func NewWrite(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:        "write",
 		Label:       "Write",
-		Description: "Create or overwrite a file. Automatically creates parent directories.",
-		Parameters: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"path": {
-					"type": "string",
-					"description": "Path to the file to write"
-				},
-				"content": {
-					"type": "string",
-					"description": "Content to write to the file"
-				}
-			},
-			"required": ["path", "content"]
-		}`),
+		Description: "Create or overwrite a file (creates parent dirs).",
+		Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"File path"},"content":{"type":"string","description":"File content"}},"required":["path","content"]}`),
 		Effect: core.EffectWritePath,
 		LockKey: func(args map[string]any) string {
 			p := getString(args, "path", "")

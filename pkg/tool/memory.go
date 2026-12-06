@@ -23,69 +23,26 @@ func NewMemory(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:  "memory",
 		Label: "Memory",
-		Description: "Manage narrowly scoped cross-session memory as small, single-fact notes. Use it only for " +
-			"non-secret facts that are costly to reconstruct and have no discoverable canonical source; do not " +
-			"store rules, preferences, procedures, task state, credentials, or copies of project knowledge. " +
-			"Only the index (one line per fact) is in your context; search or read a fact's full text on demand. " +
-			"Each fact declares a scope: \"global\" facts apply to every project, \"project\" facts only to this one. " +
-			"Every write requires a checkable expiry condition or an explicit durable declaration, but lifecycle " +
-			"does not make an otherwise ineligible fact appropriate. When reading a fact with an expiry condition, " +
-			"delete it if you can verify that condition has happened. Update the existing fact instead of duplicating, " +
-			"and delete facts that become wrong. Refer to a fact by its " +
-			"canonical id from the index (e.g. \"project/external-benchmark\" or \"global/vendor-limit\").",
+		Description: "Manage cross-session single-fact notes. Store only non-secret facts costly to reconstruct with no canonical source; " +
+			"do not store rules, preferences, procedures, task state, credentials, or copies of project knowledge. " +
+			"Only the index is in context; search/read full text on demand. Scopes: \"global\" (all projects) or \"project\" (this repo). " +
+			"Writes require checkable invalidate_when or durable (lifecycle does not make an otherwise ineligible fact appropriate). " +
+			"Update existing facts instead of duplicating; delete facts that are wrong or whose expiry condition happened.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"action": {
-					"type": "string",
-					"enum": ["list", "search", "read", "write", "delete"],
-					"description": "list: show the index of all facts. search: find facts by text, returning ids and short snippets. read: return one fact's full text. write: create/overwrite one fact. delete: remove one fact."
-				},
-				"id": {
-					"type": "string",
-					"description": "Canonical id for read/delete: \"project/<name>\", \"global/<name>\", or a bare \"<name>\" if unambiguous."
-				},
-				"query": {
-					"type": "string",
-					"description": "For search: text to look for in names, descriptions and bodies of both scopes. Required for search."
-				},
-				"regex": {
-					"type": "boolean",
-					"description": "For search: treat query as a Go (RE2) regular expression instead of a case-insensitive substring. Default false."
-				},
-				"limit": {
-					"type": "integer",
-					"description": "For search: maximum number of results (default 10, maximum 25)."
-				},
-				"offset": {
-					"type": "integer",
-					"description": "For search: skip this many results to page through a large match set (default 0)."
-				},
-				"name": {
-					"type": "string",
-					"description": "Fact name for write: kebab-case ascii (e.g. \"uses-docker\"). The file is named after it."
-				},
-				"description": {
-					"type": "string",
-					"description": "One-line hook shown in the index (for write). Required, single line, at most 180 bytes — the detail goes in content."
-				},
-				"scope": {
-					"type": "string",
-					"enum": ["global", "project"],
-					"description": "Where the fact lives (for write): \"global\" for facts useful in every project, \"project\" for facts about this repository. Required."
-				},
-				"content": {
-					"type": "string",
-					"description": "The full fact body in markdown (for write)."
-				},
-				"invalidate_when": {
-					"type": "string",
-					"description": "For write, the natural-language condition under which this fact stops being true. It must be checkable now by another agent against a concrete source, without interpreting relevance or asking the user. Valid: \"when issue #84 is closed\", \"when git log shows branch X is merged\", \"when port 3306 on that host responds again\". Invalid: \"when it is no longer relevant\". Mutually exclusive with durable."
-				},
-				"durable": {
-					"type": "boolean",
-					"description": "For write, explicitly mark an eligible fact with no known expiry condition as permanent. This declares lifecycle only; it does not make rules, procedures, task state, secrets, or copied project knowledge eligible. If an identifiable event could make the fact false, use invalidate_when instead. Mutually exclusive with invalidate_when."
-				}
+				"action": {"type": "string", "enum": ["list", "search", "read", "write", "delete"], "description": "list: index; search: find with snippets; read: full text; write: create/overwrite; delete: remove"},
+				"id": {"type": "string", "description": "read/delete: \"project/<name>\", \"global/<name>\", or unambiguous \"<name>\""},
+				"query": {"type": "string", "description": "search (required): text matching names/descriptions/bodies across scopes"},
+				"regex": {"type": "boolean", "description": "search: Go RE2 regex instead of case-insensitive substring (default false)"},
+				"limit": {"type": "integer", "description": "search: max results (default 10, max 25)"},
+				"offset": {"type": "integer", "description": "search: results to skip (default 0)"},
+				"name": {"type": "string", "description": "write: kebab-case ASCII filename (e.g. \"uses-docker\")"},
+				"description": {"type": "string", "description": "write (required): single-line index hook, <=180 bytes"},
+				"scope": {"type": "string", "enum": ["global", "project"], "description": "write (required): global or project"},
+				"content": {"type": "string", "description": "write: markdown body"},
+				"invalidate_when": {"type": "string", "description": "write: concrete, checkable condition when this stops being true (e.g. \"when issue #84 is closed\", not \"when no longer relevant\"). Exclusive with durable."},
+				"durable": {"type": "boolean", "description": "write: mark an eligible fact with no known expiry as permanent. This declares lifecycle only; use invalidate_when if an event could invalidate it. Exclusive with invalidate_when."}
 			},
 			"required": ["action"]
 		}`),

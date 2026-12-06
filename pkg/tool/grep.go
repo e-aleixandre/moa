@@ -14,26 +14,14 @@ func NewGrep(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:        "grep",
 		Label:       "Grep",
-		Description: "Search file contents for a pattern (regex or literal). Respects .gitignore when ripgrep (rg) is available. Returns matching lines with file paths and line numbers. Truncated to 100 matches or 50KB.",
+		Description: "Search file contents (regex or literal). Respects .gitignore with rg. Returns path:line matches (max 100 or 50KB).",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"pattern": {
-					"type": "string",
-					"description": "Search pattern (regex by default, literal with --fixed-strings)"
-				},
-				"path": {
-					"type": "string",
-					"description": "Directory or file to search in (default: workspace root)"
-				},
-				"include": {
-					"type": "string",
-					"description": "Glob pattern to include files (e.g. '*.go')"
-				},
-				"fixed_strings": {
-					"type": "boolean",
-					"description": "Treat pattern as literal string instead of regex"
-				}
+				"pattern": {"type": "string", "description": "Search pattern (regex by default)"},
+				"path": {"type": "string", "description": "Dir or file (default: workspace root)"},
+				"include": {"type": "string", "description": "File glob filter (e.g. '*.go')"},
+				"fixed_strings": {"type": "boolean", "description": "Literal match instead of regex"}
 			},
 			"required": ["pattern"]
 		}`),

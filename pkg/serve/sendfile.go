@@ -31,32 +31,15 @@ func newSendFileTool(cfg tool.ToolConfig, sessionID string, store *session.Artif
 	return core.Tool{
 		Name:  "send_file",
 		Label: "Send file",
-		Description: "Deliver a file to the user: it appears in the web chat as a download card " +
-			"(on mobile it opens the native share sheet) and is added to the conversation's " +
-			"Artifacts, where the user can reopen it later. Use it to hand over any result you " +
-			"produced or were asked for — writing a file is not delivering it. The reference " +
-			"points at the file itself, so keep the source where it is (do not delete or move it) " +
-			"and later edits are what the user sees. One file per call — call it once per file; " +
-			"to send many files, zip them first with bash. Read-only: does not modify the file.",
+		Description: "Deliver a file to the user (download card in web, share sheet on mobile, saved in Artifacts). Writing a file is not delivering it. " +
+			"Keep the source path in place (reference points to live file; read-only). One file per call; zip multiple files first.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": {
-					"type": "string",
-					"description": "Path to the file to send (absolute, or relative to the working directory)."
-				},
-				"name": {
-					"type": "string",
-					"description": "Download filename shown to the user (default: the file's basename)."
-				},
-				"title": {
-					"type": "string",
-					"description": "Optional short title for the artifact card (default: the filename)."
-				},
-				"description": {
-					"type": "string",
-					"description": "Optional one-line description of what the file contains."
-				}
+				"path": {"type": "string", "description": "File path (absolute or relative to CWD)"},
+				"name": {"type": "string", "description": "Download filename (default: basename)"},
+				"title": {"type": "string", "description": "Card title (default: filename)"},
+				"description": {"type": "string", "description": "Optional one-line description"}
 			},
 			"required": ["path"]
 		}`),

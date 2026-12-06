@@ -49,12 +49,12 @@ func stripANSI(p []byte) []byte {
 
 // NewBash creates the bash tool.
 func NewBash(cfg ToolConfig) core.Tool {
-	description := "Execute a bash command. Returns stdout, stderr, and exit code. Output is truncated to 50KB."
+	description := "Execute a bash command. Returns stdout, stderr, and exit code (50KB max)."
 	if cfg.BashState != nil {
-		description = "Execute a bash command. Working directory and exported environment variables persist across calls (cd, export, venv activation carry over). Returns stdout, stderr, and exit code. Output is truncated to 50KB."
+		description = "Execute a bash command (cwd and exported env persist across calls). Returns stdout, stderr, exit code (50KB max)."
 	}
 	if cfg.BashJobs != nil {
-		description += " Set async:true before launching long-running work to run it in the background. If you need its result to continue, block on it with bash_wait instead of polling bash_status in a loop. A synchronous bash call cannot be promoted safely after launch; cancel it and relaunch with async:true instead."
+		description += " Use async:true for long jobs (block with bash_wait, never poll bash_status; sync calls cannot be promoted)."
 	}
 	return core.Tool{
 		Name:        "bash",
@@ -63,22 +63,10 @@ func NewBash(cfg ToolConfig) core.Tool {
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"command": {
-					"type": "string",
-					"description": "The bash command to execute"
-				},
-				"cwd": {
-					"type": "string",
-					"description": "Working directory (default: workspace root)"
-				},
-				"timeout": {
-					"type": "integer",
-					"description": "Timeout in seconds (default: 300)"
-				},
-				"async": {
-					"type": "boolean",
-					"description": "Run in the background and return a job ID. Use bash_wait to block until it finishes, bash_status to peek at output, and bash_cancel to stop it. Background jobs do not persist cd/export changes."
-				}
+				"command": {"type": "string", "description": "Bash command"},
+				"cwd": {"type": "string", "description": "Working dir (default: workspace root)"},
+				"timeout": {"type": "integer", "description": "Timeout seconds (default 300)"},
+				"async": {"type": "boolean", "description": "Run in background (returns job ID; no cd/export persistence; use bash_wait/bash_status/bash_cancel)"}
 			},
 			"required": ["command"]
 		}`),
@@ -121,9 +109,9 @@ func NewBash(cfg ToolConfig) core.Tool {
 				if core.AgentIDFromContext(ctx) != "" {
 					// Completion events of a child's jobs are dropped by the session
 					// lifecycle, so a child must collect the result itself.
-					return core.TextResult("Bash job started in background.\nJob ID: " + job.JobID + "\nCall bash_wait with this job ID to block until it finishes (no completion message is delivered to subagents), bash_status to peek at output, or bash_cancel to stop it."), nil
+					return core.TextResult("Job ID: " + job.JobID + "\nBackground bash started (no completion event in subagents; use bash_wait/bash_status/bash_cancel)."), nil
 				}
-				return core.TextResult("Bash job started in background.\nJob ID: " + job.JobID + "\nUse bash_wait to block until it finishes, bash_status to peek at output, or bash_cancel to stop it. You will also be notified when it completes."), nil
+				return core.TextResult("Job ID: " + job.JobID + "\nBackground bash started (notified on completion; use bash_wait/bash_status/bash_cancel)."), nil
 			}
 
 			return executeBash(ctx, cfg, command, cwd, persistedEnv, agentID, timeout, cfg.BashState != nil, onUpdate)
@@ -357,8 +345,8 @@ func formatBashJobStatus(job BashJobInfo) string {
 func NewBashWait(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name: "bash_wait", Label: "Bash Wait",
-		Description: "Wait for a background bash job to finish and return its result. Use this instead of polling bash_status when you need the result to continue.",
-		Parameters:  json.RawMessage(`{"type":"object","properties":{"job_id":{"type":"string","description":"Background bash job ID"},"timeout":{"type":"integer","description":"Max seconds to wait (default 600). On timeout returns the current status without failing."}},"required":["job_id"]}`),
+		Description: "Block until a background bash job finishes and return its result (use instead of polling bash_status).",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"job_id":{"type":"string","description":"Bash job ID"},"timeout":{"type":"integer","description":"Max wait seconds (default 600; returns status on timeout)"}},"required":["job_id"]}`),
 		Effect:      core.EffectReadOnly,
 		Execute: func(ctx context.Context, params map[string]any, _ func(core.Result)) (core.Result, error) {
 			jobID := getString(params, "job_id", "")

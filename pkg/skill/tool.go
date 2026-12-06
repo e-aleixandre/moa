@@ -71,17 +71,8 @@ func NewTool(cwd string, cfg ...ToolConfig) core.Tool {
 
 	return core.Tool{
 		Name:        "load_skill",
-		Description: "Load a skill pack by name. Returns the skill content, or a subagent job ID when the skill runs in isolation.",
-		Parameters: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"name": {
-					"type": "string",
-					"description": "Skill name to load"
-				}
-			},
-			"required": ["name"]
-		}`),
+		Description: "Load a skill pack by name (returns content, or a subagent job ID if forked).",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","description":"Skill name"}},"required":["name"]}`),
 		// Fork launches a child with side effects; a read-only hint would let
 		// the scheduler run it in parallel with writers. Inline loads are
 		// cheap, but the tool as a whole is a barrier.

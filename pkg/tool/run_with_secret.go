@@ -62,32 +62,27 @@ func NewRunWithSecretMemory(cfg ToolConfig, broker *secretaction.Broker, memory 
 	return core.Tool{
 		Name:  RunWithSecretToolName,
 		Label: "Run with secret",
-		Description: "Run a command that asks for a password (sudo, ssh, security unlock-keychain, a login prompt) and let the user type or autofill the value. " +
-			"The user sees the exact command and approves it every time; the server types each value into the command's terminal when its prompt appears and answers every prompt of this execution. " +
-			"You never see the values: they are replaced by [secret] in the output. " +
-			"Never put a secret in the command line, an environment variable or a file. " +
-			"For a remote command use `ssh -tt host …` so the remote program gets a terminal and prompts. " +
-			"alias is a stable short name for the credential (e.g. \"agents-keychain\") so the user's phone can offer a saved value. " +
-			"The command runs with moa's own environment and the given cwd: exports and environment changes from earlier bash calls do not apply, so set anything it needs in the command itself. " +
-			"Output is truncated to 50KB. Returns the output, the exit code and how many prompts were answered.",
+		Description: "Run a PTY command that prompts for secrets (sudo, ssh, keychain, login) so the user approves and types/autofills values without exposing them (redacted as [secret] in output). " +
+			"Never put secrets in command, env, or files. Use `ssh -tt host ...` for remote prompts. " +
+			"Runs with moa's own env (prior bash exports do not apply). Truncated to 50KB; returns output, exit code, and prompts answered.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"command": {"type": "string", "description": "The bash command to run on a terminal"},
-				"cwd": {"type": "string", "description": "Working directory (default: workspace root)"},
-				"timeout": {"type": "integer", "description": "Timeout in seconds, counted from the user's approval (default: 300)"},
+				"command": {"type": "string", "description": "Bash command to run in a PTY"},
+				"cwd": {"type": "string", "description": "Working dir (default: workspace root)"},
+				"timeout": {"type": "integer", "description": "Seconds from user approval (default 300)"},
 				"fields": {
 					"type": "array",
 					"minItems": 1,
 					"maxItems": 4,
-					"description": "The values the command will prompt for.",
+					"description": "Prompted values",
 					"items": {
 						"type": "object",
 						"properties": {
-							"label": {"type": "string", "description": "Short name shown to the user, e.g. \"Keychain password\""},
-							"kind": {"type": "string", "enum": ["password", "username", "text"], "description": "What the value is (default password)"},
-							"alias": {"type": "string", "description": "Stable short name of the credential, e.g. \"agents-keychain\""},
-							"prompt": {"type": "string", "description": "Regex matched against the current output line to detect this field's prompt. Defaults: password-like prompts ending in ':' for password, user/login/email prompts for username. Required for kind text."}
+							"label": {"type": "string", "description": "Label shown to user (e.g. \"Keychain password\")"},
+							"kind": {"type": "string", "enum": ["password", "username", "text"], "description": "Default password"},
+							"alias": {"type": "string", "description": "Stable credential name for mobile autofill (e.g. \"agents-keychain\")"},
+							"prompt": {"type": "string", "description": "Prompt regex (defaults: password ending in ':', user/login/email for username; required for text)"}
 						},
 						"required": ["label"]
 					}

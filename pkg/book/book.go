@@ -89,53 +89,24 @@ func NewTool(dir string, writable bool, opts ...ToolOption) core.Tool {
 // gets: the instructions the user wrote for the owner are not context for a
 // session the owner delegated to.
 func newTool(dir string, writable, hideReserved bool, repoDir string) core.Tool {
-	description := "Read the project book: the owner's curated record of this project " +
-		"(decisions and why they were taken, people and what they ask for, deep context per " +
-		"area). PROJECT.md is its index; if it is not in your context, read it first. Use this to " +
-		"read the detail behind a line. The book is the owner's: you read it, you do not write it."
+	description := "Read the project book (owner's curated decisions, people, area sheets). PROJECT.md is its index; read it first if not in context. Read-only."
 	actions := `["list", "read", "search"]`
 	effect := core.EffectReadOnly
 	if writable {
-		description = "Read and write the project book: your curated record of this project " +
-			"(decisions and why, people and what they ask for, deep context per area). " +
-			"PROJECT.md is the index every main session of this project is given — keep it accurate " +
-			"and short, and put the detail in other files. Write what you decided and why, " +
-			"when you decided it, not a summary of what you did."
+		description = "Read and write the project book (decisions and why, people, area sheets). Keep PROJECT.md short and accurate (injected into every main session); put detail in other files."
 		actions = `["list", "read", "search", "write", "append"]`
 		effect = core.EffectWritePath
 	}
 	params := fmt.Sprintf(`{
 		"type": "object",
 		"properties": {
-			"action": {
-				"type": "string",
-				"enum": %s,
-				"description": "list: the book's files, optionally under one path. read: one file's content. search: ranked search across the book, best files first. write: replace a file. append: add to the end of a file."
-			},
-			"path": {
-				"type": "string",
-				"description": "Path inside the book, relative and without \"..\" (e.g. \"areas/erp/albaranes.md\"). Required for read, write and append; optional for list (a directory)."
-			},
-			"query": {
-				"type": "string",
-				"description": "What to look for, in words: the search is ranked, titles and aliases count most, accents and stopwords are ignored (for search)."
-			},
-			"limit": {
-				"type": "integer",
-				"description": "For search: how many files to return (default 10, max 25)."
-			},
-			"offset": {
-				"type": "integer",
-				"description": "For read: byte to start from, to read past the first 64KB of a larger file (the truncation notice gives the next offset)."
-			},
-			"include_archive": {
-				"type": "boolean",
-				"description": "For search: also search archivo/, where superseded text was moved (default false)."
-			},
-			"content": {
-				"type": "string",
-				"description": "Markdown to write (for write and append)."
-			}
+			"action": {"type": "string", "enum": %s, "description": "list: files; read: one file; search: ranked search; write: replace; append: add to end"},
+			"path": {"type": "string", "description": "Relative book path without \"..\" (required for read/write/append; optional dir for list)"},
+			"query": {"type": "string", "description": "search: query words (ranked; titles/aliases weigh most; accent/stopword-insensitive)"},
+			"limit": {"type": "integer", "description": "search: max files (default 10, max 25)"},
+			"offset": {"type": "integer", "description": "read: byte offset past 64KB"},
+			"include_archive": {"type": "boolean", "description": "search: include archivo/ (default false)"},
+			"content": {"type": "string", "description": "write/append: markdown content"}
 		},
 		"required": ["action"]
 	}`, actions)
