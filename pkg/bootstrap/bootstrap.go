@@ -644,7 +644,11 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		// The book tool is registered in every session of the codebase, writable
 		// only in the owner's own conversation: one author is what keeps the book
 		// a record rather than a scratchpad.
-		core.RegisterOrLog(toolReg, book.NewTool(ownerStore.BookDir(projectOwner.CodebaseKey), cfg.OwnerSession))
+		repoDir := cfg.CWD
+		if repoDir == "" {
+			repoDir = projectOwner.Root
+		}
+		core.RegisterOrLog(toolReg, book.NewTool(ownerStore.BookDir(projectOwner.CodebaseKey), cfg.OwnerSession, book.WithRepoDir(repoDir)))
 		if cfg.OwnerSession {
 			// The tool carries the size limits; a shell redirect into the
 			// directory would skip them, so the owner's calls are guarded.

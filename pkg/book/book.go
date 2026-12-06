@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
@@ -46,19 +47,65 @@ const (
 // without repeating the literal.
 const ToolName = "book"
 
+// ToolOption configures optional behavior of NewTool.
+type ToolOption func(*toolConfig)
+
+type toolConfig struct {
+	repoDir string
+}
+
+// WithRepoDir attaches the project's Git repository path to the book tool so
+// book read can warn when a sheet's verified_commit is behind recent commits
+// touching its tracked key files.
+func WithRepoDir(repoDir string) ToolOption {
+	return func(c *toolConfig) {
+		c.repoDir = repoDir
+	}
+}
+
+var (
+	toolRepoMu   sync.RWMutex
+	toolRepoDirs = map[string]string{}
+)
+
+func rememberRepoDir(bookDir, repoDir string) {
+	if bookDir == "" || repoDir == "" {
+		return
+	}
+	toolRepoMu.Lock()
+	toolRepoDirs[bookDir] = repoDir
+	toolRepoMu.Unlock()
+}
+
+func repoDirFor(bookDir string) string {
+	toolRepoMu.RLock()
+	repo := toolRepoDirs[bookDir]
+	toolRepoMu.RUnlock()
+	return repo
+}
+
 // NewTool builds the book tool over dir. When writable is false the tool
 // offers reading only: every session of the codebase reads the book, but only
 // the owner writes it, and a tool that merely refused at execution time would
 // still invite the attempt on every turn.
-func NewTool(dir string, writable bool) core.Tool {
-	return newTool(dir, writable, false)
+func NewTool(dir string, writable bool, opts ...ToolOption) core.Tool {
+	var cfg toolConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	if cfg.repoDir != "" {
+		rememberRepoDir(dir, cfg.repoDir)
+	}
+	return newTool(dir, writable, false, cfg.repoDir)
 }
 
 // newTool is the single builder. hideReserved makes the user's files (OWNER.md)
 // invisible rather than merely unwritable, which is what a child of the owner
 // gets: the instructions the user wrote for the owner are not context for a
 // session the owner delegated to.
-func newTool(dir string, writable, hideReserved bool) core.Tool {
+func newTool(dir string, writable, hideReserved bool, repoDir string) core.Tool {
 	description := "Read the project book: the owner's curated record of this project " +
 		"(decisions and why they were taken, people and what they ask for, deep context per " +
 		"area). PROJECT.md is its index; if it is not in your context, read it first. Use this to " +
@@ -124,7 +171,7 @@ func newTool(dir string, writable, hideReserved bool) core.Tool {
 		LockKey: func(map[string]any) string {
 			return lockKey
 		},
-		Execute: func(_ context.Context, params map[string]any, _ func(core.Result)) (core.Result, error) {
+		Execute: func(ctx context.Context, params map[string]any, _ func(core.Result)) (core.Result, error) {
 			action, _ := params["action"].(string)
 			rawPath, _ := params["path"].(string)
 			// The path is normalized ONCE, here, and every rule below is applied
@@ -138,14 +185,11 @@ func newTool(dir string, writable, hideReserved bool) core.Tool {
 				if hidden(path) {
 					return core.ErrorResult(fmt.Sprintf("%s is not in the book", rawPath)), nil
 				}
-				return read(dir, path, toInt(params["offset"]))
+				return read(ctx, dir, repoDir, path, toInt(params["offset"]))
 			case "search":
 				query, _ := params["query"].(string)
-				filter := withoutArchive(hidden)
-				if include, _ := params["include_archive"].(bool); include {
-					filter = hidden
-				}
-				return search(dir, query, toInt(params["limit"]), filter)
+				includeArchive, _ := params["include_archive"].(bool)
+				return search(dir, query, toInt(params["limit"]), hidden, includeArchive)
 			case "write", "append":
 				if !writable {
 					return core.ErrorResult("the book is written by the project owner only"), nil
@@ -184,7 +228,7 @@ func ReadOnlyVariant(t core.Tool) (core.Tool, bool) {
 	if !ok {
 		return core.Tool{}, false
 	}
-	child := newTool(dir, false, true)
+	child := newTool(dir, false, true, repoDirFor(dir))
 	// The parent's lock key names the real directory; keep it so a child's read
 	// still serializes against the owner's write.
 	child.LockKey = t.LockKey
@@ -380,8 +424,8 @@ func list(dir, under string, hidden func(rel string) bool) (core.Result, error) 
 		}
 		title := ""
 		if data, readErr := os.ReadFile(full); readErr == nil && len(data) <= maxFileBytes {
-			fm, _ := parseFrontmatter(string(data))
-			title = fm.Title
+			fm, body := parseFrontmatter(string(data))
+			title = resolveTitle(fm, body)
 		}
 		var modified time.Time
 		if info, statErr := os.Stat(full); statErr == nil {
@@ -425,7 +469,7 @@ func list(dir, under string, hidden func(rel string) bool) (core.Result, error) 
 	return core.TextResult(sb.String()), nil
 }
 
-func read(dir, rel string, offset int) (core.Result, error) {
+func read(ctx context.Context, dir, repoDir, rel string, offset int) (core.Result, error) {
 	full, err := resolve(dir, rel)
 	if err != nil {
 		return core.ErrorResult(err.Error()), nil
@@ -445,28 +489,34 @@ func read(dir, rel string, offset int) (core.Result, error) {
 	for offset < len(data) && data[offset]&0xC0 == 0x80 {
 		offset++
 	}
+	banner := ""
+	if offset == 0 && repoDir != "" {
+		if stale, ok := CheckFreshness(ctx, repoDir, string(data)); ok {
+			banner = stale.Banner() + "\n\n"
+		}
+	}
 	rest := string(data[offset:])
 	if len(rest) > maxFileBytes {
 		page := truncateUTF8(rest, maxFileBytes)
-		return core.TextResult(page + fmt.Sprintf("\n\n[truncated at %dKB; %s continues at offset %d]",
+		return core.TextResult(banner + page + fmt.Sprintf("\n\n[truncated at %dKB; %s continues at offset %d]",
 			maxFileBytes/1024, rel, offset+len(page))), nil
 	}
-	return core.TextResult(rest), nil
+	return core.TextResult(banner + rest), nil
 }
 
 // search ranks the book (see search.go) rather than listing every line that
 // contains the query: a substring match returns the forty files that mention a
 // word once above the one sheet that is about it.
-func search(dir, query string, limit int, hidden func(rel string) bool) (core.Result, error) {
+func search(dir, query string, limit int, hidden func(rel string) bool, includeArchive bool) (core.Result, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return core.ErrorResult("query is required for search"), nil
 	}
-	hits, total, err := searchBook(dir, query, limit, hidden)
+	hits, total, stats, err := searchBookWithStats(dir, query, limit, hidden, includeArchive)
 	if err != nil {
 		return core.ErrorResult(fmt.Sprintf("cannot search the book: %v", err)), nil
 	}
-	return core.TextResult(formatSearch(hits, total, query)), nil
+	return core.TextResult(formatSearch(hits, total, query, stats)), nil
 }
 
 // toInt reads a JSON number parameter, which arrives as float64.

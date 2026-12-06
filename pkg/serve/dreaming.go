@@ -136,6 +136,7 @@ func (d *dreamingService) tick(now time.Time) {
 		res, err := dreaming.Store{Codebase: d.store.CodebaseDir(own.CodebaseKey)}.Night(d.ctx, dreaming.NightConfig{
 			Date: date, BudgetUSD: settings.BudgetUSD, Factory: d.mgr.providerFactory,
 			Analyzer: analyzer, Organizer: organizer, Publish: d.publisher(own), Notes: notes,
+			RepoDir: own.Root,
 		})
 		if err != nil {
 			slog.Error("dreaming: night failed", "owner", own.Name, "date", date, "error", err)

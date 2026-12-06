@@ -1,6 +1,7 @@
 package book
 
 import (
+	"path/filepath"
 	"strings"
 )
 
@@ -153,15 +154,17 @@ line each.
 // recognises a sheet with. Unknown keys are kept out on purpose — a schema
 // that absorbs anything stops being one.
 type frontmatter struct {
-	Title    string
-	Aliases  []string
-	Coverage string
-	Verified string
+	Title          string
+	Aliases        []string
+	Coverage       string
+	Verified       string
+	VerifiedCommit string
+	KeyFiles       []string
 }
 
 // parseFrontmatter reads a leading "---" block. A file without one is not an
-// error: books written before the schema existed still read, they just rank on
-// their body alone.
+// error: books written before the schema existed still read, and fall back to
+// their first H1 heading for ranking and listing.
 func parseFrontmatter(text string) (frontmatter, string) {
 	var fm frontmatter
 	rest := text
@@ -187,11 +190,26 @@ func parseFrontmatter(text string) (frontmatter, string) {
 	}
 	var lastKey string
 	for _, line := range strings.Split(head, "\n") {
+		trimmed := strings.TrimSpace(line)
+		// YAML list items ("- value") belong to the preceding key even if the
+		// item text contains a colon.
+		if strings.HasPrefix(trimmed, "- ") || trimmed == "-" {
+			switch lastKey {
+			case "aliases":
+				fm.Aliases = append(fm.Aliases, splitAliases(trimmed)...)
+			case "key_files":
+				fm.KeyFiles = append(fm.KeyFiles, splitKeyFiles(trimmed)...)
+			}
+			continue
+		}
 		key, value, ok := strings.Cut(line, ":")
 		if !ok {
-			// A continuation line of the previous value (aliases wrapped).
-			if lastKey == "aliases" {
+			// A continuation line of the previous value (aliases or key_files wrapped).
+			switch lastKey {
+			case "aliases":
 				fm.Aliases = append(fm.Aliases, splitAliases(line)...)
+			case "key_files":
+				fm.KeyFiles = append(fm.KeyFiles, splitKeyFiles(line)...)
 			}
 			continue
 		}
@@ -200,24 +218,217 @@ func parseFrontmatter(text string) (frontmatter, string) {
 		lastKey = key
 		switch key {
 		case "title":
-			fm.Title = value
+			fm.Title = trimQuotes(value)
 		case "aliases":
 			fm.Aliases = splitAliases(value)
 		case "coverage":
-			fm.Coverage = value
+			fm.Coverage = trimQuotes(value)
 		case "verified_at":
-			fm.Verified = value
+			fm.Verified = trimQuotes(value)
+		case "verified_commit":
+			fm.VerifiedCommit = trimQuotes(value)
+		case "key_files":
+			fm.KeyFiles = splitKeyFiles(value)
 		}
 	}
 	return fm, body
 }
 
+func trimQuotes(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		return strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
+}
+
 func splitAliases(value string) []string {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		value = value[1 : len(value)-1]
+	}
 	var out []string
 	for _, part := range strings.Split(value, ",") {
-		part = strings.TrimSpace(strings.Trim(strings.TrimSpace(part), "-"))
+		part = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(part), "-"))
+		part = trimQuotes(part)
 		if part != "" {
 			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func splitKeyFiles(value string) []string {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		value = value[1 : len(value)-1]
+	}
+	var out []string
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(part), "-"))
+		part = strings.Trim(trimQuotes(part), "`")
+		if cleaned := cleanRepoPath(part); cleaned != "" {
+			out = append(out, cleaned)
+		}
+	}
+	return out
+}
+
+// resolveTitle returns the frontmatter title when present, falling back to the
+// first Markdown H1 heading in the body so sheets without frontmatter still
+// get title weight in search and titles in listings.
+func resolveTitle(fm frontmatter, body string) string {
+	if fm.Title != "" {
+		return fm.Title
+	}
+	return firstH1(body)
+}
+
+// firstH1 extracts the text of the first ATX level-1 heading ("# Title") in
+// body, skipping fenced code blocks so shell/python comments are never
+// mistaken for headings.
+func firstH1(body string) string {
+	inFence := false
+	fenceChar := byte(0)
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			ch := trimmed[0]
+			if !inFence {
+				inFence = true
+				fenceChar = ch
+			} else if ch == fenceChar {
+				inFence = false
+			}
+			continue
+		}
+		if inFence {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "#\t") {
+			title := strings.TrimSpace(trimmed[1:])
+			// Strip optional closing ATX hashes ("# Title #").
+			if i := strings.LastIndexByte(title, ' '); i >= 0 && strings.Trim(title[i+1:], "#") == "" {
+				title = strings.TrimSpace(title[:i])
+			}
+			if title != "" {
+				return title
+			}
+		}
+	}
+	return ""
+}
+
+// extractKeyFiles returns the repository-relative paths tracked by a sheet:
+// frontmatter key_files first, falling back to bullet paths listed under a
+// "Ficheros clave" or "Key files" section in the body.
+func extractKeyFiles(fm frontmatter, body string) []string {
+	if len(fm.KeyFiles) > 0 {
+		return dedupeStrings(fm.KeyFiles)
+	}
+	var out []string
+	inSection := false
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			heading := strings.TrimSpace(strings.TrimLeft(trimmed, "#"))
+			if isKeyFilesHeading(heading) {
+				inSection = true
+				continue
+			}
+			if inSection {
+				break
+			}
+			continue
+		}
+		if !inSection {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "- ") && !strings.HasPrefix(trimmed, "* ") {
+			continue
+		}
+		item := strings.TrimSpace(trimmed[2:])
+		if p := extractPathFromBullet(item); p != "" {
+			out = append(out, p)
+		}
+	}
+	return dedupeStrings(out)
+}
+
+func isKeyFilesHeading(heading string) bool {
+	tokens := strings.Join(tokenize(heading), " ")
+	return tokens == "ficheros clave" || tokens == "key files" || tokens == "archivos clave"
+}
+
+func extractPathFromBullet(item string) string {
+	// Prefer backticked path (`pkg/book/search.go`).
+	if start := strings.IndexByte(item, '`'); start >= 0 {
+		if end := strings.IndexByte(item[start+1:], '`'); end > 0 {
+			if p := cleanRepoPath(item[start+1 : start+1+end]); p != "" {
+				return p
+			}
+		}
+	}
+	// Markdown link: [label](path)
+	if lb := strings.Index(item, "]("); lb >= 0 {
+		rest := item[lb+2:]
+		if rb := strings.IndexByte(rest, ')'); rb > 0 {
+			target := rest[:rb]
+			if hash := strings.IndexByte(target, '#'); hash >= 0 {
+				target = target[:hash]
+			}
+			if p := cleanRepoPath(target); p != "" {
+				return p
+			}
+		}
+	}
+	// Bare leading token.
+	fields := strings.Fields(item)
+	if len(fields) == 0 {
+		return ""
+	}
+	tok := strings.TrimRight(fields[0], ":;,.)")
+	tok = strings.TrimLeft(tok, "(")
+	return cleanRepoPath(tok)
+}
+
+// cleanRepoPath normalizes a repository-relative path and rejects anything
+// that could be interpreted as a flag, URL, absolute path, or parent traversal.
+func cleanRepoPath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") || strings.HasPrefix(raw, "file:") {
+		return ""
+	}
+	// Strip line-range suffix like pkg/book/book.go:10-20.
+	if colon := strings.IndexByte(raw, ':'); colon > 0 {
+		raw = raw[:colon]
+	}
+	raw = filepath.ToSlash(raw)
+	if strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "-") {
+		return ""
+	}
+	clean := filepath.ToSlash(filepath.Clean(raw))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "-") {
+		return ""
+	}
+	// Require at least a path separator or file extension so plain prose words
+	// in a bullet are not mistaken for paths.
+	if !strings.ContainsAny(clean, "/.") {
+		return ""
+	}
+	return clean
+}
+
+func dedupeStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
 		}
 	}
 	return out

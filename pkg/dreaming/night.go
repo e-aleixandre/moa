@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/e-aleixandre/moa/pkg/book"
 	"github.com/e-aleixandre/moa/pkg/core"
 )
 
@@ -31,6 +32,10 @@ type NightConfig struct {
 	// Notes are said in the morning news as they come: why the night did not
 	// use the models its owner chose.
 	Notes []string
+	// RepoDir is the project's Git repository root, used to surface stale
+	// sheets (key files modified after verified_commit) in the morning news.
+	// Optional: empty disables the freshness check.
+	RepoDir string
 }
 
 // NightResult is what a night did.
@@ -44,6 +49,7 @@ type NightResult struct {
 	Marks     []Mark            // decisions marked as superseded
 	Secrets   []string          // sheets and decisions left alone: they look like they hold a credential
 	Questions []string          // for the user, from the decisions pass
+	Stale     []book.StaleInfo  // sheets whose tracked files changed since verified_commit
 	CostUSD   float64
 }
 
@@ -253,6 +259,9 @@ func (s Store) Night(ctx context.Context, cfg NightConfig) (res NightResult, err
 		clean[k] = v
 	}
 	res.Marks, res.Questions = decided.marks, decided.questions
+	if cfg.RepoDir != "" {
+		res.Stale = book.CheckBookFreshness(ctx, s.bookDir(), cfg.RepoDir)
+	}
 	news := func(rep Report) *News {
 		n := morningNews(cfg, rep, res, plans, facts, budget)
 		return &n
@@ -663,6 +672,9 @@ func morningNews(cfg NightConfig, rep Report, res NightResult, plans map[string]
 	for _, q := range questions {
 		fmt.Fprintf(&body, "- Pregunta: %s\n", q)
 	}
+	if len(res.Stale) > 0 {
+		fmt.Fprintf(&body, "- Hojas desactualizadas respecto a Git (%d): %s.\n", len(res.Stale), formatStaleSheets(res.Stale))
+	}
 	fmt.Fprintf(&body, "- Coste: $%.2f de $%.2f.\n", b.Spent, b.Limit)
 	if rep.Commit != "" {
 		fmt.Fprintf(&body, "- Para deshacerlo, pídeselo al owner: «deshaz el dreaming %s».\n", shortSHA(rep.Commit)[:7])
@@ -676,6 +688,27 @@ func trimIDs(ids []string) string {
 		out[i] = strings.TrimPrefix(id, bookPrefix)
 	}
 	return strings.Join(out, ", ")
+}
+
+const maxMorningStaleItems = 10
+
+func formatStaleSheets(stale []book.StaleInfo) string {
+	limit := len(stale)
+	if limit > maxMorningStaleItems {
+		limit = maxMorningStaleItems
+	}
+	parts := make([]string, 0, limit+1)
+	for _, s := range stale[:limit] {
+		commitWord := "commits"
+		if s.Commits == 1 {
+			commitWord = "commit"
+		}
+		parts = append(parts, fmt.Sprintf("`%s` (%d %s en %s)", s.Path, s.Commits, commitWord, strings.Join(s.ChangedFiles, ", ")))
+	}
+	if len(stale) > limit {
+		parts = append(parts, fmt.Sprintf("y %d más", len(stale)-limit))
+	}
+	return strings.Join(parts, "; ")
 }
 
 var dateDir = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)

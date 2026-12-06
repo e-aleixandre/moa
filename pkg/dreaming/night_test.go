@@ -3,12 +3,16 @@ package dreaming
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/e-aleixandre/moa/pkg/book"
 	"github.com/e-aleixandre/moa/pkg/core"
 )
 
@@ -368,5 +372,83 @@ func TestRoleFitsLeavesOutWhatTheBudgetCannotPay(t *testing.T) {
 				t.Errorf("default %s %s does not fit in $3", role, spec)
 			}
 		}
+	}
+}
+
+func TestMorningNewsListsStaleSheets(t *testing.T) {
+	res := NightResult{
+		Stale: []book.StaleInfo{
+			{Path: "areas/a.md", VerifiedCommit: "12345678", Commits: 2, ChangedFiles: []string{"pkg/a.go"}},
+		},
+	}
+	n := morningNews(NightConfig{Date: "2026-12-06"}, Report{}, res, nil, factOutcome{}, &Budget{Limit: 3})
+	if !strings.Contains(n.Body, "Hojas desactualizadas respecto a Git (1)") || !strings.Contains(n.Body, "`areas/a.md` (2 commits en pkg/a.go)") {
+		t.Fatalf("news body missing stale sheets:\n%s", n.Body)
+	}
+	clean := morningNews(NightConfig{Date: "2026-12-06"}, Report{}, NightResult{}, nil, factOutcome{}, &Budget{Limit: 3})
+	if strings.Contains(clean.Body, "desactualizadas") {
+		t.Fatalf("clean night mentioned stale sheets:\n%s", clean.Body)
+	}
+}
+
+func TestNightDetectsStaleSheetsFromGitRepo(t *testing.T) {
+	// Set up a temporary project Git repo with a commit after verified_commit.
+	repo := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_CONFIG_NOSYSTEM=1",
+			"GIT_CONFIG_GLOBAL=/dev/null",
+			"GIT_AUTHOR_NAME=test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+			"GIT_TERMINAL_PROMPT=0",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q", "--initial-branch=main")
+	if err := os.MkdirAll(filepath.Join(repo, "pkg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "pkg", "core.go"), []byte("package pkg\n// v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "-A")
+	runGit("commit", "-q", "-m", "initial")
+	baseSHA := runGit("rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(repo, "pkg", "core.go"), []byte("package pkg\n// v2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "-A")
+	runGit("commit", "-q", "-m", "update core")
+
+	s := fixture(t)
+	sheet := "---\ntitle: Core\nverified_commit: " + baseSHA[:8] + "\nkey_files: [pkg/core.go]\n---\n\n# Core\n\nDetails.\n"
+	if err := os.MkdirAll(filepath.Join(s.bookDir(), "areas"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.bookDir(), "areas", "core.md"), []byte(sheet), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, cfg, news := fakeNight(t, 3)
+	cfg.RepoDir = repo
+	res, err := s.Night(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Stale) != 1 || res.Stale[0].Path != "areas/core.md" || res.Stale[0].Commits != 1 {
+		t.Fatalf("res.Stale = %+v, want areas/core.md with 1 commit", res.Stale)
+	}
+	if len(*news) != 1 || !strings.Contains((*news)[0].Body, "`areas/core.md` (1 commit en pkg/core.go)") {
+		t.Fatalf("morning news missing stale sheet:\n%+v", *news)
 	}
 }

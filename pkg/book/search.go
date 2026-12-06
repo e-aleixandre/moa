@@ -114,6 +114,19 @@ type document struct {
 	distinct map[string]bool
 }
 
+// SearchStats records what a search scanned and what it skipped so callers can
+// distinguish "not in the book" from "omitted by size or archive filter".
+type SearchStats struct {
+	Searched          int
+	SkippedTooLarge   int
+	SkippedArchive    int
+	SkippedUnreadable int
+}
+
+func (s SearchStats) hasSkipped() bool {
+	return s.SkippedTooLarge > 0 || s.SkippedArchive > 0 || s.SkippedUnreadable > 0
+}
+
 // SearchBook ranks the book's files against a free-text query. It is exported
 // for callers outside the tool (tests, future HTTP search) and is the single
 // implementation: the tool formats what this returns.
@@ -122,26 +135,20 @@ type document struct {
 // and a reader looking for the current state must not find it first (the
 // user's decision of 11/11). The tool can ask for it explicitly.
 func SearchBook(dir, query string, limit int) ([]Hit, int, error) {
-	return searchBook(dir, query, limit, withoutArchive(nil))
+	hits, found, _, err := searchBookWithStats(dir, query, limit, nil, false)
+	return hits, found, err
 }
 
 // ArchiveDir is where the nightly dreaming moves superseded text, verbatim.
 const ArchiveDir = "archivo/"
 
-// withoutArchive adds the archive to a visibility filter, before ranking, so
-// totals and limits count only what can be returned.
-func withoutArchive(hidden func(rel string) bool) func(rel string) bool {
-	return func(rel string) bool {
-		return strings.HasPrefix(rel, ArchiveDir) || (hidden != nil && hidden(rel))
-	}
-}
-
-// searchBook is SearchBook plus the visibility filter the children's variant
-// of the tool applies (OWNER.md is the user's file and children never see it).
-func searchBook(dir, query string, limit int, hidden func(rel string) bool) ([]Hit, int, error) {
+// searchBookWithStats is SearchBook plus the visibility filter the children's
+// variant applies (OWNER.md stays invisible to children, never counted) and
+// coverage statistics for skipped files.
+func searchBookWithStats(dir, query string, limit int, hidden func(rel string) bool, includeArchive bool) ([]Hit, int, SearchStats, error) {
 	terms := queryTerms(query)
 	if len(terms) == 0 {
-		return nil, 0, nil
+		return nil, 0, SearchStats{}, nil
 	}
 	if limit <= 0 {
 		limit = defaultSearchLimit
@@ -150,12 +157,12 @@ func searchBook(dir, query string, limit int, hidden func(rel string) bool) ([]H
 		limit = maxSearchLimit
 	}
 
-	docs, err := scan(dir, hidden)
+	docs, stats, err := scanWithStats(dir, hidden, includeArchive)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, SearchStats{}, err
 	}
 	hits, found := rank(docs, terms, limit)
-	return hits, found, nil
+	return hits, found, stats, nil
 }
 
 // Index is a book scanned and tokenized once, for a caller that searches the
@@ -165,7 +172,7 @@ type Index struct{ docs []document }
 // NewIndex scans the whole book, which costs as much as the tokenizing of every
 // file; Search on it is cheap.
 func NewIndex(dir string) (*Index, error) {
-	docs, err := scan(dir, nil)
+	docs, _, err := scanWithStats(dir, nil, true)
 	if err != nil {
 		return nil, err
 	}
@@ -313,24 +320,38 @@ func areaOf(rel string) string {
 	return ""
 }
 
-// scan reads every markdown file of the book and tokenizes it once.
-func scan(dir string, hidden func(rel string) bool) ([]document, error) {
+// scanWithStats reads every visible markdown file of the book, tokenizes it
+// once, and counts files skipped due to archive filtering, size caps, or read
+// errors. Hidden files (e.g. OWNER.md for child sessions) are invisible and
+// excluded from all counts.
+func scanWithStats(dir string, hidden func(rel string) bool, includeArchive bool) ([]document, SearchStats, error) {
 	var docs []document
+	var stats SearchStats
 	err := walkBook(dir, func(rel, full string) error {
 		if hidden != nil && hidden(rel) {
 			return nil
 		}
-		data, err := os.ReadFile(full)
-		if err != nil || len(data) > maxFileBytes {
+		if !includeArchive && strings.HasPrefix(rel, ArchiveDir) {
+			stats.SkippedArchive++
 			return nil
 		}
+		data, err := os.ReadFile(full)
+		if err != nil {
+			stats.SkippedUnreadable++
+			return nil
+		}
+		if len(data) > maxFileBytes {
+			stats.SkippedTooLarge++
+			return nil
+		}
+		stats.Searched++
 		docs = append(docs, newDocument(rel, string(data)))
 		return nil
 	})
 	if err != nil && !os.IsNotExist(err) {
-		return nil, err
+		return nil, SearchStats{}, err
 	}
-	return docs, nil
+	return docs, stats, nil
 }
 
 // walkBook is the single walk of the book: markdown only, no hidden files or
@@ -364,9 +385,10 @@ func walkBook(dir string, visit func(rel, full string) error) error {
 
 func newDocument(rel, text string) document {
 	fm, body := parseFrontmatter(text)
+	title := resolveTitle(fm, body)
 	doc := document{
 		path:     rel,
-		title:    fm.Title,
+		title:    title,
 		area:     areaOf(rel),
 		body:     body,
 		kind:     kindOf(rel),
@@ -384,7 +406,7 @@ func newDocument(rel, text string) document {
 			}
 		}
 	}
-	add(fm.Title, weightTitle, false)
+	add(title, weightTitle, false)
 	add(strings.Join(fm.Aliases, " "), weightAliases, false)
 	add(strings.TrimSuffix(baseName(rel), ".md"), weightFilename, false)
 	for _, line := range strings.Split(body, "\n") {
@@ -587,12 +609,18 @@ func clip(s string, limit int) string {
 }
 
 // formatSearch renders ranked hits for the model: the path to read next, what
-// the sheet is, and one line of evidence that it is the right one.
-func formatSearch(hits []Hit, total int, query string) string {
-	if len(hits) == 0 {
-		return fmt.Sprintf("Nothing in the book matches %q.", query)
-	}
+// the sheet is, and one line of evidence that it is the right one. When files
+// were omitted from the scan (oversized, archived, unreadable), a coverage
+// footer makes the partial scope explicit so 0 hits is not mistaken for absence.
+func formatSearch(hits []Hit, total int, query string, stats SearchStats) string {
 	var sb strings.Builder
+	if len(hits) == 0 {
+		fmt.Fprintf(&sb, "Nothing in the book matches %q.", query)
+		if cov := formatCoverage(stats); cov != "" {
+			sb.WriteString("\n" + cov)
+		}
+		return sb.String()
+	}
 	if total > len(hits) {
 		fmt.Fprintf(&sb, "%d files match (showing %d):\n", total, len(hits))
 	} else {
@@ -615,5 +643,29 @@ func formatSearch(hits []Hit, total int, query string) string {
 		}
 	}
 	sb.WriteString("Read the file with the book tool's read action.\n")
+	if cov := formatCoverage(stats); cov != "" {
+		sb.WriteString(cov + "\n")
+	}
 	return sb.String()
+}
+
+func formatCoverage(stats SearchStats) string {
+	if !stats.hasSkipped() {
+		return ""
+	}
+	fileWord := "files"
+	if stats.Searched == 1 {
+		fileWord = "file"
+	}
+	parts := []string{fmt.Sprintf("Coverage: searched %d %s", stats.Searched, fileWord)}
+	if stats.SkippedTooLarge > 0 {
+		parts = append(parts, fmt.Sprintf("%d skipped (>%d KiB)", stats.SkippedTooLarge, maxFileBytes/1024))
+	}
+	if stats.SkippedUnreadable > 0 {
+		parts = append(parts, fmt.Sprintf("%d unreadable", stats.SkippedUnreadable))
+	}
+	if stats.SkippedArchive > 0 {
+		parts = append(parts, fmt.Sprintf("%d archived (use include_archive=true)", stats.SkippedArchive))
+	}
+	return strings.Join(parts, " · ")
 }
