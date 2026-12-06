@@ -32,7 +32,8 @@ type Tool struct {
 	Effect      ToolEffect      `json:"-"` // scheduling hint for conflict-aware execution
 	LockKey     LockKeyFunc     `json:"-"` // required when Effect is EffectWritePath
 	// Deferrable marks a tool the provider may load on demand, through
-	// tool_search, instead of with every request. Only MCP tools set it.
+	// tool_search, instead of with every request (MCP tools and low-frequency
+	// subagent built-ins).
 	Deferrable bool `json:"-"`
 }
 

@@ -65,15 +65,22 @@ func Spec(deferred []core.ToolSpec) core.ToolSpec {
 	fmt.Fprintf(&b, "Load the tools listed below before using them: they are available but not loaded. "+
 		"Search by keywords, or name the tools with select:<name>[,<name>...]; the matching tools (up to %d, best first) are loaded and can be called "+
 		"right after, for the rest of the conversation (search again after it is compacted). "+
-		"Calling one of these tools without loading it first fails.\n\nMCP servers:", Limit)
-	for _, srv := range servers {
-		tools := byServer[srv]
-		sort.Strings(tools)
-		fmt.Fprintf(&b, "\n- %s (%d tools, named %s%s__<tool>): %s", srv, len(tools), mcpPrefix, srv, strings.Join(tools, ", "))
+		"Calling one of these tools without loading it first fails.", Limit)
+	if len(servers) > 0 {
+		b.WriteString("\n\nMCP servers:")
+		for _, srv := range servers {
+			tools := byServer[srv]
+			sort.Strings(tools)
+			fmt.Fprintf(&b, "\n- %s (%d tools, named %s%s__<tool>): %s", srv, len(tools), mcpPrefix, srv, strings.Join(tools, ", "))
+		}
 	}
 	if len(other) > 0 {
 		sort.Strings(other)
-		fmt.Fprintf(&b, "\n- other: %s", strings.Join(other, ", "))
+		if len(servers) > 0 {
+			fmt.Fprintf(&b, "\n- other: %s", strings.Join(other, ", "))
+		} else {
+			fmt.Fprintf(&b, "\n\nAvailable tools: %s", strings.Join(other, ", "))
+		}
 	}
 	return core.ToolSpec{
 		Name:        Name,

@@ -77,6 +77,17 @@ var excludedTools = map[string]bool{
 	"dreaming_undo": true,
 }
 
+// deferredTools are low-frequency built-in tools that leaf subagents rarely
+// call. Marking them Deferrable only in the child registry moves their schemas
+// behind tool_search on providers that support deferred loading, keeping the
+// parent session and non-deferring providers unchanged.
+var deferredTools = map[string]bool{
+	"tasks":           true,
+	"run_with_secret": true,
+	"send_file":       true,
+	"moa_docs":        true,
+}
+
 type readOnlyFilesKey struct{}
 
 // WithReadOnlyFiles passes file-specific read capability to a child launch.
@@ -1542,6 +1553,15 @@ func buildChildRegistry(parent *core.Registry, params map[string]any, readOnlyFi
 	if tasksTool, ok := allowed["tasks"]; ok {
 		if plain, downgraded := tasks.ChildVariant(tasksTool); downgraded {
 			allowed["tasks"] = plain
+		}
+	}
+
+	// Defer low-frequency built-ins on the child copy only, after any variant
+	// downgrade so Deferrable is preserved. The parent registry is untouched.
+	for name := range deferredTools {
+		if t, ok := allowed[name]; ok {
+			t.Deferrable = true
+			allowed[name] = t
 		}
 	}
 

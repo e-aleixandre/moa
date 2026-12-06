@@ -15,7 +15,7 @@ func TestSystemPromptOpenQuestionsSectionOnlyForAsyncSessions(t *testing.T) {
 	if !strings.Contains(got, heading) {
 		t.Fatal("an async session's prompt has no rule for open questions")
 	}
-	for _, want := range []string{"(1)", "(5)", "If you cannot show all five", "end your turn", "never authorizes starting anything important"} {
+	for _, want := range []string{"ask_user does not wait", "<question_answer>", "five conditions", "end your turn", "never authorizes starting anything important"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the open-questions rule lost %q", want)
 		}

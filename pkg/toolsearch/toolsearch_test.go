@@ -85,3 +85,25 @@ func TestSearchSelectLoadsExactlyThoseTools(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestSpecWithoutMCPServersListsAvailableTools(t *testing.T) {
+	builtins := []core.ToolSpec{
+		{Name: "tasks", Description: "Manage checklist and requests"},
+		{Name: "send_file", Description: "Deliver a file to the user"},
+		{Name: "moa_docs", Description: "Read moa documentation"},
+		{Name: "run_with_secret", Description: "Run a command that prompts for a password"},
+	}
+	spec := Spec(builtins)
+	if strings.Contains(spec.Description, "MCP servers:") {
+		t.Fatalf("built-in-only index must not print MCP servers heading:\n%s", spec.Description)
+	}
+	if !strings.Contains(spec.Description, "Available tools: moa_docs, run_with_secret, send_file, tasks") {
+		t.Fatalf("unexpected built-in index:\n%s", spec.Description)
+	}
+	if got := Search(builtins, "select:send_file", 8); len(got) != 1 || got[0] != "send_file" {
+		t.Fatalf("select:send_file = %v", got)
+	}
+	if got := Search(builtins, "deliver a file", 8); len(got) == 0 || got[0] != "send_file" {
+		t.Fatalf("keyword search = %v", got)
+	}
+}

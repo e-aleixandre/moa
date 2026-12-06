@@ -11,9 +11,10 @@ import (
 
 // requestTools is the tool list of the next request to p for modelID, from
 // the registry's specs. When the provider loads tools on demand, reg's
-// deferrable tools (MCP) are marked Deferred and tool_search is added to load
-// them; otherwise specs go as they are and there is no tool_search. It
-// reports the deferred definitions, which are empty when deferral is off.
+// deferrable tools (MCP and low-frequency subagent built-ins) are marked
+// Deferred and tool_search is added to load them; otherwise specs go as they
+// are and there is no tool_search. It reports the deferred definitions, which
+// are empty when deferral is off.
 func requestTools(p core.Provider, modelID string, specs []core.ToolSpec, reg *core.Registry) (_, deferred []core.ToolSpec) {
 	if !core.ProviderSupportsDeferredTools(p, modelID) {
 		return specs, nil

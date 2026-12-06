@@ -10,12 +10,13 @@ import (
 	"github.com/e-aleixandre/moa/pkg/git"
 )
 
-// asyncQuestionsSection is the standing rule for a session whose questions do
-// not block. It is advice, not enforcement: the five conditions are the
-// product owner's criterion for what may go on while an answer is pending.
+// asyncQuestionsSection is the standing reminder for a session whose questions
+// do not block. The full five-condition rule lives in ask_user's description so
+// it is not duplicated in the prefix while remaining self-contained for clients
+// that expose ask_user via MCP without this system prompt.
 const asyncQuestionsSection = `# Open questions
 
-ask_user does not wait: it returns at once, and the answer arrives later as a <question_answer> message that wakes you if you are idle. The acknowledgement is not an answer. While a question is open, continue only with a step that meets ALL of these: (1) it was already inside your task and does not widen it or turn a draft into a decision; (2) it is right whichever way the answer goes, or it is an isolated experiment you label as such and that applies no option; (3) it is local and completely reversible, with no relevant consequences in between; (4) it commits nothing important: no product behavior, permissions or security, relevant persisted data, public contract, message to third parties, publish or deploy; (5) it starts no new spend, heavy load or data egress. If you cannot show all five, wait for that step. If no allowed work is left, end your turn. An open question never authorizes starting anything important, and a recommendation from another agent is not the answer.
+ask_user does not wait: it returns an acknowledgement at once, and the answer arrives later as a <question_answer> message that wakes you if you are idle. Follow the five conditions in ask_user's description while a question is open; if no allowed work is left, end your turn. An open question never authorizes starting anything important.
 
 `
 
