@@ -50,8 +50,11 @@ export async function probeImage(url, fetchImpl = fetch) {
   }
 }
 
-// imageSrc versions the <img> URL so a republished file (same URL, new bytes)
-// is never served from the browser's image cache. The server ignores the query.
+// imageSrc builds the preview URL for an <img>: asks the server for a
+// lightweight raster preview (?preview=1) and versions it with ?v= so a
+// republished file (same URL, new bytes) gets a fresh URL while unchanged
+// opens hit the browser's private cache.
 export function imageSrc(url, version) {
-  return `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(version)}`;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}preview=1&v=${encodeURIComponent(version)}`;
 }

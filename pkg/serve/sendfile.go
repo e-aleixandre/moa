@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -356,15 +357,30 @@ func handleDownloadFile(mgr *Manager) http.HandlerFunc {
 		disposition := "attachment"
 		// Inline only for an image type whose BYTES agree: a text/HTML payload
 		// named .png must not be rendered in the browsing context.
-		if inlineAttachmentMIMEs[mimeType] && bytesLookLikeImage(artifactHead(file), mimeType) {
+		isVerifiedImage := inlineAttachmentMIMEs[mimeType] && bytesLookLikeImage(artifactHead(file), mimeType)
+		if isVerifiedImage {
 			disposition = "inline"
 		}
-		w.Header().Set("Content-Type", mimeType)
-		w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
+		cacheControl := "private, no-store"
+		if r.URL.Query().Get("v") != "" {
+			// Versioned URLs change whenever the artifact is republished, so the
+			// browser/WebView can reuse its private cache on reopens.
+			cacheControl = "private, max-age=3600"
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "sandbox")
-		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Cache-Control", cacheControl)
+		if r.Method == http.MethodGet && r.URL.Query().Get("preview") == "1" && isVerifiedImage {
+			if previewBytes, ok := buildImagePreview(file, info.Size(), mimeType); ok {
+				w.Header().Set("Content-Type", "image/jpeg")
+				w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
+				http.ServeContent(w, r, name, info.ModTime(), bytes.NewReader(previewBytes))
+				return
+			}
+		}
+		w.Header().Set("Content-Type", mimeType)
+		w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
 		// ServeContent streams from the descriptor (HEAD and ranges included):
 		// the file is never copied into memory, so size is not capped here.
 		http.ServeContent(w, r, name, info.ModTime(), file)

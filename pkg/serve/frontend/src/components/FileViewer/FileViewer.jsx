@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Download, Loader2, Maximize2, Minimize2 } from 'lucide-preact';
 import { MediaView } from '../MediaView/MediaView.jsx';
 import { Sheet } from '../Sheet/Sheet.jsx';
@@ -20,6 +20,7 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
   const [downloading, setDownloading] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const { containerRef, contentRef, zoomed } = usePinchZoom();
+  const probeCancelRef = useRef(null);
 
   // Scroll-lock only — closing (Escape, backdrop, X) belongs to the Sheet this
   // component renders into (components/Sheet/Sheet.jsx), not duplicated here.
@@ -33,6 +34,8 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
 
   useEffect(() => {
     let cancelled = false;
+    probeCancelRef.current?.();
+    probeCancelRef.current = null;
     const kind = previewKind(name, mime);
     const route = previewRoute(kind);
     const openedAt = Date.now();
@@ -40,18 +43,17 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
       setState({ kind: 'media' });
       return undefined;
     }
-    setState({ kind: 'loading' });
     if (route === 'image') {
       // Images are decoded by the browser from the URL, not read into JS, so
-      // the text cap does not apply. HEAD only recovers the expired message.
-      probeImage(url).then(() => {
-        if (!cancelled) setState({ kind: 'image', url: imageSrc(url, openedAt) });
-      }).catch((error) => {
-        if (cancelled) return;
-        setState({ kind: error?.status === 404 ? 'expired' : 'error' });
-      });
-      return () => { cancelled = true; };
+      // the text cap does not apply. HEAD only runs on error to recover the
+      // expired (404) message without adding a round trip on the happy path.
+      setState({ kind: 'image', url: imageSrc(url, openedAt) });
+      return () => {
+        probeCancelRef.current?.();
+        probeCancelRef.current = null;
+      };
     }
+    setState({ kind: 'loading' });
     if (size > MAX_PREVIEW_SIZE) {
       setState({ kind: 'too-large' });
       return undefined;
@@ -94,6 +96,19 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
     }
   };
 
+  const handleImageError = () => {
+    probeCancelRef.current?.();
+    let cancelled = false;
+    probeCancelRef.current = () => { cancelled = true; };
+    setState({ kind: 'loading' });
+    probeImage(url).then(() => {
+      if (!cancelled) setState({ kind: 'error' });
+    }).catch((error) => {
+      if (cancelled) return;
+      setState({ kind: error?.status === 404 ? 'expired' : 'error' });
+    });
+  };
+
   return (
     <Sheet
       open={open}
@@ -122,7 +137,7 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
         {state.kind === 'media' && <MediaView kind={mediaKind(name, mime)} name={name} url={url} />}
         {state.kind === 'image' && (
           <div class={`file-viewer-image-wrap${zoomed ? ' is-zoomed' : ''}`} ref={containerRef}>
-            <img src={state.url} alt={name} ref={contentRef} draggable={false} onError={() => setState({ kind: 'error' })} />
+            <img src={state.url} alt={name} ref={contentRef} draggable={false} onError={handleImageError} />
           </div>
         )}
         {state.kind === 'document' && (

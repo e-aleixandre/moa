@@ -36,32 +36,30 @@ export function ArtifactContent({ artifact, onEscapeFrame, dn }) {
   const { containerRef, contentRef, zoomed } = usePinchZoom();
   const articleRef = useRef(null);
   const frameRef = useRef(null);
+  const probeCancelRef = useRef(null);
   useMarkdownNotes(articleRef, dn, state.kind === 'markdown' ? state.html : null);
   useHtmlNotes(frameRef, dn, state.kind === 'html');
 
   useEffect(() => {
     let cancelled = false;
+    probeCancelRef.current?.();
+    probeCancelRef.current = null;
     // Players read the URL themselves (streamed with Range); only the text
-    // and image readers need the bytes up front.
+    // readers need the bytes up front. Images mount directly and only probe
+    // with HEAD on error to recover 404/410 without an extra round trip.
     const route = previewRoute(artifactKind(artifact));
     if (route === 'media') {
       setState({ kind: 'media' });
       return undefined;
     }
-    setState({ kind: 'loading' });
     if (route === 'image') {
-      // The browser decodes the image from its URL; JS never holds the bytes,
-      // so the text cap does not apply. HEAD only recovers 404/410.
-      probeImage(artifact.url).then(() => {
-        if (!cancelled) setState({ kind: 'image', url: imageSrc(artifact.url, `${artifact.updatedAt || ''}.${attempt}`) });
-      }).catch((error) => {
-        if (cancelled) return;
-        if (error?.status === 410) setState({ kind: 'unavailable' });
-        else if (error?.status === 404) setState({ kind: 'missing' });
-        else setState({ kind: 'error' });
-      });
-      return () => { cancelled = true; };
+      setState({ kind: 'image', url: imageSrc(artifact.url, `${artifact.updatedAt || ''}.${attempt}`) });
+      return () => {
+        probeCancelRef.current?.();
+        probeCancelRef.current = null;
+      };
     }
+    setState({ kind: 'loading' });
     fetch(artifact.url, { cache: 'no-store' }).then(async (response) => {
       if (!response.ok) {
         throw Object.assign(new Error(`artifact failed: ${response.status}`), { status: response.status });
@@ -95,6 +93,21 @@ export function ArtifactContent({ artifact, onEscapeFrame, dn }) {
     return () => { cancelled = true; };
   }, [revision, attempt]);
 
+  const handleImageError = () => {
+    probeCancelRef.current?.();
+    let cancelled = false;
+    probeCancelRef.current = () => { cancelled = true; };
+    setState({ kind: 'loading' });
+    probeImage(artifact.url).then(() => {
+      if (!cancelled) setState({ kind: 'error' });
+    }).catch((error) => {
+      if (cancelled) return;
+      if (error?.status === 410) setState({ kind: 'unavailable' });
+      else if (error?.status === 404) setState({ kind: 'missing' });
+      else setState({ kind: 'error' });
+    });
+  };
+
   if (state.kind === 'loading') {
     return <div class="af-loading" role="status"><Loader2 class="spin" size={16} /> Opening…</div>;
   }
@@ -104,7 +117,7 @@ export function ArtifactContent({ artifact, onEscapeFrame, dn }) {
   if (state.kind === 'image') {
     return (
       <div class={`af-image-wrap${zoomed ? ' is-zoomed' : ''}`} ref={containerRef}>
-        <img src={state.url} alt={artifact.name} ref={contentRef} draggable={false} onError={() => setState({ kind: 'error' })} />
+        <img src={state.url} alt={artifact.name} ref={contentRef} draggable={false} onError={handleImageError} />
       </div>
     );
   }
