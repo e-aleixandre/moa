@@ -29,6 +29,11 @@ final class ShareInboxBridge implements WebBridges.MethodHandler {
     }
 
     @Override
+    public void destroy() {
+        worker.shutdownNow();
+    }
+
+    @Override
     public void handle(String method, JSONObject options, OriginPolicy.Caller caller, WebBridges.Reply reply) {
         worker.execute(() -> {
             ShareInbox inbox = ShareInbox.in(context);

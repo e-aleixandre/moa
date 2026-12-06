@@ -35,6 +35,9 @@ final class WebBridges {
     interface MethodHandler {
         // Runs on the UI thread. Reply with reply.ok/fail exactly once.
         void handle(String method, JSONObject options, OriginPolicy.Caller caller, Reply reply);
+
+        // Releases any per-activity executor owned by this handler.
+        default void destroy() { }
     }
 
     static final class Reply {
@@ -144,6 +147,13 @@ final class WebBridges {
         WebViewCompat.addDocumentStartJavaScript(webView, shareScript(SHARE_LOCAL_PORT), local);
         syncPairedOrigin();
         return true;
+    }
+
+    // Releases per-activity bridge executors when MainActivity is destroyed.
+    void destroy() {
+        auth.destroy();
+        push.destroy();
+        share.destroy();
     }
 
     // Re-scopes the paired-origin registrations to the origin the credential

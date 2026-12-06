@@ -399,6 +399,7 @@ final class NativeIncomingCalls: NSObject, PKPushRegistryDelegate {
             guard let self, self.generation == generation else { return }
             guard status == 200, let object else {
                 // An older server without incoming calls (404), or offline.
+                self.lastRefresh = nil
                 self.registering = false
                 return
             }
@@ -412,6 +413,7 @@ final class NativeIncomingCalls: NSObject, PKPushRegistryDelegate {
                 return
             }
             guard case .relay(let relay) = NativePushRegistration.relayAllowlist.select(reported: object["relay_url"] as? String) else {
+                self.lastRefresh = nil
                 self.registering = false
                 return
             }
@@ -419,6 +421,7 @@ final class NativeIncomingCalls: NSObject, PKPushRegistryDelegate {
                                                       secret: SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
             // Kept before anything is registered with it.
             guard stored != nil || IncomingCallSecretStore.save(secret) else {
+                self.lastRefresh = nil
                 self.registering = false
                 return
             }
@@ -437,6 +440,7 @@ final class NativeIncomingCalls: NSObject, PKPushRegistryDelegate {
             guard let self, self.generation == generation else { return }
             self.pending = nil
             guard let handle else {
+                self.lastRefresh = nil
                 self.registering = false
                 return
             }
@@ -455,6 +459,7 @@ final class NativeIncomingCalls: NSObject, PKPushRegistryDelegate {
                     self.saveState(State(origin: secret.origin, token: token, env: env))
                     incomingLog.info("incoming calls registered")
                 } else {
+                    self.lastRefresh = nil
                     incomingLog.error("incoming calls registration refused: \(status, privacy: .public)")
                 }
             }

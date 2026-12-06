@@ -161,8 +161,18 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
-        // The call outlives the activity; it must not hold on to it.
+        // Singletons and system callbacks outlive the activity; release all
+        // references and per-activity bridge executors.
         NativeCalls.get(this).setMicRequester(null);
+        NativePushRegistration.get(this).setPermissionRequester(null);
+        if (webViewClient != null) {
+            webViewClient.destroy();
+            webViewClient = null;
+        }
+        if (bridges != null) {
+            bridges.destroy();
+            bridges = null;
+        }
         super.onDestroy();
     }
 

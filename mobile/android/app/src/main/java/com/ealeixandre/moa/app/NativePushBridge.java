@@ -21,6 +21,11 @@ final class NativePushBridge implements WebBridges.MethodHandler {
     }
 
     @Override
+    public void destroy() {
+        worker.shutdownNow();
+    }
+
+    @Override
     public void handle(String method, JSONObject options, OriginPolicy.Caller caller, WebBridges.Reply reply) {
         NativePushRegistration registration = NativePushRegistration.get(context);
         if ("setVisibleSession".equals(method)) {

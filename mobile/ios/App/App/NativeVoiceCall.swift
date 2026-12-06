@@ -771,7 +771,10 @@ final class NativeCallAudio {
     private static let maxSendingBytes = 48000
     private static let maxQueuedSamples = 24000 * 60
 
-    var onFrame: ((Data) -> Void)?
+    var onFrame: ((Data) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return onFrameValue }
+        set { lock.lock(); onFrameValue = newValue; lock.unlock() }
+    }
     var onPlayback: ((String) -> Void)?
     var onFailure: (() -> Void)?
     var muted: Bool {
@@ -784,7 +787,10 @@ final class NativeCallAudio {
     private let wireFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: true)!
     private let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24000, channels: 1, interleaved: false)!
     private let lock = NSLock()
+    private var onFrameValue: ((Data) -> Void)?
     private var mutedValue = false
+    private var captureEpoch = 0
+    private var lastCaptureEpoch = 0
     private var converter: AVAudioConverter?
     private var frame = Data()
     private var queued = 0
@@ -832,6 +838,9 @@ final class NativeCallAudio {
         generation += 1
         queued = 0
         queuedSamples = 0
+        lock.lock()
+        captureEpoch += 1
+        lock.unlock()
         if was { onPlayback?("drained") }
         do {
             try startGraph()
@@ -861,12 +870,20 @@ final class NativeCallAudio {
             return buffer
         }
         guard error == nil, out.frameLength > 0, let samples = out.int16ChannelData else { return }
+        lock.lock()
+        let silent = mutedValue
+        let handler = onFrameValue
+        let epoch = captureEpoch
+        lock.unlock()
+        if epoch != lastCaptureEpoch {
+            frame.removeAll(keepingCapacity: true)
+            lastCaptureEpoch = epoch
+        }
         frame.append(Data(bytes: samples[0], count: Int(out.frameLength) * 2))
-        let silent = muted
         while frame.count >= Self.frameBytes {
             let chunk = frame.prefix(Self.frameBytes)
             frame.removeFirst(Self.frameBytes)
-            if !silent { onFrame?(Data(chunk)) }
+            if !silent { handler?(Data(chunk)) }
         }
     }
 

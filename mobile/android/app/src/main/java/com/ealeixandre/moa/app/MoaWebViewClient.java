@@ -1,5 +1,6 @@
 package com.ealeixandre.moa.app;
 
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -8,6 +9,7 @@ import android.net.Network;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -31,6 +33,8 @@ final class MoaWebViewClient extends BridgeWebViewClient {
     private final Bridge bridge;
     private final DeviceCredentialStore credentials;
     private final Runnable beforeNavigation;
+    private final ConnectivityManager connectivity;
+    private final ConnectivityManager.NetworkCallback networkCallback;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final TransportRetry retry = new TransportRetry(new TransportRetry.Host() {
         @Override
@@ -60,14 +64,17 @@ final class MoaWebViewClient extends BridgeWebViewClient {
         this.bridge = bridge;
         this.credentials = credentials;
         this.beforeNavigation = beforeNavigation;
-        ConnectivityManager connectivity = bridge.getContext().getSystemService(ConnectivityManager.class);
-        if (connectivity != null) {
-            connectivity.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+        this.connectivity = bridge.getContext().getSystemService(ConnectivityManager.class);
+        if (this.connectivity != null) {
+            this.networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
                     main.post(() -> retry.now(true));
                 }
-            });
+            };
+            this.connectivity.registerDefaultNetworkCallback(this.networkCallback);
+        } else {
+            this.networkCallback = null;
         }
     }
 
@@ -161,5 +168,31 @@ final class MoaWebViewClient extends BridgeWebViewClient {
     // From the activity's onResume: a failed load is retried at once.
     void onForeground() {
         retry.now(true);
+    }
+
+    // Recover cleanly when Android terminates the WebView renderer process
+    // (e.g. background memory pressure) instead of letting the app crash.
+    @Override
+    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+        retry.stop();
+        Activity activity = bridge.getActivity();
+        if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+            activity.recreate();
+        }
+        return true;
+    }
+
+    // Releases the registered NetworkCallback and pending retry timers so a
+    // recreated MainActivity never leaks its Bridge/WebView or exhausts the
+    // per-UID NetworkCallback quota.
+    void destroy() {
+        retry.stop();
+        if (connectivity != null && networkCallback != null) {
+            try {
+                connectivity.unregisterNetworkCallback(networkCallback);
+            } catch (RuntimeException ignored) {
+                // Already unregistered.
+            }
+        }
     }
 }

@@ -242,6 +242,7 @@ final class CarPlayClient: NSObject, URLSessionTaskDelegate, CarPlayServer {
     let origin: String
     private let authorization: String
     private var session: URLSession?
+    private var invalidated = false
 
     init(origin: String, authorization: String) {
         self.origin = origin
@@ -271,31 +272,44 @@ final class CarPlayClient: NSObject, URLSessionTaskDelegate, CarPlayServer {
     // A request in flight still completes: a call it creates must be
     // opened or hung up.
     func invalidate() {
+        invalidated = true
         session?.finishTasksAndInvalidate()
         session = nil
     }
 
-    // A request after invalidate() (a call hung up once the car has gone)
-    // gets a fresh session: an invalidated one cannot start tasks.
-    private func currentSession() -> URLSession {
-        if let session { return session }
+    private func makeEphemeralSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 15
-        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
-        self.session = session
-        return session
+        return URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
     }
 
+    // A request after invalidate() (a call hung up once the car has gone)
+    // uses a one-shot session invalidated immediately after the task starts so
+    // it cannot create a permanent delegate retain cycle.
     private func request(_ method: String, _ path: String, body: Data?, _ done: @escaping (Int?, Data?) -> Void) {
         guard let request = makeRequest(method, path, body: body) else {
             done(nil, nil)
             return
         }
-        currentSession().dataTask(with: request) { data, response, _ in
+        let target: URLSession
+        let oneShot = invalidated
+        if oneShot {
+            target = makeEphemeralSession()
+        } else if let existing = session {
+            target = existing
+        } else {
+            let created = makeEphemeralSession()
+            session = created
+            target = created
+        }
+        target.dataTask(with: request) { data, response, _ in
             done((response as? HTTPURLResponse)?.statusCode, data)
         }.resume()
+        if oneShot {
+            target.finishTasksAndInvalidate()
+        }
     }
 
     // makeRequest is every request the car sends. A POST carries the

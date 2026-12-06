@@ -367,6 +367,7 @@ private final class ShareInboxMessageHandler: NSObject, WKScriptMessageHandler {
     """#
 
     weak var webView: WKWebView?
+    private let workQueue = DispatchQueue(label: "moa.share-inbox", qos: .userInitiated)
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard
@@ -381,7 +382,14 @@ private final class ShareInboxMessageHandler: NSObject, WKScriptMessageHandler {
             switch method {
             case "status":
                 guard isLocal(message.frameInfo.securityOrigin) else { throw BridgeError.notAuthorized }
-                respond(id: id, value: ["pending": try SharedInbox.pendingCount()])
+                workQueue.async { [weak self] in
+                    guard let self else { return }
+                    do {
+                        self.respond(id: id, value: ["pending": try SharedInbox.pendingCount()])
+                    } catch {
+                        self.respond(id: id, error: error.localizedDescription)
+                    }
+                }
             case "bindServer":
                 guard isLocal(message.frameInfo.securityOrigin) else { throw BridgeError.notAuthorized }
                 let origin = try validatedOrigin(options["origin"] as? String)
@@ -393,16 +401,30 @@ private final class ShareInboxMessageHandler: NSObject, WKScriptMessageHandler {
                 respond(id: id, value: [:])
             case "peek":
                 try requireBoundServer(message.frameInfo.securityOrigin)
-                // `??` needs both sides to be the same type, and a share is a
-                // dictionary while the empty case has to reach JSON as null.
-                // Widening to Any is what lets one expression carry both.
-                let share: Any = try nextShare() ?? NSNull()
-                respond(id: id, value: ["share": share])
+                workQueue.async { [weak self] in
+                    guard let self else { return }
+                    do {
+                        // `??` needs both sides to be the same type, and a share is a
+                        // dictionary while the empty case has to reach JSON as null.
+                        // Widening to Any is what lets one expression carry both.
+                        let share: Any = try self.nextShare() ?? NSNull()
+                        self.respond(id: id, value: ["share": share])
+                    } catch {
+                        self.respond(id: id, error: error.localizedDescription)
+                    }
+                }
             case "acknowledge":
                 try requireBoundServer(message.frameInfo.securityOrigin)
                 guard let shareID = options["id"] as? String else { throw SharedInboxError.corrupt }
-                try SharedInbox.acknowledge(id: shareID)
-                respond(id: id, value: [:])
+                workQueue.async { [weak self] in
+                    guard let self else { return }
+                    do {
+                        try SharedInbox.acknowledge(id: shareID)
+                        self.respond(id: id, value: [:])
+                    } catch {
+                        self.respond(id: id, error: error.localizedDescription)
+                    }
+                }
             default:
                 throw BridgeError.unknownMethod
             }

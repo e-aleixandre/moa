@@ -17,3 +17,25 @@ test("iOS recovery uses failures, foreground and reachability without retrying H
   expect(recovery).not.toContain("NSURLErrorBadServerResponse");
   expect(recovery).not.toContain("NSURLErrorUserAuthenticationRequired");
 });
+
+test("iOS bridges keep WKHTTPCookieStore on MainActor, offload share inbox I/O, and invalidate ephemeral URLSessions", async () => {
+  const auth = await Bun.file("ios/App/App/DeviceAuthBridge.swift").text();
+  expect(auth).toContain("@MainActor\n    private func installSessionCookie");
+  expect(auth).toContain("@MainActor\n    private func clearSessionCookie");
+  expect(auth).toContain("defer { shortSession.finishTasksAndInvalidate() }");
+
+  const voice = await Bun.file("ios/App/App/NativeVoiceCall.swift").text();
+  expect(voice).toContain("private var onFrameValue:");
+  expect(voice).toContain("captureEpoch += 1");
+
+  const push = await Bun.file("ios/App/App/NativePushRegistration.swift").text();
+  expect(push).toContain("if case .failure = result {\n                self.lastRefresh = nil");
+
+  const incoming = await Bun.file("ios/App/App/NativeIncomingCall.swift").text();
+  expect(incoming).toContain("self.lastRefresh = nil");
+
+  const carplay = await Bun.file("ios/App/App/CarPlayOwners.swift").text();
+  expect(carplay).toContain("if oneShot {\n            target.finishTasksAndInvalidate()");
+
+  expect(recovery).toContain('DispatchQueue(label: "moa.share-inbox"');
+});

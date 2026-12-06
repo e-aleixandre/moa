@@ -610,3 +610,30 @@ describe("Android in-place navigation script", () => {
     }
   });
 });
+
+describe("Android activity lifecycle, renderer recovery, and audio thread safety", () => {
+  it("releases NetworkCallback, permission requester, and bridge executors in MainActivity.onDestroy", () => {
+    const activity = code(java["MainActivity.java"]);
+    const onDestroy = activity.slice(activity.indexOf("public void onDestroy()"));
+    expect(onDestroy).toContain("NativePushRegistration.get(this).setPermissionRequester(null)");
+    expect(onDestroy).toContain("webViewClient.destroy()");
+    expect(onDestroy).toContain("bridges.destroy()");
+
+    const client = code(java["MoaWebViewClient.java"]);
+    expect(client).toContain("unregisterNetworkCallback(networkCallback)");
+    expect(client).toContain("onRenderProcessGone(WebView view, RenderProcessGoneDetail detail)");
+  });
+
+  it("stops streams before joining threads and releasing AudioRecord/AudioTrack, and confines PcmFramer to captureLoop", () => {
+    const audio = code(java["CallAudio.java"]);
+    const stopBody = audio.slice(audio.indexOf("public void stop()"));
+    expect(stopBody.indexOf("stopStreamsLocked()")).toBeLessThan(stopBody.indexOf("join(capture)"));
+    expect(stopBody.indexOf("join(writer)")).toBeLessThan(stopBody.indexOf("releaseAll()"));
+
+    const rebuildBody = audio.slice(audio.indexOf("public void rebuild()"), audio.indexOf("public void stop()"));
+    expect(rebuildBody).not.toContain("framer.reset()");
+    const captureBody = audio.slice(audio.indexOf("private void captureLoop()"), audio.indexOf("private void writeLoop()"));
+    expect(captureBody).toContain("framer.reset()");
+    expect(captureBody).toContain("catch (IllegalStateException");
+  });
+});

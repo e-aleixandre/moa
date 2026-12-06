@@ -274,9 +274,12 @@ final class NativePushRegistration {
             if let last = self.lastRefresh, Date().timeIntervalSince(last) < Self.refreshInterval { return }
             self.lastRefresh = Date()
             let generation = self.operations.generation
-            _ = await self.operations.enqueue {
+            let result = await self.operations.enqueue {
                 try await self.sync(paired: paired, generation: generation, allowNewSecret: false)
             }.result
+            if case .failure = result {
+                self.lastRefresh = nil
+            }
         }
     }
 

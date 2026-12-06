@@ -297,6 +297,11 @@ final class DeviceAuthMessageHandler: NSObject, WKScriptMessageHandler {
         }) else {
             throw AuthBridgeError.malformedResponse
         }
+        try await installSessionCookie(cookie)
+    }
+
+    @MainActor
+    private func installSessionCookie(_ cookie: HTTPCookie) async throws {
         guard let webView else { throw AuthBridgeError.unavailable }
         await withCheckedContinuation { continuation in
             webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
@@ -363,9 +368,11 @@ final class DeviceAuthMessageHandler: NSObject, WKScriptMessageHandler {
         configuration.timeoutIntervalForRequest = 3
         configuration.timeoutIntervalForResource = 3
         let shortSession = URLSession(configuration: configuration, delegate: sessionDelegate, delegateQueue: nil)
+        defer { shortSession.finishTasksAndInvalidate() }
         _ = try? await shortSession.data(for: request)
     }
 
+    @MainActor
     private func clearSessionCookie(origin: URL) async {
         guard let webView else { return }
         let cookieStore = webView.configuration.websiteDataStore.httpCookieStore

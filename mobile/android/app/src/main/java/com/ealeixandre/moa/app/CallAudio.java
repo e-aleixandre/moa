@@ -136,8 +136,28 @@ final class CallAudio implements NativeCallManager.Audio {
         }
     }
 
+    // Under lock. Stops recording/playback to unblock capture/writer threads
+    // before joining them and releasing native handles.
+    private void stopStreamsLocked() {
+        if (record != null) {
+            try {
+                record.stop();
+            } catch (IllegalStateException ignored) {
+                // Never started.
+            }
+        }
+        if (track != null) {
+            try {
+                track.stop();
+            } catch (IllegalStateException ignored) {
+                // Never started.
+            }
+        }
+    }
+
     private void captureLoop() {
         byte[] buffer = new byte[CallProtocol.FRAME_BYTES];
+        int lastEpoch = -1;
         while (running) {
             AudioRecord in;
             int epoch;
@@ -149,7 +169,21 @@ final class CallAudio implements NativeCallManager.Audio {
                 sleep(IDLE_MILLIS);
                 continue;
             }
-            int n = in.read(buffer, 0, buffer.length);
+            if (epoch != lastEpoch) {
+                framer.reset();
+                lastEpoch = epoch;
+            }
+            int n;
+            try {
+                n = in.read(buffer, 0, buffer.length);
+            } catch (IllegalStateException e) {
+                synchronized (lock) {
+                    if (epoch != inputEpoch || !running) continue;
+                }
+                running = false;
+                events.failed();
+                return;
+            }
             if (!running) return;
             if (n > 0) {
                 // Muted: the audio is read and dropped, so no frame leaves.
@@ -245,7 +279,6 @@ final class CallAudio implements NativeCallManager.Audio {
             releaseAll();
             build();
             queue.clear();
-            framer.reset();
         }
     }
 
@@ -254,10 +287,13 @@ final class CallAudio implements NativeCallManager.Audio {
         if (!running && capture == null) return;
         running = false;
         synchronized (lock) {
-            releaseAll();
+            stopStreamsLocked();
         }
         join(capture);
         join(writer);
+        synchronized (lock) {
+            releaseAll();
+        }
         capture = null;
         writer = null;
     }
