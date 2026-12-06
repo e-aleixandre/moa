@@ -14,6 +14,7 @@ import { api } from "../../data/api.js";
 import { bookTree, groupChildren, ownerLine, ownerRows, ownerState } from "../../data/owners-model.js";
 import { AVATAR_COLORS, AVATAR_SHAPES, OwnerAvatar, OwnerAvatarFor, ownerAvatar, proposeAvatar, storedAvatar } from "./OwnerAvatar.jsx";
 import { loadOwnerBook, openBookFile, ownersSlice, saveBookFile, updateOwner } from "../../data/owners.js";
+import { rosterSessions } from "../../data/roster.js";
 import { openSession } from "../../data/tile-actions.js";
 import { setSessionPanelPage } from "../../data/session-panel.js";
 import { addToast } from "../../data/notifications.js";
@@ -670,7 +671,7 @@ function BookFile({ file, onSave }) {
 
 export function OwnerPanelPage({ session, page, phone = false }) {
   const slice = useStore(ownersSlice);
-  const sessions = useStore((s) => s.sessions);
+  const sessions = useStore((s) => rosterSessions(s.sessions));
   const owner = ownerRows(slice.list, sessions).find((row) => row.session_id === session?.id) || null;
   const ownerId = owner?.id || null;
 
@@ -734,7 +735,7 @@ export function OwnerPanelPage({ session, page, phone = false }) {
 
 export function OwnerPanelAvatar({ session }) {
   const slice = useStore(ownersSlice);
-  const sessions = useStore((s) => s.sessions);
+  const sessions = useStore((s) => rosterSessions(s.sessions));
   const owner = ownerRows(slice.list, sessions).find((row) => row.session_id === session?.id) || null;
   return owner ? <OwnerAvatarFor owner={owner} state={ownerState(owner)} size={24} /> : null;
 }

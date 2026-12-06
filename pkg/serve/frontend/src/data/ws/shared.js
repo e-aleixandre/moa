@@ -4,6 +4,7 @@ export const wsState = {
   pendingTextDeltas: {},
   pendingThinkingDeltas: {},
   pendingToolDeltas: {},
+  pendingToolCallArgs: {}, // sessionId → { toolCallId → args }
   pendingBashDeltas: {}, // sessionId → { jobId → { delta, ownerAgentId } }
   pendingToolCallBuffers: {}, // sessionId → { toolCallId → { args } }
   materializedTextDuringMessage: {},

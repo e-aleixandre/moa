@@ -92,12 +92,11 @@ export function handleWsToolCallDelta(id, data) {
   );
 
   if (idx >= 0) {
-    // Update args immutably.
-    const messages = sess.messages.map((m, i) => {
-      if (i !== idx) return m;
-      return { ...m, args: data.args };
-    });
-    updateSession(id, { messages });
+    // Batch via requestAnimationFrame like text/tool output deltas so large
+    // write/edit tool-call streams do not clone messages on every packet.
+    if (!wsState.pendingToolCallArgs[id]) wsState.pendingToolCallArgs[id] = {};
+    wsState.pendingToolCallArgs[id][data.tool_call_id] = data.args;
+    scheduleFlush();
   } else {
     // Buffer for later — start event hasn't arrived yet.
     if (!wsState.pendingToolCallBuffers[id]) wsState.pendingToolCallBuffers[id] = {};
@@ -108,6 +107,9 @@ export function handleWsToolCallDelta(id, data) {
 export function handleWsToolStart(id, data) {
   const sess = store.get().sessions[id];
   if (!sess) return;
+  if (wsState.pendingToolCallArgs[id]) {
+    delete wsState.pendingToolCallArgs[id][data.tool_call_id];
+  }
 
   const existingIdx = (sess.messages || []).findIndex(
     m => m._type === 'tool_start' && m.tool_call_id === data.tool_call_id,

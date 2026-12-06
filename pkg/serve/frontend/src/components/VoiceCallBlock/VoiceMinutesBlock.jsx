@@ -7,6 +7,7 @@ import { useState } from "preact/hooks";
 import { ChevronRight, AudioLines, FileText } from "lucide-preact";
 import { eventAge } from "../EventBlock/EventBlock.jsx";
 import { useStore } from "../../hooks/useStore.js";
+import { rosterSessions } from "../../data/roster.js";
 import { callParty } from "../VoiceCall/VoiceCall.jsx";
 import { parseVoiceMinutes, minutesTitle } from "../../data/voice-minutes.js";
 import "./VoiceCallBlock.css";
@@ -74,6 +75,6 @@ export function VoiceMinutesBlock({ text, minutes: structured = null, attachment
 // else the session's title.
 export function VoiceMinutesForSession(props) {
   const owners = useStore((s) => s.owners.list);
-  const sessions = useStore((s) => s.sessions);
+  const sessions = useStore((s) => rosterSessions(s.sessions));
   return <VoiceMinutesBlock {...props} name={callParty(owners, sessions, props.sessionId).name} />;
 }

@@ -28,7 +28,8 @@ import { useOwnerStatusItem } from "../../components/Owners/OwnerChipEntry.jsx";
 import { useSessionTasksStatus } from "../../components/Tasks/useSessionTasksStatus.js";
 import { useStore } from "../../hooks/useStore.js";
 import { usePresence } from "../../hooks/usePresence.js";
-import { projectStream, liveTrayAgents } from "../../data/stream-model.js";
+import { projectStream, selectLiveTrayAgents } from "../../data/stream-model.js";
+import { rosterSessions } from "../../data/roster.js";
 import { openPersistedSubagent, openBashJob, configureSession, setSessionFast, daybreakSelectorProps, stopRun } from "../../data/session-actions.js";
 import { matchSelectedModel } from "../../data/selectors.js";
 import { catalogThinkingPosition, ensureModelCatalog, modelCatalog } from "../../data/model-catalog.js";
@@ -118,7 +119,7 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
   const session = useStore((s) => (sessionId ? s.sessions[sessionId] : null));
   const owner = useOwnerStatusItem(session);
   const taskItem = useSessionTasksStatus(session?.id);
-  const liveAgents = useStore((s) => session ? liveTrayAgents(session, s.sessions, ownersSlice(s).list) : []);
+  const liveAgents = useStore((s) => selectLiveTrayAgents(sessionId ? s.sessions[sessionId] : null, rosterSessions(s.sessions), ownersSlice(s).list));
   const focused = useStore((s) => s.focusedTile === tileId);
   const usage = useStore((s) => s.usage);
   const [dragOver, setDragOver] = useState(false);

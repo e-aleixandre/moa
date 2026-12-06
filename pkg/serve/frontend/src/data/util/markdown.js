@@ -237,9 +237,7 @@ export function parseMarkdown(text) {
 // Lexes assistant markdown and detects a trailing top-level `## Book delta`
 // (or `### Book delta`) heading. Using marked's lexer avoids false positives
 // inside fenced/indented code blocks, list items, and HTML blocks (<details>).
-export function splitBookDeltaTokens(text) {
-  if (typeof text !== 'string' || !text) return null;
-  const tokens = marked.lexer(text);
+function splitBookDeltaFromTokens(tokens) {
   let matchIndex = -1;
   const scan = { detailsDepth: 0 };
   for (let i = 0; i < tokens.length; i++) {
@@ -257,6 +255,11 @@ export function splitBookDeltaTokens(text) {
   bodyTokens.links = tokens.links;
   deltaTokens.links = tokens.links;
   return { bodyTokens, deltaTokens };
+}
+
+export function splitBookDeltaTokens(text) {
+  if (typeof text !== 'string' || !text) return null;
+  return splitBookDeltaFromTokens(marked.lexer(text));
 }
 
 const BOOK_DELTA_MATCH = 1;
@@ -287,8 +290,10 @@ const BOOK_DELTA_CLOSE = '</div>';
 // turn in the conversation transcript; generic markdown viewers (FileViewer,
 // Artifacts, LivePreview, ToolMessage) keep parseMarkdown/renderMarkdown untouched.
 export function parseAssistantMarkdown(text) {
-  const split = splitBookDeltaTokens(text);
-  if (!split) return marked.parse(text);
+  if (typeof text !== 'string' || !text) return '';
+  const tokens = marked.lexer(text);
+  const split = splitBookDeltaFromTokens(tokens);
+  if (!split) return marked.parser(tokens);
   const bodyHtml = split.bodyTokens.length ? marked.parser(split.bodyTokens) : '';
   const deltaHtml = marked.parser(split.deltaTokens);
   return `${bodyHtml}${BOOK_DELTA_OPEN}${BOOK_DELTA_LABEL}${deltaHtml}${BOOK_DELTA_CLOSE}`;
@@ -547,6 +552,9 @@ export function streamingHtml({ stable, tail, book }) {
 
 function renderStream(text, assistant) {
   if (!text) return { stable: '', tail: CARET };
+  // Normalize CRLF/CR once so marked's line-ending normalization does not make
+  // token raw lengths diverge from tail.length and disable incremental parsing.
+  if (text.includes('\r')) text = text.replace(/\r\n?/g, '\n');
   const state = streamStateFor(text, assistant);
   const tail = `${text.slice(state.source.length)}${CARET}`;
   const tokens = marked.lexer(tail);

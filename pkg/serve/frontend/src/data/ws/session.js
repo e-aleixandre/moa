@@ -283,10 +283,6 @@ export function handleWsCommandDequeued(id, data) {
   }
 }
 
-export function handleWsTasksUpdate(id, data) {
-  updateSession(id, { tasks: data.tasks || [] });
-}
-
 export function handleWsCommand(id, data) {
   if (data.command === 'clear') {
     resetOlderHistory(id);

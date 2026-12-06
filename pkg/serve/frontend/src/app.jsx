@@ -282,6 +282,7 @@ function useBootstrap() {
     });
     const onOnline = () => {
       if (document.visibilityState !== "visible") return;
+      returns++;
       reconnectAll();
       afterPendingInits("online", () => {
         if (document.visibilityState !== "visible") return;

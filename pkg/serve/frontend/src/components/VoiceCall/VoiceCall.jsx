@@ -6,6 +6,7 @@ import { useEffect, useState } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { ChevronDown, Mic, MicOff, PhoneOff, AudioLines, X, KeyRound } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
+import { rosterSessions } from "../../data/roster.js";
 import {
   startVoiceCall, hangupVoiceCall, setVoiceCallMuted, showVoiceCallScreen, dismissVoiceCall,
 } from "../../data/voice-call-session.js";
@@ -161,7 +162,7 @@ function LiveCards({ call, party }) {
 export function VoiceCallScreen() {
   const call = useStore((s) => s.voiceCall);
   const owners = useStore((s) => s.owners.list);
-  const sessions = useStore((s) => s.sessions);
+  const sessions = useStore((s) => rosterSessions(s.sessions));
   const elapsed = useCallElapsed(call);
   if (!call?.screen || typeof document === "undefined") return null;
   const party = callParty(owners, sessions, call.sessionId);

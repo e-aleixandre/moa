@@ -16,7 +16,7 @@
 
 // The conversation of a session: the text being streamed and the messages it
 // lands in (tool output streams into them). The roster reads none of it.
-const CONVERSATION = new Set(['streamingText', 'thinkingText', 'messages']);
+const CONVERSATION = new Set(['streamingText', 'thinkingText', 'messages', 'runTokensUp', 'runTokensDown', 'runEpoch']);
 
 // The jobs of a session count for the roster only through their status (the
 // tally counts an idle session whose subagents are still alive as working),
@@ -42,7 +42,7 @@ function sameSession(a, b) {
   for (const key in a) {
     if (CONVERSATION.has(key) || key === 'subagents') continue;
     count++;
-    if (a[key] !== b[key]) return false;
+    if (!(key in b) || a[key] !== b[key]) return false;
   }
   for (const key in b) if (!CONVERSATION.has(key) && key !== 'subagents') count--;
   return count === 0;

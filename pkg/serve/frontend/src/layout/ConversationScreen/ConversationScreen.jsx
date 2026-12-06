@@ -22,7 +22,8 @@ import { SessionForYouSheet, useSessionForYou } from "../../components/ForYou/Se
 import { sessionForYouSheetFor, setSessionForYouSheet } from "../../data/for-you-session.js";
 import { useStore } from "../../hooks/useStore.js";
 import { usePresence } from "../../hooks/usePresence.js";
-import { projectStream, liveTrayAgents } from "../../data/stream-model.js";
+import { projectStream, selectLiveTrayAgents } from "../../data/stream-model.js";
+import { rosterSessions } from "../../data/roster.js";
 import { focusedSession, focusedSessionId, matchSelectedModel } from "../../data/selectors.js";
 import { catalogThinkingPosition, ensureModelCatalog, modelCatalog } from "../../data/model-catalog.js";
 import { navigate } from "../../data/router.js";
@@ -68,7 +69,7 @@ export function ConversationScreen() {
   // The dock is the permanent home for live ASYNC work (async subagents + bash)
   // above the composer ("async in the dock, sync inline"). Sync subagents stay
   // inline in the delegation block instead.
-  const liveAgents = useStore((s) => session ? liveTrayAgents(session, s.sessions, ownersSlice(s).list) : []);
+  const liveAgents = useStore((s) => selectLiveTrayAgents(activeId ? s.sessions[activeId] : null, rosterSessions(s.sessions), ownersSlice(s).list));
 
   // --- Model selector popover (StatusStrip's ModelPill) ---
   const [modelOpen, setModelOpen] = useState(false);

@@ -1074,6 +1074,76 @@ export function liveTrayAgents(session, sessions = {}, owners = []) {
   return chips;
 }
 
+const EMPTY_TRAY_AGENTS = Object.freeze([]);
+const trayAgentsCache = new Map();
+
+function sameTrayAgents(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.kind !== y.kind ||
+      x.name !== y.name ||
+      x.accent !== y.accent ||
+      x.action !== y.action ||
+      x.time !== y.time ||
+      x.task !== y.task ||
+      x.state !== y.state ||
+      x.lock !== y.lock
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// selectLiveTrayAgents is a memoized wrapper around liveTrayAgents for useStore
+// selectors. Streaming tokens replace `session` on every frame while leaving
+// `session.messages`, `session.subagents`, the session roster, and `owners`
+// unchanged; caching on those inputs avoids scanning messages + the full
+// session map and keeps the returned array reference stable.
+export function selectLiveTrayAgents(session, roster = {}, owners = []) {
+  if (!session) return EMPTY_TRAY_AGENTS;
+  const key = session.id;
+  const cached = key ? trayAgentsCache.get(key) : null;
+  const sec = cached?.hasTimer ? Math.floor(Date.now() / 1000) : 0;
+  if (
+    cached &&
+    cached.messages === session.messages &&
+    cached.subagents === session.subagents &&
+    cached.owners === owners &&
+    (!cached.isOwner || cached.roster === roster) &&
+    (!cached.hasTimer || cached.sec === sec)
+  ) {
+    return cached.value;
+  }
+  const computed = liveTrayAgents(session, roster, owners);
+  const next = computed.length === 0 ? EMPTY_TRAY_AGENTS
+    : cached && sameTrayAgents(cached.value, computed) ? cached.value
+    : computed;
+  if (key) {
+    if (trayAgentsCache.size >= 32 && !trayAgentsCache.has(key)) {
+      trayAgentsCache.clear();
+    }
+    const isOwner = (owners || []).some((candidate) => candidate?.session_id === key);
+    const hasTimer = isOwner && next.some((chip) => chip.kind === 'session' && chip.time);
+    trayAgentsCache.set(key, {
+      messages: session.messages,
+      subagents: session.subagents,
+      roster,
+      owners,
+      isOwner,
+      hasTimer,
+      sec: hasTimer ? Math.floor(Date.now() / 1000) : 0,
+      value: next,
+    });
+  }
+  return next;
+}
+
 // bashAction is the tray's short description of a live bash job: the command.
 function bashAction(job) {
   return toolPath('bash', { command: job.task || '' }) || firstLine(job.task) || 'running';

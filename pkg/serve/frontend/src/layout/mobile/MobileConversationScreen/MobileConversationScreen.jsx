@@ -4,7 +4,8 @@ import { Plus } from "lucide-preact";
 import { updateSession, store } from "../../../data/store.js";
 import { ownersSlice } from "../../../data/owners.js";
 import { useStore } from "../../../hooks/useStore.js";
-import { projectStream, liveTrayAgents } from "../../../data/stream-model.js";
+import { projectStream, selectLiveTrayAgents } from "../../../data/stream-model.js";
+import { rosterSessions } from "../../../data/roster.js";
 import { focusedSessionId } from "../../../data/selectors.js";
 import { openSession, setActiveSession } from "../../../data/tile-actions.js";
 import { openDrawer, closeDrawer, setDrawerProjectCollapsed, setSectionCollapsed, setSidebarMode } from "../../../data/drawer.js";
@@ -140,7 +141,7 @@ function MobileConversationBody({ forceMobile = false }) {
   // --- Live Dock (SUBAGENTS-PERSISTENT-SPEC) ---
   // The dock is the permanent home for live ASYNC work (async subagents + bash)
   // above the composer ("async in the dock, sync inline").
-  const liveAgents = useStore((s) => session ? liveTrayAgents(session, s.sessions, ownersSlice(s).list) : []);
+  const liveAgents = useStore((s) => selectLiveTrayAgents(activeId ? s.sessions[activeId] : null, rosterSessions(s.sessions), ownersSlice(s).list));
   // Keyboard open → the dock folds to its compact bar (writing wins, §1.5). We
   // detect the soft keyboard by a large shrink of visualViewport vs the layout
   // viewport, the standard heuristic (no dedicated API).

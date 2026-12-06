@@ -6,6 +6,7 @@ import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
 import { forYouSlice, forgetForYouItem, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, orderWaiting } from "../../data/for-you.js";
 import { forYouScopeIds } from "../../data/for-you-session.js";
 import { ownersSlice } from "../../data/owners.js";
+import { rosterSessions } from "../../data/roster.js";
 import { navigate } from "../../data/router.js";
 import { renderMarkdown } from "../../data/util/markdown.js";
 import { resolvePermission } from "../../data/session-actions.js";
@@ -48,7 +49,7 @@ function useRows(scope) {
   const all = useStore((s) => forYouSlice(s).items);
   const items = useMemo(() => (scope ? all.filter((it) => scope.has(it.session_id)) : all), [all, scope]);
   const loaded = useStore((s) => forYouSlice(s).loaded);
-  const sessions = useStore((s) => s.sessions);
+  const sessions = useStore((s) => rosterSessions(s.sessions));
   const owners = useStore((s) => ownersSlice(s).list);
   const rows = useMemo(() => {
     const ownerBySession = new Map(owners.filter((o) => o.session_id).map((o) => [o.session_id, o]));
@@ -191,7 +192,7 @@ const NEWS_ICON = { done: Check, deployed: ArrowUp, problem: TriangleAlert, info
 // A news item without a session is moa's own (a restart's summary): it names
 // the conversations in its body and has none to open.
 export function NewsRow({ n, open, phone, onToggle, onLeave }) {
-  const sessions = useStore((s) => s.sessions);
+  const sessions = useStore((s) => rosterSessions(s.sessions));
   const owners = useStore((s) => ownersSlice(s).list);
   const { owner, who } = n.session_id ? whoOf(n.session_id, sessions, owners) : { owner: null, who: "moa" };
   const Icon = NEWS_ICON[n.kind] || Info;
@@ -368,7 +369,7 @@ export function MobileForYouView({ onBack }) {
 // SessionForYouList — the body of the header's sheet: what ONE conversation
 // (and, for an owner, its sessions) waits on the user for, plus its News.
 export function SessionForYouList({ sessionId, phone, onOpenAll, onLeave, onReturn }) {
-  const sessions = useStore((s) => s.sessions);
+  const sessions = useStore((s) => rosterSessions(s.sessions));
   const owners = useStore((s) => ownersSlice(s).list);
   const scope = useMemo(() => forYouScopeIds(sessionId, sessions, owners), [sessionId, sessions, owners]);
   return <List phone={phone} scope={scope} onOpenAll={onOpenAll} onLeave={onLeave} onReturn={onReturn} />;

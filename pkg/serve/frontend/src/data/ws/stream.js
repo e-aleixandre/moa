@@ -21,6 +21,7 @@ export function flushDeltas() {
     ...Object.keys(wsState.pendingTextDeltas),
     ...Object.keys(wsState.pendingThinkingDeltas),
     ...Object.keys(wsState.pendingToolDeltas),
+    ...Object.keys(wsState.pendingToolCallArgs),
     ...Object.keys(wsState.pendingBashDeltas),
   ]);
 
@@ -31,6 +32,7 @@ export function flushDeltas() {
       delete wsState.pendingTextDeltas[id];
       delete wsState.pendingThinkingDeltas[id];
       delete wsState.pendingToolDeltas[id];
+      delete wsState.pendingToolCallArgs[id];
       delete wsState.pendingBashDeltas[id];
       continue;
     }
@@ -60,6 +62,22 @@ export function flushDeltas() {
       }
       if (changed) patch.messages = messages;
       delete wsState.pendingToolDeltas[id];
+    }
+
+    if (wsState.pendingToolCallArgs[id]) {
+      let messages = patch.messages || sess.messages;
+      let changed = false;
+      for (const [toolCallId, args] of Object.entries(wsState.pendingToolCallArgs[id])) {
+        messages = messages.map(m => {
+          if (m._type === 'tool_start' && m.tool_call_id === toolCallId) {
+            changed = true;
+            return { ...m, args };
+          }
+          return m;
+        });
+      }
+      if (changed) patch.messages = messages;
+      delete wsState.pendingToolCallArgs[id];
     }
 
     if (wsState.pendingBashDeltas[id]) {

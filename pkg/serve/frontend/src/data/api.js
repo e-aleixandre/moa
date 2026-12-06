@@ -13,7 +13,7 @@ import {
   handleWsSubagentCount, handleWsSubagentComplete, handleWsRunEnd,
   handleWsSubagentStart, handleWsSubagentEvent, handleWsSubagentEnd, handleWsSubagentUsage, handleWsSubagentTitle,
   handleWsBashJobStart, handleWsBashJobOutput, handleWsBashJobEnd, handleWsBashComplete,
-  handleWsCommand, handleWsTasksUpdate,
+  handleWsCommand,
   handleWsGoalChange, handleWsGoalIteration, handleWsGoalVerify, handleWsGoalEnd,
   handleWsAskUser, handleWsContextUpdate, handleWsSteer, handleWsSteerQueued, handleWsSteersRedirected, handleWsSteersCanceled,
   handleWsUserMessage,
@@ -245,21 +245,22 @@ const PROBE_FRAME = JSON.stringify({ type: 'probe' });
 // false, and the caller reconnects as before.
 export function probeConnections(timeoutMs = PROBE_TIMEOUT_MS) {
   if (wantedIds.size === 0 || pendingTimers.size > 0) return Promise.resolve(false);
-  const probes = [];
+  const entries = [];
   for (const id of wantedIds) {
     const entry = connections.get(id);
     if (!entry || !entry.initDone || entry.ws.readyState !== 1) return Promise.resolve(false);
-    probes.push(new Promise((resolve) => {
-      const settle = (alive) => {
-        clearTimeout(timer);
-        if (entry.onTraffic === settle) entry.onTraffic = null;
-        resolve(alive);
-      };
-      const timer = setTimeout(() => settle(false), timeoutMs);
-      entry.onTraffic = settle;
-      try { entry.ws.send(PROBE_FRAME); } catch (_) { settle(false); }
-    }));
+    entries.push(entry);
   }
+  const probes = entries.map((entry) => new Promise((resolve) => {
+    const settle = (alive) => {
+      clearTimeout(timer);
+      if (entry.onTraffic === settle) entry.onTraffic = null;
+      resolve(alive);
+    };
+    const timer = setTimeout(() => settle(false), timeoutMs);
+    entry.onTraffic = settle;
+    try { entry.ws.send(PROBE_FRAME); } catch (_) { settle(false); }
+  }));
   return Promise.all(probes).then((answers) => answers.every(Boolean));
 }
 
@@ -349,6 +350,9 @@ export function retryHistoryHydration(sessionId, { fullInit = false } = {}) {
 // replacement connection.
 function settleAndClose(sessionId, entry) {
   connections.delete(sessionId);
+  const onTraffic = entry.onTraffic;
+  entry.onTraffic = null;
+  if (onTraffic) onTraffic(false);
   clearHistoryHydrationTimer(sessionId);
   finishHistoryHydration(sessionId);
   try { entry.ws.close(); } catch (_) { /* a replacement or absence is fine */ }
@@ -536,8 +540,12 @@ function openWs(sessionId) {
   };
 
   ws.onclose = () => {
-    if (connections.get(sessionId)?.ws !== ws) return; // superseded
+    const current = connections.get(sessionId);
+    if (current?.ws !== ws) return; // superseded
     connections.delete(sessionId);
+    const onTraffic = current.onTraffic;
+    current.onTraffic = null;
+    if (onTraffic) onTraffic(false);
     if (!wantedIds.has(sessionId)) return; // intentionally removed
     failHistoryHydration(sessionId);
     scheduleReconnect(sessionId);
@@ -646,9 +654,6 @@ function routeEvent(sessionId, evt) {
       break;
     case 'command':
       handleWsCommand(sessionId, evt.data);
-      break;
-    case 'tasks_update':
-      handleWsTasksUpdate(sessionId, evt.data);
       break;
     case 'goal_change':
       handleWsGoalChange(sessionId, evt.data);

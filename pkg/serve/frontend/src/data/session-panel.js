@@ -132,12 +132,26 @@ export function sessionPanelSlice(state) {
   return state?.sessionPanel || SESSION_PANEL_CLOSED;
 }
 
+const PANEL_VIEW_CLOSED = Object.freeze({ open: false, page: 'root' });
+let cachedOpenSlice = null;
+let cachedOpenView = null;
+
 // sessionPanelView answers what a given conversation's panel should render:
 // closed for anyone who is not the owner, so two panes can never both claim it.
+// Returns a stable reference for identical store slices so useStore consumers
+// do not re-render on unrelated store updates.
 export function sessionPanelView(state, sessionId) {
   const slice = sessionPanelSlice(state);
   const open = !!sessionId && slice.open && slice.ownerSessionId === sessionId;
-  return { open, page: open ? slice.page : 'root', ...(open && slice.direct ? { direct: true } : {}) };
+  if (!open) return PANEL_VIEW_CLOSED;
+  if (slice === cachedOpenSlice && cachedOpenView) return cachedOpenView;
+  cachedOpenSlice = slice;
+  cachedOpenView = Object.freeze({
+    open: true,
+    page: slice.page,
+    ...(slice.direct ? { direct: true } : {}),
+  });
+  return cachedOpenView;
 }
 
 function patch(next) {

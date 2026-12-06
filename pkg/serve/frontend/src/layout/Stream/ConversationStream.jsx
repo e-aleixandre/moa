@@ -340,8 +340,9 @@ export function ConversationStream({
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    restoreHydrationAnchor(el, hydrationAnchor.current, session?.id, !!session?.historyPending, stickToBottom.current);
-    hydrationAnchor.current = captureHydrationAnchor(el, session?.id, !!session?.historyPending);
+    const pending = !!session?.historyPending;
+    restoreHydrationAnchor(el, hydrationAnchor.current, session?.id, pending, stickToBottom.current);
+    hydrationAnchor.current = pending ? captureHydrationAnchor(el, session?.id, true) : null;
   }, [session?.id, session?.historyPending, blocks]);
 
   // The visibility action armed this only while the unread completed result
