@@ -81,7 +81,7 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 	// leaves alone, and only it is told so.
 	actionHelp := "send skips a pending question in owner sessions and is refused in user sessions; use answer."
 	if asyncQuestions {
-		actionHelp = "send skips a blocking question in owner sessions and is refused in user sessions (async questions stay open); use answer."
+		actionHelp = "send skips a blocking question in owner sessions and is refused in user sessions (asynchronous questions stay open); use answer."
 	}
 	actionHelpJSON, _ := json.Marshal(actionHelp)
 	return core.Tool{
