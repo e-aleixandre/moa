@@ -75,8 +75,39 @@ func mcpToolSet(t *testing.T, ctx context.Context, cs *sdkmcp.ClientSession) map
 	got := make(map[string]bool, len(res.Tools))
 	for _, tool := range res.Tools {
 		got[tool.Name] = true
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal %s input schema: %v", tool.Name, err)
+		}
+		var schema antigravityMCPSchema
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("decode %s input schema: %v", tool.Name, err)
+		}
+		schema.checkEnums(t, tool.Name)
 	}
 	return got
+}
+
+type antigravityMCPSchema struct {
+	Properties map[string]antigravityMCPSchema `json:"properties"`
+	Items      *antigravityMCPSchema           `json:"items"`
+	Enum       []any                           `json:"enum"`
+}
+
+func (s antigravityMCPSchema) checkEnums(t *testing.T, path string) {
+	t.Helper()
+	// An empty enum value in one declaration can prevent Gemini from starting any turn.
+	for i, v := range s.Enum {
+		if v == nil || v == "" {
+			t.Errorf("%s.enum[%d]: use omission for optional values, not %#v", path, i, v)
+		}
+	}
+	for name, p := range s.Properties {
+		p.checkEnums(t, path+"."+name)
+	}
+	if s.Items != nil {
+		s.Items.checkEnums(t, path+"[]")
+	}
 }
 
 func postRawMCP(url, authHeader string) (*http.Response, error) {

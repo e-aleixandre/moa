@@ -75,7 +75,6 @@ func newTool(scope *Scope, ownerSession bool) core.Tool {
 				},
 				"target": {
 					"type": ["string", "null"],
-					"enum": ["this session", "", null],
 					"description": "Optional. Omit it, or leave it empty or null, unless the user asks to schedule the task: it is always this session"
 				},
 				"body": {
@@ -215,7 +214,6 @@ func placeParam(owner bool) string {
 	return `
 				"place": {
 					"type": ["string", "null"],
-					"enum": ["backlog", "", null],
 					"description": "Optional. For create: backlog writes down an idea the user floated without deciding it, instead of a task on your checklist. For list: backlog lists the ideas"
 				},`
 }
