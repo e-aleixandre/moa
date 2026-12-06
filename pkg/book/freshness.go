@@ -158,9 +158,11 @@ func checkFreshnessAtHead(ctx context.Context, repoDir, head, verifiedCommit str
 	args := make([]string, 0, 7+len(keyFiles))
 	args = append(args, "-c", "core.quotepath=false", "log", "--format=COMMIT:%H", "--name-only", verifiedCommit+"..HEAD", "--")
 	args = append(args, keyFiles...)
-	out, ok := runGit(ctx, repoDir, args...)
+	out, ok, aborted := runGit(ctx, repoDir, args...)
 	if !ok {
-		storeFreshnessCache(cacheKey, freshnessCacheEntry{})
+		if !aborted {
+			storeFreshnessCache(cacheKey, freshnessCacheEntry{})
+		}
 		return StaleInfo{}, false
 	}
 	commits, changed := parseGitLogFiles(out)
@@ -210,6 +212,12 @@ func parseGitLogFiles(raw string) (int, []string) {
 
 func resolveGitRepo(ctx context.Context, repoDir string) (string, string, bool) {
 	if head, ok := gitHead(ctx, repoDir); ok {
+		// Resolve to the working tree root so repo-relative pathspecs work
+		// even when repoDir is a subdirectory; bare repos fail --show-toplevel
+		// and already interpret pathspecs from the repo root.
+		if top, ok, _ := runGit(ctx, repoDir, "rev-parse", "--show-toplevel"); ok && top != "" {
+			return top, head, true
+		}
 		return repoDir, head, true
 	}
 	// Bare-worktree layouts store the repository in a sibling .bare directory.
@@ -223,16 +231,19 @@ func resolveGitRepo(ctx context.Context, repoDir string) (string, string, bool) 
 }
 
 func gitHead(ctx context.Context, dir string) (string, bool) {
-	out, ok := runGit(ctx, dir, "rev-parse", "--verify", "HEAD")
+	out, ok, _ := runGit(ctx, dir, "rev-parse", "--verify", "HEAD")
 	if !ok || out == "" {
 		return "", false
 	}
 	return out, true
 }
 
-func runGit(ctx context.Context, dir string, args ...string) (string, bool) {
+func runGit(ctx context.Context, dir string, args ...string) (out string, ok bool, aborted bool) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return "", false, true
 	}
 	runCtx, cancel := context.WithTimeout(ctx, freshnessTimeout)
 	defer cancel()
@@ -243,9 +254,9 @@ func runGit(ctx context.Context, dir string, args ...string) (string, bool) {
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
-		return "", false
+		return "", false, ctx.Err() != nil || runCtx.Err() != nil
 	}
-	return strings.TrimSpace(stdout.String()), true
+	return strings.TrimSpace(stdout.String()), true, false
 }
 
 // isValidCommitRef accepts only hexadecimal commit hashes (4..40 chars) so

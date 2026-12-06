@@ -273,3 +273,114 @@ func TestSearchCoverageFooter(t *testing.T) {
 		t.Fatalf("clean search unexpectedly printed Coverage:\n%s", cleanGot)
 	}
 }
+
+func TestBookReadGitFreshnessFromSubdirectory(t *testing.T) {
+	repo, commit := initGitRepo(t)
+	baseSHA := commit("initial", map[string]string{
+		"pkg/a.go":          "package pkg\n// v1\n",
+		"pkg/sub/deep/x.go": "package deep\n",
+	})
+	commit("update a", map[string]string{"pkg/a.go": "package pkg\n// v2\n"})
+
+	bookDir := t.TempDir()
+	writeSheet(t, bookDir, "areas/a.md", "---\nverified_commit: "+baseSHA[:8]+"\nkey_files: [pkg/a.go]\n---\n\n# A\n")
+
+	// repoDir points inside a nested subdirectory; pathspec pkg/a.go must still
+	// resolve relative to the repo root via --show-toplevel.
+	subDir := filepath.Join(repo, "pkg", "sub", "deep")
+	tool := NewTool(bookDir, false, WithRepoDir(subDir))
+	got := resultText(run(t, tool, map[string]any{"action": "read", "path": "areas/a.md"}))
+	want := "[STALE: 1 commit since " + baseSHA[:8] + " on pkg/a.go]\n\n"
+	if !strings.HasPrefix(got, want) {
+		t.Fatalf("subdirectory repoDir missed staleness, got:\n%s", got)
+	}
+}
+
+func TestTwoWorktreesDoNotCrossRepoDir(t *testing.T) {
+	// Two separate Git worktrees sharing the exact same bookDir (as two
+	// concurrent sessions of the same codebase do).
+	repoA, commitA := initGitRepo(t)
+	baseSHA := commitA("initial", map[string]string{"pkg/a.go": "package pkg\n// v1\n"})
+
+	// Add a second worktree on a new branch with an extra commit touching pkg/a.go.
+	repoB := filepath.Join(t.TempDir(), "wt-b")
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_CONFIG_NOSYSTEM=1",
+			"GIT_CONFIG_GLOBAL=/dev/null",
+			"GIT_AUTHOR_NAME=test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+			"GIT_TERMINAL_PROMPT=0",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git(repoA, "worktree", "add", "-b", "feat-b", repoB)
+	if err := os.WriteFile(filepath.Join(repoB, "pkg", "a.go"), []byte("package pkg\n// v2 on feat-b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(repoB, "add", "-A")
+	git(repoB, "commit", "-q", "-m", "update a on feat-b")
+
+	bookDir := t.TempDir()
+	writeSheet(t, bookDir, "areas/a.md", "---\nverified_commit: "+baseSHA[:8]+"\nkey_files: [pkg/a.go]\n---\n\n# A\n")
+
+	// Construct toolA first, then toolB for the SAME bookDir.
+	toolA := NewTool(bookDir, true, WithRepoDir(repoA))
+	toolB := NewTool(bookDir, true, WithRepoDir(repoB))
+	childA, okA := ReadOnlyVariant(toolA)
+	childB, okB := ReadOnlyVariant(toolB)
+	if !okA || !okB {
+		t.Fatalf("ReadOnlyVariant failed: okA=%v okB=%v", okA, okB)
+	}
+
+	// toolA and childA are at baseSHA -> must stay fresh even though toolB was
+	// created afterwards for the same bookDir.
+	if got := resultText(run(t, toolA, map[string]any{"action": "read", "path": "areas/a.md"})); strings.Contains(got, "[STALE:") {
+		t.Fatalf("worktree A unexpectedly stale:\n%s", got)
+	}
+	if got := resultText(run(t, childA, map[string]any{"action": "read", "path": "areas/a.md"})); strings.Contains(got, "[STALE:") {
+		t.Fatalf("child of worktree A unexpectedly stale (crossed repoDir):\n%s", got)
+	}
+
+	// toolB and childB are 1 commit ahead on pkg/a.go -> must report stale.
+	wantB := "[STALE: 1 commit since " + baseSHA[:8] + " on pkg/a.go]\n\n"
+	if got := resultText(run(t, toolB, map[string]any{"action": "read", "path": "areas/a.md"})); !strings.HasPrefix(got, wantB) {
+		t.Fatalf("worktree B missing stale banner:\n%s", got)
+	}
+	if got := resultText(run(t, childB, map[string]any{"action": "read", "path": "areas/a.md"})); !strings.HasPrefix(got, wantB) {
+		t.Fatalf("child of worktree B missing stale banner:\n%s", got)
+	}
+}
+
+func TestFreshnessDoesNotCacheCancelledContext(t *testing.T) {
+	repo, commit := initGitRepo(t)
+	baseSHA := commit("initial", map[string]string{"pkg/a.go": "v1\n"})
+	commit("update a", map[string]string{"pkg/a.go": "v2\n"})
+	sheet := "---\nverified_commit: " + baseSHA[:8] + "\nkey_files: [pkg/a.go]\n---\n\n# A\n"
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, stale := CheckFreshness(cancelled, repo, sheet); stale {
+		t.Fatal("cancelled context unexpectedly returned stale=true")
+	}
+	// A subsequent live check at the same HEAD must NOT see a poisoned negative cache entry.
+	info, stale := CheckFreshness(context.Background(), repo, sheet)
+	if !stale || info.Commits != 1 {
+		t.Fatalf("live check after cancelled check = (%+v, %v), want stale=true commits=1", info, stale)
+	}
+}
+
+func TestCleanRepoPathRejectsGitMagicPathspec(t *testing.T) {
+	for _, bad := range []string{":!pkg/a.go", ":(top)pkg/a.go", ":(exclude)pkg/a.go", "-foo/bar.go", "../escape.go", "/abs/path.go"} {
+		if got := cleanRepoPath(bad); got != "" {
+			t.Errorf("cleanRepoPath(%q) = %q, want empty", bad, got)
+		}
+	}
+}

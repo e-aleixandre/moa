@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
@@ -47,7 +46,7 @@ const (
 // without repeating the literal.
 const ToolName = "book"
 
-// ToolOption configures optional behavior of NewTool.
+// ToolOption configures optional behavior of NewTool and ReadOnlyVariant.
 type ToolOption func(*toolConfig)
 
 type toolConfig struct {
@@ -63,26 +62,13 @@ func WithRepoDir(repoDir string) ToolOption {
 	}
 }
 
-var (
-	toolRepoMu   sync.RWMutex
-	toolRepoDirs = map[string]string{}
-)
+// repoDirProbe is an unexported sentinel type so ReadOnlyVariant can recover
+// a tool instance's own repoDir through its LockKey closure without any global
+// map keyed by bookDir (two sessions on different worktrees never collide) and
+// without JSON tool arguments ever being able to trigger the probe.
+type repoDirProbe struct{}
 
-func rememberRepoDir(bookDir, repoDir string) {
-	if bookDir == "" || repoDir == "" {
-		return
-	}
-	toolRepoMu.Lock()
-	toolRepoDirs[bookDir] = repoDir
-	toolRepoMu.Unlock()
-}
-
-func repoDirFor(bookDir string) string {
-	toolRepoMu.RLock()
-	repo := toolRepoDirs[bookDir]
-	toolRepoMu.RUnlock()
-	return repo
-}
+const repoDirProbeKey = "__book_repo_dir_probe__"
 
 // NewTool builds the book tool over dir. When writable is false the tool
 // offers reading only: every session of the codebase reads the book, but only
@@ -94,9 +80,6 @@ func NewTool(dir string, writable bool, opts ...ToolOption) core.Tool {
 		if opt != nil {
 			opt(&cfg)
 		}
-	}
-	if cfg.repoDir != "" {
-		rememberRepoDir(dir, cfg.repoDir)
 	}
 	return newTool(dir, writable, false, cfg.repoDir)
 }
@@ -168,7 +151,12 @@ func newTool(dir string, writable, hideReserved bool, repoDir string) core.Tool 
 		Description: description,
 		Parameters:  json.RawMessage(params),
 		Effect:      effect,
-		LockKey: func(map[string]any) string {
+		LockKey: func(params map[string]any) string {
+			if params != nil {
+				if _, ok := params[repoDirProbeKey].(repoDirProbe); ok {
+					return repoDir
+				}
+			}
 			return lockKey
 		},
 		Execute: func(ctx context.Context, params map[string]any, _ func(core.Result)) (core.Result, error) {
@@ -219,7 +207,7 @@ const bookLockPrefix = "book:"
 // It also hides the reserved files — book/OWNER.md is the user's instructions
 // to the owner, and "never to children" has to be invisibility, not a refusal
 // to write.
-func ReadOnlyVariant(t core.Tool) (core.Tool, bool) {
+func ReadOnlyVariant(t core.Tool, opts ...ToolOption) (core.Tool, bool) {
 	if t.Name != ToolName || t.Execute == nil || t.LockKey == nil {
 		return core.Tool{}, false
 	}
@@ -228,10 +216,23 @@ func ReadOnlyVariant(t core.Tool) (core.Tool, bool) {
 	if !ok {
 		return core.Tool{}, false
 	}
-	child := newTool(dir, false, true, repoDirFor(dir))
-	// The parent's lock key names the real directory; keep it so a child's read
-	// still serializes against the owner's write.
-	child.LockKey = t.LockKey
+	inheritedRepo := t.LockKey(map[string]any{repoDirProbeKey: repoDirProbe{}})
+	if strings.HasPrefix(inheritedRepo, bookLockPrefix) {
+		// Defensive fallback if a custom LockKey ignored the probe.
+		inheritedRepo = ""
+	}
+	cfg := toolConfig{repoDir: inheritedRepo}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	child := newTool(dir, false, true, cfg.repoDir)
+	// When repoDir is unchanged, keep the parent's exact LockKey closure so a
+	// child's read still serializes against the owner's write.
+	if cfg.repoDir == inheritedRepo {
+		child.LockKey = t.LockKey
+	}
 	return child, true
 }
 

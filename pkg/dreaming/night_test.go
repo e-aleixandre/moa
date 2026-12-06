@@ -379,11 +379,14 @@ func TestMorningNewsListsStaleSheets(t *testing.T) {
 	res := NightResult{
 		Stale: []book.StaleInfo{
 			{Path: "areas/a.md", VerifiedCommit: "12345678", Commits: 2, ChangedFiles: []string{"pkg/a.go"}},
+			{Path: "areas/b.md", VerifiedCommit: "12345678", Commits: 7, ChangedFiles: []string{"f1.go", "f2.go", "f3.go", "f4.go", "f5.go", "f6.go", "f7.go"}},
 		},
 	}
 	n := morningNews(NightConfig{Date: "2026-12-06"}, Report{}, res, nil, factOutcome{}, &Budget{Limit: 3})
-	if !strings.Contains(n.Body, "Hojas desactualizadas respecto a Git (1)") || !strings.Contains(n.Body, "`areas/a.md` (2 commits en pkg/a.go)") {
-		t.Fatalf("news body missing stale sheets:\n%s", n.Body)
+	if !strings.Contains(n.Body, "Hojas desactualizadas respecto a Git (2)") ||
+		!strings.Contains(n.Body, "`areas/a.md` (2 commits en pkg/a.go)") ||
+		!strings.Contains(n.Body, "`areas/b.md` (7 commits en f1.go, f2.go, f3.go, f4.go, f5.go y 2 más)") {
+		t.Fatalf("news body missing or uncapped stale sheets:\n%s", n.Body)
 	}
 	clean := morningNews(NightConfig{Date: "2026-12-06"}, Report{}, NightResult{}, nil, factOutcome{}, &Budget{Limit: 3})
 	if strings.Contains(clean.Body, "desactualizadas") {

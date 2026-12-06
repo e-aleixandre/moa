@@ -690,7 +690,10 @@ func trimIDs(ids []string) string {
 	return strings.Join(out, ", ")
 }
 
-const maxMorningStaleItems = 10
+const (
+	maxMorningStaleItems = 10
+	maxMorningStaleFiles = 5
+)
 
 func formatStaleSheets(stale []book.StaleInfo) string {
 	limit := len(stale)
@@ -703,12 +706,19 @@ func formatStaleSheets(stale []book.StaleInfo) string {
 		if s.Commits == 1 {
 			commitWord = "commit"
 		}
-		parts = append(parts, fmt.Sprintf("`%s` (%d %s en %s)", s.Path, s.Commits, commitWord, strings.Join(s.ChangedFiles, ", ")))
+		parts = append(parts, fmt.Sprintf("`%s` (%d %s en %s)", s.Path, s.Commits, commitWord, formatStaleFiles(s.ChangedFiles)))
 	}
 	if len(stale) > limit {
 		parts = append(parts, fmt.Sprintf("y %d más", len(stale)-limit))
 	}
 	return strings.Join(parts, "; ")
+}
+
+func formatStaleFiles(files []string) string {
+	if len(files) <= maxMorningStaleFiles {
+		return strings.Join(files, ", ")
+	}
+	return fmt.Sprintf("%s y %d más", strings.Join(files[:maxMorningStaleFiles], ", "), len(files)-maxMorningStaleFiles)
 }
 
 var dateDir = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)

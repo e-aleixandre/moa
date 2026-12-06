@@ -399,7 +399,7 @@ func cleanRepoPath(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if strings.Contains(raw, "://") || strings.HasPrefix(raw, "file:") {
+	if strings.Contains(raw, "://") || strings.HasPrefix(raw, "file:") || strings.HasPrefix(raw, ":") {
 		return ""
 	}
 	// Strip line-range suffix like pkg/book/book.go:10-20.
@@ -407,7 +407,7 @@ func cleanRepoPath(raw string) string {
 		raw = raw[:colon]
 	}
 	raw = filepath.ToSlash(raw)
-	if strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "-") {
+	if strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "-") || strings.HasPrefix(raw, ":") {
 		return ""
 	}
 	clean := filepath.ToSlash(filepath.Clean(raw))
