@@ -69,7 +69,7 @@ export function flushDeltas() {
       let changed = false;
       for (const [toolCallId, args] of Object.entries(wsState.pendingToolCallArgs[id])) {
         messages = messages.map(m => {
-          if (m._type === 'tool_start' && m.tool_call_id === toolCallId) {
+          if (m._type === 'tool_start' && m.tool_call_id === toolCallId && m.status === 'generating') {
             changed = true;
             return { ...m, args };
           }
@@ -216,6 +216,7 @@ export function handleWsRunEnd(id, data = {}, seq = 0) {
   delete wsState.pendingTextDeltas[id];
   delete wsState.pendingThinkingDeltas[id];
   delete wsState.pendingToolDeltas[id];
+  delete wsState.pendingToolCallArgs[id];
 	delete wsState.pendingBashDeltas[id];
   delete wsState.pendingToolCallBuffers[id];
   delete wsState.materializedTextDuringMessage[id];

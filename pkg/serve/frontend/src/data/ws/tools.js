@@ -109,6 +109,7 @@ export function handleWsToolStart(id, data) {
   if (!sess) return;
   if (wsState.pendingToolCallArgs[id]) {
     delete wsState.pendingToolCallArgs[id][data.tool_call_id];
+    if (Object.keys(wsState.pendingToolCallArgs[id]).length === 0) delete wsState.pendingToolCallArgs[id];
   }
 
   const existingIdx = (sess.messages || []).findIndex(
@@ -157,6 +158,10 @@ export function handleWsToolEnd(id, data) {
   if (wsState.pendingToolDeltas[id]) {
     delete wsState.pendingToolDeltas[id][data.tool_call_id];
     if (Object.keys(wsState.pendingToolDeltas[id]).length === 0) delete wsState.pendingToolDeltas[id];
+  }
+  if (wsState.pendingToolCallArgs[id]) {
+    delete wsState.pendingToolCallArgs[id][data.tool_call_id];
+    if (Object.keys(wsState.pendingToolCallArgs[id]).length === 0) delete wsState.pendingToolCallArgs[id];
   }
   const sess = store.get().sessions[id];
   if (!sess) return;

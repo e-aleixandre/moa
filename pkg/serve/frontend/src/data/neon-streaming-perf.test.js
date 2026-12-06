@@ -10,8 +10,9 @@ import {
   renderAssistantMarkdownWithCaret,
 } from './util/markdown.js';
 import { wsState } from './ws/shared.js';
-import { handleWsToolCallDelta, handleWsToolStart } from './ws/tools.js';
-import { flushDeltas } from './ws/stream.js';
+import { handleWsToolCallDelta, handleWsToolStart, handleWsToolEnd } from './ws/tools.js';
+import { flushDeltas, handleWsRunEnd } from './ws/stream.js';
+import { handleWsInit } from './ws/init.js';
 import { store, setState } from './store.js';
 
 describe('neon frontend streaming & selector optimizations', () => {
@@ -117,13 +118,40 @@ describe('neon frontend streaming & selector optimizations', () => {
       // If tool_start arrives while a delta is buffered, stale buffered args must not overwrite it on flush.
       handleWsToolCallDelta('s-batch', { tool_call_id: 'tc1', args: { content: 'stale' } });
       handleWsToolStart('s-batch', { tool_call_id: 'tc1', tool_name: 'write', args: { content: 'final' } });
+      expect(wsState.pendingToolCallArgs['s-batch']).toBeUndefined();
       flushDeltas();
       expect(store.get().sessions['s-batch'].messages[0].args).toEqual({ content: 'final' });
+
+      // flushDeltas must not overwrite args once a tool is no longer in 'generating' status.
+      wsState.pendingToolCallArgs['s-batch'] = { tc1: { content: 'late' } };
+      flushDeltas();
+      expect(store.get().sessions['s-batch'].messages[0].args).toEqual({ content: 'final' });
+
+      // handleWsToolEnd, handleWsRunEnd, and handleWsInit all clear pendingToolCallArgs.
+      wsState.pendingToolCallArgs['s-batch'] = { tc1: { content: 'end' } };
+      handleWsToolEnd('s-batch', { tool_call_id: 'tc1', result: 'ok' });
+      expect(wsState.pendingToolCallArgs['s-batch']).toBeUndefined();
+
+      wsState.pendingToolCallArgs['s-batch'] = { tc1: { content: 'runend' } };
+      handleWsRunEnd('s-batch', {});
+      expect(wsState.pendingToolCallArgs['s-batch']).toBeUndefined();
+
+      wsState.pendingToolCallArgs['s-batch'] = { tc1: { content: 'init' } };
+      handleWsInit('s-batch', { state: 'idle', messages: [] });
+      expect(wsState.pendingToolCallArgs['s-batch']).toBeUndefined();
     } finally {
       wsState.flushScheduled = false;
       delete wsState.pendingToolCallArgs['s-batch'];
       setState({ sessions: origSessions });
       globalThis.requestAnimationFrame = origRAF;
     }
+  });
+
+  test('onOnline restarts session and usage pollers after superseding a short return probe', async () => {
+    const appSrc = await Bun.file(new URL('../app.jsx', import.meta.url)).text();
+    const onOnlineBody = appSrc.slice(appSrc.indexOf('const onOnline = () => {'), appSrc.indexOf('window.addEventListener("online", onOnline)'));
+    expect(onOnlineBody).toContain('returns++');
+    expect(onOnlineBody).toContain('startPolling()');
+    expect(onOnlineBody).toContain('startUsagePolling()');
   });
 });

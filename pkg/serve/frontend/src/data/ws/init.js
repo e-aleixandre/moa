@@ -58,6 +58,7 @@ export function handleWsInit(id, data) {
   delete wsState.pendingTextDeltas[id];
   delete wsState.pendingThinkingDeltas[id];
   delete wsState.pendingToolDeltas[id];
+  delete wsState.pendingToolCallArgs[id];
   delete wsState.pendingBashDeltas[id];
   delete wsState.pendingToolCallBuffers[id];
   delete wsState.pendingSubagentEvents[id];

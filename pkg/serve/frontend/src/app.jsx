@@ -286,10 +286,12 @@ function useBootstrap() {
       reconnectAll();
       afterPendingInits("online", () => {
         if (document.visibilityState !== "visible") return;
+        startPolling();
         loadSessions();
         loadForYou();
         resumeTasksSync();
         resumeCallRequestsSync();
+        startUsagePolling();
         ensureModelCatalog();
       });
     };
