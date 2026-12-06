@@ -82,7 +82,7 @@ func NewRunWithSecretMemory(cfg ToolConfig, broker *secretaction.Broker, memory 
 							"label": {"type": "string", "description": "Label shown to user (e.g. \"Keychain password\")"},
 							"kind": {"type": "string", "enum": ["password", "username", "text"], "description": "Default password"},
 							"alias": {"type": "string", "description": "Stable credential name for mobile autofill (e.g. \"agents-keychain\")"},
-							"prompt": {"type": "string", "description": "Prompt regex (defaults: password ending in ':', user/login/email for username; required for text)"}
+							"prompt": {"type": "string", "description": "Current-line prompt regex (defaults: password ending in ':', user/login/email for username; required for text)"}
 						},
 						"required": ["label"]
 					}

@@ -492,7 +492,7 @@ func newSubagent(cfg Config, jobs *jobStore) core.Tool {
 					go generateTitle(cfg, jobs, job.id, task)
 				}
 				go runJob(jobCtx, cfg, jobs, job, provider, model, thinkingLevel, maxRunDuration, systemPrompt, childReg, task, seedMsgs, nil, true, resumedFrom, owner)
-				started := "Job ID: " + job.id + "\nSubagent started in background. Use subagent_wait to block, subagent_status/cancel to check or stop. You'll also be notified on completion."
+				started := "Job ID: " + job.id + "\nSubagent started in background. Use subagent_wait to block, subagent_status or subagent_cancel to check or stop. You'll also be notified on completion."
 				return taggedWithJob(withDaybreakNote(core.TextResult(started), daybreakNote), job.id), nil
 			}
 
@@ -887,7 +887,7 @@ func syncResult(cfg Config, jobs *jobStore, j *job, task string, model core.Mode
 		if cfg.OnAsyncJobChange != nil {
 			cfg.OnAsyncJobChange(jobs.runningCount())
 		}
-		return core.TextResult("Job ID: " + j.id + "\nSubagent promoted to background (notified on completion; use subagent_wait/status)."), nil
+		return core.TextResult("Job ID: " + j.id + "\nSubagent promoted to background (notified on completion; use subagent_wait or subagent_status)."), nil
 	}
 
 	snap, ok := jobs.snapshot(j.id)
