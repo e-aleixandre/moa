@@ -618,6 +618,14 @@ describe("Android activity lifecycle, renderer recovery, and audio thread safety
     expect(onDestroy).toContain("NativePushRegistration.get(this).setPermissionRequester(null)");
     expect(onDestroy).toContain("webViewClient.destroy()");
     expect(onDestroy).toContain("bridges.destroy()");
+    expect(onDestroy.indexOf("super.onDestroy()")).toBeLessThan(onDestroy.indexOf("bridges.destroy()"));
+
+    const webBridges = code(java["WebBridges.java"]);
+    expect(webBridges).toContain("destroyed = true;");
+    expect(webBridges).toContain("if (destroyed) return;");
+    for (const file of ["DeviceAuthBridge.java", "NativePushBridge.java", "ShareInboxBridge.java"]) {
+      expect(code(java[file])).toContain("catch (RejectedExecutionException");
+    }
 
     const client = code(java["MoaWebViewClient.java"]);
     expect(client).toContain("unregisterNetworkCallback(networkCallback)");

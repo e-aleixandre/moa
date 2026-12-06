@@ -432,6 +432,7 @@ final class NativeIncomingCalls: NSObject, PKPushRegistryDelegate {
     private func register(secret: IncomingCallSecret, paired: StoredDeviceCredential, relay: String, token: String, env: String,
                           generation: Int) {
         guard let keys = PushEnvelope.deriveKeys(secret: secret.secret), let url = URL(string: relay + "/v1/register") else {
+            lastRefresh = nil
             registering = false
             return
         }

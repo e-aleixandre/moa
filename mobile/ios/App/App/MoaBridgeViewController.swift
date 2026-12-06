@@ -378,6 +378,7 @@ private final class ShareInboxMessageHandler: NSObject, WKScriptMessageHandler {
             let options = body["options"] as? [String: Any]
         else { return }
 
+        let docGeneration = DocumentGeneration.shared.current
         do {
             switch method {
             case "status":
@@ -385,20 +386,20 @@ private final class ShareInboxMessageHandler: NSObject, WKScriptMessageHandler {
                 workQueue.async { [weak self] in
                     guard let self else { return }
                     do {
-                        self.respond(id: id, value: ["pending": try SharedInbox.pendingCount()])
+                        self.respond(id: id, value: ["pending": try SharedInbox.pendingCount()], generation: docGeneration)
                     } catch {
-                        self.respond(id: id, error: error.localizedDescription)
+                        self.respond(id: id, error: error.localizedDescription, generation: docGeneration)
                     }
                 }
             case "bindServer":
                 guard isLocal(message.frameInfo.securityOrigin) else { throw BridgeError.notAuthorized }
                 let origin = try validatedOrigin(options["origin"] as? String)
                 NativeServerBinding.bind(origin)
-                respond(id: id, value: [:])
+                respond(id: id, value: [:], generation: docGeneration)
             case "clearServer":
                 guard isLocal(message.frameInfo.securityOrigin) else { throw BridgeError.notAuthorized }
                 NativeServerBinding.clear()
-                respond(id: id, value: [:])
+                respond(id: id, value: [:], generation: docGeneration)
             case "peek":
                 try requireBoundServer(message.frameInfo.securityOrigin)
                 workQueue.async { [weak self] in
@@ -408,9 +409,9 @@ private final class ShareInboxMessageHandler: NSObject, WKScriptMessageHandler {
                         // dictionary while the empty case has to reach JSON as null.
                         // Widening to Any is what lets one expression carry both.
                         let share: Any = try self.nextShare() ?? NSNull()
-                        self.respond(id: id, value: ["share": share])
+                        self.respond(id: id, value: ["share": share], generation: docGeneration)
                     } catch {
-                        self.respond(id: id, error: error.localizedDescription)
+                        self.respond(id: id, error: error.localizedDescription, generation: docGeneration)
                     }
                 }
             case "acknowledge":
@@ -420,16 +421,16 @@ private final class ShareInboxMessageHandler: NSObject, WKScriptMessageHandler {
                     guard let self else { return }
                     do {
                         try SharedInbox.acknowledge(id: shareID)
-                        self.respond(id: id, value: [:])
+                        self.respond(id: id, value: [:], generation: docGeneration)
                     } catch {
-                        self.respond(id: id, error: error.localizedDescription)
+                        self.respond(id: id, error: error.localizedDescription, generation: docGeneration)
                     }
                 }
             default:
                 throw BridgeError.unknownMethod
             }
         } catch {
-            respond(id: id, error: error.localizedDescription)
+            respond(id: id, error: error.localizedDescription, generation: docGeneration)
         }
     }
 
@@ -483,22 +484,23 @@ private final class ShareInboxMessageHandler: NSObject, WKScriptMessageHandler {
         origin.protocol == "capacitor" && origin.host == "localhost"
     }
 
-    private func respond(id: String, value: Any) {
-        send(["id": id, "ok": true, "value": value])
+    private func respond(id: String, value: Any, generation: Int) {
+        send(["id": id, "ok": true, "value": value], generation: generation)
     }
 
-    private func respond(id: String, error: String) {
-        send(["id": id, "ok": false, "error": error])
+    private func respond(id: String, error: String, generation: Int) {
+        send(["id": id, "ok": false, "error": error], generation: generation)
     }
 
-    private func send(_ message: [String: Any]) {
+    private func send(_ message: [String: Any], generation: Int) {
         guard
             JSONSerialization.isValidJSONObject(message),
             let data = try? JSONSerialization.data(withJSONObject: message),
             let json = String(data: data, encoding: .utf8)
         else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.webView?.evaluateJavaScript("window.MoaShareInbox?.__receive(\(json));")
+            guard let self, DocumentGeneration.shared.current == generation else { return }
+            self.webView?.evaluateJavaScript("window.MoaShareInbox?.__receive(\(json));")
         }
     }
 

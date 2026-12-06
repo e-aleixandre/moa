@@ -162,18 +162,19 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         // Singletons and system callbacks outlive the activity; release all
-        // references and per-activity bridge executors.
+        // references. Bridge executors shut down after super.onDestroy() so
+        // Capacitor tears down the WebView before worker pools stop accepting.
         NativeCalls.get(this).setMicRequester(null);
         NativePushRegistration.get(this).setPermissionRequester(null);
         if (webViewClient != null) {
             webViewClient.destroy();
             webViewClient = null;
         }
+        super.onDestroy();
         if (bridges != null) {
             bridges.destroy();
             bridges = null;
         }
-        super.onDestroy();
     }
 
     // Once, the first time a paired phone is opened with something missing:

@@ -3,6 +3,7 @@ package com.ealeixandre.moa.app;
 import android.content.Context;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import org.json.JSONObject;
 
 // window.MoaNativePush for the paired frontend's notifications switch (iOS
@@ -38,28 +39,32 @@ final class NativePushBridge implements WebBridges.MethodHandler {
             reply.ok(null);
             return;
         }
-        worker.execute(() -> {
-            try {
-                switch (method) {
-                    case "status":
-                        reply.ok(registration.status());
-                        return;
-                    case "enable":
-                        registration.enable();
-                        reply.ok(registration.status());
-                        return;
-                    case "disable":
-                        registration.disable();
-                        reply.ok(registration.status());
-                        return;
-                    default:
-                        reply.fail("unsupported");
+        try {
+            worker.execute(() -> {
+                try {
+                    switch (method) {
+                        case "status":
+                            reply.ok(registration.status());
+                            return;
+                        case "enable":
+                            registration.enable();
+                            reply.ok(registration.status());
+                            return;
+                        case "disable":
+                            registration.disable();
+                            reply.ok(registration.status());
+                            return;
+                        default:
+                            reply.fail("unsupported");
+                    }
+                } catch (NativePushRegistration.PushException e) {
+                    reply.fail(e.code);
+                } catch (RuntimeException e) {
+                    reply.fail("unavailable");
                 }
-            } catch (NativePushRegistration.PushException e) {
-                reply.fail(e.code);
-            } catch (RuntimeException e) {
-                reply.fail("unavailable");
-            }
-        });
+            });
+        } catch (RejectedExecutionException ignored) {
+            // Activity is destroying; drop late WebMessages safely.
+        }
     }
 }

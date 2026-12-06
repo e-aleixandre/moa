@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONException;
@@ -59,9 +60,10 @@ final class DeviceAuthBridge implements WebBridges.MethodHandler {
 
     @Override
     public void handle(String method, JSONObject options, OriginPolicy.Caller caller, WebBridges.Reply reply) {
-        worker.execute(() -> {
-            try {
-                switch (method) {
+        try {
+            worker.execute(() -> {
+                try {
+                    switch (method) {
                     case "claim":
                         claim(validatedOrigin(options.optString("origin", null)),
                             options.optString("payload", null), options.optString("deviceLabel", null));
@@ -90,6 +92,9 @@ final class DeviceAuthBridge implements WebBridges.MethodHandler {
                 reply.fail("unavailable");
             }
         });
+        } catch (RejectedExecutionException ignored) {
+            // Activity is destroying; drop late WebMessages safely.
+        }
     }
 
     private void claim(String origin, String payload, String deviceLabel) throws AuthException {

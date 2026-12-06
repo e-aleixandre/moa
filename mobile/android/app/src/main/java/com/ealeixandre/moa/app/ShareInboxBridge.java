@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.util.Base64;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import org.json.JSONObject;
 
 // window.MoaShareInbox: hands shares saved for later to moa's own picker
@@ -35,8 +36,9 @@ final class ShareInboxBridge implements WebBridges.MethodHandler {
 
     @Override
     public void handle(String method, JSONObject options, OriginPolicy.Caller caller, WebBridges.Reply reply) {
-        worker.execute(() -> {
-            ShareInbox inbox = ShareInbox.in(context);
+        try {
+            worker.execute(() -> {
+                ShareInbox inbox = ShareInbox.in(context);
             try {
                 switch (method) {
                     case "status":
@@ -73,6 +75,9 @@ final class ShareInboxBridge implements WebBridges.MethodHandler {
                 reply.fail("unavailable", "A pending share could not be read.");
             }
         });
+        } catch (RejectedExecutionException ignored) {
+            // Activity is destroying; drop late WebMessages safely.
+        }
     }
 
     // {"share": null} or {"share": {id,title,text,url,files:[{name,mime,size,data}]}},

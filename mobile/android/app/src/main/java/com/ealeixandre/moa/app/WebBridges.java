@@ -117,6 +117,7 @@ final class WebBridges {
     private final List<ScriptHandler> pairedScripts = new ArrayList<>();
     private String installedPairedOrigin;
     private boolean supported;
+    private boolean destroyed;
 
     WebBridges(WebView webView, DeviceCredentialStore credentials, MethodHandler auth, MethodHandler push,
         MethodHandler share, NativeCallBridge call) {
@@ -151,6 +152,7 @@ final class WebBridges {
 
     // Releases per-activity bridge executors when MainActivity is destroyed.
     void destroy() {
+        destroyed = true;
         auth.destroy();
         push.destroy();
         share.destroy();
@@ -189,6 +191,7 @@ final class WebBridges {
     // so its messages are {op, id, ...} and the reply proxy is kept.
     private WebViewCompat.WebMessageListener callListener() {
         return (WebView view, WebMessageCompat message, Uri sourceOrigin, boolean isMainFrame, JavaScriptReplyProxy proxy) -> {
+            if (destroyed) return;
             if (!isMainFrame || message == null || message.getData() == null) return;
             OriginPolicy.Caller caller = OriginPolicy.classify(sourceOrigin.toString(), credentials.pairedOrigin());
             call.onMessage(message.getData(), caller, proxy);
@@ -197,6 +200,7 @@ final class WebBridges {
 
     private WebViewCompat.WebMessageListener listener(String bridge, MethodHandler handler) {
         return (WebView view, WebMessageCompat message, Uri sourceOrigin, boolean isMainFrame, JavaScriptReplyProxy proxy) -> {
+            if (destroyed) return;
             if (!isMainFrame || message == null || message.getData() == null) return;
             JSONObject body;
             String id;

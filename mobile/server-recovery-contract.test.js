@@ -29,13 +29,15 @@ test("iOS bridges keep WKHTTPCookieStore on MainActor, offload share inbox I/O, 
   expect(voice).toContain("captureEpoch += 1");
 
   const push = await Bun.file("ios/App/App/NativePushRegistration.swift").text();
-  expect(push).toContain("if case .failure = result {\n                self.lastRefresh = nil");
+  expect(push).toContain("if case .failure = result, self.operations.generation == generation {\n                self.lastRefresh = nil");
 
   const incoming = await Bun.file("ios/App/App/NativeIncomingCall.swift").text();
   expect(incoming).toContain("self.lastRefresh = nil");
+  expect(incoming).toContain("guard let keys = PushEnvelope.deriveKeys(secret: secret.secret), let url = URL(string: relay + \"/v1/register\") else {\n            lastRefresh = nil");
 
   const carplay = await Bun.file("ios/App/App/CarPlayOwners.swift").text();
   expect(carplay).toContain("if oneShot {\n            target.finishTasksAndInvalidate()");
 
   expect(recovery).toContain('DispatchQueue(label: "moa.share-inbox"');
+  expect(recovery).toContain("DocumentGeneration.shared.current == generation");
 });

@@ -277,7 +277,7 @@ final class NativePushRegistration {
             let result = await self.operations.enqueue {
                 try await self.sync(paired: paired, generation: generation, allowNewSecret: false)
             }.result
-            if case .failure = result {
+            if case .failure = result, self.operations.generation == generation {
                 self.lastRefresh = nil
             }
         }
