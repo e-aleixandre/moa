@@ -304,9 +304,9 @@ func (s *agySession) startPrompt(p prompt) {
 	s.gen++
 	gen := s.gen
 	s.mark = p.mark
-	key, mark := s.key, s.mark
+	key, acpID, mark, done := s.key, s.id, s.mark, s.conn.done
 	go func() {
-		saveMark(key, mark)
+		saveMarkForSession(key, acpID, mark, done)
 		var res struct {
 			StopReason string `json:"stopReason"`
 		}

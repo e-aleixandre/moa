@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -717,7 +718,7 @@ func (s *subscriber) process(queued queuedEvent) {
 	defer s.bus.decrementInflight()
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("bus: subscriber panic", "panic", r)
+			slog.Error("bus: subscriber panic", "panic", r, "stack", string(debug.Stack()))
 		}
 	}()
 	if s.isAll {

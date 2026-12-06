@@ -522,6 +522,7 @@ func (p *Provider) existing(sessionID string) *agySession {
 		select {
 		case <-s.conn.done:
 			delete(p.sessions, sessionID)
+			p.purgeCallsLocked("", s)
 			go s.close() // agy exited on its own: reap it
 			return nil
 		default:
@@ -712,6 +713,9 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, force
 	p.mu.Lock()
 	prev := p.sessions[sessionID]
 	p.sessions[sessionID] = s
+	if prev != nil && prev != s {
+		p.purgeCallsLocked("", prev)
+	}
 	p.mu.Unlock()
 	if prev != nil && prev != s {
 		prev.close()
@@ -737,12 +741,14 @@ func (p *Provider) CloseSession(sessionID string) {
 	p.mu.Lock()
 	s := p.sessions[sessionID]
 	delete(p.sessions, sessionID)
-	delete(p.usage, sessionID)
 	p.purgeCallsLocked(sessionID, s)
 	p.mu.Unlock()
 	if s != nil {
 		s.close()
 	}
+	p.mu.Lock()
+	delete(p.usage, sessionID)
+	p.mu.Unlock()
 }
 
 // Close terminates all running agy processes owned by this provider.
@@ -877,6 +883,24 @@ func saveACP(sessionID, acpID string) {
 
 func saveMark(sessionID, mark string) {
 	updateEntry(sessionID, func(e *entry) { e.Mark = mark })
+}
+
+// saveMarkForSession persists mark only if the owning ACP session is still
+// alive and has not been superseded on disk (e.g. by forceNew / StartFresh).
+func saveMarkForSession(sessionID, acpID, mark string, done <-chan struct{}) {
+	updateEntry(sessionID, func(e *entry) {
+		if done != nil {
+			select {
+			case <-done:
+				return
+			default:
+			}
+		}
+		if acpID != "" && e.ACP != "" && e.ACP != acpID {
+			return
+		}
+		e.Mark = mark
+	})
 }
 
 // ContextUsage is the last context usage agy reported for the session.

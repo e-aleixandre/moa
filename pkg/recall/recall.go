@@ -74,9 +74,10 @@ type Service struct {
 	known  map[string]knownSource
 	loaded bool
 
-	mu      sync.Mutex
-	readers map[string]*sql.DB
-	keys    map[string]resolved
+	mu          sync.Mutex
+	readers     map[string]*sql.DB
+	readerEpoch map[string]uint64
+	keys        map[string]resolved
 	// corrupt are the shards found unreadable since the last pass, which
 	// rebuilds them.
 	corrupt map[string]bool
@@ -116,15 +117,16 @@ func New(cfg Config) *Service {
 		src = NewFileSource(cfg.SessionsDir)
 	}
 	return &Service{
-		cfg:       cfg,
-		source:    src,
-		now:       time.Now,
-		freeSpace: freeFraction,
-		writers:   map[string]*sql.DB{},
-		known:     map[string]knownSource{},
-		readers:   map[string]*sql.DB{},
-		keys:      map[string]resolved{},
-		corrupt:   map[string]bool{},
+		cfg:         cfg,
+		source:      src,
+		now:         time.Now,
+		freeSpace:   freeFraction,
+		writers:     map[string]*sql.DB{},
+		known:       map[string]knownSource{},
+		readers:     map[string]*sql.DB{},
+		readerEpoch: map[string]uint64{},
+		keys:        map[string]resolved{},
+		corrupt:     map[string]bool{},
 	}
 }
 
@@ -306,6 +308,7 @@ func (s *Service) writer(key string) (*sql.DB, error) {
 	// Detach under s.mu and close outside the lock so in-flight queries do
 	// not stall concurrent readers across all projects.
 	s.mu.Lock()
+	s.readerEpoch[key]++
 	oldReader := s.readers[key]
 	if oldReader != nil {
 		delete(s.readers, key)
@@ -350,6 +353,7 @@ func (s *Service) rebuildCorrupt() {
 	readersToClose := make([]*sql.DB, 0, len(s.corrupt))
 	for key := range s.corrupt {
 		keys = append(keys, key)
+		s.readerEpoch[key]++
 		if r := s.readers[key]; r != nil {
 			readersToClose = append(readersToClose, r)
 			delete(s.readers, key)
@@ -374,6 +378,7 @@ func (s *Service) rebuildCorrupt() {
 			}
 		}
 		s.mu.Lock()
+		s.readerEpoch[key]++
 		delete(s.corrupt, key)
 		s.mu.Unlock()
 	}
@@ -639,42 +644,61 @@ func (s *Service) rest(ctx context.Context, pace bool, start time.Time) {
 
 // reader returns the query handle of a shard, or nil when it does not exist.
 func (s *Service) reader(key string) (*sql.DB, error) {
-	s.mu.Lock()
-	if s.closed {
+	for {
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return nil, errors.New("recall: closed")
+		}
+		if s.corrupt[key] {
+			s.mu.Unlock()
+			return nil, nil
+		}
+		if db := s.readers[key]; db != nil {
+			s.mu.Unlock()
+			return db, nil
+		}
+		epoch := s.readerEpoch[key]
 		s.mu.Unlock()
-		return nil, errors.New("recall: closed")
-	}
-	if db := s.readers[key]; db != nil {
+
+		// Open outside s.mu: openReader stats the file and runs checkMeta with
+		// SQLite's busy_timeout, which must not stall other shards or resolve().
+		db, err := openReader(s.shardPath(key), key)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, nil
+			}
+			if isCorrupt(err) {
+				s.markCorrupt(key)
+			}
+			return nil, err
+		}
+
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = db.Close()
+			return nil, errors.New("recall: closed")
+		}
+		if s.corrupt[key] {
+			s.mu.Unlock()
+			_ = db.Close()
+			return nil, nil
+		}
+		if s.readerEpoch[key] != epoch {
+			// writer() or rebuildCorrupt() invalidated/rebuilt the shard while
+			// openReader was running; discard the stale handle and retry.
+			s.mu.Unlock()
+			_ = db.Close()
+			continue
+		}
+		if existing := s.readers[key]; existing != nil {
+			s.mu.Unlock()
+			_ = db.Close()
+			return existing, nil
+		}
+		s.readers[key] = db
 		s.mu.Unlock()
 		return db, nil
 	}
-	s.mu.Unlock()
-
-	// Open outside s.mu: openReader stats the file and runs checkMeta with
-	// SQLite's busy_timeout, which must not stall other shards or resolve().
-	db, err := openReader(s.shardPath(key), key)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		if isCorrupt(err) {
-			s.markCorrupt(key)
-		}
-		return nil, err
-	}
-
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		_ = db.Close()
-		return nil, errors.New("recall: closed")
-	}
-	if existing := s.readers[key]; existing != nil {
-		s.mu.Unlock()
-		_ = db.Close()
-		return existing, nil
-	}
-	s.readers[key] = db
-	s.mu.Unlock()
-	return db, nil
 }
