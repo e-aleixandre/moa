@@ -45,6 +45,8 @@ type Provider struct {
 	calls    map[string]call   // moa tool call id → agy call, for the mirror tools
 	usage    map[string][2]int // moa session → agy's last context usage (used, size)
 	reaper   sync.Once
+	reapStop chan struct{}
+	closed   bool
 }
 
 var (
@@ -374,9 +376,14 @@ func (p *Provider) relay(ctx context.Context, s *agySession, model core.Model, c
 		msg.Content = append(msg.Content, core.ToolCallContent(id, name, args))
 		i := len(msg.Content) - 1
 		msg.StopReason = "tool_use"
-		_ = emit(core.AssistantEvent{Type: core.ProviderEventToolCallStart, ContentIndex: i, ToolCallID: id, ToolName: name}) &&
+		emitted := emit(core.AssistantEvent{Type: core.ProviderEventToolCallStart, ContentIndex: i, ToolCallID: id, ToolName: name}) &&
 			emit(core.AssistantEvent{Type: core.ProviderEventToolCallEnd, ContentIndex: i, ToolCallID: id, ToolName: name}) &&
 			emit(core.AssistantEvent{Type: core.ProviderEventDone, Message: &msg})
+		if !emitted {
+			p.mu.Lock()
+			delete(p.calls, id)
+			p.mu.Unlock()
+		}
 	}
 
 	for {
@@ -527,7 +534,17 @@ func (p *Provider) existing(sessionID string) *agySession {
 // conversation when there is one, unless forceNew starts a fresh ACP
 // conversation (e.g. after switching back from another model).
 func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, forceNew bool, setup SessionConfig) (*agySession, error) {
-	p.reaper.Do(func() { go p.reap() })
+	p.reaper.Do(func() {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return
+		}
+		stop := make(chan struct{})
+		p.reapStop = stop
+		p.mu.Unlock()
+		go p.reap(stop)
+	})
 	var cwd string
 	if p.CWD != nil {
 		cwd = p.CWD(sessionID)
@@ -702,6 +719,16 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, force
 	return s, nil
 }
 
+// purgeCallsLocked removes pending mirror/approval call entries belonging to
+// sessionID or s. Caller holds p.mu.
+func (p *Provider) purgeCallsLocked(sessionID string, s *agySession) {
+	for id, c := range p.calls {
+		if (sessionID != "" && c.session == sessionID) || (s != nil && c.s == s) {
+			delete(p.calls, id)
+		}
+	}
+}
+
 // CloseSession terminates any running agy process for sessionID.
 func (p *Provider) CloseSession(sessionID string) {
 	if p == nil || sessionID == "" {
@@ -710,6 +737,8 @@ func (p *Provider) CloseSession(sessionID string) {
 	p.mu.Lock()
 	s := p.sessions[sessionID]
 	delete(p.sessions, sessionID)
+	delete(p.usage, sessionID)
+	p.purgeCallsLocked(sessionID, s)
 	p.mu.Unlock()
 	if s != nil {
 		s.close()
@@ -722,6 +751,11 @@ func (p *Provider) Close() {
 		return
 	}
 	p.mu.Lock()
+	p.closed = true
+	if p.reapStop != nil {
+		close(p.reapStop)
+		p.reapStop = nil
+	}
 	all := make([]*agySession, 0, len(p.sessions))
 	for id, s := range p.sessions {
 		delete(p.sessions, id)
@@ -729,6 +763,8 @@ func (p *Provider) Close() {
 			all = append(all, s)
 		}
 	}
+	clear(p.calls)
+	clear(p.usage)
 	p.mu.Unlock()
 	for _, s := range all {
 		s.close()
@@ -741,12 +777,20 @@ func (p *Provider) drop(sessionID string, s *agySession) {
 	if p.sessions[sessionID] == s {
 		delete(p.sessions, sessionID)
 	}
+	p.purgeCallsLocked("", s)
 	p.mu.Unlock()
 	s.close()
 }
 
-func (p *Provider) reap() {
-	for range time.Tick(time.Minute) {
+func (p *Provider) reap(stop <-chan struct{}) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
 		p.mu.Lock()
 		for id, s := range p.sessions {
 			s.mu.Lock()
@@ -754,6 +798,7 @@ func (p *Provider) reap() {
 			s.mu.Unlock()
 			if idle {
 				delete(p.sessions, id)
+				p.purgeCallsLocked("", s)
 				go s.close()
 			}
 		}

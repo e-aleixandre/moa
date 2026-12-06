@@ -51,6 +51,9 @@ func withAuthRetry[T any](ctx context.Context, src CredentialSource, oauth bool,
 func dialWS(ctx context.Context, client *http.Client, url string, h http.Header) (*websocket.Conn, error) {
 	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: noRedirect(client), HTTPHeader: h})
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
 			return nil, statusError(resp.StatusCode)
 		}

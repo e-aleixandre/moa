@@ -895,6 +895,16 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 			antigravity.CloseSession(sess.ID)
 		}
 	})
+	// Invalidate file scanner cache once per session on successful file edits
+	// (including autonomous runs without an attached WebSocket client).
+	sess.runtime.Bus.Subscribe(func(e bus.ToolExecEnded) {
+		if !e.IsError && !e.Rejected {
+			switch e.ToolName {
+			case "edit", "write", "multiedit", "apply_patch":
+				m.InvalidateFileCache(sess.CWD)
+			}
+		}
+	})
 	m.subscribeRestartLedger(sess, opts != nil && opts.ownerSession)
 
 	return sess, nil

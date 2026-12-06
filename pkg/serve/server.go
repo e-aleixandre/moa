@@ -1048,17 +1048,6 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 			return
 		}
 
-		// Invalidate file scanner cache on successful file edits.
-		editToolUnsub := sess.runtime.Bus.Subscribe(func(e bus.ToolExecEnded) {
-			if !e.IsError && !e.Rejected {
-				switch e.ToolName {
-				case "edit", "write", "multiedit", "apply_patch":
-					mgr.InvalidateFileCache(sess.CWD)
-				}
-			}
-		})
-		defer editToolUnsub()
-
 		// Keepalive: ping periodically so a silently half-open connection (common
 		// on mobile network switches, where no close frame ever arrives) is
 		// detected. A dead ping (see wsMaxMissedPongs) cancels ctx and returns

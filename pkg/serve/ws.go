@@ -8,6 +8,7 @@ import (
 
 	"github.com/e-aleixandre/moa/pkg/askuser"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -1240,8 +1241,8 @@ func liveSubagentInitData(subagents []bus.SubagentSnapshot) []SubagentInitData {
 		// hundreds of KB). The floor is the per-child guarantee and wins over
 		// the aggregate target — see the constants' comment.
 		share := max(min(remainingBytes/(len(subagents)-i), initSubagentHistoryMaxBytes/len(subagents)), initSubagentHistoryMinBytes)
-		messages, _ := limitInitHistoryWithin(sa.Messages, share)
-		remainingBytes = max(0, remainingBytes-encodedHistorySize(messages))
+		messages, _, usedBytes := limitHistoryTailSized(sa.Messages, share, initHistoryMaxMessages)
+		remainingBytes = max(0, remainingBytes-usedBytes)
 		sad := SubagentInitData{
 			ProviderExecution: sa.ProviderExecution,
 			JobID:             sa.JobID,
@@ -1362,17 +1363,45 @@ func limitInitTail(messages []core.AgentMessage) ([]core.AgentMessage, bool) {
 }
 
 func limitHistoryTail(messages []core.AgentMessage, maxBytes, maxMessages int) ([]core.AgentMessage, bool) {
+	bounded, truncated, _ := limitHistoryTailSized(messages, maxBytes, maxMessages)
+	return bounded, truncated
+}
+
+// limitHistoryTailSized sanitizes the newest display tail in a single backward
+// pass, returning the bounded messages, whether older messages were omitted,
+// and the exact JSON-encoded byte length of the returned slice.
+func limitHistoryTailSized(messages []core.AgentMessage, maxBytes, maxMessages int) ([]core.AgentMessage, bool, int) {
 	if len(messages) == 0 {
-		return nil, false
+		return nil, false, 0
 	}
-	start := boundedHistoryTailStart(messages, maxBytes, maxMessages)
+	start, keptRev, chargedBytes, actualBytes := boundedHistoryTailCollect(messages, maxBytes, maxMessages)
 	// Prefer including the call that owns a leading result run, but never at
 	// the cost of dropping the newest transcript messages. Grow the range only
-	// when it still fits the mobile bound in full.
-	if aligned := historyPageStart(messages, len(messages), start); aligned < start && boundedHistoryTailStart(messages[aligned:], maxBytes, maxMessages) == 0 {
-		start = aligned
+	// when the extra prefix still fits the mobile bound in full.
+	if aligned := historyPageStart(messages, len(messages), start); aligned < start && len(messages)-aligned <= maxMessages {
+		extraCount := start - aligned
+		extraRev := make([]core.AgentMessage, 0, extraCount)
+		extraCharged := 0
+		extraActual := 0
+		fits := true
+		for i := start - 1; i >= aligned; i-- {
+			msg, charged, actual := sanitizeBoundedHistoryMessage(messages[i], maxBytes)
+			if chargedBytes+extraCharged+charged > maxBytes {
+				fits = false
+				break
+			}
+			extraCharged += charged
+			extraActual += actual
+			extraRev = append(extraRev, msg)
+		}
+		if fits {
+			keptRev = append(keptRev, extraRev...)
+			actualBytes += extraActual
+			start = aligned
+		}
 	}
-	return sanitizeHistoryRange(messages[start:], maxBytes), start > 0
+	slices.Reverse(keptRev)
+	return keptRev, start > 0, encodedSliceSize(len(keptRev), actualBytes)
 }
 
 // limitHistoryDelta bounds a durable suffix without trying to make it a
@@ -1382,40 +1411,60 @@ func limitHistoryDelta(messages []core.AgentMessage) ([]core.AgentMessage, bool)
 	if len(messages) == 0 {
 		return nil, false
 	}
-	start := boundedHistoryTailStart(messages, initHistoryMaxBytes, initHistoryMaxMessages)
-	return sanitizeHistoryRange(messages[start:], initHistoryMaxBytes), start > 0
+	start, keptRev, _, _ := boundedHistoryTailCollect(messages, initHistoryMaxBytes, initHistoryMaxMessages)
+	slices.Reverse(keptRev)
+	return keptRev, start > 0
 }
 
-// boundedHistoryTailStart returns the newest range that fits maxBytes and the
-// init message count. Starting at the tail is essential: reconnect must never
-// omit the transcript's newest message.
-func boundedHistoryTailStart(messages []core.AgentMessage, maxBytes, maxMessages int) int {
-	bytes := 0
+// boundedHistoryTailCollect walks backward from the tail, sanitizing each kept
+// message once and returning them in reverse order along with their first
+// index, charged byte total, and sum of actual JSON-encoded message lengths.
+func boundedHistoryTailCollect(messages []core.AgentMessage, maxBytes, maxMessages int) (int, []core.AgentMessage, int, int) {
+	chargedBytes := 0
+	actualBytes := 0
 	firstIndex := len(messages)
+	keptRev := make([]core.AgentMessage, 0, min(len(messages), maxMessages))
 	for i := len(messages) - 1; i >= 0; i-- {
-		_, size := sanitizeHistoryMessage(messages[i])
-		// An oversized message is not dropped, it is degraded to the budget by
-		// sanitizeHistoryRange, so charge it what it will actually weigh.
-		size = min(size, maxBytes)
-		if len(messages)-i > maxMessages || (i < len(messages)-1 && bytes+size > maxBytes) {
+		if len(messages)-i > maxMessages {
+			break
+		}
+		msg, charged, actual := sanitizeBoundedHistoryMessage(messages[i], maxBytes)
+		if i < len(messages)-1 && chargedBytes+charged > maxBytes {
 			break
 		}
 		firstIndex = i
-		bytes += size
+		chargedBytes += charged
+		actualBytes += actual
+		keptRev = append(keptRev, msg)
 	}
-	return firstIndex
+	return firstIndex, keptRev, chargedBytes, actualBytes
 }
 
 func sanitizeHistoryRange(messages []core.AgentMessage, maxBytes int) []core.AgentMessage {
 	bounded := make([]core.AgentMessage, 0, len(messages))
 	for _, original := range messages {
-		msg, size := sanitizeHistoryMessage(original)
-		if size > maxBytes {
-			msg = fitMessageWithin(msg, maxBytes)
-		}
+		msg, _, _ := sanitizeBoundedHistoryMessage(original, maxBytes)
 		bounded = append(bounded, msg)
 	}
 	return bounded
+}
+
+func sanitizeBoundedHistoryMessage(original core.AgentMessage, maxBytes int) (core.AgentMessage, int, int) {
+	msg, size := sanitizeHistoryMessage(original)
+	charged := min(size, maxBytes)
+	if size > maxBytes {
+		msg = fitMessageWithin(msg, maxBytes)
+		return msg, charged, encodedMessageSize(msg)
+	}
+	return msg, charged, size
+}
+
+func encodedSliceSize(count, elemBytes int) int {
+	if count == 0 {
+		return 0
+	}
+	// JSON array: '[' + elements separated by ',' + ']'
+	return 2 + (count - 1) + elemBytes
 }
 
 // fitMessageWithin degrades one oversized message to maxBytes instead of

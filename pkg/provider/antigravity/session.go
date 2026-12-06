@@ -128,7 +128,11 @@ func (s *agySession) next(ctx context.Context) (turnEvent, error) {
 		s.mu.Lock()
 		if len(s.queue) > 0 {
 			ev := s.queue[0]
+			s.queue[0] = turnEvent{}
 			s.queue = s.queue[1:]
+			if len(s.queue) == 0 {
+				s.queue = nil
+			}
 			s.mu.Unlock()
 			return ev, nil
 		}
@@ -300,8 +304,9 @@ func (s *agySession) startPrompt(p prompt) {
 	s.gen++
 	gen := s.gen
 	s.mark = p.mark
-	saveMark(s.key, s.mark)
+	key, mark := s.key, s.mark
 	go func() {
+		saveMark(key, mark)
 		var res struct {
 			StopReason string `json:"stopReason"`
 		}

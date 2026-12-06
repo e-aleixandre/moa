@@ -185,11 +185,15 @@ func (s *Service) Close() {
 	}
 	s.syncMu.Unlock()
 	s.mu.Lock()
+	readersToClose := make([]*sql.DB, 0, len(s.readers))
 	for k, db := range s.readers {
-		_ = db.Close()
+		readersToClose = append(readersToClose, db)
 		delete(s.readers, k)
 	}
 	s.mu.Unlock()
+	for _, db := range readersToClose {
+		_ = db.Close()
+	}
 }
 
 // Sync runs one full incremental pass now.
@@ -299,12 +303,17 @@ func (s *Service) writer(key string) (*sql.DB, error) {
 		return db, nil
 	}
 	// Opening may rebuild a stale shard; a reader of the old file must go.
+	// Detach under s.mu and close outside the lock so in-flight queries do
+	// not stall concurrent readers across all projects.
 	s.mu.Lock()
-	if r := s.readers[key]; r != nil {
-		_ = r.Close()
+	oldReader := s.readers[key]
+	if oldReader != nil {
 		delete(s.readers, key)
 	}
 	s.mu.Unlock()
+	if oldReader != nil {
+		_ = oldReader.Close()
+	}
 	db, err := openWriter(s.shardPath(key), key)
 	if err != nil {
 		return nil, s.checkCorrupt(key, err)
@@ -338,14 +347,18 @@ func (s *Service) checkCorrupt(key string, err error) error {
 func (s *Service) rebuildCorrupt() {
 	s.mu.Lock()
 	keys := make([]string, 0, len(s.corrupt))
+	readersToClose := make([]*sql.DB, 0, len(s.corrupt))
 	for key := range s.corrupt {
 		keys = append(keys, key)
 		if r := s.readers[key]; r != nil {
-			_ = r.Close()
+			readersToClose = append(readersToClose, r)
 			delete(s.readers, key)
 		}
 	}
 	s.mu.Unlock()
+	for _, r := range readersToClose {
+		_ = r.Close()
+	}
 	for _, key := range keys {
 		if w := s.writers[key]; w != nil {
 			_ = w.Close()
@@ -627,24 +640,41 @@ func (s *Service) rest(ctx context.Context, pace bool, start time.Time) {
 // reader returns the query handle of a shard, or nil when it does not exist.
 func (s *Service) reader(key string) (*sql.DB, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return nil, errors.New("recall: closed")
 	}
 	if db := s.readers[key]; db != nil {
+		s.mu.Unlock()
 		return db, nil
 	}
+	s.mu.Unlock()
+
+	// Open outside s.mu: openReader stats the file and runs checkMeta with
+	// SQLite's busy_timeout, which must not stall other shards or resolve().
 	db, err := openReader(s.shardPath(key), key)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
 		if isCorrupt(err) {
-			// s.mu is held: flag it directly.
-			s.corrupt[key] = true
+			s.markCorrupt(key)
 		}
 		return nil, err
 	}
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		_ = db.Close()
+		return nil, errors.New("recall: closed")
+	}
+	if existing := s.readers[key]; existing != nil {
+		s.mu.Unlock()
+		_ = db.Close()
+		return existing, nil
+	}
 	s.readers[key] = db
+	s.mu.Unlock()
 	return db, nil
 }

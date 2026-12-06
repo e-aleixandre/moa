@@ -3,6 +3,7 @@ package bus
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -613,6 +614,11 @@ func (b *LocalBus) Drain(timeout time.Duration) {
 		select {
 		case <-b.idleCh:
 			if b.inflight.Load() == 0 {
+				// Re-signal for any concurrent Drain caller waiting on idleCh.
+				select {
+				case b.idleCh <- struct{}{}:
+				default:
+				}
 				return
 			}
 		case <-timer.C:
@@ -709,7 +715,11 @@ func (s *subscriber) drain() {
 
 func (s *subscriber) process(queued queuedEvent) {
 	defer s.bus.decrementInflight()
-	defer func() { _ = recover() }() // swallow handler panics
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("bus: subscriber panic", "panic", r)
+		}
+	}()
 	if s.isAll {
 		// SubscribeAll handler: fn is func(any), call directly for efficiency.
 		s.fn.Interface().(func(any))(queued.event)
