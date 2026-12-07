@@ -358,7 +358,10 @@ func handleDownloadFile(mgr *Manager) http.HandlerFunc {
 		// Inline only for an image type whose BYTES agree: a text/HTML payload
 		// named .png must not be rendered in the browsing context.
 		isVerifiedImage := inlineAttachmentMIMEs[mimeType] && bytesLookLikeImage(artifactHead(file), mimeType)
-		if isVerifiedImage {
+		// ?download=1 is the Download action: a plain link the webview hands to
+		// the OS, so even an image is saved rather than shown.
+		forceDownload := r.URL.Query().Get("download") == "1"
+		if isVerifiedImage && !forceDownload {
 			disposition = "inline"
 		}
 		cacheControl := "private, no-store"
@@ -371,7 +374,7 @@ func handleDownloadFile(mgr *Manager) http.HandlerFunc {
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		w.Header().Set("Cache-Control", cacheControl)
-		if r.Method == http.MethodGet && r.URL.Query().Get("preview") == "1" && isVerifiedImage {
+		if r.Method == http.MethodGet && r.URL.Query().Get("preview") == "1" && isVerifiedImage && !forceDownload {
 			if previewBytes, ok := buildImagePreview(file, info.Size(), mimeType); ok {
 				w.Header().Set("Content-Type", "image/jpeg")
 				w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))

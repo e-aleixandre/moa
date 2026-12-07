@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { createLongPress, LONG_PRESS_MS, LONG_PRESS_SLOP, CLICK_SWALLOW_MS } from "./useLongPress.js";
+import { createLongPress, LONG_PRESS_MS, LONG_PRESS_SLOP, RELEASE_SWALLOW_MS } from "./useLongPress.js";
 
 // A manual clock: timers run when the test advances it.
 function harness() {
@@ -67,8 +67,19 @@ test("a click that never came does not eat a later tap", () => {
   const { lp, advance } = harness();
   lp.start("s1", 0, 0);
   advance(LONG_PRESS_MS);
-  advance(CLICK_SWALLOW_MS + 1);
+  lp.release();
+  advance(RELEASE_SWALLOW_MS + 1);
   expect(lp.consumeClick()).toBe(false);
+});
+
+test("holding far past the timer still swallows the click that follows the release", () => {
+  const { lp, advance } = harness();
+  lp.start("s1", 0, 0);
+  advance(LONG_PRESS_MS);
+  advance(3000);
+  lp.release();
+  advance(50);
+  expect(lp.consumeClick()).toBe(true);
 });
 
 test("a plain tap is never swallowed", () => {

@@ -17,7 +17,7 @@ import { applyGesture, appToStage, chainPan, panBy, pinchState, stageGesture, wh
 import { createScrollChain, setViewIfChanged } from "./scroll-chain.js";
 import { anchorForKey, isVertical, loadDockAnchor, nearestAnchor, oppositeAnchor, saveDockAnchor } from "./dock-position.js";
 import { applyReport, backTitle, canGoBack, newEpoch, press, resetBack, shouldAutoReturn, INITIAL_BACK } from "./preview-back.js";
-import { SurfaceTabs } from "../Artifacts/SurfaceTabs.jsx";
+import { SurfaceTabs, useSurfaceHidden } from "../Artifacts/SurfaceTabs.jsx";
 import "./LivePreview.css";
 
 // LivePreview — PROTOTYPE. A dev server rendered inside moa, next to the
@@ -674,6 +674,7 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
     setView(IDENTITY);
   };
 
+  const surfaceHidden = useSurfaceHidden("preview", sessionId, open);
   const preview = (
     <>
       {/* One task, two densities. Desktop: the conversation header's own row,
@@ -900,7 +901,7 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
     </>
   );
   return inline
-    ? <section class="live-preview-inline" aria-label="Live preview">{preview}</section>
+    ? <section class={`live-preview-inline${surfaceHidden ? " is-surface-hidden" : ""}`} aria-label="Live preview">{preview}</section>
     : <Sheet open={open} onClose={onClose} ariaLabel="Live preview" class="live-preview-sheet" page>{preview}</Sheet>;
 }
 

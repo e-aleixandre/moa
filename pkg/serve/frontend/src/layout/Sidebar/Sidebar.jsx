@@ -322,7 +322,7 @@ function RowActionsSheet({ target, open, onClose, handlers }) {
     onClose: owner ? () => handlers.onCloseOwner?.(item) : handlers.onCloseSession,
     onReopen: owner ? () => handlers.onOpenOwner?.(item) : handlers.onReopenSession,
     onDelete: handlers.onDeleteSession,
-    onCall: owner && handlers.onCallOwner ? () => handlers.onCallOwner(item) : undefined,
+    onCall: owner && handlers.onCallOwner && item.session_id ? () => handlers.onCallOwner(item) : undefined,
     callState: owner ? handlers.ownerCall(item) : "",
     confirmingDelete,
     onAskDelete: () => setConfirmingDelete(true),

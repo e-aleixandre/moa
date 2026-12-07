@@ -699,6 +699,29 @@ func TestDownloadFile_RealImageServedInline(t *testing.T) {
 	}
 }
 
+func TestDownloadFile_DownloadParamForcesAttachmentForImages(t *testing.T) {
+	srv, mgr, cancel := newTestServer(t)
+	defer cancel()
+	tmp := t.TempDir()
+	imagePath := filepath.Join(tmp, "shot.png")
+	if err := os.WriteFile(imagePath, sendFilePNG(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sess := newSendFileTestSession(t, mgr, tmp)
+	data := lastLineJSON(t, resultText(execSendFile(t, sendFileTool(t, sess), map[string]any{"path": imagePath})))
+	resp, err := http.Get(srv.URL + data["url"].(string) + "?download=1&preview=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if cd := resp.Header.Get("Content-Disposition"); !strings.HasPrefix(cd, "attachment;") {
+		t.Fatalf("Content-Disposition = %q, want attachment", cd)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("Content-Type = %q: download must send the original, not the preview", ct)
+	}
+}
+
 // TestDownloadFile_DoesNotShadowFilesListing ensures the /files/{fileID} route
 // doesn't eclipse the existing filesystem autocomplete /files listing route.
 func TestDownloadFile_DoesNotShadowFilesListing(t *testing.T) {

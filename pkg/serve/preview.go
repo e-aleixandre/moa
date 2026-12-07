@@ -193,15 +193,15 @@ func (p *PreviewProxy) targetSnapshot() *previewTarget {
 	return &out
 }
 
-// typedURL is the address as the user typed it: origin plus first page.
 // reachable reports whether the dev server accepts a TCP connection right now.
 // It dials the addresses the proxy already resolved and pinned for this target
 // (never a re-resolution), so a probe cannot be steered anywhere the proxy
 // itself would not go. A stopped dev server refuses at once; the timeout only
 // bounds a filtered port.
-func (t *previewTarget) reachable(timeout time.Duration) bool {
+func (t *previewTarget) reachable(ctx context.Context, timeout time.Duration) bool {
+	dialer := net.Dialer{Timeout: timeout}
 	for _, ip := range t.ips {
-		conn, err := net.DialTimeout("tcp", net.JoinHostPort(ip.String(), t.port), timeout)
+		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), t.port))
 		if err == nil {
 			_ = conn.Close()
 			return true
@@ -210,6 +210,7 @@ func (t *previewTarget) reachable(timeout time.Duration) bool {
 	return false
 }
 
+// typedURL is the address as the user typed it: origin plus first page.
 func (t *previewTarget) typedURL() string {
 	u := *t.url
 	u.RawPath = t.initial.path
@@ -885,7 +886,7 @@ func handlePreviewTarget(c *PreviewController) http.HandlerFunc {
 					// ?probe=1 asks whether the dev server still answers, so the
 					// panel can say "Not answering" instead of showing a blank frame.
 					if r.URL.Query().Get("probe") == "1" {
-						out["target_reachable"] = t.reachable(800 * time.Millisecond)
+						out["target_reachable"] = t.reachable(r.Context(), 800*time.Millisecond)
 					}
 				}
 			}

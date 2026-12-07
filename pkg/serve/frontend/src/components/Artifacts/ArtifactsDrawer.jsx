@@ -23,7 +23,7 @@ import { ArtifactContent, ARTIFACT_ESCAPE, ARTIFACT_SWIPE } from './ArtifactCont
 import { groupArtifactsByDay } from './artifact-groups.js';
 import { useDocNotes, DocNotesDock, NotesReview } from '../DocNotes/DocNotes.jsx';
 import { AreaLayer } from '../DocNotes/AreaLayer.jsx';
-import { SurfaceTabs } from './SurfaceTabs.jsx';
+import { SurfaceTabs, useSurfaceHidden } from './SurfaceTabs.jsx';
 import './Artifacts.css';
 
 // What can be commented on while reading it: text to pick from, or a picture to box.
@@ -292,11 +292,12 @@ export function ArtifactsDrawer() {
     { id: 'close', icon: X, label: 'Close', onClick: closeArtifacts },
   ] : [];
 
+  const surfaceHidden = useSurfaceHidden('artifacts', slice.ownerSessionId, open);
   const panelNode = (
     <aside
       ref={panel}
       tabIndex={modal ? -1 : undefined}
-      class={`af-drawer af-drawer-${slice.view}${isMobile ? ' is-mobile' : ''}${slice.expanded ? ' is-expanded' : ''}${presence.leaving ? ' is-leaving' : ''}`}
+      class={`af-drawer af-drawer-${slice.view}${surfaceHidden ? ' is-surface-hidden' : ''}${isMobile ? ' is-mobile' : ''}${slice.expanded ? ' is-expanded' : ''}${presence.leaving ? ' is-leaving' : ''}`}
       role={modal ? 'dialog' : 'region'}
       aria-modal={modal || undefined}
       aria-label={originLabel(origin, list ? 'Artifacts' : artifact?.title || 'Artifact')}

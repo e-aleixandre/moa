@@ -341,3 +341,6 @@
 .af-surface-tabs button:hover { color: var(--zl-t1); }
 .af-surface-tabs button.is-on { color: var(--zl-t1); border-bottom-color: var(--zl-accent); }
 .af-surface-tabs button:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }
+
+/* The tab not in front stays mounted (proxy, Inspect, reader position). */
+.is-surface-hidden { display: none !important; }

@@ -3,9 +3,13 @@ import { useEffect, useRef } from "preact/hooks";
 export const LONG_PRESS_MS = 450;
 export const LONG_PRESS_SLOP = 10;
 // A long press ends with a click on most browsers, and with none on others
-// (Android fires contextmenu and cancels the pointer). The click is swallowed
-// only inside this window, so a later real tap is never eaten by a stale flag.
+// (Android fires contextmenu and cancels the pointer). The click comes right
+// after the finger lifts, however long it was held, so it is swallowed until
+// shortly after the release. pointerup/pointercancel always arrive, so the
+// flag never goes stale. (CLICK_SWALLOW_MS: how long a contextmenu-only
+// browser, which sends no release, keeps it.)
 export const CLICK_SWALLOW_MS = 700;
+export const RELEASE_SWALLOW_MS = 400;
 
 // The pure part: timing and thresholds, with the clock injected so the test
 // does not wait. `start` arms the timer, `move` disarms it once the finger has
@@ -27,8 +31,13 @@ export function createLongPress({
     timer = null;
     origin = null;
   };
+  // The finger lifted: the trailing click, if any, arrives within a moment.
+  const release = () => {
+    if (swallowUntil === Infinity) swallowUntil = now() + RELEASE_SWALLOW_MS;
+    cancel();
+  };
   const fire = (key) => {
-    swallowUntil = now() + CLICK_SWALLOW_MS;
+    swallowUntil = Infinity;
     onLong?.(key);
   };
   return {
@@ -46,6 +55,7 @@ export function createLongPress({
       if (Math.hypot(x - origin.x, y - origin.y) > slop) cancel();
     },
     cancel,
+    release,
     // The contextmenu event and the ContextMenu key open the same menu at
     // once. After a timer-fired press the native contextmenu that some
     // browsers add must not open it twice.
@@ -53,9 +63,10 @@ export function createLongPress({
       cancel();
       fire(key);
     },
-    justFired: () => now() < swallowUntil,
+    justFired: () => swallowUntil === Infinity || now() < swallowUntil,
     consumeClick() {
-      const swallow = now() < swallowUntil;
+      // Still held (never released) is bounded by the fallback window.
+      const swallow = swallowUntil === Infinity || now() < swallowUntil;
       swallowUntil = 0;
       return swallow;
     },
@@ -92,8 +103,8 @@ export function useLongPress(onLong, { enabled = true } = {}) {
         lp.start(key, e.clientX, e.clientY);
       },
       onPointerMove: (e) => lp.move(e.clientX, e.clientY),
-      onPointerUp: lp.cancel,
-      onPointerCancel: lp.cancel,
+      onPointerUp: lp.release,
+      onPointerCancel: lp.release,
       onClickCapture: (e) => {
         if (!lp.consumeClick()) return;
         e.stopPropagation();
