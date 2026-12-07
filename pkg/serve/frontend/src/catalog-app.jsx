@@ -30,6 +30,8 @@ import { LPLab } from "./catalog/lp-lab.jsx";
 import { LP2Lab } from "./catalog/lp2-lab.jsx";
 import { HomeLab } from "./catalog/home-lab.jsx";
 import { ToolsLab, ToolsPhone, LedgerIcons } from "./catalog/tools-lab.jsx";
+import { SurfacesActual } from "./catalog/surfaces-actual.jsx";
+import { SurfacesPolishLab } from "./catalog/surfaces-polish-lab.jsx";
 import { seedCatalogStore } from "./catalog/specimen.js";
 import { installCatalogBackend } from "./catalog/catalog-backend.js";
 import { announceArrivals } from "./data/events.js"; // wake-on-event
@@ -110,6 +112,7 @@ function useCatalogBootstrap() {
   // sees in the lab is what a real hook produces. The event chosen is one that
   // is NOT on screen — the rule is that the visible conversation never toasts.
   useEffect(() => {
+    if (/^surfaces-/.test(new URLSearchParams(location.search).get("view") || "")) return undefined;
     const t = setTimeout(() => {
       const pending = store.get().events.find((e) => (e.state || "new") === "new");
       if (pending && !new URLSearchParams(location.search).has("quote")) announceArrivals([pending], { visible: [] });
@@ -183,6 +186,9 @@ function CatalogApp() {
   }, [view]);
 
   let body = null;
+  // Both surfaces views draw their own frame: no nav, palette or toasts around.
+  if (view === "surfaces-actual") return <SurfacesActual />;
+  if (view === "surfaces-polish") return <SurfacesPolishLab />;
   if (view === "catalog") body = <Catalog />;
   else if (view === "live") body = <LiveStatesGallery />;
   else if (view === "subagent") body = <SubagentGallery />;
