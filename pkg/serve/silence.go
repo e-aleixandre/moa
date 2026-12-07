@@ -33,8 +33,10 @@ func (m *Manager) subscribeSilence(sess *ManagedSession) {
 // not silent: it is waiting or working elsewhere.
 func (s *ManagedSession) silentSince(info SessionInfo, now time.Time) time.Time {
 	nanos := s.lastEventNanos.Load()
+	// A quota or provider wait can last hours by design: the run is parked, not stuck.
 	if nanos == 0 || info.State != StateRunning || info.BackgroundJobs > 0 ||
-		info.PendingID != "" || len(info.PendingSecretIDs) > 0 {
+		info.PendingID != "" || len(info.PendingSecretIDs) > 0 ||
+		info.ProviderExecution.Phase == "provider_wait" {
 		return time.Time{}
 	}
 	last := time.Unix(0, nanos)

@@ -14,3 +14,9 @@ export function nextCursor(key, at, count) {
   if (key === "j") return Math.min(count - 1, at + 1);
   return Math.max(0, at < 0 ? 0 : at - 1);
 }
+
+// keysBlocked: a menu, modal or the palette is on top, so the list behind it
+// must not act on keys.
+export function keysBlocked(overlayOpen, paletteOpen) {
+  return !!overlayOpen || !!paletteOpen;
+}

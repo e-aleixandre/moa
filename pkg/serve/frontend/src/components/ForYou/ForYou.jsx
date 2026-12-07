@@ -17,7 +17,9 @@ import { openTaskSession, BackIcon } from "../Tasks/parts.jsx";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
 import { AskUserPrompt } from "../AskUserCard/AskUserPrompt.jsx";
 import "./ForYou.css";
-import { isTypingTarget, nextCursor } from "./triage.js";
+import { isTypingTarget, nextCursor, keysBlocked } from "./triage.js";
+import { hasBlockingOverlay } from "../../data/overlays.js";
+import { store } from "../../data/store.js";
 import { Requests } from "./Requests.jsx";
 import { RecurringWatch } from "../Tasks/ScheduledVisible.jsx";
 import { QuestionCall, StopQuestionCall } from "./QuestionCall.jsx";
@@ -445,7 +447,7 @@ function useTriageKeys(enabled, news) {
     const onKey = (e) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       const t = e.target;
-      if (isTypingTarget(t)) return;
+      if (isTypingTarget(t) || keysBlocked(hasBlockingOverlay(), store.get().paletteOpen)) return;
       const list = rows();
       if (e.key === "j" || e.key === "k") {
         if (list.length === 0) return;
@@ -504,6 +506,9 @@ function List({ phone, scope, keys, onOpenAll, onLeave, onReturn }) {
     return owners.filter((o) => count.has(o.id)).map((owner) => ({ owner, n: count.get(owner.id) }));
   }, [scope, scopedRows, scopedNews, quietAll, owners, sessions]);
   const active = chips.length > 1 && chips.some((c) => c.owner.id === filter) ? filter : null;
+  // A filter whose owner left the chips is dropped, not remembered: it would
+  // reapply by itself when that owner came back.
+  useEffect(() => { if (filter !== null && active === null) setFilter(null); }, [filter, active]);
   const matches = (sessionId) => !active || ownerIdOf(sessionId) === active;
 
   const rows = useMemo(() => scopedRows.filter((r) => matches(r.item.session_id)), [scopedRows, active, sessions, owners]);

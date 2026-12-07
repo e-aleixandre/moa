@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { EDITABLE, isTypingTarget, nextCursor } from "./triage.js";
+import { EDITABLE, isTypingTarget, keysBlocked, nextCursor } from "./triage.js";
 
 test("j and k walk the rows and stop at the ends", () => {
   expect(nextCursor("j", -1, 3)).toBe(0);
@@ -18,4 +18,16 @@ test("a field that has the focus keeps its keys", () => {
   expect(isTypingTarget(plain)).toBe(false);
   expect(isTypingTarget(null)).toBe(false);
   for (const tag of ["input", "textarea", "select", "[contenteditable='true']", "[role='textbox']"]) expect(EDITABLE).toContain(tag);
+});
+
+test("an open overlay or the palette keeps the list from acting on keys", () => {
+  expect(keysBlocked(true, false)).toBe(true);
+  expect(keysBlocked(false, true)).toBe(true);
+  expect(keysBlocked(false, false)).toBe(false);
+});
+
+test("the list's key handler consults the overlay registry and the palette", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./ForYou.jsx", import.meta.url), "utf8");
+  expect(src).toContain("keysBlocked(hasBlockingOverlay(), store.get().paletteOpen)");
 });

@@ -3,6 +3,8 @@ package serve
 import (
 	"testing"
 	"time"
+
+	"github.com/e-aleixandre/moa/pkg/core"
 )
 
 func TestSilentSince(t *testing.T) {
@@ -21,6 +23,7 @@ func TestSilentSince(t *testing.T) {
 		{"blocking question", quiet, SessionInfo{State: StateRunning, PendingID: "ask_1"}, false},
 		{"password request", quiet, SessionInfo{State: StateRunning, PendingSecretIDs: []string{"s1"}}, false},
 		{"background job alive", quiet, SessionInfo{State: StateRunning, BackgroundJobs: 1}, false},
+		{"waiting on the provider's quota", quiet, SessionInfo{State: StateRunning, ProviderExecution: core.ProviderExecution{Phase: "provider_wait"}}, false},
 		{"never stamped", time.Time{}, SessionInfo{State: StateRunning}, false},
 	}
 	for _, c := range cases {
