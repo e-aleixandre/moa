@@ -131,6 +131,9 @@ export function SessionDrawer({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e) => {
+      // A sheet opened from a row (long press) is portalled out of this panel
+      // and owns its own Escape and Tab; the drawer must not close under it.
+      if (e.target instanceof Element && e.target.closest(".sheet-overlay")) return;
       if (e.key === "Escape") {
         onClose?.();
         return;

@@ -175,6 +175,30 @@ export function ownerLine(owner) {
   return { lead, tail, stated };
 }
 
+// ownerSignal — the ONE clause a sidebar owner row says, with its tone. The
+// same facts as ownerLine, but picked by priority instead of listed, so every
+// row has a single line 2 and a single dot colour: waiting on you (amber) >
+// unread (mauve) > working (blue) > nothing. Null means the row is the bare
+// name (decisions/lenguaje-de-estado.md): an owner whose sessions all stopped
+// asks nothing and says nothing.
+export function ownerSignal(owner) {
+  const state = ownerState(owner);
+  const summary = childrenSummary(owner?.children || []);
+  if (state === "asks") return { text: owner?.ownReason || "Asks you", tone: "yellow" };
+  if (owner?.wantsToTalk) return { text: "wants to talk", tone: "yellow" };
+  if (summary.waiting > 0) {
+    const n = summary.waiting;
+    if (summary.locked === n) return { text: n === 1 ? "1 needs a password" : `${n} need a password`, tone: "yellow" };
+    return { text: n === 1 ? "1 needs you" : `${n} need you`, tone: "yellow" };
+  }
+  if (state === "unread") return { text: "Finished · unread", tone: "mauve" };
+  // Same count as ownerLine's "N working": running children plus idle ones
+  // with background jobs. A parked owner is not watching any of them.
+  if (state !== "saved" && summary.working > 0) return { text: `${summary.working} working`, tone: "blue" };
+  if (state === "working") return { text: "Working", tone: "blue" };
+  return null;
+}
+
 // worstOwnerState — what a COLLAPSED Owners heading shows beside its count.
 // The most urgent of what it is hiding, and nothing else: a collapsed section
 // has one line to say "there is something in here", and a second mark would

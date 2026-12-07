@@ -201,3 +201,16 @@ export function acceptsResponse(slice, { sessionId, token }) {
 export function mediaViewKey(artifact) {
   return artifactRevision(artifact);
 }
+
+// artifactAge — how long ago the file was last delivered, as the short form a
+// row can afford ("5m", "3h", "2d", "3w"). `long` appends the word "ago" for
+// the reader's sub line. Empty when the server gave no usable date.
+export function artifactAge(artifact, { now = Date.now(), long = false } = {}) {
+  const ms = new Date(artifact?.updatedAt || artifact?.createdAt || '').getTime();
+  if (!Number.isFinite(ms)) return '';
+  const min = Math.floor(Math.max(0, now - ms) / 60000);
+  if (min < 1) return long ? 'just now' : 'now';
+  const [n, unit] = min < 60 ? [min, 'm'] : min < 1440 ? [Math.floor(min / 60), 'h']
+    : min < 10080 ? [Math.floor(min / 1440), 'd'] : [Math.floor(min / 10080), 'w'];
+  return long ? `${n}${unit} ago` : `${n}${unit}`;
+}

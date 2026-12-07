@@ -30,6 +30,7 @@ import { LPLab } from "./catalog/lp-lab.jsx";
 import { LP2Lab } from "./catalog/lp2-lab.jsx";
 import { HomeLab } from "./catalog/home-lab.jsx";
 import { ToolsLab, ToolsPhone, LedgerIcons } from "./catalog/tools-lab.jsx";
+import { SurfacesActual } from "./catalog/surfaces-actual.jsx";
 import { seedCatalogStore } from "./catalog/specimen.js";
 import { installCatalogBackend } from "./catalog/catalog-backend.js";
 import { announceArrivals } from "./data/events.js"; // wake-on-event
@@ -183,6 +184,8 @@ function CatalogApp() {
   }, [view]);
 
   let body = null;
+  // QA harness: the real screen with a surface opened (?view=surfaces-actual&surface=drawer|artifacts|reader).
+  if (view === "surfaces-actual") return <SurfacesActual />;
   if (view === "catalog") body = <Catalog />;
   else if (view === "live") body = <LiveStatesGallery />;
   else if (view === "subagent") body = <SubagentGallery />;

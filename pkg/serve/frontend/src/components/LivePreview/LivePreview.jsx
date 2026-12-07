@@ -10,12 +10,14 @@ import { Composer } from "../../layout/Composer/Composer.jsx";
 import { useStore } from "../../hooks/useStore.js";
 import { PreviewStream } from "./PreviewStream.jsx";
 import { streamEvents, stageState } from "./stream.js";
-import { PreviewErrorBanner, PreviewLoading, PreviewRecoveryNotice, PreviewURLSetup, displayURL } from "./PreviewSetup.jsx";
+import { PreviewErrorBanner, PreviewLoading, PreviewRecoveryNotice, PreviewStopped, PreviewURLSetup, displayURL } from "./PreviewSetup.jsx";
 import { activatePreview, checkPreviewReachable, deactivatePreview, fetchPreviewStatus, suggestPublicURL } from "./preview-proxy.js";
+import { INITIAL_PROBE, POLL_MS, STATUS_TONE, STATUS_WORD, previewStatus, recordProbe, shouldPoll } from "./preview-status.js";
 import { applyGesture, appToStage, chainPan, panBy, pinchState, stageGesture, wheelFactor, zoomAt, IDENTITY } from "./zoom.js";
 import { createScrollChain, setViewIfChanged } from "./scroll-chain.js";
 import { anchorForKey, isVertical, loadDockAnchor, nearestAnchor, oppositeAnchor, saveDockAnchor } from "./dock-position.js";
 import { applyReport, backTitle, canGoBack, newEpoch, press, resetBack, shouldAutoReturn, INITIAL_BACK } from "./preview-back.js";
+import { SurfaceTabs } from "../Artifacts/SurfaceTabs.jsx";
 import "./LivePreview.css";
 
 // LivePreview — PROTOTYPE. A dev server rendered inside moa, next to the
@@ -168,6 +170,9 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
   // a blank rectangle.
   const [frameLoaded, setFrameLoaded] = useState(false);
   const [widthMenuOpen, setWidthMenuOpen] = useState(false);
+  // Consecutive failed probes of the dev server behind the proxy.
+  const [probe, setProbe] = useState(INITIAL_PROBE);
+  const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
   const [dockAnchor, setDockAnchorState] = useState(loadDockAnchor);
   const setDockAnchor = (next) => {
     setDockAnchorState(next);
@@ -259,6 +264,7 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
     setBackState(resetBack(backRef.current));
     setFrameURL("");
     setPreviewError("");
+    setProbe(INITIAL_PROBE);
     try {
       const publicURL = suggestPublicURL(window.location, port);
       if (!publicURL) throw new Error("Moa could not determine the preview port. Reload the page and try again.");
@@ -548,6 +554,7 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
     setInspectorReady(false);
     setBridgeLost(false);
     setPreviewError("");
+    setProbe(INITIAL_PROBE);
     setBackState(resetBack(backRef.current));
     setSelected(null);
     setReloadNonce((n) => n + 1);
@@ -625,6 +632,37 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
   const hasApp = !!frameURL && !showSetup && !showError;
   const loading = !showSetup && !showError && !!targetURL && (!frameURL || !frameLoaded);
   const showRecovery = bridgeLost && hasApp;
+  const status = previewStatus({ loading, probe });
+  const showStopped = hasApp && status === "down";
+
+  useEffect(() => {
+    const onVisibility = () => setPageVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  // The dev server can die while the proxy keeps answering, so ask the backend
+  // to dial it. Only while someone is looking: a hidden tab or a closed panel
+  // has no use for the answer. A failed request says nothing about the dev
+  // server, so it neither counts as a miss nor clears one; and a recovery just
+  // updates the pill, it never reloads the app under the user's hands.
+  useEffect(() => {
+    if (!shouldPoll({ open, hasApp, visible: pageVisible })) return undefined;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const answer = await fetchPreviewStatus(fetch, { probe: true });
+        if (!cancelled) setProbe((p) => recordProbe(p, answer));
+      } catch {
+        // See above: no evidence either way.
+      }
+    };
+    const timer = setInterval(tick, POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [open, hasApp, pageVisible]);
   const recent = showSetup === "url" ? recentPreviewURLs(targetURL) : [];
   const changeURL = () => {
     setDraftURL(targetURL);
@@ -650,9 +688,12 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
           />
         )
       ) : (
+        <>
+        <SurfaceTabs current="preview" sessionId={sessionId} />
         <PreviewRail
           address={targetURL && !showSetup ? displayURL(targetURL) : ""}
           hasApp={hasApp}
+          status={status}
           back={back}
           onBack={goBack}
           onReload={reload}
@@ -664,6 +705,7 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
           onInspect={toggleInspect}
           onClose={onClose}
         />
+        </>
       )}
 
       {/* The live edge: the ledger's running mark (a steady blue baseline and a
@@ -720,6 +762,27 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
             message={previewError}
             onRetry={() => startPreview(targetURL, previewPort)}
             onChangeURL={() => { setDraftURL(targetURL); setEditingURL(true); }}
+          />
+        )}
+
+        {isMobile && hasApp && (
+          <button
+            type="button"
+            class="lp-pill"
+            onClick={changeURL}
+            aria-label={`Change URL, now ${displayURL(targetURL)}, ${STATUS_WORD[status]}`}
+          >
+            <span class={`lp-live is-${STATUS_TONE[status]}`} aria-hidden="true" />
+            <span class="lp-pill-addr">{displayURL(targetURL)}</span>
+            <span class="lp-pill-status">{STATUS_WORD[status]}</span>
+          </button>
+        )}
+
+        {showStopped && (
+          <PreviewStopped
+            address={displayURL(targetURL)}
+            onRetry={() => startPreview(targetURL, previewPort)}
+            onChangeURL={changeURL}
           />
         )}
 
@@ -783,7 +846,7 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
           </div>
         ) : hasApp && isMobile ? (
           <PreviewDock
-            address={displayURL(targetURL)}
+            hasSelection={!!selected}
             anchor={dockAnchor}
             onAnchor={setDockAnchor}
             inspect={inspect}
@@ -810,7 +873,7 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
           >
             <span class="live-preview-composer-handle-pill">
               <PencilLine size={14} aria-hidden="true" />
-              Write to Moa
+              {selected ? "About this" : "Write to Moa"}
             </span>
           </button>
         ) : null}
@@ -862,7 +925,7 @@ function useTouchPreviewInput() {
 // set apart by hairlines so the control that ends the preview never reads as
 // one that changes it. Before there is an app only the title and close exist.
 function PreviewRail({
-  address, hasApp, back, onBack, onReload, onChangeURL,
+  address, hasApp, status, back, onBack, onReload, onChangeURL,
   width, onWidth, inspect, inspectButtonRef, onInspect, onClose,
 }) {
   return (
@@ -884,10 +947,12 @@ function PreviewRail({
           type="button"
           class="live-preview-address"
           onClick={onChangeURL}
-          aria-label={`Change URL, now ${address}`}
+          aria-label={`Change URL, now ${address}, ${STATUS_WORD[status]}`}
           title="Change URL"
         >
-          {address}
+          <span class={`lp-live is-${STATUS_TONE[status]}`} aria-hidden="true" />
+          <span class="live-preview-address-text">{address}</span>
+          <span class="lp-pill-status">{STATUS_WORD[status]}</span>
         </button>
       ) : address ? (
         <span class="live-preview-title is-address">{address}</span>
@@ -917,7 +982,6 @@ function PreviewRail({
                 title={w.ariaLabel}
               >
                 <Icon size={w.size} aria-hidden="true" />
-                {on && <span class="live-preview-width-label" aria-hidden="true">{w.label}</span>}
               </button>
             );
           })}
@@ -935,7 +999,6 @@ function PreviewRail({
           title="Inspect — point at an element in the app"
         >
           <MousePointerClick size={16} aria-hidden="true" />
-          <span class="live-preview-action-label">Inspect</span>
         </button>
       )}
       {hasApp && <span class="live-preview-bar-sep" aria-hidden="true" />}
@@ -963,9 +1026,9 @@ function PreviewHead({ address, onClose }) {
 }
 
 // PreviewDock — the phone's controls once an app is loaded, in one floating
-// piece where the thumb is: close, back, a menu for the rare actions (the
-// address, reload, the four widths), Inspect and "Write to Moa". Every target
-// is 44px.
+// piece where the thumb is: back, reload, a menu for the rare actions (change
+// URL, the four widths), Inspect and Write, then close alone at the far end so
+// it is never hit by mistake for Back. Every target is 44px.
 //
 // It must never cover a control of the app for good, so it moves. Only the
 // grip moves it: a button always means its button and the app under the dock
@@ -977,7 +1040,7 @@ function PreviewHead({ address, onClose }) {
 // Inspect does not replace the dock: the mode is shown and ended where it was
 // turned on, and a dock the user put out of the way stays out of the way.
 function PreviewDock({
-  address, anchor, onAnchor, inspect, loading, back, onBack, onReload, onChangeURL,
+  hasSelection, anchor, onAnchor, inspect, loading, back, onBack, onReload, onChangeURL,
   width, onWidth, menuOpen, onMenu, inspectButtonRef, onInspect, onWrite, onClose,
 }) {
   const vertical = isVertical(anchor);
@@ -1092,9 +1155,6 @@ function PreviewDock({
       >
         <Grip size={16} aria-hidden="true" />
       </button>
-      <button type="button" class="zl-desk-act live-preview-act" onClick={onClose} aria-label="Close preview" title="Close preview">
-        <X size={16} aria-hidden="true" />
-      </button>
       <button
         type="button"
         class="zl-desk-act live-preview-act"
@@ -1104,6 +1164,9 @@ function PreviewDock({
         title={backTitle(back)}
       >
         <ArrowLeft size={16} aria-hidden="true" />
+      </button>
+      <button type="button" class="zl-desk-act live-preview-act" onClick={onReload} aria-label="Reload" title="Reload">
+        <RotateCw size={16} aria-hidden="true" />
       </button>
       <ActionMenu
         open={menuOpen}
@@ -1115,13 +1178,13 @@ function PreviewDock({
         placement={anchor === "top" ? "down" : anchor === "bottom" ? "up" : "down"}
         align={anchor === "right" ? "end" : "start"}
         actions={[
-          { id: "url", icon: Link, label: address, onClick: onChangeURL },
-          { id: "reload", icon: RotateCw, label: "Reload", onClick: onReload },
+          { id: "url", icon: Link, label: "Change URL", onClick: onChangeURL },
           ...WIDTHS.map((w) => ({
             id: w.value,
             icon: w.icon,
             label: w.ariaLabel,
             active: w.value === width,
+            check: true,
             onClick: () => onWidth(w.value),
           })),
         ]}
@@ -1142,20 +1205,24 @@ function PreviewDock({
       {/* One slot, one size, whatever it says: the dock never changes shape
           under the thumb that has to tap Inspect again to end the mode. */}
       {inspect && !vertical ? (
-        <span class="live-preview-dock-hint" role="status">Tap an element</span>
+        <span class="live-preview-dock-hint" role="status">Tap element</span>
       ) : (
         <button
           type="button"
           class={`live-preview-dock-write${vertical ? " is-icon" : ""}`}
           onClick={onWrite}
           disabled={loading}
-          aria-label="Write to Moa"
-          title="Write to Moa"
+          aria-label={hasSelection ? "Write about this element" : "Write to Moa"}
+          title={hasSelection ? "Write about this element" : "Write to Moa"}
         >
           <PencilLine size={vertical ? 16 : 14} aria-hidden="true" />
-          {!vertical && "Write to Moa"}
+          {!vertical && (hasSelection ? "About this" : "Write")}
         </button>
       )}
+      <span class="live-preview-bar-sep" aria-hidden="true" />
+      <button type="button" class="zl-desk-act live-preview-act" onClick={onClose} aria-label="Close preview" title="Close preview">
+        <X size={16} aria-hidden="true" />
+      </button>
     </div>
   );
 }

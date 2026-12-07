@@ -1,9 +1,12 @@
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { Check, ChevronDown } from "lucide-preact";
 import { useFlip } from "../../hooks/useFlip.js";
+import { useLongPress } from "../../hooks/useLongPress.js";
 import { useStore } from "../../hooks/useStore.js";
 import { voiceCallSupported } from "../../data/voice-call-session.js";
 import { InboxView } from "../../components/InboxView/InboxView.jsx";
-import { SessionCardMenu } from "../../components/SessionCardMenu/SessionCardMenu.jsx";
+import { SessionCardMenu, cardMenuActions } from "../../components/SessionCardMenu/SessionCardMenu.jsx";
+import { Sheet } from "../../components/Sheet/Sheet.jsx";
 import { SessionRow, Dot } from "../../components/SessionRow/SessionRow.jsx";
 import { paletteShortcut } from "../../data/util/shortcut.js";
 import {
@@ -41,14 +44,14 @@ import "./Sidebar.css";
 // on the desktop, a 300px sheet on the phone (the chassis is SessionDrawer);
 // the ⌘K keycap only where there is a keyboard.
 //
-// Four pieces, top to bottom, the catalogue's own:
-//   1. head — the wordmark and the search field
-//   2. list — the groups and their rows (or the inbox, on the desktop)
-//   3. new  — one labelled action, at the bottom, where the thumb is
-//   4. foot — the inbox, the tasks and settings: the things about the APP
+// Four pieces, top to bottom:
+//   1. head  — the wordmark, search and New, one row of 44px (40 docked) icons
+//   2. doors — For you · Events · Tasks, equal chips with their counts
+//   3. list  — the groups and their rows (or the inbox, on the desktop)
+//   4. foot  — Settings and the short version: the things about the APP
 
-// The two ORDERS the sessions can take. The segmented says how the list is
-// SORTED, and nothing else: the project owners are a SECTION of that list
+// The two ORDERS the sessions can take. The switch (OrderSwitch, on the Active
+// heading) says how the list is SORTED, and nothing else: the project owners are a SECTION of that list
 // (docs/owners.md), because an owner is not an ordering of your sessions and
 // making it the third stop here asked one control to answer two questions.
 const ORDERS = [
@@ -131,35 +134,37 @@ export function updateAvailable(version) {
   return !!(version?.update_available && version?.latest);
 }
 
-// SidebarFoot — the foot is about the APP, not about a session: the inbox,
-// the tasks and settings. The version used to sit here too and, with a newer
-// release out, its chip ("v0.42.0-19-gfc45cedc ↑ v0.44.0") broke onto three
-// lines and pushed the doors aside. It moved to Settings; the gear carries a
-// dot when there is an update, and says so in its name, not only in colour.
+// shortVersion — the leading semver of the running build ("v0.49.0" out of
+// "v0.49.0-19-gfc45cedc"). The foot has one mono line for it; the full string
+// lives in Settings › About and in this line's tooltip.
+export function shortVersion(version) {
+  const m = /^v?(\d+\.\d+\.\d+)/.exec(version?.current || "");
+  return m ? `v${m[1]}` : "";
+}
+
+// SidebarDoors — the three places that are not a session, as equal chips under
+// the head: For you, Events, Tasks. They used to be a row at the top of the
+// list and two buttons in the foot; together they are one strip you can reach
+// without scrolling, also when the inbox has taken the list.
 //
-// Tasks is a door like Inbox, always there (notes are yours to write even
-// when no agent asked for anything). Its number counts only the requests
-// agents made that are still open, in grey: a request is not an alarm.
-export function SidebarFoot({
+// Counts are small badges on the chip's corner. For you and Events are amber
+// ("waiting on you"); Tasks is grey: a request from an agent is not an alarm.
+//
+// wake-on-event: Events appears once anything has ever arrived — a permanent
+// icon for someone with no hooks configured would be chrome that never does
+// anything. It also appears when the inbox could NOT be read: with no list
+// there is no way to know that nothing arrived, and hiding the door would hide
+// the failure too. Tasks is always there (notes are yours to write even when
+// no agent asked for anything).
+export function SidebarDoors({
+  forYou = {},
   inboxVisible = false, inboxOpen = false, inboxCount = 0, onInbox,
   tasksCount = 0, tasksOpen = false, onTasks,
-  version = null, onSettings, providerAttention = 0,
+  phone = false,
 }) {
-  const update = updateAvailable(version);
-  // Two separate reasons to open Settings, each said in words: a provider
-  // that needs the owner (red) and a newer release (the yellow dot).
-  const reasons = [
-    providerAttention > 0 ? attentionLabel(providerAttention) : "",
-    update ? `update available: ${version.latest}` : "",
-  ].filter(Boolean);
-  const gearLabel = reasons.length ? `Settings, ${reasons.join(", ")}` : "Settings";
   return (
-    <div class="zl-side-foot">
-      {/* wake-on-event: the door appears once anything has ever arrived — a
-          permanent icon for someone with no hooks configured would be chrome
-          that never does anything. It also appears when the inbox could NOT
-          be read: with no list there is no way to know that nothing arrived,
-          and hiding the door would hide the failure too. */}
+    <nav class="zl-doors" aria-label="Places">
+      <ForYouDoor n={forYou.n} news={forYou.news} on={forYou.on} phone={phone} onOpen={forYou.onOpen} />
       {inboxVisible && (
         <button
           type="button"
@@ -183,25 +188,168 @@ export function SidebarFoot({
         >
           <TasksGlyph />
           Tasks
-          {tasksCount > 0 && <span class="tk-door-n zl-data">{tasksCount}</span>}
+          {tasksCount > 0 && <span class="tk-door-n zl-data">{tasksCount > 99 ? "99+" : tasksCount}</span>}
         </button>
       )}
-      <div class="zl-side-app">
-        <button
-          type="button"
-          class={`zl-gear${update ? " has-update" : ""}${providerAttention > 0 ? " has-attn" : ""}`}
-          aria-label={gearLabel}
-          title={gearLabel}
-          onClick={onSettings}
-        >
-          <GearIcon />
-          {update && <span class="tk-gear-dot" aria-hidden="true" />}
-          {providerAttention > 0 && (
-            <span class="zl-gear-attn zl-data" aria-hidden="true">{providerAttention > 9 ? "9+" : providerAttention}</span>
-          )}
-        </button>
-      </div>
+    </nav>
+  );
+}
+
+// SidebarFoot — the foot is about the APP, not about a session: Settings on
+// the left, the short version on the right. The full version string
+// ("v0.42.0-19-gfc45cedc ↑ v0.44.0") broke onto three lines here once and
+// pushed the doors aside; now it is the leading semver on one ellipsised mono
+// line, the rest in Settings › About. The gear carries a dot when there is an
+// update, and says so in its name, not only in colour.
+export function SidebarFoot({ version = null, onSettings, providerAttention = 0 }) {
+  const update = updateAvailable(version);
+  // Two separate reasons to open Settings, each said in words: a provider
+  // that needs the owner (red) and a newer release (the yellow dot).
+  const reasons = [
+    providerAttention > 0 ? attentionLabel(providerAttention) : "",
+    update ? `update available: ${version.latest}` : "",
+  ].filter(Boolean);
+  const gearLabel = reasons.length ? `Settings, ${reasons.join(", ")}` : "Settings";
+  const short = shortVersion(version);
+  return (
+    <div class="zl-side-foot">
+      <button
+        type="button"
+        class={`zl-gear${update ? " has-update" : ""}${providerAttention > 0 ? " has-attn" : ""}`}
+        aria-label={gearLabel}
+        title={gearLabel}
+        onClick={onSettings}
+      >
+        <GearIcon />
+        <span class="zl-gear-word">Settings</span>
+        {update && <span class="tk-gear-dot" aria-hidden="true" />}
+        {providerAttention > 0 && (
+          <span class="zl-gear-attn zl-data" aria-hidden="true">{providerAttention > 9 ? "9+" : providerAttention}</span>
+        )}
+      </button>
+      {short && <span class="zl-ver zl-data" title={version.current}>{short}</span>}
     </div>
+  );
+}
+
+// OrderSwitch — how the list is ordered, as a small text button ("Recent ⌄")
+// that opens two choices. It sits on the Active heading because that is the
+// list it orders; in By project there is no such heading and it is a thin row
+// of its own. Outside click and Escape close it, focus returns to the button.
+function OrderSwitch({ mode, onMode }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const current = ORDERS.find(([id]) => id === mode) || ORDERS[0];
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const outside = (e) => { if (!rootRef.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener("pointerdown", outside);
+    // Focus lands on the chosen item so the arrow keys and Escape work.
+    requestAnimationFrame(() => menuRef.current?.querySelector('[aria-checked="true"]')?.focus());
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") {
+      // Stopped here: the phone drawer closes itself on Escape too.
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = [...menuRef.current.querySelectorAll('[role="menuitemradio"]')];
+    const at = items.indexOf(document.activeElement);
+    items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+  };
+
+  return (
+    <span class="zl-order" ref={rootRef}>
+      <button
+        type="button"
+        ref={triggerRef}
+        class="zl-order-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Session order: ${current[1]}`}
+        onClick={() => setOpen(!open)}
+      >
+        {current[1]}
+        <ChevronDown size={13} aria-hidden="true" />
+      </button>
+      {open && (
+        <div class="zl-order-menu" role="menu" aria-label="Session order" ref={menuRef} onKeyDown={onKeyDown}>
+          {ORDERS.map(([id, label, hint, Icon]) => (
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={id === mode}
+              aria-label={hint}
+              title={label}
+              class="zl-order-item"
+              key={id}
+              onClick={() => { setOpen(false); if (id !== mode) onMode?.(id); }}
+            >
+              <Icon />
+              {label}
+              {id === mode && <Check size={15} class="zl-order-check" aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+// RowActionsSheet — what the phone's long press opens: the ⋯ menu's actions as
+// a bottom sheet titled with the row. One sheet at a time is the Sheet
+// component's own rule (decisions/hojas-en-movil.md). Delete keeps its two
+// steps: the first tap only asks, the confirmed label deletes.
+function RowActionsSheet({ target, open, onClose, handlers }) {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  useEffect(() => { if (!open) setConfirmingDelete(false); }, [open]);
+  if (!target) return null;
+  const { owner, item } = target;
+  const session = owner ? { id: item.id, saved: item.session_state === "saved" } : item;
+  const actions = cardMenuActions({
+    session,
+    owner,
+    onClose: owner ? () => handlers.onCloseOwner?.(item) : handlers.onCloseSession,
+    onReopen: owner ? () => handlers.onOpenOwner?.(item) : handlers.onReopenSession,
+    onDelete: handlers.onDeleteSession,
+    onCall: owner && handlers.onCallOwner ? () => handlers.onCallOwner(item) : undefined,
+    callState: owner ? handlers.ownerCall(item) : "",
+    confirmingDelete,
+    onAskDelete: () => setConfirmingDelete(true),
+  });
+  const run = (action) => {
+    if (action.closeOnClick !== false) onClose();
+    action.onClick();
+  };
+  return (
+    <Sheet open={open} onClose={onClose} title={owner ? item.name : item.title} class="rs-sheet">
+      <div class="rs-actions" role="menu">
+        {actions.map(({ id, icon: Icon, label, danger, disabled, title }) => (
+          <button
+            type="button"
+            role="menuitem"
+            class={`rs-action${danger ? " is-danger" : ""}`}
+            key={id}
+            disabled={disabled}
+            title={title}
+            onClick={() => run(actions.find((a) => a.id === id))}
+          >
+            {Icon && <Icon size={18} aria-hidden="true" />}
+            {label}
+          </button>
+        ))}
+      </div>
+    </Sheet>
   );
 }
 
@@ -258,10 +406,10 @@ function ClosedOwnersHead({ closed, open, onToggle, phone, label = "closed", fac
   );
 }
 
-function ClosedOwnerRow({ owner, phone, active, onOpen, onClose }) {
+function ClosedOwnerRow({ owner, phone, active, onOpen, onClose, press }) {
   const age = closedAge(owner.updated);
   return (
-    <div class="zl-session is-menu ofl-omenu ofl-cslot" data-owner={owner.id}>
+    <div class="zl-session is-menu ofl-omenu ofl-cslot" data-owner={owner.id} {...press}>
       <span class="zl-row-slot">
         <button
           type="button"
@@ -275,7 +423,7 @@ function ClosedOwnerRow({ owner, phone, active, onOpen, onClose }) {
           {age && <span class="ofl-crow-age zl-row-when zl-data">{age}</span>}
         </button>
       </span>
-      {onClose && <OwnerMenu owner={owner} onClose={onClose} onReopen={onOpen} />}
+      {onClose && !phone && <OwnerMenu owner={owner} onClose={onClose} onReopen={onOpen} />}
     </div>
   );
 }
@@ -353,6 +501,21 @@ export function Sidebar({
   const [expandedProjects, setExpandedProjects] = useState(() => new Set());
   const [showAllSaved, setShowAllSaved] = useState(false);
   const hasMenu = !!(onCloseSession || onReopenSession || onDeleteSession);
+  // On a phone there is no hover to reveal a ⋯ on every row: the row's actions
+  // open from a long press instead, as a bottom sheet (RowActionsSheet).
+  const [sheet, setSheet] = useState(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const bindPress = useLongPress((key) => {
+    const id = key.slice(2);
+    const item = key.startsWith("o:")
+      ? owners.find((o) => o.id === id)
+      : [...newResults, ...active, ...saved].find((x) => x.id === id);
+    if (!item) return;
+    setSheet({ owner: key.startsWith("o:"), item });
+    setSheetOpen(true);
+  }, { enabled: phone });
+  const sessionPress = (id) => (hasMenu ? bindPress(`s:${id}`) : {});
+  const ownerPress = (id) => (onCloseOwner ? bindPress(`o:${id}`) : {});
   const voiceCall = useStore((s) => s.voiceCall);
   const forYouN = useStore(forYouCount);
   const forYouNews = useStore(unreadNewsCount);
@@ -406,6 +569,7 @@ export function Sidebar({
       key={`owner:${owner.id}`}
       data-flip={`owner:${owner.id}`}
       data-owner={owner.id}
+      {...ownerPress(owner.id)}
     >
       <OwnerRow
         owner={owner}
@@ -413,7 +577,7 @@ export function Sidebar({
         onOpen={onOpenOwner}
         call={ownerCall(owner)}
       />
-      {onCloseOwner && <OwnerMenu owner={owner} onClose={onCloseOwner} onReopen={onOpenOwner} onCall={callable && owner.session_id ? onCallOwner : undefined} callState={ownerCall(owner)} />}
+      {onCloseOwner && !phone && <OwnerMenu owner={owner} onClose={onCloseOwner} onReopen={onOpenOwner} onCall={callable && owner.session_id ? onCallOwner : undefined} callState={ownerCall(owner)} />}
     </div>
   );
   // The owner on screen is never hidden inside a fold.
@@ -440,7 +604,7 @@ export function Sidebar({
   const listRef = useFlip([order, inboxOpen, collapsedProjects, collapsedSections, expandedProjects, showAllSaved]);
 
   const row = (s, underProject = false) => (
-    <div class={`zl-session${hasMenu ? " is-menu" : ""}`} key={s.id} data-flip={s.id}>
+    <div class={`zl-session${hasMenu ? " is-menu" : ""}`} key={s.id} data-flip={s.id} {...sessionPress(s.id)}>
       <SessionRow
         title={s.title}
         state={s.state || (s.saved ? "saved" : "idle")}
@@ -458,7 +622,7 @@ export function Sidebar({
         origin={s.origin}
         onClick={() => onSelectSession?.(s.id)}
       />
-      {hasMenu && (
+      {hasMenu && !phone && (
         <SessionCardMenu
           session={s}
           onClose={onCloseSession}
@@ -505,40 +669,29 @@ export function Sidebar({
               <SearchIcon />
             </span>
           )}
-          {/* Two icons at the end of the head, not a band across the list.
-              A control for the list's arrangement does not deserve a line of
-              its own -- the sidebar is narrow and every row of it is worth
-              more than a switch touched once a month. The labels survive as
-              the tooltip and the accessible name. */}
           {/* New is a "+" in the head rather than a filled bar across the
               bottom. Starting a session is frequent but it is not the reason
               the sidebar exists -- the list is -- and a full-width accent
               button spent a whole row, plus the eye's first stop, on an action
               the palette also offers. As an icon it sits with the other things
               you DO here, and the list gets the room back. */}
-          {!inboxOpen && (
-            <button type="button" class="zl-side-add" onClick={onNewSession} title="New session" aria-label="New session">
-              <PlusIcon />
-            </button>
-          )}
-          <div class={`zl-view is-${mode}`} role="radiogroup" aria-label="Session order">
-            {ORDERS.map(([id, label, hint, Icon]) => (
-              <button
-                type="button"
-                role="radio"
-                aria-checked={id === mode}
-                aria-label={hint}
-                title={label}
-                class={`zl-view-b${id === mode ? " is-on" : ""}`}
-                onClick={() => onMode?.(id)}
-                key={id}
-              >
-                <Icon />
-              </button>
-            ))}
-          </div>
+          <button type="button" class="zl-side-add" onClick={onNewSession} title="New session" aria-label="New session">
+            <PlusIcon />
+          </button>
         </div>
       )}
+
+      <SidebarDoors
+        forYou={{ n: forYouN, news: forYouNews, on: forYouOn, onOpen: onForYou || toggleForYouView }}
+        inboxVisible={inboxVisible}
+        inboxOpen={inboxOpen}
+        inboxCount={inboxCount}
+        onInbox={onInbox}
+        tasksCount={tasksCount}
+        tasksOpen={tasksOpen}
+        onTasks={onTasks}
+        phone={phone}
+      />
 
       {inboxOpen ? (
         <div class="zl-list is-inbox">
@@ -557,7 +710,12 @@ export function Sidebar({
         </div>
       ) : (
         <div class="zl-list" ref={listRef}>
-          <ForYouDoor n={forYouN} news={forYouNews} on={forYouOn} phone={phone} onOpen={onForYou || toggleForYouView} />
+          {/* Where the order is switched when no Active heading carries it:
+              By project has none, and Recent has none while nothing is
+              active. */}
+          {(groupByProject || restActive.length === 0) && (
+            <div class="zl-order-row"><OrderSwitch mode={mode} onMode={onMode} /></div>
+          )}
 
           {hitCount === 0 && (
             <button type="button" class="zl-empty-new" onClick={onNewSession}>
@@ -616,6 +774,7 @@ export function Sidebar({
                       <div
                         class={`zl-session${onCloseOwner ? " is-menu ofl-omenu" : ""}`}
                         data-owner={sectionOwner.id}
+                        {...ownerPress(sectionOwner.id)}
                       >
                         <OwnerRow
                           owner={sectionOwner}
@@ -624,7 +783,7 @@ export function Sidebar({
                           onOpen={onOpenOwner}
                           call={ownerCall(sectionOwner)}
                         />
-                        {onCloseOwner && (
+                        {onCloseOwner && !phone && (
                           <OwnerMenu
                             owner={sectionOwner}
                             onClose={onCloseOwner}
@@ -662,6 +821,11 @@ export function Sidebar({
                     open={ownersOpen}
                     dot={ownersDot}
                     onToggle={() => onToggleSection?.("owners", ownersOpen)}
+                    action={(
+                      <button type="button" class="ow-sec-add" aria-label="New owner" title="New owner" onClick={onNewOwner}>
+                        <PlusIcon />
+                      </button>
+                    )}
                   />
                   {ownersOpen && (
                     <>
@@ -697,6 +861,7 @@ export function Sidebar({
                                   active={owner.id === activeOwnerId}
                                   onOpen={onOpenOwner}
                                   onClose={onCloseOwner}
+                                  press={ownerPress(owner.id)}
                                 />
                               ))}
                             </div>
@@ -712,10 +877,6 @@ export function Sidebar({
                           One standing agent per project: it keeps the project's book and reads what its sessions report.
                         </p>
                       )}
-                      <button type="button" class="ow-newowner" onClick={onNewOwner}>
-                        <PlusIcon />
-                        New owner
-                      </button>
                     </>
                   )}
                 </>
@@ -737,6 +898,7 @@ export function Sidebar({
                     n={restActive.length}
                     open={activeOpen}
                     onToggle={() => onToggleSection?.("active", activeOpen)}
+                    action={<OrderSwitch mode={mode} onMode={onMode} />}
                   />
                   {activeOpen && restActive.map((s) => row(s))}
                 </>
@@ -763,18 +925,16 @@ export function Sidebar({
       )}
 
 
-      <SidebarFoot
-        inboxVisible={inboxVisible}
-        inboxOpen={inboxOpen}
-        inboxCount={inboxCount}
-        onInbox={onInbox}
-        tasksCount={tasksCount}
-        tasksOpen={tasksOpen}
-        onTasks={onTasks}
-        version={version}
-        providerAttention={providerAttention}
-        onSettings={onSettings}
-      />
+      <SidebarFoot version={version} providerAttention={providerAttention} onSettings={onSettings} />
+
+      {phone && (
+        <RowActionsSheet
+          target={sheet}
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          handlers={{ onCloseSession, onReopenSession, onDeleteSession, onCloseOwner, onOpenOwner, onCallOwner: callable ? onCallOwner : undefined, ownerCall }}
+        />
+      )}
     </aside>
   );
 }

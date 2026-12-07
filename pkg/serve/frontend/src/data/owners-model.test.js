@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import {
   bookTree, childGroup, childrenSummary, groupChildren, ownerDotState, ownerLine,
-  ownerOfSession, ownerRows, ownerRowState, ownersWaiting, ownerState,
+  ownerOfSession, ownerRows, ownerRowState, ownersWaiting, ownerSignal, ownerState,
   waitingChildren, worstOwnerState, splitOwners,
 } from "./owners-model.js";
 
@@ -232,12 +232,12 @@ test("a waiting child adds the amber clause beside the count, on the same line",
 // orphan separator, and an accessible name that does not say "live" either.
 test("the owner row drops its second line when there is nothing to say", () => {
   const src = readFileSync(new URL("../components/Owners/OwnerRow.jsx", import.meta.url), "utf8");
-  expect(src).toMatch(/\{\(lead \|\| \(tail && !tailBelow\)\) && \(\s*<span class="zl-row-l2">/);
-  expect(src).toMatch(/\{lead && tail && !tailBelow && <span class="ow-orow-sep"/);
+  expect(src).toMatch(/\{signal && \(\s*<span class="zl-row-l2">/);
   expect(src).not.toMatch(/ live`/);
   const all = ownerLine({ session_state: "idle", children: [idleChild, child({ id: "i2", state: "idle" })] });
   expect(all).toEqual({ lead: null, tail: "", stated: false });
   expect(ownerLine({ session_state: "idle", children: [] }).lead).toBe(null);
+  expect(ownerSignal({ session_state: "idle", children: [idleChild] })).toBe(null);
 });
 
 test("the owner detail reuses the row clauses and omits its stopped summary", () => {
@@ -253,15 +253,15 @@ test("the owner detail reuses the row clauses and omits its stopped summary", ()
   });
 });
 
-test("the owner row wears no mark per session and colours its clauses", () => {
+test("the owner row wears no mark per session and colours its one clause", () => {
   const src = readFileSync(new URL("../components/Owners/OwnerRow.jsx", import.meta.url), "utf8");
-  expect(src).toMatch(/tone-\$\{lead\?\.tone/);
-  expect(src).toMatch(/class="ow-orow-wait"/);
-  expect(src).toMatch(/<Dot state=\{ownerDotState\(owner\)\} \/>/);
+  expect(src).toMatch(/tone-\$\{signal\.tone\}/);
+  expect(src).toMatch(/<Dot state=\{SIGNAL_DOT\[signal\.tone\]\} \/>/);
   expect(src).not.toMatch(/children\.map/);
+  // One clause, two lines at most: no address line, no waiting tail.
+  expect(src).not.toMatch(/zl-row-l3|ow-orow-path|ow-orow-wait/);
   const css = readFileSync(new URL("../components/Owners/OwnerRow.css", import.meta.url), "utf8");
   expect(css).toMatch(/\.zl-row-brief\.tone-blue\s*\{\s*color:\s*var\(--blue\)/);
-  expect(css).toMatch(/\.ow-orow-wait\s*\{\s*color:\s*var\(--zl-yellow\)/);
 });
 
 test("a working owner reads blue, and its blocked children stay amber beside it", () => {
@@ -450,4 +450,46 @@ test("a request to talk brings a dormant owner back", () => {
     T, new Set(["o1"]),
   );
   expect(splitOwners(rows, T).dormant).toEqual([]);
+});
+
+// ownerSignal: waiting > unread > working > nothing.
+test("ownerSignal says an owner's own question first, in amber", () => {
+  const owner = { session_state: "permission", ownReason: "Needs your answer", unseen: true, children: [running] };
+  expect(ownerSignal(owner)).toEqual({ text: "Needs your answer", tone: "yellow" });
+  expect(ownerSignal({ session_state: "permission", children: [] })).toEqual({ text: "Asks you", tone: "yellow" });
+});
+
+test("ownerSignal: wants to talk and blocked children are waiting on you", () => {
+  expect(ownerSignal({ session_state: "idle", wantsToTalk: true, children: [] }))
+    .toEqual({ text: "wants to talk", tone: "yellow" });
+  expect(ownerSignal({ session_state: "idle", children: [waiting] }))
+    .toEqual({ text: "1 needs you", tone: "yellow" });
+  expect(ownerSignal({ session_state: "idle", children: [waiting, child({ id: "w2", state: "error" })] }))
+    .toEqual({ text: "2 need you", tone: "yellow" });
+  const locked = child({ id: "l", state: "permission", lock: true });
+  expect(ownerSignal({ session_state: "idle", children: [locked] }))
+    .toEqual({ text: "1 needs a password", tone: "yellow" });
+  expect(ownerSignal({ session_state: "idle", children: [locked, { ...locked, id: "l2" }] }))
+    .toEqual({ text: "2 need a password", tone: "yellow" });
+});
+
+test("ownerSignal: waiting beats unread and working", () => {
+  expect(ownerSignal({ session_state: "idle", unseen: true, children: [waiting, running] }).tone).toBe("yellow");
+});
+
+test("ownerSignal: an unread owner is mauve and beats working", () => {
+  expect(ownerSignal({ session_state: "idle", unseen: true, children: [running] }))
+    .toEqual({ text: "Finished · unread", tone: "mauve" });
+});
+
+test("ownerSignal: working counts running and background children, else says Working", () => {
+  expect(ownerSignal({ session_state: "idle", children: [running, child({ id: "b", background: true })] }))
+    .toEqual({ text: "2 working", tone: "blue" });
+  expect(ownerSignal({ session_state: "running", children: [] })).toEqual({ text: "Working", tone: "blue" });
+});
+
+test("ownerSignal is null when everything is stopped, parked owners included", () => {
+  expect(ownerSignal({ session_state: "idle", children: [idleChild] })).toBe(null);
+  expect(ownerSignal({ session_state: "idle", children: [] })).toBe(null);
+  expect(ownerSignal({ session_state: "saved", children: [running] })).toBe(null);
 });

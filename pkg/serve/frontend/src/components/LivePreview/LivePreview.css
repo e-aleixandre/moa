@@ -117,6 +117,9 @@
    pressing it is how the URL changes. */
 .live-preview-address {
   flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
   height: 36px;
   padding: 0 10px;
@@ -281,8 +284,18 @@
    Inspect button is how it ends. */
 .live-preview-dock-hint,
 .live-preview-dock-write:not(.is-icon) {
-  min-width: 132px;
   justify-content: center;
+}
+/* Nine items in 374px: the separators and the grip give back a few pixels so
+   Write and Close both fit at 390px wide. */
+.live-preview-dock:not(.is-vertical) .live-preview-bar-sep {
+  margin: 0 2px;
+}
+.live-preview-dock:not(.is-vertical) .live-preview-dock-grip {
+  width: 24px;
+}
+.live-preview-dock-write:not(.is-icon) {
+  padding: 0 10px;
 }
 .live-preview-dock-hint {
   flex: none;
@@ -290,7 +303,7 @@
   align-items: center;
   height: 44px;
   margin-left: 2px;
-  padding: 0 12px;
+  padding: 0 8px;
   color: var(--zl-t2);
   font-size: var(--zl-fs-body);
   font-weight: 500;
@@ -518,14 +531,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.live-preview-card.is-error .live-preview-setup-title::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--zl-red);
 }
 .live-preview-setup-hint {
   margin: 0;
@@ -1136,4 +1141,119 @@
     width: calc(100% - var(--space-3) * 2);
     bottom: max(var(--space-3), var(--shell-bottom));
   }
+}
+
+/* ── Status: the dot and word say whether the dev server answers ─────────── */
+.lp-live {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.lp-live.is-green { background: var(--zl-green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--zl-green) 20%, transparent); }
+.lp-live.is-amber { background: var(--zl-yellow); }
+.lp-live.is-red { background: var(--zl-red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--zl-red) 20%, transparent); }
+.lp-pill-status {
+  flex: none;
+  font-family: var(--font);
+  font-size: var(--zl-fs-meta);
+  color: var(--zl-t3);
+}
+.live-preview-address-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Phone: always-visible address pill over the app, top-left. It is a
+   button because tapping it is how the URL changes. */
+.lp-pill {
+  position: absolute;
+  top: max(var(--space-3), env(safe-area-inset-top));
+  left: var(--space-3);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - var(--space-6));
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--zl-sheet) 90%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--zl-rim-2);
+  color: var(--zl-t1);
+  font-family: var(--mono);
+  font-size: var(--zl-fs-meta);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lp-pill-addr {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lp-pill:focus-visible {
+  outline: 2px solid var(--zl-accent);
+  outline-offset: 2px;
+}
+/* A dock resting at the top owns that edge: the pill steps below it. */
+.live-preview-stage.dock-at-top .lp-pill {
+  top: calc(max(var(--space-3), env(safe-area-inset-top)) + 56px);
+}
+
+/* Dev server stopped: the app stays visible but dimmed, and the card never
+   covers the dock (z-index below it), so Back and Inspect still work. */
+.lp-stopped {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: color-mix(in srgb, var(--zl-canvas) 70%, transparent);
+  pointer-events: none;
+}
+.lp-stopped-card {
+  pointer-events: auto;
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px 20px;
+  border-radius: 20px;
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim-2), var(--zl-shadow-pop);
+}
+.lp-stopped-card > svg {
+  color: var(--zl-red);
+}
+.lp-stopped-card h2 {
+  margin: 0;
+  color: var(--zl-t1);
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.lp-stopped-card p {
+  margin: 0;
+  color: var(--zl-t3);
+  line-height: 1.5;
+}
+.lp-stopped-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.lp-stopped-actions button {
+  min-height: 44px;
+}
+
+.live-preview-card.is-error .live-preview-setup-title > svg {
+  color: var(--zl-red);
+  flex: none;
 }

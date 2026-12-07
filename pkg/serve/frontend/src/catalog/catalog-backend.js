@@ -192,6 +192,28 @@ function updatePinned(ids, id, pinned) {
   return ids.filter((x) => x !== id);
 }
 
+
+const LAB_SID = "catalog-session";
+const labFile = (id, name, title, mime, size, mins, description = "", available = true) => ({
+  id, name, title, mime, size, description, available,
+  url: `/api/sessions/${LAB_SID}/files/${id}`,
+  created_at: new Date(Date.now() - mins * 60000).toISOString(),
+  updated_at: new Date(Date.now() - mins * 60000).toISOString(),
+});
+const LAB_ARTIFACTS = [
+  labFile("f1", "propuesta-sidebar.md", "Sidebar proposal", "text/markdown", 4200, 12, "Rows, doors and head"),
+  labFile("f2", "report.html", "Coverage report", "text/html", 18400, 55),
+  labFile("f3", "schema.sql", "Migration draft", "text/plain", 2100, 190),
+  labFile("f4", "captura-drawer.png", "Drawer screenshot", "image/png", 88000, 1500, "", false),
+  labFile("f5", "notas.md", "Meeting notes", "text/markdown", 900, 2900),
+];
+const LAB_ARTIFACT_BODIES = {
+  f1: "# Sidebar proposal\n\nOne grammar for status: **waiting** beats **unread** beats **working**.\n\n## Rows\n\n- Two lines at most\n- No folder name on owner rows\n- No `...` on every row\n\n## Doors\n\nFor you, Events and Tasks share one strip under the head.\n\n> Design for the thumb first.\n",
+  f2: "<html><body style='font-family:sans-serif;padding:16px;background:#fff'><h2>Coverage</h2><p>pkg/serve 81%</p><p>pkg/owner 74%</p></body></html>",
+  f3: "ALTER TABLE tasks ADD COLUMN scheduled_at TEXT;\nCREATE INDEX idx_tasks_sched ON tasks(scheduled_at);\n",
+  f5: "# Meeting notes\n\nNothing decided yet.\n",
+};
+
 // catalogResponse is the pure dispatcher. Unknown /api reads return {} so a
 // new chrome call does not 404 the lab; unknown writes succeed empty. Tests
 // pass a session map; the running lab passes the store.
@@ -199,6 +221,18 @@ export function catalogResponse(method, path, body = null, sessions = CATALOG_SE
   const p = pathnameOf(path);
   const m = method.toUpperCase();
 
+  // Lab-only artifacts: ?af=empty|error drives the two states a healthy
+  // fixture never reaches. The file bodies come back as text (__text).
+  const af = typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("af") || "";
+  if (m === "GET" && /^\/api\/sessions\/[^/]+\/artifacts$/.test(p)) {
+    if (af === "error") return { __status: 500, error: "boom" };
+    return { artifacts: af === "empty" ? [] : LAB_ARTIFACTS };
+  }
+  const fileHit = m === "GET" && p.match(/^\/api\/sessions\/[^/]+\/files\/([^/]+)$/);
+  if (fileHit) {
+    const body = LAB_ARTIFACT_BODIES[fileHit[1]];
+    return body === undefined ? { __status: 410, error: "gone" } : { __text: body };
+  }
   if (m === "GET" && p === "/api/models") return CATALOG_MODELS;
   if (m === "GET" && p === "/api/capabilities") return CATALOG_CAPS;
   if (m === "GET" && p === "/api/usage") return CATALOG_USAGE;
@@ -507,6 +541,9 @@ export function installCatalogBackend({ getSessions } = {}) {
     const payload = catalogResponse(method, url, parsed, sessionsOf());
     if (payload === undefined) return orig(input, init);
     if (payload === null) return new Response(null, { status: 204 });
+    if (payload && typeof payload === "object" && typeof payload.__text === "string") {
+      return new Response(payload.__text, { status: 200, headers: { "Content-Type": "text/plain" } });
+    }
     // A fixture may ask for a REFUSAL rather than a body: the devices list is
     // 403 for a paired device by policy, and a lab that can only answer 200
     // cannot show that state at all.

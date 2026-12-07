@@ -13,8 +13,9 @@ export function suggestPublicURL(location, port) {
   return `${protocol}//${bracketed}:${port}`;
 }
 
-export async function fetchPreviewStatus(fetchImpl = fetch) {
-  const response = await fetchImpl("/api/preview/target", { cache: "no-store", credentials: "same-origin" });
+// probe asks the backend to also dial the dev server (`target_reachable`).
+export async function fetchPreviewStatus(fetchImpl = fetch, { probe = false } = {}) {
+  const response = await fetchImpl(probe ? "/api/preview/target?probe=1" : "/api/preview/target", { cache: "no-store", credentials: "same-origin" });
   if (!response.ok) throw new Error("preview status failed");
   return response.json();
 }

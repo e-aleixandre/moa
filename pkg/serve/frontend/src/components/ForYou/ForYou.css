@@ -80,24 +80,19 @@
 
 .fy-empty { padding: 48px 16px; text-align: center; color: var(--zl-t3); }
 
-/* The door: the first row of the sidebar. */
+/* The door: the first chip of the sidebar's strip of doors (Sidebar.css
+   `.zl-doors` gives it the chip box and the corner badge). Amber, like every
+   "waiting on you". */
 .fy-door {
-  display: flex; align-items: center; gap: 10px; width: calc(100% - 12px); margin: 4px 6px 6px;
-  min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--zl-r-md);
-  background: transparent; color: var(--zl-t2); font-family: inherit; font-size: var(--zl-fs-body); font-weight: 500;
-  text-align: left; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  background: transparent; color: var(--zl-t2); font-family: inherit; font-size: var(--zl-fs-meta); font-weight: 500;
+  cursor: pointer;
 }
-.fy-door.is-phone { min-height: 44px; }
-.fy-door:hover { background: var(--zl-hi); color: var(--zl-t1); }
-.fy-door.is-on { background: var(--zl-raised); color: var(--zl-t1); box-shadow: var(--zl-rim); }
 .fy-door.has-items { color: var(--zl-t1); }
 .fy-door-ico { display: inline-flex; color: var(--zl-t3); }
 .fy-door.has-items .fy-door-ico { color: var(--zl-yellow); }
-.fy-door-label { flex: 1; }
-.fy-door-n {
-  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: inline-grid; place-items: center;
-  background: var(--zl-yellow); color: #1b1b25; font-size: var(--zl-fs-micro); font-weight: 600;
-}
+.fy-door-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fy-door-n { color: #1b1b25; }
 
 /* One question: the row's title already is the question. */
 .fy-body.is-single .ask .ask-q { display: none; }

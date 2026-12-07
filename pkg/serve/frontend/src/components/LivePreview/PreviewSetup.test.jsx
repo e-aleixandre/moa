@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { PreviewErrorBanner, PreviewRecoveryNotice, PreviewURLSetup } from "./PreviewSetup.jsx";
+import { PreviewErrorBanner, PreviewRecoveryNotice, PreviewStopped, PreviewURLSetup } from "./PreviewSetup.jsx";
 
 const find = (node, predicate) => {
   if (!node || typeof node !== "object") return null;
@@ -80,4 +80,19 @@ test("a disconnected bridge offers an explicit return to the configured app", ()
   expect(textOf(action)).toBe("Return to app");
   action.props.onClick();
   expect(returned).toBe(1);
+});
+
+test("a stopped dev server names the address and offers Try again first, then Change URL", () => {
+  let retried = 0;
+  let changed = 0;
+  const tree = PreviewStopped({ address: "localhost:5173", onRetry: () => { retried += 1; }, onChangeURL: () => { changed += 1; } });
+  expect(textOf(tree)).toContain("localhost:5173 stopped answering");
+  expect(textOf(tree)).toContain("Start the dev server again, or point to another address.");
+  const retry = byClass(tree, "lp-stopped-retry");
+  expect(textOf(retry)).toBe("Try again");
+  retry.props.onClick();
+  const change = byClass(tree, "lp-stopped-change");
+  expect(textOf(change)).toBe("Change URL");
+  change.props.onClick();
+  expect([retried, changed]).toEqual([1, 1]);
 });

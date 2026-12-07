@@ -86,28 +86,9 @@
   line-height: 16px;
 }
 .af-row-flag { color: var(--zl-yellow); font-family: var(--mono); font-size: var(--zl-fs-meta); line-height: 16px; }
-/* Share (and Inspect) live at the row's end and stay in the tree and
-   tabbable — only visually quiet until the row is pointed at or a key lands
-   on them. On touch there is no pointing, so they simply show. */
-.af-row-acts {
-  position: absolute;
-  top: 50%;
-  right: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  transform: translateY(-50%);
-}
-@media (hover: hover) {
-  .af-row-acts .af-icon-button { opacity: 0; transition: opacity var(--motion-hover) var(--zl-ease), background var(--motion-hover) var(--zl-ease), color var(--motion-hover) var(--zl-ease); }
-  .af-row:hover .af-row-acts .af-icon-button,
-  .af-row:focus-within .af-row-acts .af-icon-button { opacity: 1; }
-}
-.af-row-acts .af-icon-button:focus-visible { opacity: 1; }
-/* Share is always there, so its room is always reserved: a long description
-   must never run under it. An HTML row adds Inspect and takes a second slot. */
-.af-row .af-row-open { padding-right: 52px; }
-.af-row:has(.af-row-acts .af-icon-button + .af-icon-button) .af-row-open { padding-right: 90px; }
+/* The age closes the row on the right; it is data, so it stays in the mono
+   voice and never wraps. */
+.af-row-age { flex: none; align-self: flex-start; padding-top: 2px; color: var(--zl-t4); font-family: var(--mono); font-size: var(--zl-fs-meta); font-variant-numeric: tabular-nums; line-height: 16px; }
 
 /* ── Controls ───────────────────────────────────────────────────────────── */
 .af-icon-button,
@@ -203,12 +184,11 @@
 .af-head-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 /* The word "Artifacts" never truncates; the origin after it is what gives way. */
 .af-head-name { flex: none; overflow: hidden; color: var(--zl-t1); font-size: var(--zl-fs-title); font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; text-overflow: ellipsis; }
-.af-head-file .af-head-name { flex: 0 1 auto; }
-.af-head-file .af-head-name { color: var(--zl-t2); font-family: var(--mono); font-size: var(--zl-fs-meta); font-weight: 400; letter-spacing: 0; }
-.af-head-file > svg { flex: none; color: var(--zl-t3); }
-.af-nav-button { min-width: 28px; min-height: 28px; padding: 4px; }
-.af-nav-button:disabled { opacity: .32; cursor: default; }
-.af-head-position { flex: none; color: var(--zl-t4); font-family: var(--mono); font-size: var(--zl-fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.af-head-heading { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.af-head-file .af-head-name { flex: 0 1 auto; min-width: 0; }
+/* name · size · age: data, so mono and one truncated line. */
+.af-head-sub { overflow: hidden; color: var(--zl-t4); font-family: var(--mono); font-size: var(--zl-fs-meta); line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
+.af-head.is-reader { min-height: 60px; }
 .af-head-count { color: var(--zl-t4); font-family: var(--mono); font-size: var(--zl-fs-meta); font-variant-numeric: tabular-nums; }
 .af-head-origin { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--zl-t4); font-size: var(--zl-fs-meta); white-space: nowrap; text-overflow: ellipsis; }
 .af-head-origin::before { margin-right: 8px; color: var(--zl-line-2); content: '·'; }
@@ -217,13 +197,13 @@
 .af-drawer.is-mobile .af-head { min-height: 52px; padding-top: calc(var(--shell-top) + 6px); padding-bottom: 4px; border-bottom: 1px solid var(--zl-line); }
 .af-drawer.is-mobile .af-icon-button,
 .af-drawer.is-mobile .af-back { min-width: 44px; min-height: 44px; }
-.af-drawer.is-mobile .af-nav-button { min-width: 36px; min-height: 44px; }
 .af-drawer.is-mobile .af-back { margin-left: -4px; }
 .af-drawer.is-mobile .af-row-open { min-height: 64px; }
 
 /* ── Collection ─────────────────────────────────────────────────────────── */
 .af-list-content { flex: 1; min-height: 0; padding: 16px 16px 32px; overflow: auto; overscroll-behavior: contain; }
 .af-search { margin: 4px 0 12px; }
+.af-search input::-webkit-search-cancel-button { display: none; }
 .af-search .af-icon-button { min-width: 32px; min-height: 32px; padding: 0; }
 /* Days, not a pile: the sidebar's group heading (uppercase meta, count in
    mono), then one raised plane cut by hairlines. The rim belongs to the day,
@@ -257,6 +237,50 @@
 .af-empty h2 { margin: 0; color: var(--zl-t2); font-size: var(--zl-fs-title); font-weight: 500; }
 .af-empty p { max-width: 260px; margin: 8px auto 12px; font-size: var(--zl-fs-meta); line-height: 1.5; }
 .af-empty-actions { display: flex; align-items: center; justify-content: center; gap: 12px; }
+
+/* States that end in an action: the button is the way out, so it is a real
+   44px target, not a text link. */
+.af-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 40px 24px; color: var(--zl-t3); text-align: center; }
+.af-state.is-inline { flex: none; padding: 32px 24px; }
+.af-state > svg { margin-bottom: 8px; color: var(--zl-t4); }
+.af-state h2 { margin: 0; color: var(--zl-t1); font-size: var(--zl-fs-title); font-weight: 600; }
+.af-state p { max-width: 280px; margin: 0 0 8px; font-size: var(--zl-fs-meta); line-height: 1.5; }
+.af-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--zl-line-2);
+  border-radius: var(--zl-r-md);
+  background: var(--zl-control);
+  color: var(--zl-t1);
+  font: inherit;
+  font-size: var(--zl-fs-body);
+  font-weight: 500;
+  cursor: pointer;
+}
+.af-btn.is-primary { border-color: transparent; background: var(--zl-peach); color: var(--zl-peach-ink, #1e1e2e); font-weight: 600; }
+@media (hover: hover) { .af-btn:not(.is-primary):hover { background: var(--zl-hi); } }
+
+/* Bottom dock: the pager at thumb reach, beside the annotation controls
+   (DocNotesDock puts it first). Above the home indicator. */
+.af-dock { display: flex; align-items: center; flex: none; min-height: 56px; padding: 6px 12px calc(6px + var(--shell-bottom, 0px)); border-top: 1px solid var(--zl-line); background: var(--zl-raised); }
+.af-pager { display: inline-flex; align-items: center; flex: none; }
+.af-pager output { min-width: 44px; color: var(--zl-t3); font-family: var(--mono); font-size: var(--zl-fs-meta); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
+.af-pager .af-icon-button { min-width: 44px; min-height: 44px; }
+.af-pager .af-icon-button:disabled { opacity: .32; cursor: default; }
+.dn-dock.has-lead { gap: 6px; padding-top: 6px; padding-bottom: calc(6px + var(--shell-bottom, 0px)); }
+.dn-dock.has-lead .dn-btn,
+.dn-dock.has-lead .dn-tray { min-height: 44px; }
+.dn-dock.has-lead .dn-btn-icon { width: 44px; }
+@media (max-width: 440px) { .dn-dock.has-lead .dn-tray-t { display: none; } .dn-dock.has-lead .dn-tray { flex: none; } }
+
+/* The ⋯ menu in the head: 44px on touch, and its rows are as tall. */
+.af-head .action-menu-trigger { min-width: 36px; min-height: 36px; }
+.af-drawer.is-mobile .af-head .action-menu-trigger { min-width: 44px; min-height: 44px; }
+.af-head .action-menu-item { min-height: 44px; }
 
 /* ── Reader ─────────────────────────────────────────────────────────────── */
 .af-document-body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; background: var(--zl-canvas); }
@@ -310,3 +334,10 @@
 @keyframes af-backdrop-in { from { opacity: 0; } }
 @keyframes af-backdrop-out { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .af-drawer, .af-backdrop { animation: none; } }
+
+/* ── Right-panel tabs (desktop, both surfaces open) ─────────────────────── */
+.af-surface-tabs { flex: none; display: flex; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--zl-line); background: var(--zl-canvas); }
+.af-surface-tabs button { height: 40px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--zl-t3); font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.af-surface-tabs button:hover { color: var(--zl-t1); }
+.af-surface-tabs button.is-on { color: var(--zl-t1); border-bottom-color: var(--zl-accent); }
+.af-surface-tabs button:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }

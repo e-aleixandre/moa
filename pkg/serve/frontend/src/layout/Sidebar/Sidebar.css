@@ -64,8 +64,8 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 16px 12px 8px 20px;
+  gap: 4px;
+  padding: 14px 8px 4px 20px;
 }
 /* Inside the phone drawer the sidebar is a full-height surface starting at the
    physical top of the screen (the installed PWA runs under the status bar), so
@@ -76,7 +76,8 @@
   padding-top: calc(16px + var(--shell-top));
 }
 .zl-side-body .zl-side-title {
-  flex: none;
+  flex: 1;
+  min-width: 0;
   font-size: var(--zl-fs-display);
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -92,17 +93,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: var(--zl-r-md);
-  background: var(--zl-canvas);
-  box-shadow: var(--zl-rim);
-  color: var(--zl-t4);
-  transition: box-shadow var(--motion-exit-fast) var(--motion-ease), color var(--motion-exit-fast) var(--motion-ease);
+  background: transparent;
+  color: var(--zl-t2);
+  transition: background var(--motion-hover) ease, color var(--motion-hover) ease;
 }
-.zl-search:hover { color: var(--zl-t3); box-shadow: var(--zl-rim-2); }
-.zl-search:focus-within { box-shadow: 0 0 0 1px var(--zl-accent-line); color: var(--zl-t2); }
-.zl-search-ico { width: 15px; height: 15px; flex: none; }
+.zl-search:hover { background: var(--zl-hi); color: var(--zl-t1); }
+.zl-search-ico { width: 18px; height: 18px; flex: none; }
 /* The door to the palette, where a filter field used to be. Same recess, so
    the head keeps its shape: a thing you reach for, sunken enough never to
    compete with the raised things below it. */
@@ -116,7 +115,6 @@
 /* The chord, named beside the icon on desktop. The door widens by the chip
    (36px square -> a pill); the phone has no keyboard and keeps the square. */
 .zl-search-kbd {
-  margin-left: 3px;
   font: inherit;
   font-family: var(--mono);
   font-size: var(--zl-fs-meta);
@@ -125,9 +123,8 @@
   color: var(--zl-t4);
   white-space: nowrap;
 }
-.zl-search.is-door:has(.zl-search-kbd) { width: auto; padding: 0 6px 0 9px; }
+.zl-search.is-door:has(.zl-search-kbd) { width: auto; padding: 0 10px; gap: 6px; }
 .zl-search.is-door:hover .zl-search-kbd { color: var(--zl-t3); }
-.zl-search.is-door:hover { color: var(--zl-t2); }
 .zl-search.is-door:focus-visible {
   outline: 2px solid var(--zl-accent);
   outline-offset: -2px;
@@ -420,9 +417,17 @@ button.zl-group.is-proj:focus-visible {
 .zl-side-body:not(.is-phone) .zl-session.is-menu:focus-within .zl-row-when {
   opacity: 0;
 }
+/* No ⋯ on the phone (a long press opens the actions), so no 40px reserve on
+   the right. The rows are not text to select and the OS callout would fight
+   the long press. */
 .zl-side-body.is-phone .zl-row {
-  padding: 9px 40px 9px 12px;
+  padding: 9px 12px;
   min-height: 56px;
+}
+.zl-side-body.is-phone .zl-session {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .zl-side-body .session-card-menu .icon-button {
   border: 0;
@@ -450,52 +455,102 @@ button.zl-group.is-proj:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border: 0;
   border-radius: var(--zl-r-md);
-  background: transparent;
-  color: var(--zl-t3);
+  /* In the accent tint: it is the one thing in the head that CREATES. */
+  background: var(--zl-accent-dim);
+  color: var(--zl-accent);
   cursor: pointer;
   transition: background var(--motion-hover) ease, color var(--motion-hover) ease;
 }
 .zl-side-add svg { width: 18px; height: 18px; }
-/* A hair of air before the order control: "+" DOES something to the list and
-   the pair beside it only rearranges it. Touching implies one group. */
-.zl-side-add { margin-right: 2px; }
-.zl-side-add:hover { background: var(--zl-accent-dim); color: var(--zl-accent); }
+.zl-side-add:hover { background: var(--zl-accent-med); }
 .zl-side-add:active { background: var(--zl-accent-med); }
 .zl-side-add:focus-visible {
   outline: var(--focus-ring-width, 2px) solid var(--focus-ring, #cba6f7);
   outline-offset: var(--focus-ring-offset, 2px);
 }
 
+/* ── 3. Doors: For you · Events · Tasks ───────────────────────────────────
+   Equal chips under the head, on the list's 8px box gutter. The count is a
+   badge on the chip's top-right corner rather than a number inside the label,
+   so the three chips stay the same width whatever they carry. */
+.zl-doors {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px 4px;
+}
+.zl-doors > button {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  height: 40px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim);
+  color: var(--zl-t2);
+  font-family: inherit;
+  font-size: var(--zl-fs-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.zl-side-body.is-phone .zl-doors > button { height: 44px; }
+@media (hover: hover) {
+  .zl-doors > button:hover { background: var(--zl-control); color: var(--zl-t1); }
+}
+.zl-doors > button.is-on { background: var(--zl-control); color: var(--zl-t1); }
+.zl-doors > button:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring, #cba6f7);
+  outline-offset: var(--focus-ring-offset, 2px);
+}
+.zl-doors .zl-inbox svg { width: 16px; height: 16px; flex: none; color: var(--zl-t3); }
+.zl-doors .zl-inbox-n,
+.zl-doors .fy-door-n,
+.zl-doors .tk-door-n {
+  position: absolute;
+  top: -5px;
+  right: -3px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  box-shadow: 0 0 0 2px var(--zl-sheet);
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.zl-doors .zl-inbox-n,
+.zl-doors .fy-door-n { background: var(--zl-yellow); color: #241d0b; }
+/* A request an agent made waits for you, but it is not an alarm: grey. */
+.zl-doors .tk-door-n { background: var(--zl-control); color: var(--zl-t2); }
+.zl-doors .zl-inbox.tk-door.is-on .tk-door-n { color: var(--zl-t1); }
+
 /* ── 4. Foot: the things about the APP ───────────────────────────────────
-   The inbox, the build and the global settings. Deliberately not the session
-   panel's business: these outlive every session.
-
-   The foot sits on the list's columns, not on its own. The column has two:
-   boxes start at 8px (`.zl-list` padding) and text and glyphs start at 20px
-   (8 + the 12px a row or a group label pads by). The foot used to pad
-   `0 20px 12px 8px` — 20 on the right, 8 on the left — which is the left
-   gutter measured from the wrong edge, so nothing in it landed on either
-   column.
-
-   `space-between` then made it depend on the contents: it only reads as
-   "inbox one side, app the other" while there are two children. The inbox
-   door is conditional (it appears once something has arrived, Sidebar.jsx),
-   and with one child space-between is flex-start — so on a machine with no
-   inbox the version and the gear flew to the left gutter, 12px short of the
-   text column, and the foot's height dropped with them. That is the
-   misalignment: not a nudge, a different layout for the same foot.
-
-   So: the same 8px box gutter as the list on both sides, and the app corner
-   pinned right by its own margin rather than by having a neighbour. */
+   Settings on the left, the running version on the right, on one line. The
+   foot sits on the list's 8px box gutter; its hairline keeps it from reading
+   as one more row of the list scrolling above it. */
 .zl-side-foot {
   flex: none;
   display: flex;
   align-items: center;
-  padding: 0 8px 12px;
+  gap: 8px;
+  padding: 4px 8px 8px;
+  border-top: 1px solid var(--zl-line);
 }
 .zl-inbox {
   display: inline-flex;
@@ -532,31 +587,17 @@ button.zl-group.is-proj:focus-visible {
   line-height: 18px;
   text-align: center;
 }
-/* The app's own corner: what version is running, and where to change it.
-   Kept together so the foot reads as inbox on one side and the app on the
-   other, rather than two buttons with a fact standing between them.
-   `margin-left: auto` rather than the foot's `space-between`, so the corner
-   stays a corner on the machines where the inbox door never appears. */
-.zl-side-app {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+/* The version: mono, one line, ellipsis. It never wraps (it once broke onto
+   three lines), and being the shrinkable child it gives way to Settings. */
+.zl-ver {
+  flex: 1 1 0;
+  min-width: 0;
   margin-left: auto;
-}
-.zl-ver { color: var(--zl-t4); }
-a.zl-ver.is-update {
-  padding: 2px 5px;
-  border-radius: var(--zl-r-sm);
-  color: var(--zl-yellow);
-  background: color-mix(in srgb, var(--zl-yellow) 14%, var(--zl-raised));
-  text-decoration: none;
-}
-@media (hover: hover) {
-  a.zl-ver.is-update:hover { background: color-mix(in srgb, var(--zl-yellow) 22%, var(--zl-raised)); }
-}
-a.zl-ver.is-update:focus-visible {
-  outline: var(--focus-ring-width, 2px) solid var(--focus-ring, #cba6f7);
-  outline-offset: var(--focus-ring-offset, 2px);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--zl-t4);
 }
 
 /* The Tasks door wears the inbox's box. Its number is grey, not the inbox's
@@ -570,8 +611,8 @@ a.zl-ver.is-update:focus-visible {
 .zl-gear.has-update { position: relative; }
 .tk-gear-dot {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 9px;
+  left: 26px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -580,26 +621,24 @@ a.zl-ver.is-update:focus-visible {
   pointer-events: none;
 }
 
-/* The gear sits with the version: both are about the app, not the session.
-   40px, not 32: the inbox opposite it is a 40px box whose 12px padding puts
-   its glyph on the list's 20px text column. At 32 the gear's box could sit on
-   the 8px box column or its glyph on the 20px text column, but not both — it
-   landed at 16 and the foot's two ends disagreed by 4px. At 40 it is the
-   inbox's mirror: box on 8, glyph on 20, same inner padding. */
+/* Settings: the gear AND the word, because a lone gear is a guess. */
 .zl-gear {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 40px;
+  gap: 8px;
   height: 40px;
   flex: none;
+  padding: 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--zl-r-md);
   background: transparent;
-  color: var(--zl-t3);
+  color: var(--zl-t2);
+  font-family: inherit;
+  font-size: var(--zl-fs-body);
+  font-weight: 500;
   cursor: pointer;
 }
-.zl-gear svg { width: 16px; height: 16px; }
+.zl-gear svg { width: 16px; height: 16px; color: var(--zl-t3); }
 .zl-gear:hover { background: var(--zl-control); color: var(--zl-t1); }
 .zl-gear:focus-visible {
   outline: 2px solid var(--zl-accent);
@@ -608,7 +647,6 @@ a.zl-ver.is-update:focus-visible {
 
 /* ── Phone sizing: every control that gets a thumb is at least 44px. ──── */
 .zl-side-body.is-phone .zl-side-add { width: 44px; height: 44px; }
-.zl-side-body.is-phone .zl-inbox { height: 44px; }
 /* On the phone the door is an ICON, not a wide recessed box. At desktop width
    the box reads as a door because the ⌘K keycap sits in it; the phone has no
    keyboard, so the keycap is gone and what is left is a full-width sunken
@@ -621,11 +659,7 @@ a.zl-ver.is-update:focus-visible {
   width: 44px;
   height: 44px;
 }
-/* With the door narrowed, nothing in the phone head grows any more, so the
-   title would sit against three controls with a gap after them. The title
-   takes the slack instead and the controls stay together on the right. */
-.zl-side-body.is-phone .zl-side-title { flex: 1; min-width: 0; }
-.zl-side-body.is-phone .zl-gear { width: 44px; height: 44px; }
+.zl-side-body.is-phone .zl-gear { height: 44px; }
 
 /* ── Owners: the session ⋯ on an owner row, and the closed group ──────────
    The owner row's state dot steps aside on hover as a session's age does. */
@@ -635,12 +669,11 @@ a.zl-ver.is-update:focus-visible {
 .zl-side-body:not(.is-phone) .ofl-omenu:focus-within .ow-orow .zl-row-meta { opacity: 0; }
 
 .ofl-fold {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; margin-top: 2px; padding: 6px 12px;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin-top: 2px; padding: 6px 12px;
   border: 0; border-radius: var(--zl-r-md); background: none; color: var(--zl-t3);
-  font-family: var(--font); font-size: var(--zl-fs-body); text-align: left; cursor: pointer;
+  font-family: var(--font); font-size: var(--zl-fs-meta); text-align: left; cursor: pointer;
   transition: background var(--motion-hover) ease;
 }
-.ofl-fold.is-phone { min-height: 48px; }
 @media (hover: hover) { .ofl-fold:hover { background: var(--zl-hi); color: var(--zl-t1); } }
 .ofl-fold:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }
 .ofl-stack { display: inline-flex; flex: none; padding-left: 4px; }
@@ -653,21 +686,20 @@ a.zl-ver.is-update:focus-visible {
 
 .ofl-folded { display: flex; flex-direction: column; padding-bottom: 4px; }
 .zl-row.ofl-crow { min-height: 36px; gap: 10px; padding: 4px 12px 4px 16px; }
-.zl-side-body.is-phone .zl-row.ofl-crow { min-height: 44px; padding-right: 40px; }
+.zl-side-body.is-phone .zl-row.ofl-crow { min-height: 44px; }
 .ofl-crow-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--zl-t2); font-size: var(--zl-fs-body); text-align: left; }
 .ofl-crow-age { flex: none; color: var(--zl-t4); }
 .zl-row.ofl-crow.is-current { background: var(--zl-raised); box-shadow: var(--zl-rim); }
 /* A 36px row centres the 26px ⋯ instead of pinning it to the top. */
 .zl-side-body:not(.is-phone) .ofl-cslot .session-card-menu { top: 5px; }
-.zl-side-body.is-phone .ofl-cslot .session-card-menu { top: 0; }
 
 /* Providers that need the owner: a small red count at the gear's lower
    corner, apart from the update's yellow dot at the upper one. */
 .zl-gear.has-attn { position: relative; }
 .zl-gear-attn {
   position: absolute;
-  bottom: 5px;
-  right: 4px;
+  bottom: 6px;
+  left: 22px;
   min-width: 14px;
   height: 14px;
   padding: 0 3px;
@@ -680,4 +712,109 @@ a.zl-ver.is-update:focus-visible {
   line-height: 14px;
   text-align: center;
   pointer-events: none;
+}
+
+/* ── The order switch: "Recent ⌄" on the Active heading ───────────────────
+   How the list is ordered is a property of THAT list, so the switch lives on
+   its heading as a small text button and opens two choices. In By project
+   there is no Active heading, and it takes a thin row of its own at the top. */
+.zl-order { position: relative; flex: none; }
+.zl-order-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: transparent;
+  color: var(--zl-t3);
+  font-family: inherit;
+  font-size: var(--zl-fs-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+.zl-side-body.is-phone .zl-order-btn { height: 44px; }
+@media (hover: hover) {
+  .zl-order-btn:hover { background: var(--zl-hi); color: var(--zl-t1); }
+}
+.zl-order-btn[aria-expanded="true"] { color: var(--zl-t1); }
+.zl-order-btn:focus-visible,
+.zl-order-item:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring, #cba6f7);
+  outline-offset: -2px;
+}
+.zl-order-row { display: flex; justify-content: flex-end; padding: 0 0 2px; }
+.zl-order-menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  z-index: 30;
+  min-width: 188px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim-2), var(--zl-shadow-pop, 0 8px 24px rgba(0, 0, 0, 0.35));
+}
+.zl-order-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--zl-t2);
+  font-family: inherit;
+  font-size: var(--zl-fs-body);
+  text-align: left;
+  cursor: pointer;
+}
+.zl-order-item svg { width: 14px; height: 14px; flex: none; color: var(--zl-t3); }
+.zl-order-item[aria-checked="true"] { color: var(--zl-accent); }
+.zl-order-item[aria-checked="true"] svg { color: currentColor; }
+.zl-order-item .zl-order-check { width: 15px; height: 15px; margin-left: auto; }
+@media (hover: hover) {
+  .zl-order-item:hover { background: var(--zl-hi); }
+}
+
+/* ── The phone's row actions: a bottom sheet from a long press ────────────
+   The generic Sheet is a centred modal; this one sits on the bottom edge,
+   where the thumb is, and clears the home indicator. */
+.sheet-overlay:has(.rs-sheet) {
+  align-items: flex-end;
+  padding: 0;
+}
+.sheet.rs-sheet {
+  max-width: none;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.rs-actions { display: flex; flex-direction: column; padding: 4px 8px 8px; }
+.rs-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: transparent;
+  color: var(--zl-t1);
+  font-family: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+.rs-action svg { flex: none; color: var(--zl-t3); }
+.rs-action.is-danger,
+.rs-action.is-danger svg { color: var(--zl-red); }
+.rs-action:disabled { opacity: 0.4; cursor: default; }
+.rs-action:active:not(:disabled) { background: var(--zl-hi); }
+.rs-action:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring, #cba6f7);
+  outline-offset: -2px;
 }

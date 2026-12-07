@@ -244,10 +244,12 @@ test('the closed mobile screen mounts its settings surface and an opened drawer 
   const sidebar = componentNode(drawerTree, 'Sidebar');
   let sidebarTree;
   expect(() => { sidebarTree = sidebar.type(sidebar.props); }).not.toThrow();
-  const cardMenu = componentNode(sidebarTree, 'SessionCardMenu');
-  let menuTree;
-  expect(() => { menuTree = cardMenu.type(cardMenu.props); }).not.toThrow();
-  expect(componentNode(menuTree, 'ActionMenu')).toBeTruthy();
+  // The phone has no ⋯: a row's actions open from a long press, as a sheet
+  // that renders nothing until a row is held.
+  expect(componentNode(sidebarTree, 'SessionCardMenu')).toBeFalsy();
+  const sheet = componentNode(sidebarTree, 'RowActionsSheet');
+  expect(() => sheet.type(sheet.props)).not.toThrow();
+  expect(sheet.type(sheet.props)).toBe(null);
 });
 
 test('both densities mount the SAME sidebar, and only the frame differs', () => {

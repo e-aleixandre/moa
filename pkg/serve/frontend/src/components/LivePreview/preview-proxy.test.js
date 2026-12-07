@@ -97,6 +97,17 @@ test("status is read uncached so a stale listener is never assumed", async () =>
   expect(seen.options.cache).toBe("no-store");
 });
 
+test("probe status asks the backend to dial the dev server", async () => {
+  let seen;
+  const status = await fetchPreviewStatus(async (path, options) => {
+    seen = { path, options };
+    return { ok: true, json: async () => ({ target_reachable: false }) };
+  }, { probe: true });
+  expect(seen.path).toBe("/api/preview/target?probe=1");
+  expect(seen.options.cache).toBe("no-store");
+  expect(status.target_reachable).toBe(false);
+});
+
 // The notice used to describe the mechanism ("add the inspector script"). It
 // has to tell the user what to do instead.
 test("the inspector notice instructs an action, not the internal model", () => {

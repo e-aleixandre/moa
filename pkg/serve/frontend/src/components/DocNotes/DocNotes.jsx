@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { ArrowLeft, Loader2, SquareDashed, Trash2, X } from 'lucide-preact';
+import { ArrowLeft, Loader2, PencilLine, Send, SquareDashed, Trash2, X } from 'lucide-preact';
 import { useVoiceGesture } from '../../hooks/useVoiceGesture.js';
 import { useCanTranscribe } from '../../hooks/useCanTranscribe.js';
 import { MicButton } from '../MicButton/MicButton.jsx';
@@ -250,8 +250,10 @@ export function useDocNotes(sessionId, artifact) {
   };
 }
 
-// The dock under the reader: a hint, the tray, or the note being written.
-export function DocNotesDock({ dn, kind }) {
+// The dock under the reader: the host's `lead` (the pager) beside the way to
+// annotate — real buttons, not a hint — then the tray when notes wait, or the
+// note being written.
+export function DocNotesDock({ dn, kind, lead = null }) {
   if (dn.reviewing) return null;
   if (dn.pick) return <NoteComposer dn={dn} key={dn.editingId || dn.pick.anchor || 'area'} />;
   const areaKind = kind === 'image' || kind === 'pdf';
@@ -265,34 +267,36 @@ export function DocNotesDock({ dn, kind }) {
     );
   }
   const count = dn.drafts.length;
+  // Text has no "mark" gesture: Annotate says where to tap instead.
+  const annotate = areaKind ? () => dn.setAreaMode(true) : () => addToast({ title: 'Tap a paragraph to comment', type: 'info' });
   return (
-    <div class={`dn-dock${count ? ' has-notes' : ' dn-dock-hint'}`}>
+    <div class={`dn-dock${count ? ' has-notes' : ' dn-dock-hint'}${lead ? ' has-lead' : ''}`}>
+      {lead}
       {dn.sendError && (
         <span class="dn-error" role="alert">
           Not sent
           <button type="button" class="dn-link" onClick={dn.copyNotes}>Copy notes</button>
         </span>
       )}
-      {areaKind && (
-        <button type="button" class={`dn-btn ${count ? 'dn-btn-icon' : 'dn-btn-ghost dn-area-btn'}`} onClick={() => dn.setAreaMode(true)} aria-label="Mark an area">
-          <SquareDashed size={16} aria-hidden="true" />
-          {!count && <span>Mark an area to comment</span>}
+      {!count && (dn.flash ? <span class="dn-hint-t dn-flash">{dn.flash}</span> : <span class="dn-hint-t" />)}
+      {count > 0 && (
+        <button type="button" class="dn-tray" onClick={() => dn.setReviewing(true)} aria-label={`Review ${count} ${count === 1 ? 'note' : 'notes'}`}>
+          <span class="dn-tray-n">{count}</span>
+          <span class="dn-tray-t">{count === 1 ? 'note' : 'notes'}</span>
+          {dn.flash && <span class="dn-flash">· {dn.flash}</span>}
         </button>
       )}
-      {!areaKind && !count && !dn.flash && !dn.sendError && <span class="dn-hint-t">Tap a paragraph to comment</span>}
-      {dn.flash && !count && <span class="dn-hint-t dn-flash">{dn.flash}</span>}
+      {(areaKind || !count) && (
+        <button type="button" class={`dn-btn ${count ? 'dn-btn-icon' : 'dn-btn-primary'}`} onClick={annotate} aria-label={count ? 'Mark an area' : 'Annotate'}>
+          <PencilLine size={15} aria-hidden="true" />
+          {!count && <span>Annotate</span>}
+        </button>
+      )}
       {count > 0 && (
-        <>
-          <button type="button" class="dn-tray" onClick={() => dn.setReviewing(true)} aria-label={`Review ${count} ${count === 1 ? 'note' : 'notes'}`}>
-            <span class="dn-tray-n">{count}</span>
-            <span>{count === 1 ? 'note' : 'notes'}</span>
-            {dn.flash && <span class="dn-flash">· {dn.flash}</span>}
-          </button>
-          <button type="button" class="dn-btn dn-btn-primary" onClick={dn.sendAll} disabled={dn.sending}>
-            {dn.sending ? <Loader2 size={15} class="spin" /> : null}
-            Send {count}
-          </button>
-        </>
+        <button type="button" class="dn-btn dn-btn-primary" onClick={dn.sendAll} disabled={dn.sending}>
+          {dn.sending ? <Loader2 size={15} class="spin" /> : <Send size={15} aria-hidden="true" />}
+          Send {count} {count === 1 ? 'note' : 'notes'}
+        </button>
       )}
     </div>
   );

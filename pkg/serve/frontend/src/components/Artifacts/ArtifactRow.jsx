@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Check, FileCode2, FileImage, FileText, File as FileIcon, Info, Share2 } from 'lucide-preact';
-import { HtmlResourceInfo } from '../HtmlResourceInfo/HtmlResourceInfo.jsx';
+import { Check, FileCode2, FileImage, FileText, File as FileIcon, Share2 } from 'lucide-preact';
 import { downloadFile } from '../../data/util/file-download.js';
-import { iconKindFor, isHTMLPreviewable, previewKind } from '../../data/util/file-card.js';
+import { artifactAge } from '../../data/artifacts-model.js';
+import { humanSize, iconKindFor, isHTMLPreviewable, previewKind } from '../../data/util/file-card.js';
 import './Artifacts.css';
 
 const ICONS = { image: FileImage, text: FileText, file: FileIcon, archive: FileIcon };
@@ -14,8 +14,8 @@ export function KindIcon({ artifact, size = 15 }) {
   return <Icon size={size} aria-hidden="true" />;
 }
 
-// ShareButton — reuses the existing download helper (native share sheet on
-// mobile, blob URL on desktop), so an artifact shares exactly like a file card.
+// ShareButton — the labelled action of an unreadable file (too large, binary):
+// it reuses the download helper, so such a file leaves exactly like a file card.
 export function ShareButton({ artifact, labelled = false }) {
   const [status, setStatus] = useState('idle');
   const timer = useRef(null);
@@ -51,27 +51,6 @@ export function ShareButton({ artifact, labelled = false }) {
   );
 }
 
-// ResourceInfoButton — keeps the existing HTML domain inspection reachable from
-// an artifact. Informational only; it adds no consent step.
-function ResourceInfoButton({ artifact }) {
-  const [open, setOpen] = useState(false);
-  if (!isHTMLPreviewable(artifact.name, artifact.mime)) return null;
-  return (
-    <>
-      <button
-        type="button"
-        class="af-icon-button"
-        onClick={(event) => { event.stopPropagation(); setOpen(true); }}
-        title="Inspect external resources"
-        aria-label={`Inspect external resources in ${artifact.name}`}
-      >
-        <Info size={16} />
-      </button>
-      <HtmlResourceInfo open={open} name={artifact.name} url={artifact.url} onClose={() => setOpen(false)} />
-    </>
-  );
-}
-
 // Thumb — what the row shows of the file. A screenshot is most of what this
 // list holds, and a generic glyph says nothing about which one this is: the
 // image itself, at 56px, is the only mark that tells two captures apart.
@@ -91,12 +70,20 @@ function Thumb({ artifact }) {
   );
 }
 
+// artifactMeta — "file name · size"; a size of 0 is "never observed", not an
+// empty file, so it is left out rather than shown as "0 B".
+export function artifactMeta(artifact) {
+  return artifact.size > 0 ? `${artifact.name} · ${humanSize(artifact.size)}` : artifact.name;
+}
+
 // ArtifactRow — the row shape used by the drawer list.
 // The title leads: it is the name the agent gave the deliverable for you, so
-// it is what you scan for. The file name is data, in the ledger's mono voice,
-// one step down. The whole row opens the artifact; sharing is a separate
-// target that stays out of the way until the row is pointed at.
-export function ArtifactRow({ artifact, onOpen, trailing }) {
+// it is what you scan for. The file name and size are data, in the ledger's
+// mono voice, one step down; the age sits at the end. The whole row opens the
+// artifact; share, download and resource info live in the reader. A source that
+// moved stays openable: the reader explains it and offers the next step.
+export function ArtifactRow({ artifact, onOpen }) {
+  const age = artifactAge(artifact);
   return (
     <div class="af-row">
       <button
@@ -109,18 +96,12 @@ export function ArtifactRow({ artifact, onOpen, trailing }) {
         <Thumb artifact={artifact} />
         <span class="af-row-main">
           <span class="af-row-title">{artifact.title}</span>
-          <span class="af-row-file">
-            <span>{artifact.name}</span>
-            {trailing && <span class="af-row-trailing">{trailing}</span>}
-          </span>
-          {artifact.description && <span class="af-row-sub" title={artifact.description}>{artifact.description}</span>}
-          {!artifact.available && <span class="af-row-flag">Source unavailable</span>}
+          {artifact.available
+            ? <span class="af-row-file"><span>{artifactMeta(artifact)}</span></span>
+            : <span class="af-row-flag">Source moved</span>}
         </span>
+        {age && <span class="af-row-age">{age}</span>}
       </button>
-      <span class="af-row-acts">
-        <ResourceInfoButton artifact={artifact} />
-        <ShareButton artifact={artifact} />
-      </span>
     </div>
   );
 }

@@ -235,3 +235,9 @@
 .action-menu-item:active {
   background: var(--zl-control);
 }
+
+/* The tick that marks the chosen option sits at the row's far end. */
+.action-menu-item.is-active svg.action-menu-check {
+  margin-left: auto;
+  color: var(--zl-accent);
+}

@@ -1,3 +1,4 @@
+import { Check } from "lucide-preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { registerOverlay } from "../../data/overlays.js";
 import { MOTION } from "../../hooks/motion.js";
@@ -13,7 +14,8 @@ import "./ActionMenu.css";
 // The open state is owned by the caller so the surface hosting the menu can
 // close it on its own terms (a send, a session change) without reaching inside.
 //
-// An action is { id, icon?, label, onClick, active?, closeOnClick? }. `placement="up"`
+// An action is { id, icon?, label, onClick, active?, check?, closeOnClick? }; `check` marks
+// an active choice with a trailing tick, for menus that pick one of several. `placement="up"`
 // opens the list above the trigger, which is what the composer needs: its `+`
 // sits at the bottom of the screen with the keyboard under it.
 let menuSeq = 0;
@@ -157,6 +159,7 @@ export function ActionMenu({
               >
                 {Icon && <Icon size={16} aria-hidden="true" />}
                 <span>{action.label}</span>
+                {action.check && action.active && <Check class="action-menu-check" size={16} aria-hidden="true" />}
               </button>
             );
           })}

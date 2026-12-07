@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SidebarFoot } from "./Sidebar.jsx";
+import { SidebarDoors, SidebarFoot, shortVersion } from "./Sidebar.jsx";
 import { AboutVersion } from "../../components/GlobalSettings/GlobalSettings.jsx";
 
 // SidebarFoot and AboutVersion are plain function components (no hooks), so
@@ -20,16 +20,48 @@ const cls = (n) => String(n.props.class || "");
 
 const withUpdate = { current: "v0.42.0-19-gfc45cedc", latest: "v0.44.0", update_available: true };
 const noUpdate = { current: "v0.44.0", latest: "v0.44.0", update_available: false };
-const foot = (version) => SidebarFoot({ inboxVisible: true, onInbox() {}, onTasks() {}, onSettings() {}, version });
+const foot = (version) => SidebarFoot({ onSettings() {}, version });
+const doors = (over = {}) => SidebarDoors({ forYou: { n: 2, onOpen() {} }, inboxVisible: true, onInbox() {}, onTasks() {}, ...over });
 const gear = (tree) => elements(tree).find((n) => cls(n).includes("zl-gear"));
 
-test("the foot holds Events, Tasks and Settings and never the version text", () => {
+test("the foot holds Settings and the short version, and no doors", () => {
   const tree = foot(withUpdate);
   const labels = elements(tree).filter((n) => n.type === "button").map((n) => n.props["aria-label"]);
-  expect(labels).toEqual(["Events", "Tasks", "Settings, update available: v0.44.0"]);
+  expect(labels).toEqual(["Settings, update available: v0.44.0"]);
   const all = texts(tree);
-  expect(all).not.toContain("v0.42.0");
+  expect(all).toContain("Settings");
+  // Only the leading semver: the build suffix and the newer release stay in Settings.
+  expect(all).toContain("v0.42.0");
+  expect(all).not.toContain("gfc45cedc");
   expect(all).not.toContain("v0.44.0");
+  const ver = elements(tree).find((n) => cls(n).includes("zl-ver"));
+  expect(ver.props.title).toBe("v0.42.0-19-gfc45cedc");
+});
+
+test("shortVersion takes the leading semver and says nothing without one", () => {
+  expect(shortVersion({ current: "v0.49.0" })).toBe("v0.49.0");
+  expect(shortVersion({ current: "0.49.0-3-gabc" })).toBe("v0.49.0");
+  expect(shortVersion({ current: "dev" })).toBe("");
+  expect(shortVersion(null)).toBe("");
+  expect(elements(SidebarFoot({ onSettings() {}, version: null })).some((n) => cls(n).includes("zl-ver"))).toBe(false);
+});
+
+test("the doors are For you, Events and Tasks; Events and Tasks only when they apply", () => {
+  const labels = (tree) => elements(tree).filter((n) => n.type === "button").map((n) => n.props["aria-label"]);
+  expect(labels(doors({ inboxCount: 3, tasksCount: 1 }))).toEqual(["Events, 3 waiting", "Tasks, 1 request"]);
+  expect(labels(doors({ inboxVisible: false, onTasks: undefined }))).toEqual([]);
+  const tree = doors({ inboxOpen: true, tasksOpen: true });
+  const btns = elements(tree).filter((n) => n.type === "button");
+  expect(btns.map((n) => n.props["aria-pressed"])).toEqual([true, true]);
+  expect(btns.every((n) => cls(n).includes("is-on"))).toBe(true);
+  expect(elements(tree).some((n) => String(n.type?.name) === "ForYouDoor")).toBe(true);
+});
+
+test("the Events and Tasks counts are badges; Tasks keeps its own grey one", () => {
+  const tree = doors({ inboxCount: 12, tasksCount: 4 });
+  const badge = (c) => elements(tree).find((n) => cls(n).includes(c));
+  expect(badge("zl-inbox-n").props.children).toBe("9+");
+  expect(badge("tk-door-n").props.children).toBe(4);
 });
 
 test("with an update the gear wears a dot and says so in words", () => {
@@ -55,7 +87,6 @@ test("the phone drawer reuses the same foot and prints no version of its own", (
   expect(drawer).not.toMatch(/version\.(current|latest)|version\?\.(current|latest)/);
   const sidebar = readFileSync(join(dir, "Sidebar.jsx"), "utf8");
   expect(sidebar).toContain("<SidebarFoot");
-  expect(sidebar).not.toMatch(/version\??\.current/);
 });
 
 test("Settings › About prints the full version and the update link", () => {

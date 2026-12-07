@@ -13,24 +13,15 @@
 .zl-row.ow-orow {
   align-items: center;
   gap: 10px;
-  min-height: 60px;
-  padding: 8px 12px;
+  /* Fixed on every row, signal or not, so the list keeps one beat. */
+  min-height: 52px;
+  padding: 6px 12px;
 }
+.zl-side-body.is-phone .zl-row.ow-orow { min-height: 56px; padding: 8px 12px; }
 .ow-orow-main { flex: 1; min-width: 0; }
-/* Three lines in the OWNERS section, so the state clause never has to share
-   its width with the address. The row can afford it: there are two or three
-   owners and they sit above a list that is thirty. */
-.ow-orow-path { color: var(--zl-t4); }
-/* The third line holds what is waiting and the address, in that order: the
-   number that stops work first, the address pushed to the far end where it is
-   the quietest thing on the row. */
-.ow-orow-l3 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.ow-orow-l3 .ow-orow-wait { flex: none; font-size: var(--zl-fs-meta); line-height: 16px; }
-.ow-orow-l3 .ow-orow-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The address is pushed to the far end ONLY when something shares the line
-   with it. Alone, a right-aligned path floats away from the row it belongs to
-   and reads as a stray. */
-.ow-orow-l3 .ow-orow-wait + .ow-orow-path { text-align: right; }
+/* The signal's dot: the same slot on every row, so the dots line up whether
+   or not a row has one. */
+.ow-orow-slot { width: 7px; justify-content: center; }
 
 /* The name is the title of the row and it is heavier than a session's: one
    owner per project, so the name identifies it and nothing else has to. */
@@ -65,11 +56,6 @@
    had no blue tone because a session says "Running · …" in grey; an owner's
    own activity is the one line where the colour is the point. */
 .zl-row-brief.tone-blue { color: var(--blue); }
-.ow-orow-sep { color: var(--zl-t4); }
-/* "N waiting on you" is ALWAYS amber, whatever the lead clause is: it is the
-   one number on this row that stops work until you act, and a working owner
-   with two blocked children must not report it in blue. */
-.ow-orow-wait { color: var(--zl-yellow); }
 
 .zl-row.ow-orow.is-current { background: var(--zl-raised); box-shadow: var(--zl-rim); }
 @media (hover: hover) {
@@ -123,33 +109,29 @@ button.zl-group.ow-sec:focus-visible {
    project heading puts its own. Same mark, same place, same meaning. */
 button.zl-group.ow-sec .zl-dot { flex: none; }
 
-/* ── The end of the OWNERS section ─────────────────────────────────────── */
+/* ── The OWNERS heading's "+" ──────────────────────────────────────────── */
 
-/* "+ New owner" is a quiet row at the end of its section, not an accent bar:
-   one owner per project means this is pressed once a project, and the list
-   above it is what the column is for (CRITERIO §2). */
-.ow-newowner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 40px;
-  padding: 6px 12px;
+.ow-sec-wrap { display: flex; align-items: center; margin-top: 12px; }
+.ow-sec-wrap > .zl-group { flex: 1; min-width: 0; margin-top: 0; }
+.zl-list > .ow-sec-wrap:first-child { margin-top: 0; }
+.ow-sec-add {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
   border: 0;
   border-radius: var(--zl-r-md);
-  background: none;
+  background: transparent;
   color: var(--zl-t3);
-  font-family: var(--font);
-  font-size: var(--zl-fs-body);
-  text-align: left;
   cursor: pointer;
 }
-.ow-newowner svg { width: 16px; height: 16px; flex: none; }
-.zl-side-body.is-phone .ow-newowner { min-height: 48px; }
+.ow-sec-add svg { width: 16px; height: 16px; }
+.zl-side-body.is-phone .ow-sec-add { width: 44px; height: 44px; }
 @media (hover: hover) {
-  .ow-newowner:hover { background: var(--zl-hi); color: var(--zl-t1); }
+  .ow-sec-add:hover { background: var(--zl-hi); color: var(--zl-t1); }
 }
-.ow-newowner:focus-visible {
+.ow-sec-add:focus-visible {
   outline: var(--focus-ring-width, 2px) solid var(--focus-ring, #cba6f7);
   outline-offset: -2px;
 }

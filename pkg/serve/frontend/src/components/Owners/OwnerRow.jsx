@@ -1,6 +1,5 @@
 import { Dot } from "../SessionRow/SessionRow.jsx";
-import { projectName } from "../../data/util/format.js";
-import { ownerDotState, ownerLine, ownerState } from "../../data/owners-model.js";
+import { ownerSignal, ownerState } from "../../data/owners-model.js";
 import { OwnerAvatarFor } from "./OwnerAvatar.jsx";
 import { PhoneCall } from "lucide-preact";
 import "./OwnerAvatar.css";
@@ -42,29 +41,22 @@ function ChevronIcon() {
    height rhythm and the same two-line grammar, so the column keeps its beat,
    but the avatar and the missing age say "this is not one of the sessions
    below" before you have read a word. */
+// The signal's tone is painted by the dot classes the session rows already
+// use: amber is "permission", blue "running", mauve "unseen".
+const SIGNAL_DOT = { yellow: "permission", blue: "running", mauve: "unseen" };
+
 // `call` is "here" while a voice call runs with this owner: the row wears a small
 // green phone beside its name; tapping the row opens the conversation, where the
 // call bar is. Starting a call lives in the owner's ⋯ menu.
+//
+// Two lines at most and the same height on every row: the name, and ONE clause
+// picked by priority (ownerSignal: waiting on you > unread > working). The dot
+// at the right says the same thing in the same colour and sits in the same
+// slot on every row. The avatar still carries the owner's own state.
 export function OwnerRow({ owner, project = false, active = false, onOpen, call = "" }) {
-  const { lead, tail, stated } = ownerLine(owner);
+  const signal = ownerSignal(owner);
   const state = ownerState(owner);
-  const place = projectName(owner.root);
-  // The address is dropped when it is the name again. Compared on letters
-  // only: an owner called "Winerim Web" lives in `winerim-web`, and printing
-  // that under it spends a line on the same word with a hyphen in it.
-  const same = (a, b) => a.toLowerCase().replace(/[^a-z0-9]/g, "") === b.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const showPath = !project && !same(place, owner.name);
-  // Where "N waiting on you" goes. Beside an idle owner's count ("4 working") it is a
-  // short second half of a short line and the two belong together. Beside a
-  // quoted question it is not: measured in the 300px drawer, "Needs your
-  // answer · 2 waiting on you" truncated at "2 w…", losing the number that
-  // stops work. So a stated owner drops it to the third line, where it sits
-  // with the address rather than competing with the question.
-  const tailBelow = !!tail && stated;
-  // An owner whose children all stopped has no lead and, without anything
-  // waiting, no second line: the row is its name (ownerLine).
-  const said = [lead?.text, tail].filter(Boolean);
-  const label = `${owner.name}, project owner${call === "here" ? ", on a call" : ""}${said.length ? `. ${said.join(". ")}` : ""}`;
+  const label = `${owner.name}, project owner${call === "here" ? ", on a call" : ""}${signal ? `. ${signal.text}` : ""}`;
   return (
     <span class="zl-row-slot">
       <button
@@ -80,35 +72,18 @@ export function OwnerRow({ owner, project = false, active = false, onOpen, call 
             <span class="ow-orow-name" aria-hidden="true">{owner.name}</span>
             {/* The word "owner" earns its place only where the row sits among
                 sessions — inside a project group. Under the OWNERS heading it
-                would be the heading repeated on every row, and measured in the
-                272px column it cost exactly the width that truncated
-                "2 waiting on you", which is the clause this row exists for. */}
+                would be the heading repeated on every row. */}
             {project && <span class="ow-orow-kind zl-data" aria-hidden="true">owner</span>}
             {call === "here" && <PhoneCall class="ow-orow-live" size={13} aria-hidden="true" />}
-            <span class="zl-row-meta">
-              <Dot state={ownerDotState(owner)} />
-            </span>
           </span>
-          {(lead || (tail && !tailBelow)) && (
+          {signal && (
             <span class="zl-row-l2">
-              <span class={`zl-row-brief ow-orow-brief tone-${lead?.tone || "neutral"}`} aria-hidden="true">
-                {lead?.text}
-                {lead && tail && !tailBelow && <span class="ow-orow-sep" aria-hidden="true"> · </span>}
-                {tail && !tailBelow && <span class="ow-orow-wait" aria-hidden="true">{tail}</span>}
-              </span>
+              <span class={`zl-row-brief ow-orow-brief tone-${signal.tone}`} aria-hidden="true">{signal.text}</span>
             </span>
           )}
-          {/* The third line: what is waiting, and where this owner lives. The
-              address is here and not on the state line — sharing cost the
-              state clause 45% of the width, and the state is why the row is
-              read at all — and it is dropped entirely when it would repeat the
-              name, since an owner is almost always called after its project. */}
-          {(tailBelow || showPath) && (
-            <span class="zl-row-l3 ow-orow-l3" aria-hidden="true">
-              {tailBelow && <span class="ow-orow-wait">{tail}</span>}
-              {showPath && <span class="zl-row-path ow-orow-path zl-data">{place}</span>}
-            </span>
-          )}
+        </span>
+        <span class="zl-row-meta ow-orow-slot">
+          {signal && <Dot state={SIGNAL_DOT[signal.tone]} />}
         </span>
       </button>
     </span>
@@ -124,7 +99,7 @@ export function OwnerRow({ owner, project = false, active = false, onOpen, call 
    `attn` is the one that is NOT a button (Needs attention). It keeps the same
    typography and loses only the chevron, so the column does not look like two
    kinds of list stacked. */
-export function SectionHead({ label, n, attn = false, dot = null, open = true, onToggle }) {
+export function SectionHead({ label, n, attn = false, dot = null, open = true, onToggle, action = null }) {
   if (attn) {
     return (
       <div class="zl-group is-attn">
@@ -133,7 +108,7 @@ export function SectionHead({ label, n, attn = false, dot = null, open = true, o
       </div>
     );
   }
-  return (
+  const head = (
     <button
       type="button"
       class={`zl-group ow-sec${open ? " is-open" : ""}`}
@@ -148,5 +123,14 @@ export function SectionHead({ label, n, attn = false, dot = null, open = true, o
       {!open && dot && <Dot state={dot} />}
       <span class="zl-group-n zl-data">{n}</span>
     </button>
+  );
+  // The action sits BESIDE the toggle, never inside it: a button cannot nest
+  // in a button, and tapping "+" must not fold the section.
+  if (!action) return head;
+  return (
+    <div class="ow-sec-wrap">
+      {head}
+      {action}
+    </div>
   );
 }

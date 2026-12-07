@@ -49,14 +49,41 @@ test("New session is an action the caller routes, and keeps its name", () => {
   expect(source).not.toContain("openPalette");
 });
 
-test("the two orders are Recent and By project", () => {
-  // The labels stopped being rendered text when the control became two icons,
-  // but they did not stop existing: they are the tooltip and the accessible
-  // name now, which is the only way an icon-only radio is usable at all.
+test("the two orders are Recent and By project, switched from a menu, not the head", () => {
+  // The segmented left the head: the switch is a text button on the Active
+  // heading that opens two radio items. The labels and the aria hints stay.
   expect(source).toContain('["recent", "Recent"');
   expect(source).toContain('["project", "By project"');
   expect(source).toMatch(/title=\{label\}/);
   expect(source).toMatch(/aria-label=\{hint\}/);
+  expect(source).toMatch(/role="menuitemradio"/);
+  expect(source).not.toContain("zl-view");
+  expect(source).not.toContain('aria-label="Session order"\n                aria-label');
+  expect(source).toMatch(/action=\{<OrderSwitch mode=\{mode\} onMode=\{onMode\} \/>\}/);
+  // By project has no Active heading: the switch is a thin first row instead.
+  expect(source).toMatch(/groupByProject \|\| restActive\.length === 0\) && \(\s*<div class="zl-order-row">/);
+});
+
+test("For you, Events and Tasks are one strip of doors under the head", () => {
+  expect(source).toContain("<SidebarDoors");
+  // Not at the top of the list and not in the foot any more.
+  expect(source).not.toMatch(/<div class="zl-list"[^>]*>\s*<ForYouDoor/);
+  expect(source).not.toContain("tasksCount={tasksCount}\n        tasksOpen={tasksOpen}\n        onTasks={onTasks}\n        version");
+  // The strip is outside the `!inboxOpen` head, so it stays with the inbox open.
+  expect(source).toMatch(/<\/div>\s*\)\}\s*<SidebarDoors/);
+});
+
+test("Owners has a + in its heading and no + New owner row", () => {
+  expect(source).toMatch(/class="ow-sec-add" aria-label="New owner"/);
+  expect(source).not.toContain("ow-newowner");
+});
+
+test("the phone has no ⋯ and opens a row's actions from a long press", () => {
+  expect(source).toMatch(/hasMenu && !phone && \(\s*<SessionCardMenu/);
+  expect(source).toMatch(/onCloseOwner && !phone/);
+  expect(source).toContain("useLongPress");
+  expect(source).toContain("cardMenuActions");
+  expect(source).toContain('class="rs-sheet"');
 });
 
 test("the search door names the chord as a chip on desktop and not on the phone", () => {

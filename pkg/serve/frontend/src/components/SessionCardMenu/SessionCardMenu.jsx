@@ -4,6 +4,36 @@ import { ActionMenu } from "../ActionMenu/ActionMenu.jsx";
 import { copyToClipboard } from "../../data/util/format.js";
 import "./SessionCardMenu.css";
 
+// cardMenuActions — the actions of the ⋯ menu as data, so the phone's
+// long-press sheet (layout/Sidebar) lists exactly the same ones. Delete is
+// two steps: "Delete…" asks (onAskDelete, which keeps the menu open), and only
+// the confirmed label deletes.
+export function cardMenuActions({
+  session, owner = false, onClose, onReopen, onDelete, onCall, callState = "",
+  confirmingDelete = false, onAskDelete,
+}) {
+  const noun = owner ? "owner" : "session";
+  return [
+    ...(owner && onCall && !session.saved && callState !== "here"
+      ? [{
+          id: "call",
+          icon: PhoneCall,
+          label: "Call",
+          disabled: callState === "elsewhere",
+          title: callState === "elsewhere" ? "Hang up your other call first" : undefined,
+          onClick: () => onCall(),
+        }]
+      : []),
+    session.saved
+      ? { id: "reopen", icon: ArchiveRestore, label: `Reopen ${noun}`, onClick: () => onReopen?.(session.id) }
+      : { id: "close", icon: Archive, label: `Close ${noun}`, onClick: () => onClose?.(session.id) },
+    { id: "copy", icon: Copy, label: `Copy ${noun} ID`, onClick: () => copyToClipboard(session.id) },
+    ...(owner ? [] : [confirmingDelete
+      ? { id: "delete", icon: Trash2, label: "Delete — this cannot be undone", danger: true, onClick: () => onDelete?.(session.id) }
+      : { id: "delete", icon: Trash2, label: "Delete…", danger: true, closeOnClick: false, onClick: () => onAskDelete?.() }]),
+  ];
+}
+
 // SessionCardMenu keeps session lifecycle actions with the session card while
 // leaving card selection to the caller. It owns the popup lifecycle so mobile
 // and desktop retain identical click-outside, Escape, and keyboard behavior.
@@ -32,26 +62,10 @@ export function SessionCardMenu({
 
   const stop = (event) => event.stopPropagation();
 
-  const noun = owner ? "owner" : "session";
-  const actions = [
-    ...(owner && onCall && !session.saved && callState !== "here"
-      ? [{
-          id: "call",
-          icon: PhoneCall,
-          label: "Call",
-          disabled: callState === "elsewhere",
-          title: callState === "elsewhere" ? "Hang up your other call first" : undefined,
-          onClick: () => onCall(),
-        }]
-      : []),
-    session.saved
-      ? { id: "reopen", icon: ArchiveRestore, label: `Reopen ${noun}`, onClick: () => onReopen?.(session.id) }
-      : { id: "close", icon: Archive, label: `Close ${noun}`, onClick: () => onClose?.(session.id) },
-    { id: "copy", icon: Copy, label: `Copy ${noun} ID`, onClick: () => copyToClipboard(session.id) },
-    ...(owner ? [] : [confirmingDelete
-      ? { id: "delete", icon: Trash2, label: "Delete — this cannot be undone", danger: true, onClick: () => onDelete?.(session.id) }
-      : { id: "delete", icon: Trash2, label: "Delete…", danger: true, closeOnClick: false, onClick: () => setConfirmingDelete(true) }]),
-  ];
+  const actions = cardMenuActions({
+    session, owner, onClose, onReopen, onDelete, onCall, callState,
+    confirmingDelete, onAskDelete: () => setConfirmingDelete(true),
+  });
 
   return (
     <div class="session-card-menu" onClick={stop}>

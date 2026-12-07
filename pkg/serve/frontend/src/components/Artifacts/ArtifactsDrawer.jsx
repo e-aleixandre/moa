@@ -1,6 +1,6 @@
 import { createPortal } from 'preact/compat';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { ArrowLeft, ChevronLeft, ChevronRight, Layers, Loader2, Maximize2, Minimize2, Search, X } from 'lucide-preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, FileImage, FileText, Info, Loader2, Maximize2, Minimize2, MoreHorizontal, PencilLine, RotateCw, Search, Send, Share2, X } from 'lucide-preact';
 import { useStore } from '../../hooks/useStore.js';
 import { usePresence } from '../../hooks/usePresence.js';
 import { MOTION } from '../../hooks/motion.js';
@@ -10,13 +10,20 @@ import {
   artifactsOrigin, artifactsSlice, backToArtifactsList, closeArtifacts, moveArtifact, openArtifactFromList,
   restoreArtifactsFocus, retryArtifacts, setArtifactExpanded,
 } from '../../data/artifacts.js';
-import { artifactKind, artifactPosition, artifactSessionId, artifactsViewIsOpen, currentArtifact, filterArtifacts, originLabel } from '../../data/artifacts-model.js';
+import { artifactAge, artifactKind, artifactPosition, artifactSessionId, artifactsViewIsOpen, currentArtifact, filterArtifacts, isHtmlArtifact, originLabel } from '../../data/artifacts-model.js';
+import { askForFile, askToResend } from '../../data/artifacts-compose.js';
+import { addToast } from '../../data/notifications.js';
+import { copyToClipboard } from '../../data/util/format.js';
+import { canShareFiles, saveFile, shareFile } from '../../data/util/file-download.js';
 import { Field } from '../../primitives/index.js';
-import { ArtifactRow, KindIcon, ShareButton } from './ArtifactRow.jsx';
+import { ArtifactRow, artifactMeta } from './ArtifactRow.jsx';
+import { ActionMenu } from '../ActionMenu/ActionMenu.jsx';
+import { HtmlResourceInfo } from '../HtmlResourceInfo/HtmlResourceInfo.jsx';
 import { ArtifactContent, ARTIFACT_ESCAPE, ARTIFACT_SWIPE } from './ArtifactContent.jsx';
 import { groupArtifactsByDay } from './artifact-groups.js';
 import { useDocNotes, DocNotesDock, NotesReview } from '../DocNotes/DocNotes.jsx';
 import { AreaLayer } from '../DocNotes/AreaLayer.jsx';
+import { SurfaceTabs } from './SurfaceTabs.jsx';
 import './Artifacts.css';
 
 // What can be commented on while reading it: text to pick from, or a picture to box.
@@ -68,10 +75,9 @@ export function ArtifactsDrawer() {
   // every streamed token of the conversation it names.
   const origin = useStore(artifactsOrigin);
   const panel = useRef(null);
-  const searchButton = useRef(null);
-  const searchWasOpen = useRef(false);
-  const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
 
   // 'panel' is a claim, not a door: the dossier's own artifacts page needs the
   // collection loaded under its own token without this drawer sliding over it.
@@ -91,17 +97,10 @@ export function ArtifactsDrawer() {
   const dnRef = useRef(dn);
   dnRef.current = dn;
 
-  useEffect(() => { if (!list) { setSearching(false); setQuery(''); } }, [list]);
+  useEffect(() => { if (!list) setQuery(''); }, [list]);
   useEffect(() => { setQuery(''); }, [slice.ownerSessionId]);
-
-  // Dismissing the inline search returns focus to the button that revealed it.
-  useLayoutEffect(() => {
-    if (list && !searching && searchWasOpen.current) {
-      setQuery('');
-      searchButton.current?.focus();
-    }
-    searchWasOpen.current = searching;
-  }, [list, searching]);
+  // A menu opened on one file must not follow the reader to the next.
+  useEffect(() => { setMenuOpen(false); }, [slice.fileId, slice.view]);
 
   // Layer claim, for Escape ownership only (data/overlay-layers.js): one entry
   // for the drawer, plus a second while a reader opened FROM the list is
@@ -124,8 +123,7 @@ export function ArtifactsDrawer() {
   useEffect(() => {
     if (!open) return undefined;
     const dismiss = () => {
-      if (searching && list) setSearching(false);
-      else if (fromList) backToArtifactsList();
+      if (fromList) backToArtifactsList();
       else closeArtifacts();
     };
     // The drawer's topmost layer id: the reader opened from the list claims
@@ -192,7 +190,7 @@ export function ArtifactsDrawer() {
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('message', onMessage);
     };
-  }, [open, list, fromList, searching, modal, slice.view]);
+  }, [open, list, fromList, modal, slice.view]);
 
   // Modal (mobile, or expanded on desktop): the app behind the dialog stops
   // taking focus, and the panel takes it. A NON-modal desktop drawer does none
@@ -206,7 +204,6 @@ export function ArtifactsDrawer() {
   }, [open, modal, slice.view]);
 
   // Initial focus lands inside the dialog when it opens or changes view.
-  // Toggling search must not steal focus from the field it just revealed.
   useEffect(() => {
     if (!open || !modal) return undefined;
     const node = panel.current;
@@ -265,6 +262,36 @@ export function ArtifactsDrawer() {
     if (direction !== null) moveArtifact(direction);
   };
 
+  const canNote = !!artifact && artifact.available && NOTE_KINDS.has(artifactKind(artifact));
+  const pager = position && position.total > 1 ? <ArtifactPager position={position} /> : null;
+  const share = async () => {
+    try {
+      await shareFile(artifact);
+    } catch (error) {
+      if (error?.name !== 'AbortError') addToast({ title: 'Could not share', type: 'error' });
+    }
+  };
+  // Download always saves to disk: Share is the one that opens the share sheet.
+  const menuActions = artifact ? [
+    {
+      id: 'download', icon: Download, label: 'Download', disabled: !artifact.available,
+      onClick: () => saveFile(artifact).catch(() => addToast({ title: 'Could not download', type: 'error' })),
+    },
+    {
+      id: 'copy-name', icon: Copy, label: 'Copy file name',
+      onClick: async () => {
+        const ok = await copyToClipboard(artifact.name);
+        addToast({ title: ok ? 'File name copied' : 'Could not copy', type: ok ? 'info' : 'error' });
+      },
+    },
+    ...(isHtmlArtifact(artifact) ? [{ id: 'resources', icon: Info, label: 'External resources', onClick: () => setResourcesOpen(true) }] : []),
+    ...(!isMobile ? [{
+      id: 'expand', icon: slice.expanded ? Minimize2 : Maximize2, label: slice.expanded ? 'Exit full screen' : 'Expand',
+      onClick: () => setArtifactExpanded(!slice.expanded),
+    }] : []),
+    { id: 'close', icon: X, label: 'Close', onClick: closeArtifacts },
+  ] : [];
+
   const panelNode = (
     <aside
       ref={panel}
@@ -274,10 +301,11 @@ export function ArtifactsDrawer() {
       aria-modal={modal || undefined}
       aria-label={originLabel(origin, list ? 'Artifacts' : artifact?.title || 'Artifact')}
     >
-      <header class="af-head">
-        {fromList && (
-          <button type="button" class="af-back" onClick={back} aria-label="Back to artifacts">
-            <ArrowLeft size={18} />
+      <SurfaceTabs current="artifacts" sessionId={slice.ownerSessionId} />
+      <header class={`af-head${list ? '' : ' is-reader'}`}>
+        {!list && (
+          <button type="button" class="af-back" onClick={back} aria-label={fromList ? 'Back to artifacts' : 'Close artifacts'}>
+            <ArrowLeft size={19} />
           </button>
         )}
         {list ? (
@@ -288,64 +316,41 @@ export function ArtifactsDrawer() {
           </span>
         ) : artifact && (
           <span class="af-head-title af-head-file">
-            <button
-              type="button"
-              class="af-icon-button af-nav-button"
-              onClick={() => moveArtifact(-1)}
-              disabled={!position || position.index === 0}
-              aria-label="Previous artifact"
-            >
-              <ChevronLeft size={17} />
-            </button>
-            <KindIcon artifact={artifact} size={14} />
-            <span class="af-head-name">{artifact.name}</span>
-            {position && <output class="af-head-position" aria-live="polite">{position.index + 1} of {position.total}</output>}
-            <button
-              type="button"
-              class="af-icon-button af-nav-button"
-              onClick={() => moveArtifact(1)}
-              disabled={(!position || position.index === position.total - 1)}
-              aria-label="Next artifact"
-            >
-              <ChevronRight size={17} />
-            </button>
-            <OriginName origin={origin} />
+            <span class="af-head-heading">
+              <span class="af-head-name">{artifact.title}</span>
+              <span class="af-head-sub">{[artifactMeta(artifact), artifactAge(artifact, { long: true })].filter(Boolean).join(' · ')}</span>
+            </span>
           </span>
         )}
         <div class="af-head-actions">
-          {list && items.length > 0 && (
-            <button
-              ref={searchButton}
-              type="button"
-              class={`af-icon-button${searching ? ' is-on' : ''}`}
-              onClick={() => setSearching((value) => !value)}
-              aria-label="Search artifacts"
-              aria-expanded={searching}
-            >
-              <Search size={17} />
+          {!list && artifact && artifact.available && canShareFiles() && (
+            <button type="button" class="af-icon-button" onClick={share} aria-label={`Share ${artifact.name}`} title="Share">
+              <Share2 size={18} />
             </button>
           )}
-          {!list && artifact && <ShareButton artifact={artifact} labelled={!isMobile} />}
-          {!isMobile && !list && (
-            <button
-              type="button"
-              class="af-icon-button"
-              onClick={() => setArtifactExpanded(!slice.expanded)}
-              aria-label={slice.expanded ? 'Exit full screen' : 'Expand artifact'}
-              aria-pressed={slice.expanded}
-            >
-              {slice.expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          {!list && artifact && (
+            <ActionMenu
+              actions={menuActions}
+              open={menuOpen}
+              onOpenChange={setMenuOpen}
+              icon={MoreHorizontal}
+              triggerSize={19}
+              triggerClass="af-menu-trigger"
+              label="More actions"
+              align="end"
+            />
+          )}
+          {(list || !isMobile) && (
+            <button type="button" class="af-icon-button" aria-label="Close artifacts" onClick={closeArtifacts}>
+              <X size={18} />
             </button>
           )}
-          <button type="button" class="af-icon-button" aria-label="Close artifacts" onClick={closeArtifacts}>
-            <X size={18} />
-          </button>
         </div>
       </header>
 
       {list ? (
         <div class="af-list-content">
-          {searching && (
+          {items.length > 0 && (
             <Field
               variant="box"
               size="lg"
@@ -356,18 +361,29 @@ export function ArtifactsDrawer() {
                   <X size={14} />
                 </button>
               ) : null}
-              autoFocus
+              type="search"
               aria-label="Search artifacts"
-              placeholder="Search by title or file name…"
+              placeholder="Search by title or file"
               value={query}
               onInput={(event) => setQuery(event.currentTarget.value)}
             />
           )}
-          <ArtifactListBody slice={slice} items={items} filtered={filtered} onClearSearch={() => { setQuery(''); setSearching(false); }} />
+          <ArtifactListBody slice={slice} items={items} filtered={filtered} onClearSearch={() => setQuery('')} />
         </div>
       ) : artifact ? (
         <div class="af-document-body" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={(event) => { activeTouchPointers.current.delete(event.pointerId); swipeStart.current = null; }}>
-          <ArtifactContent key={artifact.id} artifact={artifact} dn={dn} />
+          {artifact.available ? (
+            <ArtifactContent key={artifact.id} artifact={artifact} dn={dn} />
+          ) : (
+            <div class="af-state" role="alert">
+              <FileImage size={28} aria-hidden="true" />
+              <h2>This file moved</h2>
+              <p>The source is gone, so there is nothing to show.</p>
+              <button type="button" class="af-btn is-primary" onClick={() => askToResend(artifact.name)}>
+                <Send size={15} aria-hidden="true" />Ask the agent to send it again
+              </button>
+            </div>
+          )}
           <AreaLayer dn={dn} />
           {dn.reviewing && <NotesReview dn={dn} />}
         </div>
@@ -377,10 +393,15 @@ export function ArtifactsDrawer() {
         <div class="af-empty" role="alert">
           <h2>Not in this conversation</h2>
           <p>This file is no longer here.</p>
-          <button type="button" class="af-text-button" onClick={backToArtifactsList}>See all artifacts</button>
+          <button type="button" class="af-btn" onClick={backToArtifactsList}>See all artifacts</button>
         </div>
       )}
-      {!list && artifact && NOTE_KINDS.has(artifactKind(artifact)) && <DocNotesDock dn={dn} kind={artifactKind(artifact)} />}
+      {!list && artifact && (canNote
+        ? <DocNotesDock dn={dn} kind={artifactKind(artifact)} lead={pager} />
+        : pager && <div class="af-dock">{pager}</div>)}
+      {artifact && isHtmlArtifact(artifact) && (
+        <HtmlResourceInfo open={resourcesOpen} name={artifact.name} url={artifact.url} onClose={() => setResourcesOpen(false)} />
+      )}
     </aside>
   );
 
@@ -393,28 +414,52 @@ export function ArtifactsDrawer() {
   );
 }
 
+// ArtifactPager — previous/next at thumb reach, in the dock. Disabled at the
+// ends: moving never wraps, so the position says where the comparison stops.
+function ArtifactPager({ position }) {
+  return (
+    <div class="af-pager" role="group" aria-label="Artifacts">
+      <button type="button" class="af-icon-button" onClick={() => moveArtifact(-1)} disabled={position.index === 0} aria-label="Previous artifact">
+        <ChevronLeft size={18} />
+      </button>
+      <output aria-live="polite">{position.index + 1} / {position.total}</output>
+      <button type="button" class="af-icon-button" onClick={() => moveArtifact(1)} disabled={position.index === position.total - 1} aria-label="Next artifact">
+        <ChevronRight size={18} />
+      </button>
+    </div>
+  );
+}
+
 function ArtifactListBody({ slice, items, filtered, onClearSearch }) {
   if (slice.status === 'loading' && items.length === 0) {
     return <div class="af-loading" role="status"><Loader2 class="spin" size={16} /> Loading artifacts…</div>;
   }
   if (slice.status === 'error' && items.length === 0) {
     return (
-      <div class="af-empty" role="alert">
-        <h2>Could not load artifacts</h2>
-        <p>The collection could not be read.</p>
-        <button type="button" class="af-text-button" onClick={retryArtifacts}>Retry</button>
+      <div class="af-state" role="alert">
+        <AlertTriangle size={28} aria-hidden="true" />
+        <h2>Couldn’t load artifacts</h2>
+        <p>Check the connection, then try again.</p>
+        <button type="button" class="af-btn is-primary" onClick={retryArtifacts}><RotateCw size={15} aria-hidden="true" />Retry</button>
+      </div>
+    );
+  }
+  if (items.length === 0) {
+    return (
+      <div class="af-state">
+        <FileText size={28} aria-hidden="true" />
+        <h2>No artifacts yet</h2>
+        <p>Files the agent sends you land here.</p>
+        <button type="button" class="af-btn is-primary" onClick={askForFile}><PencilLine size={15} aria-hidden="true" />Ask for a file</button>
       </div>
     );
   }
   if (filtered.length === 0) {
     return (
-      <div class="af-empty">
-        <Layers size={28} aria-hidden="true" />
-        <h2>{items.length ? 'No matches' : 'No artifacts yet'}</h2>
-        <p>{items.length ? 'Try another title or file name.' : 'Ask the agent to send you a file.'}</p>
-        <button type="button" class="af-text-button" onClick={items.length ? onClearSearch : closeArtifacts}>
-          {items.length ? 'Show all artifacts' : 'Back to the conversation'}
-        </button>
+      <div class="af-state is-inline">
+        <h2>No matches</h2>
+        <p>Try another title or file name.</p>
+        <button type="button" class="af-btn" onClick={onClearSearch}>Show all</button>
       </div>
     );
   }

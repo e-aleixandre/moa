@@ -1,3 +1,4 @@
+import { ServerOff, TriangleAlert } from "lucide-preact";
 import { Field, Spinner } from "../../primitives/index.js";
 
 // The questions and the states Live Preview shows INSTEAD of the app, as plain
@@ -80,7 +81,7 @@ export function PreviewURLSetup({ value, onInput, onCommit, onCancel, canCancel,
 // the failure takes the stage, in the same card, with the fix as its action.
 export function PreviewErrorBanner({ message, onRetry, onChangeURL }) {
   return (
-    <SetupCard title="The preview didn’t start" tone="error">
+    <SetupCard title={<><TriangleAlert size={18} aria-hidden="true" />The preview didn’t start</>} tone="error">
       <p class="live-preview-setup-hint" role="alert">{message}</p>
       <div class="live-preview-setup-actions">
         <button type="button" class="live-preview-go live-preview-proxy-error-action" onClick={onRetry}>
@@ -91,6 +92,25 @@ export function PreviewErrorBanner({ message, onRetry, onChangeURL }) {
         </button>
       </div>
     </SetupCard>
+  );
+}
+
+// PreviewStopped — the app was open and its dev server went away. Unlike the
+// error above it floats over the dimmed (still inspectable) app instead of
+// replacing it, because the page may come back on its own.
+export function PreviewStopped({ address, onRetry, onChangeURL }) {
+  return (
+    <div class="lp-stopped" role="alertdialog" aria-label="Dev server stopped">
+      <div class="lp-stopped-card">
+        <ServerOff size={22} aria-hidden="true" />
+        <h2>{address} stopped answering</h2>
+        <p>Start the dev server again, or point to another address.</p>
+        <div class="lp-stopped-actions">
+          <button type="button" class="live-preview-go lp-stopped-retry" onClick={onRetry}>Try again</button>
+          <button type="button" class="live-preview-setup-back lp-stopped-change" onClick={onChangeURL}>Change URL</button>
+        </div>
+      </div>
+    </div>
   );
 }
 
