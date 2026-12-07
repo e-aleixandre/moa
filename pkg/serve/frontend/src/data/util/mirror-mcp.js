@@ -26,7 +26,8 @@ export function moaMcpCall(row) {
   const args = parseArgs(row.args);
   const m = TITLE_RE.exec(String(args?.title || '').trim());
   if (!m || !MOA_MCP_TOOLS.has(m[1])) return null;
-  const input = args.input && typeof args.input === 'object' && !Array.isArray(args.input) ? { ...args.input } : {};
+  const raw = parseArgs(args.input);
+  const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
   // agy adds a one-line summary of its own to every call; it is not an argument.
   delete input.toolSummary;
   return { tool: m[1], args: input };

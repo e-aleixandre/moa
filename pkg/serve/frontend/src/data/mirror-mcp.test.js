@@ -3,7 +3,12 @@
 // Antigravity runs moa's tools through the `moa` MCP server; the history keeps
 // them as generic `antigravity` mirror calls ("Run mcp_moa_<tool>"). The UI
 // projection must show them as the native tools, live and after a reload.
-import { test, expect } from 'bun:test';
+import { test, expect, beforeEach, afterEach } from 'bun:test';
+import { store, setState } from './store.js';
+import { ARTIFACTS_CLOSED } from './artifacts-model.js';
+import { openArtifactsList } from './artifacts.js';
+import { handleWsToolEnd } from './ws/tools.js';
+import { parseFileCardData } from './util/file-card.js';
 import { projectStream } from './stream-model.js';
 import { normalizeHistory } from './ws/history.js';
 import { MOA_MCP_TOOLS, unwrapMoaMcpRow, moaMcpCall } from './util/mirror-mcp.js';
@@ -138,4 +143,62 @@ test('the Go-side mirror shape is not touched by the projection', () => {
   projectStream({ messages: msgs });
   expect(msgs[0].tool_name).toBe('antigravity');
   expect(msgs[0].args.title).toBe('Run mcp_moa_book');
+});
+
+const ACK = 'Question q_123 is open. Your answer will arrive later as a question_answer event.\nUse list to see it.';
+
+test('mcp_moa_ask_user: the async acknowledgement is a posted question, not an answer', () => {
+  const [row] = ledgerRows([mirror('q', 'ask_user', { action: 'post', questions: [{ question: 'ok?' }] }, 'done', ACK)]);
+  expect(row.askUser.posted).toBe(true);
+  expect(row.echo).toBe('asked');
+});
+
+test('mcp_moa_ask_user list/withdraw carry no question card', () => {
+  for (const input of [{ action: 'list' }, { action: 'withdraw', question_id: 'q_1' }]) {
+    const [row] = ledgerRows([mirror('q', 'ask_user', input, 'done', 'No open questions.')]);
+    expect(row.askUser).toBeUndefined();
+  }
+});
+
+test('a failed mcp_moa_verify is an error milestone', () => {
+  const ms = extractSessionMilestones({ messages: [
+    { role: 'user', content: [{ type: 'text', text: 'check' }] },
+    mirror('v', 'verify', {}, 'error', 'build failed'),
+  ] });
+  expect(ms.some((m) => m.kind === 'error')).toBe(true);
+});
+
+test('input that arrives as a JSON string is parsed', () => {
+  const row = { _type: 'tool_start', tool_name: 'antigravity', args: { title: 'Run mcp_moa_book', input: '{"action":"read","path":"a.md"}' } };
+  expect(unwrapMoaMcpRow(row).args).toEqual({ action: 'read', path: 'a.md' });
+});
+
+test('a JSON footer without a moa url does not hide the file descriptor', () => {
+  const text = `${SEND}\n{"note":"relayed"}`;
+  expect(parseFileCardData(text).name).toBe('r.pdf');
+});
+
+const origFetch = globalThis.fetch;
+const origRaf = globalThis.requestAnimationFrame;
+let fetched;
+beforeEach(() => {
+  fetched = [];
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.fetch = (path) => { fetched.push(path); return Promise.resolve(new Response('{"artifacts":[]}', { status: 200 })); };
+  setState({ artifacts: ARTIFACTS_CLOSED, sessions: { A: { id: 'A', messages: [mirror('t1', 'send_file', { path: '/x' }, 'running', null)], subagents: {} } } });
+});
+afterEach(() => { globalThis.fetch = origFetch; globalThis.requestAnimationFrame = origRaf; });
+
+test('a delivered mcp_moa_send_file refreshes the open Artifacts drawer', () => {
+  openArtifactsList('A');
+  fetched.length = 0;
+  handleWsToolEnd('A', { tool_call_id: 't1', tool_name: 'antigravity', result: SEND.replace('/s1/', '/A/') });
+  expect(fetched).toEqual(['/api/sessions/A/artifacts']);
+});
+
+test('a tool_end without a tool_call_id refreshes nothing', () => {
+  openArtifactsList('A');
+  fetched.length = 0;
+  handleWsToolEnd('A', { tool_name: 'send_file', result: SEND });
+  expect(fetched).toEqual([]);
 });

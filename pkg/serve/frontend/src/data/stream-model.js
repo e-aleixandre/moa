@@ -1253,6 +1253,8 @@ function answerTitle(who, answers) {
   return answers.length > 1 ? `${by} · ${answers.length} answers` : by;
 }
 
+const ASYNC_ASK_ACK = /^Question\s+q_\S+\s+is open\./;
+
 function toLedgerRow(msg) {
   const name = msg.tool_name || 'tool';
   // An answer given on the user's behalf starts with a label line for the
@@ -1302,11 +1304,17 @@ function toLedgerRow(msg) {
   if (inputLine) row.inputLine = inputLine;
   if (name.toLowerCase() === 'ask_user') {
     const args = typeof msg.args === 'string' ? tryParse(msg.args) : msg.args;
-    row.askUser = { questions: args?.questions, result: msg.result, responder: msg.askResponder };
+    const hasQuestions = Array.isArray(args?.questions) && args.questions.length > 0;
+    // A list/withdraw call (no questions) has no answers to show; only a post
+    // carries a questions card.
+    if (hasQuestions) row.askUser = { questions: args.questions, result: msg.result, responder: msg.askResponder };
     // Posted, not answered: the result is the server's acknowledgement, which
     // is neither an answer to quote nor a magnitude to count. The answer
     // arrives later as its own event row.
-    if (msg.openQuestionId && status !== 'err') {
+    // Antigravity's MCP result carries no `custom`, so the acknowledgement text
+    // itself is the other signal.
+    const acked = msg.openQuestionId || ASYNC_ASK_ACK.test(String(msg.result || ''));
+    if (hasQuestions && acked && status !== 'err') {
       row.askUser.posted = true;
       row.echo = 'asked';
       row.out = '';

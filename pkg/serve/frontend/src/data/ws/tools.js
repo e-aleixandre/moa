@@ -199,7 +199,7 @@ export function handleWsToolEnd(id, data) {
 // artifact in its result; the backend upserted it before answering, so this
 // event is the refresh signal for an open drawer. No new bus event.
 export function noteArtifactDelivery(id, data) {
-  if (data?.is_error || data?.rejected === true) return;
+  if (!data?.tool_call_id || data.is_error || data.rejected === true) return;
   const row = (store.get().sessions[id]?.messages || []).find(
     m => m._type === 'tool_start' && m.tool_call_id === data?.tool_call_id,
   );

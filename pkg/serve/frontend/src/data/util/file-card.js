@@ -16,15 +16,15 @@ export function parseFileCardData(result) {
   // The descriptor is the last line; a client relaying the result (Antigravity)
   // may append a footer after it, so look back a few lines for a JSON object.
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 3) && !data; i--) {
-    if (i !== lines.length - 1 && !lines[i].startsWith('{')) continue;
+    if (i !== lines.length - 1 && !lines[i].trim().startsWith('{')) continue;
     try {
-      data = JSON.parse(lines[i]);
+      const d = JSON.parse(lines[i].trim());
+      // Sanity guard: only trust a URL our own tool generated.
+      if (d && typeof d.url === 'string' && d.url.startsWith('/api/')) data = d;
     } catch {
       // keep looking
     }
   }
-  // Sanity guard: only trust a URL our own tool generated.
-  if (!data || typeof data.url !== 'string' || !data.url.startsWith('/api/')) return null;
   return data;
 }
 
