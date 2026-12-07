@@ -1189,7 +1189,8 @@ export function GlobalSettings({
   const sheetRef = useRef(null);
   const sub = page !== "root";
   // `providerFocus.seq` re-pushes the page even when Settings was left on it.
-  useEffect(() => { trail.current = []; setPage(initialPage); }, [initialPage, providerFocus?.seq]);
+  // Reopening Settings starts from where it was asked to, not from a stale subpage.
+  useEffect(() => { trail.current = []; setPage(initialPage); }, [initialPage, providerFocus?.seq, open]);
   const providerStatus = useProviderStatus();
 
   const compactAt = useCompactAt(open);

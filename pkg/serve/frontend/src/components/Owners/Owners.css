@@ -1039,3 +1039,4 @@
 .zl-side-right.is-sheet .ow-chip-add { height: 40px; }
 .zl-side-right.is-sheet .ow-idp-card .ow-swatch { min-width: 44px; min-height: 44px; }
 .ow-file-back { margin: 0 0 6px 8px; align-self: flex-start; }
+.ow-file-back.is-armed { color: var(--zl-bad, #d9534f); }

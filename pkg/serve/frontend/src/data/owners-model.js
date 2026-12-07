@@ -447,3 +447,9 @@ export function filterOverviewChildren(children = [], filter = "all") {
     hasActive: !!(waiting || working),
   };
 }
+
+// backFromFile — what ‹ All files does from an open file: with unsaved edits
+// the first tap asks ("ask"), the next one leaves; without them it just leaves.
+export function backFromFile(dirty, armed) {
+  return dirty && !armed ? 'ask' : 'leave';
+}

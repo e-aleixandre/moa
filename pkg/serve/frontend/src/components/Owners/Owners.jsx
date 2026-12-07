@@ -12,7 +12,7 @@ import { useStore } from "../../hooks/useStore.js";
 import { modelCodename } from "../../data/util/format.js";
 import { api } from "../../data/api.js";
 import { ChevronDown } from "lucide-preact";
-import { bookTree, filterOverviewChildren, groupChildren, overviewFilterCounts, ownerLine, ownerRows, ownerState, resolveOverviewFilter } from "../../data/owners-model.js";
+import { backFromFile, bookTree, filterOverviewChildren, groupChildren, overviewFilterCounts, ownerLine, ownerRows, ownerState, resolveOverviewFilter } from "../../data/owners-model.js";
 import { AVATAR_COLORS, AVATAR_SHAPES, OwnerAvatar, OwnerAvatarFor, ownerAvatar, proposeAvatar, storedAvatar } from "./OwnerAvatar.jsx";
 import { loadOwnerBook, openBookFile, ownersSlice, saveBookFile, updateOwner } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
@@ -673,14 +673,20 @@ export function OwnerBook({ book = [], openPath = null, onOpenFile, onBack, onSa
   const file = openPath ? book.find((f) => f.path === openPath) : null;
   if (file) {
     if (fileStatus === "loading") return <p class="ow-quiet">Reading {file.label}…</p>;
-    return (
-      <>
-        <button type="button" class="ow-btn is-quiet ow-file-back" onClick={() => onBack?.()}>
-          <span aria-hidden="true">‹</span> All files
-        </button>
-        <BookFile file={file} onSave={onSave} />
-      </>
-    );
+    // A failed read has no body to edit: an editor opened on it would let a
+    // Save overwrite the real file with an empty draft.
+    if (fileStatus === "error") {
+      return (
+        <>
+          <BackToFiles onBack={onBack} />
+          <div class="ow-state is-error" role="alert">
+            <span class="ow-state-t"><span class="ow-dot is-error" aria-hidden="true" />Can't read {file.label}</span>
+            <span class="ow-state-p">Go back to the list and open it again.</span>
+          </div>
+        </>
+      );
+    }
+    return <BookFile file={file} onSave={onSave} onBack={onBack} />;
   }
   if (status === "loading") return <p class="ow-quiet">Reading the book…</p>;
   if (status === "error") {
@@ -743,7 +749,31 @@ export function OwnerBook({ book = [], openPath = null, onOpenFile, onBack, onSa
 // reaches a child's prompt (pkg/owner/owner.go:44-50), so it is the one whose
 // wording you may need to fix without asking the owner to do it; the rest is
 // the owner's own record, and a half-edited decision file is worse than none.
-function BookFile({ file, onSave }) {
+// BackToFiles — the way from an open file to the list. With unsaved edits the
+// first tap asks and the second discards, like Delete in Tasks.
+function BackToFiles({ onBack, dirty = false }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return undefined;
+    const timer = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(timer);
+  }, [armed]);
+  useEffect(() => { if (!dirty) setArmed(false); }, [dirty]);
+  return (
+    <button
+      type="button"
+      class={`ow-btn is-quiet ow-file-back${armed ? " is-armed" : ""}`}
+      onClick={() => {
+        if (backFromFile(dirty, armed) === "ask") setArmed(true);
+        else onBack?.();
+      }}
+    >
+      {armed ? "Discard changes?" : <><span aria-hidden="true">‹</span> All files</>}
+    </button>
+  );
+}
+
+function BookFile({ file, onSave, onBack }) {
   const editable = file.path === "PROJECT.md";
   const [draft, setDraft] = useState(file.body);
   const dirty = editable && draft !== file.body;
@@ -752,6 +782,7 @@ function BookFile({ file, onSave }) {
   if (!editable) {
     return (
       <div class="ow-page is-file">
+        <BackToFiles onBack={onBack} />
         <div class="ow-file-head">
           <span class="ow-file-path ow-data">{file.path}</span>
           <span class="ow-file-ro">Read-only</span>
@@ -762,6 +793,7 @@ function BookFile({ file, onSave }) {
   }
   return (
     <div class="ow-page is-file">
+      <BackToFiles onBack={onBack} dirty={dirty} />
       <div class="ow-file-head">
         <span class="ow-file-path ow-data">{file.path}</span>
         <span class="ow-file-ro is-edit">Editable</span>

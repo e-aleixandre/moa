@@ -191,7 +191,16 @@ export async function saveBookFile(ownerId, path, content) {
   // A missing body must never reach the server as an empty file.
   if (typeof content !== 'string') throw new Error('Nothing to save: the file content is missing');
   await api('PUT', `/api/owners/${ownerId}/book/${encodeURI(path)}`, { path, content });
-  patch({ openBody: content });
-  // The size in the listing is now wrong; the listing is cheap.
-  loadOwnerBook(ownerId).then(() => openBookFile(ownerId, path));
+  if (ownersSlice(store.get()).openPath === path) patch({ openBody: content });
+  // The size in the listing is now wrong. Refresh it in place, without
+  // loadOwnerBook (which closes the open file): the user may meanwhile have
+  // gone back to the list or opened another file, and that must stand.
+  try {
+    const data = await api('GET', `/api/owners/${ownerId}/book`);
+    if (ownersSlice(store.get()).bookOwnerId === ownerId) {
+      patch({ bookFiles: Array.isArray(data?.files) ? data.files : [] });
+    }
+  } catch (e) {
+    console.error('refresh book listing failed:', e);
+  }
 }
