@@ -82,6 +82,7 @@ export function MobileTasksView({ onBack }) {
           session={only ? sessionName(sessions, only) : null}
           onClearSession={() => setTasksSession(null)}
         />
+        {slice.error && !slice.loaded && <p class="tk-banner" role="status">Couldn't load tasks: {slice.error}</p>}
         {(only ? !!onlyData?.loaded : slice.loaded) && !hasOpen && <EmptyState phone compact={hasDone} onNew={() => push({ kind: "new" })} />}
         <ScheduledByProject list={scheduled} phone onSelect={(id) => push({ kind: "task", id })} single={!!only || !!project} />
         {(hasOpen || hasDone) && (

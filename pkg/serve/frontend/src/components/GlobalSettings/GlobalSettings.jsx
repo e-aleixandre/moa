@@ -1172,12 +1172,24 @@ export function GlobalSettings({
   providerFocus = null, onReturnToSession,
 }) {
   const [page, setPage] = useState(initialPage);
+  // Pages already walked through, so ‹ and Esc return to the page that opened
+  // this one (Voice → Providers goes back to Voice) rather than to the root.
+  const trail = useRef([]);
+  const goTo = (next) => {
+    if (next === "root") trail.current = [];
+    else trail.current.push(page);
+    setPage(next);
+  };
+  const goBack = () => {
+    const prev = trail.current.pop();
+    setPage(prev || "root");
+  };
   const titleRef = useRef(null);
   // The dialog box itself: the Tab trap needs its bounds to know what is inside.
   const sheetRef = useRef(null);
   const sub = page !== "root";
   // `providerFocus.seq` re-pushes the page even when Settings was left on it.
-  useEffect(() => { setPage(initialPage); }, [initialPage, providerFocus?.seq]);
+  useEffect(() => { trail.current = []; setPage(initialPage); }, [initialPage, providerFocus?.seq]);
   const providerStatus = useProviderStatus();
 
   const compactAt = useCompactAt(open);
@@ -1215,7 +1227,7 @@ export function GlobalSettings({
     const onKey = (event) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        if (sub) setPage("root");
+        if (sub) goBack();
         else onClose?.();
         return;
       }
@@ -1285,7 +1297,7 @@ export function GlobalSettings({
         <div class={`zl-set-head${sub ? " is-sub" : ""}`}>
           {sub ? (
             <>
-              <button type="button" class="zl-set-back" onClick={() => setPage("root")} aria-label="Back to settings">
+              <button type="button" class="zl-set-back" onClick={goBack} aria-label="Back to settings">
                 <BackIcon />
               </button>
               <span class="zl-set-title" key={page} ref={titleRef} tabIndex={-1}>{SETTINGS_PAGES[page]}</span>
@@ -1301,16 +1313,16 @@ export function GlobalSettings({
         {sub ? (
           <div class="zl-set-body is-sub" key={page}>
             {page === "compact-at" && <CompactAtPage state={compactAt} />}
-            {page === "compact-strategy" && <CompactStrategyPage state={strategy} onDone={() => setPage("root")} />}
-            {page === "compact-model" && <CompactModelPage state={compactModel} onDone={() => setPage("root")} />}
+            {page === "compact-strategy" && <CompactStrategyPage state={strategy} onDone={() => goTo("root")} />}
+            {page === "compact-model" && <CompactModelPage state={compactModel} onDone={() => goTo("root")} />}
             {page === "subagent-models" && <SubagentModelsPage state={subagents} />}
             {ROLES.map((role) => page === `dreaming-${role}` && (
-              <DreamingModelPage key={role} state={dreaming} role={role} onDone={() => setPage("root")} />
+              <DreamingModelPage key={role} state={dreaming} role={role} onDone={() => goTo("root")} />
             ))}
             {page === "devices" && <DevicesPage state={devices} onClose={onClose} />}
             {page === "saved-secrets" && <SavedSecretsPage state={saved} />}
-            {page === "voice" && <VoicePage state={voiceSettings} onProviders={() => setPage("providers")} onModel={() => setPage("voice-model")} onEditOwner={editOwner} />}
-            {page === "voice-model" && <VoiceModelPage state={voiceSettings} onDone={() => setPage("voice")} />}
+            {page === "voice" && <VoicePage state={voiceSettings} onProviders={() => goTo("providers")} onModel={() => goTo("voice-model")} onEditOwner={editOwner} />}
+            {page === "voice-model" && <VoiceModelPage state={voiceSettings} onDone={goBack} />}
             {page === "providers" && (
               <ProvidersPage
                 focusProvider={providerFocus?.provider || ""}
@@ -1328,7 +1340,7 @@ export function GlobalSettings({
                 hint="How full the window gets before moa summarizes."
                 value={compactAtValue(compactAt.tokens, compactAt.loaded)}
                 loading={!compactAt.loaded}
-                onOpen={() => setPage("compact-at")}
+                onOpen={() => goTo("compact-at")}
                 pageLabel={SETTINGS_PAGES["compact-at"]}
               />
               <Row
@@ -1336,7 +1348,7 @@ export function GlobalSettings({
                 hint="What the agent is told before it happens."
                 value={strategyValue(strategy.strategy, strategy.loaded)}
                 loading={!strategy.loaded}
-                onOpen={() => setPage("compact-strategy")}
+                onOpen={() => goTo("compact-strategy")}
                 pageLabel={SETTINGS_PAGES["compact-strategy"]}
               />
               <Row
@@ -1344,7 +1356,7 @@ export function GlobalSettings({
                 hint="The model that writes the summary."
                 value={compactModel.loaded ? summaryValue(compactModel) : null}
                 loading={!compactModel.loaded}
-                onOpen={() => setPage("compact-model")}
+                onOpen={() => goTo("compact-model")}
                 pageLabel={SETTINGS_PAGES["compact-model"]}
               />
             </div>
@@ -1371,7 +1383,7 @@ export function GlobalSettings({
                 hint="Which plan answers when you call a session."
                 value={voiceValue(voiceSettings.status, voiceSettings.loaded)}
                 loading={!voiceSettings.loaded}
-                onOpen={() => setPage("voice")}
+                onOpen={() => goTo("voice")}
                 pageLabel={SETTINGS_PAGES.voice}
               />
             </div>
@@ -1383,7 +1395,7 @@ export function GlobalSettings({
                 hint="Anything else is refused."
                 value={subagentValue(subagents.allowed, subagents.models.length, subagents.loaded)}
                 loading={!subagents.loaded}
-                onOpen={() => setPage("subagent-models")}
+                onOpen={() => goTo("subagent-models")}
                 pageLabel={SETTINGS_PAGES["subagent-models"]}
               />
             </div>
@@ -1395,7 +1407,7 @@ export function GlobalSettings({
                 hint="The model that reads what changed."
                 value={rowValue(dreaming.policy, "reader")}
                 loading={!dreaming.loaded}
-                onOpen={() => setPage("dreaming-reader")}
+                onOpen={() => goTo("dreaming-reader")}
                 pageLabel={SETTINGS_PAGES["dreaming-reader"]}
               />
               <Row
@@ -1403,7 +1415,7 @@ export function GlobalSettings({
                 hint="The model that writes the sheets."
                 value={rowValue(dreaming.policy, "organizer")}
                 loading={!dreaming.loaded}
-                onOpen={() => setPage("dreaming-organizer")}
+                onOpen={() => goTo("dreaming-organizer")}
                 pageLabel={SETTINGS_PAGES["dreaming-organizer"]}
               />
             </div>
@@ -1438,7 +1450,7 @@ export function GlobalSettings({
                 hint="Sign-ins and API keys for models."
                 value={providersValue(providerStatus)}
                 attention={providerStatus.attentionCount}
-                onOpen={() => setPage("providers")}
+                onOpen={() => goTo("providers")}
                 pageLabel={SETTINGS_PAGES.providers}
               />
               <Row
@@ -1446,7 +1458,7 @@ export function GlobalSettings({
                 hint="Apps paired with this server."
                 value={devicesValue(devices.devices, devices.loaded, !!devices.failure)}
                 loading={!devices.loaded}
-                onOpen={() => setPage("devices")}
+                onOpen={() => goTo("devices")}
                 pageLabel={SETTINGS_PAGES.devices}
               />
               {saved.available && (
@@ -1455,7 +1467,7 @@ export function GlobalSettings({
                   hint="Kept on this iPhone, behind Face ID."
                   value={savedValue(saved.items.length, saved.loaded)}
                   loading={!saved.loaded}
-                  onOpen={() => setPage("saved-secrets")}
+                  onOpen={() => goTo("saved-secrets")}
                   pageLabel={SETTINGS_PAGES["saved-secrets"]}
                 />
               )}

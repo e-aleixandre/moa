@@ -188,6 +188,8 @@ export async function openBookFile(ownerId, path) {
 // a failure surfaces as a toast and the draft is left alone, so nothing typed
 // is lost to a failed request.
 export async function saveBookFile(ownerId, path, content) {
+  // A missing body must never reach the server as an empty file.
+  if (typeof content !== 'string') throw new Error('Nothing to save: the file content is missing');
   await api('PUT', `/api/owners/${ownerId}/book/${encodeURI(path)}`, { path, content });
   patch({ openBody: content });
   // The size in the listing is now wrong; the listing is cheap.

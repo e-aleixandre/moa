@@ -12,7 +12,7 @@ const mobile = read("../../layout/mobile/MobileConversationScreen/MobileConversa
 describe("Settings → Providers", () => {
   test("it is a pushed page of the sheet, from a row that is never disabled", () => {
     expect(SETTINGS_PAGES.providers).toBe("Providers");
-    expect(sheet).toMatch(/onOpen=\{\(\) => setPage\("providers"\)\}/);
+    expect(sheet).toMatch(/onOpen=\{\(\) => goTo\("providers"\)\}/);
     expect(sheet).toMatch(/page === "providers" && \(\s*<ProvidersPage/);
     const row = sheet.slice(sheet.indexOf('label="Providers"'), sheet.indexOf('label="Devices"'));
     expect(row).not.toMatch(/loading=/);

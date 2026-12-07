@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import { TriangleAlert } from "lucide-preact";
 import { Button } from "../../primitives/index.js";
 import { trustMcp } from "../../data/session-actions.js";
+import { addToast } from "../../data/notifications.js";
 import "./McpBanner.css";
 
 // McpBanner — ports the old SPA's McpBanner.jsx (pkg/serve/frontend/src/
@@ -22,6 +23,7 @@ export function McpBanner({ sessionId }) {
       await trustMcp(sessionId);
     } catch (e) {
       console.error("Trust MCP failed:", e);
+      addToast({ title: "Could not trust the MCP servers", detail: String(e?.message || e), type: "error" });
       setLoading(false);
     }
   };

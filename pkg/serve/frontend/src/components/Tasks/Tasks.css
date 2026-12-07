@@ -535,3 +535,6 @@ button.tk-group:hover { color: var(--zl-t2); }
 .tk-composer-acts { display: flex; align-items: center; gap: 8px; }
 .tk-foot .tk-composer-acts .zl-ask-btn { height: 30px; padding: 0 10px 0 12px; }
 .tk-detail.is-phone .tk-foot .tk-composer-acts .zl-ask-btn { height: 40px; padding: 0 16px; }
+.tk-icon.tk-icon-armed {
+  width: auto; padding: 0 10px; font: inherit; font-size: var(--zl-fs-meta); font-weight: 600; color: var(--zl-bad, #d9534f);
+}

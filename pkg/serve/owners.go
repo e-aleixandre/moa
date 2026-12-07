@@ -735,12 +735,24 @@ func handleGetOwnerBookFile(mgr *Manager) http.HandlerFunc {
 	}
 }
 
+// bookWriteBody is a write request. Content is a pointer so an absent field is
+// told apart from an explicit empty string: a client that forgot to send it
+// must not truncate PROJECT.md to nothing.
+type bookWriteBody struct {
+	Path    string  `json:"path"`
+	Content *string `json:"content"`
+}
+
 func handlePutOwnerBookFile(mgr *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limitBody(w, r, maxJSONBodySize)
-		var body bookFileBody
+		var body bookWriteBody
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if body.Content == nil {
+			http.Error(w, "content is required", http.StatusBadRequest)
 			return
 		}
 		path := r.PathValue("path")
@@ -748,7 +760,7 @@ func handlePutOwnerBookFile(mgr *Manager) http.HandlerFunc {
 			http.Error(w, "the body's path does not match the URL", http.StatusBadRequest)
 			return
 		}
-		err := mgr.SaveOwnerBookFile(r.PathValue("id"), path, body.Content)
+		err := mgr.SaveOwnerBookFile(r.PathValue("id"), path, *body.Content)
 		switch {
 		case errors.Is(err, owner.ErrNotFound):
 			http.Error(w, "not found", http.StatusNotFound)
@@ -760,6 +772,6 @@ func handlePutOwnerBookFile(mgr *Manager) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		writeJSON(w, http.StatusOK, bookFileBody{Path: path, Content: body.Content, Editable: true})
+		writeJSON(w, http.StatusOK, bookFileBody{Path: path, Content: *body.Content, Editable: true})
 	}
 }

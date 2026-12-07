@@ -18,7 +18,7 @@ describe("how Devices is reached", () => {
     expect(SETTINGS_PAGES.devices).toBe("Devices");
     // The same mechanism as Before compacting / Summarize with / Subagent
     // models: a row calls setPage and the head swaps to back + title.
-    expect(jsx).toMatch(/onOpen=\{\(\) => setPage\("devices"\)\}/);
+    expect(jsx).toMatch(/onOpen=\{\(\) => goTo\("devices"\)\}/);
     expect(jsx).toMatch(/page === "devices" && <DevicesPage/);
   });
 

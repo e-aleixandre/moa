@@ -843,3 +843,44 @@ func TestOwnerJSONWithALegacyClosedFlagIsIgnored(t *testing.T) {
 		t.Fatalf("a legacy closed flag closed a loaded owner: %q", got)
 	}
 }
+
+// A write without a content field is a broken client, not an empty file: it
+// must be refused and leave PROJECT.md as it was, while an explicit empty
+// string stays a legitimate save.
+func TestOwnerBookPutRefusesMissingContent(t *testing.T) {
+	ctx := context.Background()
+	mgr := newOwnerTestManager(t, ctx)
+	info, err := mgr.CreateOwner(CreateOwnerOpts{Root: t.TempDir(), Name: "Winerim"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := owner.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveOwnerBookFile(info.ID, owner.ProjectFile, "# keep me\n"); err != nil {
+		t.Fatal(err)
+	}
+	put := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/owners/"+info.ID+"/book/PROJECT.md", strings.NewReader(body))
+		req.SetPathValue("id", info.ID)
+		req.SetPathValue("path", owner.ProjectFile)
+		rec := httptest.NewRecorder()
+		handlePutOwnerBookFile(mgr)(rec, req)
+		return rec
+	}
+	for _, body := range []string{`{"path":"PROJECT.md"}`, `{"path":"PROJECT.md","content":null}`} {
+		if rec := put(body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status %d, want 400", body, rec.Code)
+		}
+		if got := store.ProjectIndex(info.CodebaseKey); got != "# keep me\n" {
+			t.Fatalf("%s truncated PROJECT.md to %q", body, got)
+		}
+	}
+	if rec := put(`{"path":"PROJECT.md","content":"# new\n"}`); rec.Code != http.StatusOK {
+		t.Fatalf("a normal save: %d %s", rec.Code, rec.Body)
+	}
+	if rec := put(`{"path":"PROJECT.md","content":""}`); rec.Code != http.StatusOK {
+		t.Fatalf("an explicit empty save: %d %s", rec.Code, rec.Body)
+	}
+}

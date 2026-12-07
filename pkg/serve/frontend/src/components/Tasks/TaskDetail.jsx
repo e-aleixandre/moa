@@ -127,6 +127,14 @@ export function TaskDetail({
   const [conflict, setConflict] = useState(false);
   const [stale, setStale] = useState(false);
   const gesture = useNotifyGesture();
+  // A delete that notifies asks through the gesture; any other needs a second
+  // tap, so one stray touch cannot drop a task for good.
+  const [deleteArmed, setDeleteArmed] = useState(false);
+  useEffect(() => {
+    if (!deleteArmed) return undefined;
+    const timer = setTimeout(() => setDeleteArmed(false), 4000);
+    return () => clearTimeout(timer);
+  }, [deleteArmed]);
 
   // Follow the task while nothing is being edited: another tab, the CLI or
   // the agent may change it. With edits in progress the draft stays put and
@@ -267,6 +275,7 @@ export function TaskDetail({
       .then(() => onClose?.())
       .catch((error) => fail("Could not delete the task", error));
     if (deleteNotifies(task)) gesture.run(recipient, run, "Delete");
+    else if (!deleteArmed) setDeleteArmed(true);
     else run(null);
   };
 
@@ -310,7 +319,9 @@ export function TaskDetail({
   const to = handoff ? handoffSide(task, "to", owners) : null;
   const orphan = handoffOrphan(task, owners, ownersLoaded);
   const asking = awaitingPermission(task);
-  const deleteButton = <button type="button" class="tk-icon" aria-label="Delete task" onClick={remove}><Trash2 size={15} aria-hidden="true" /></button>;
+  const deleteButton = deleteArmed
+    ? <button type="button" class="tk-icon tk-icon-armed" aria-label="Confirm delete task" onClick={remove}>Delete?</button>
+    : <button type="button" class="tk-icon" aria-label="Delete task" onClick={remove}><Trash2 size={15} aria-hidden="true" /></button>;
 
   let foot;
   if (gesture.pending) {

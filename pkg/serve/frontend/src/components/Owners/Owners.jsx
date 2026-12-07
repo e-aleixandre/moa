@@ -668,12 +668,19 @@ function fmtBytes(n) {
   return `${(v / 1024).toFixed(1)} kB`;
 }
 
-export function OwnerBook({ book = [], openPath = null, onOpenFile, onSave, status = "ready", error = null, fileStatus = "ready" }) {
+export function OwnerBook({ book = [], openPath = null, onOpenFile, onBack, onSave, status = "ready", error = null, fileStatus = "ready" }) {
   const tree = bookTree(book);
   const file = openPath ? book.find((f) => f.path === openPath) : null;
   if (file) {
     if (fileStatus === "loading") return <p class="ow-quiet">Reading {file.label}…</p>;
-    return <BookFile file={file} onSave={onSave} />;
+    return (
+      <>
+        <button type="button" class="ow-btn is-quiet ow-file-back" onClick={() => onBack?.()}>
+          <span aria-hidden="true">‹</span> All files
+        </button>
+        <BookFile file={file} onSave={onSave} />
+      </>
+    );
   }
   if (status === "loading") return <p class="ow-quiet">Reading the book…</p>;
   if (status === "error") {
@@ -831,9 +838,10 @@ export function OwnerPanelPage({ session, page, phone = false, headerHasEdit = f
       book={book}
       openPath={openPath}
       onOpenFile={(path) => openBookFile(ownerId, path)}
+      onBack={() => openBookFile(ownerId, null)}
       onSave={(path, content) => {
-        saveBookFile(ownerId, path).catch((error) => {
-          addToast({ title: "Could not save the index", detail: String(error.message || error), type: "error" });
+        saveBookFile(ownerId, path, content).catch((error) => {
+          addToast({ title: "Could not save the file", detail: String(error.message || error), type: "error" });
         });
       }}
       status={mine ? slice.bookStatus : "idle"}
