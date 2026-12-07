@@ -202,6 +202,9 @@ type ManagedSession struct {
 	// (see presence.go); it, not wsConns, is what push asks.
 	presence presenceSet
 	deleted  atomic.Bool
+	// lastEventNanos is when the session's bus last carried a sign of progress
+	// (see silence.go); zero until the session is wired.
+	lastEventNanos atomic.Int64
 	// closing marks a session whose runtime is being torn down by CloseSession.
 	// Set atomically with respect to run-start (under the state lock) so a /send
 	// admitted just before cannot begin a run into a runtime that is going away,
@@ -419,6 +422,12 @@ type SessionInfo struct {
 	// word a client without a socket to the session has that it still works.
 	// Additive; in memory only, so a restart reports 0 for jobs that died.
 	BackgroundJobs int `json:"background_jobs,omitempty"`
+	// SilentSince is the last sign of progress of a run that has gone quiet:
+	// set only while the session runs, asks nothing of the user and has no
+	// background job, and nothing has happened for silenceThreshold. Stable
+	// while the silence lasts, so a client polling it sees no change until
+	// the run moves again. See silence.go.
+	SilentSince time.Time `json:"silent_since,omitzero"`
 	// MCP summarizes this session's MCP servers for the status line: a count and
 	// whether any is unhealthy, so the indicator can appear only when servers
 	// exist and turn red when one has failed or exited. The full per-server
@@ -673,6 +682,7 @@ func (s *ManagedSession) info() SessionInfo {
 			info.PendingID, info.PendingSince = pending.Permission.ID, pending.Permission.RequestedAt
 		}
 	}
+	info.SilentSince = s.silentSince(info, time.Now())
 	return info
 }
 

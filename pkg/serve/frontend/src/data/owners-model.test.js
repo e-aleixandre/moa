@@ -402,3 +402,52 @@ test("idle children without jobs say nothing", () => {
   expect(ownerLine(row).lead).toBeFalsy();
   expect(tray.length).toBe(0);
 });
+
+/* ── Dormant owners ──────────────────────────────────────────────────────── */
+
+const DAY = 24 * 60 * 60 * 1000;
+const T = 100 * DAY;
+const dormantRows = (sessions, ownerOver = {}) => ownerRows(
+  [{ id: "o1", name: "A", session_id: "os", session_state: "idle", ...ownerOver }],
+  { os: { id: "os", kind: "owner", state: "idle", updated: T - 8 * DAY }, ...sessions },
+  T,
+);
+
+test("an idle owner untouched for over a week is dormant, not closed", () => {
+  const { top, closed, dormant } = splitOwners(dormantRows({}), T);
+  expect(dormant.map((o) => o.id)).toEqual(["o1"]);
+  expect(top).toEqual([]);
+  expect(closed).toEqual([]);
+});
+
+test("a recent child keeps its owner out of dormant", () => {
+  const rows = dormantRows({ c: { id: "c", state: "idle", ownerId: "o1", updated: T - DAY } });
+  expect(splitOwners(rows, T).dormant).toEqual([]);
+});
+
+test("an owner with nothing known about its age is never dormant", () => {
+  const rows = ownerRows([{ id: "o1", name: "A", session_id: "os", session_state: "idle" }], { os: { id: "os", kind: "owner", state: "idle" } }, T);
+  expect(splitOwners(rows, T).dormant).toEqual([]);
+});
+
+test.each([
+  ["a child waiting on you", { c: { id: "c", state: "permission", ownerId: "o1", updated: 1 } }, {}],
+  ["a child working", { c: { id: "c", state: "running", ownerId: "o1", updated: 1 } }, {}],
+  ["a child with an unread result", { c: { id: "c", state: "idle", unseen: true, ownerId: "o1", updated: 1 } }, {}],
+  ["its own conversation unread", { os: { id: "os", kind: "owner", state: "idle", unseen: true, updated: T - 9 * DAY } }, {}],
+  ["its own conversation running", { os: { id: "os", kind: "owner", state: "running", updated: T - 9 * DAY } }, {}],
+  ["its own conversation asking", { os: { id: "os", kind: "owner", state: "permission", updated: T - 9 * DAY } }, {}],
+])("%s brings an old owner back to the active list", (_name, sessions) => {
+  const { top, dormant } = splitOwners(dormantRows(sessions), T);
+  expect(dormant).toEqual([]);
+  expect(top.map((o) => o.id)).toEqual(["o1"]);
+});
+
+test("a request to talk brings a dormant owner back", () => {
+  const rows = ownerRows(
+    [{ id: "o1", name: "A", session_id: "os", session_state: "idle" }],
+    { os: { id: "os", kind: "owner", state: "idle", updated: T - 9 * DAY } },
+    T, new Set(["o1"]),
+  );
+  expect(splitOwners(rows, T).dormant).toEqual([]);
+});

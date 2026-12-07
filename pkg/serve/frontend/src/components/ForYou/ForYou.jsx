@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { RememberedBlock } from "../RememberedSecrets/RememberedSecrets.jsx";
-import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, UserCheck } from "lucide-preact";
+import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, UserCheck, Hourglass } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
 import { forYouSlice, forgetForYouItem, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, orderWaiting } from "../../data/for-you.js";
@@ -9,12 +9,15 @@ import { ownersSlice } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
 import { navigate } from "../../data/router.js";
 import { renderMarkdown } from "../../data/util/markdown.js";
-import { resolvePermission } from "../../data/session-actions.js";
+import { resolvePermission, stopRun } from "../../data/session-actions.js";
+import { silentSessions, silenceAge, silentMinutes } from "../../data/silence.js";
+import { sessionTitle } from "../../data/util/format.js";
 import { addToast } from "../../data/notifications.js";
 import { openTaskSession, BackIcon } from "../Tasks/parts.jsx";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
 import { AskUserPrompt } from "../AskUserCard/AskUserPrompt.jsx";
 import "./ForYou.css";
+import { isTypingTarget, nextCursor } from "./triage.js";
 import { Requests } from "./Requests.jsx";
 import { RecurringWatch } from "../Tasks/ScheduledVisible.jsx";
 import { QuestionCall, StopQuestionCall } from "./QuestionCall.jsx";
@@ -187,6 +190,48 @@ function whoOf(sessionId, sessions, owners) {
   return { owner, who: owner ? `${owner.name} · ${title}` : title };
 }
 
+const SWIPE_COMMIT = 72;
+const SWIPE_MAX = 120;
+
+// useSwipeToRead — a horizontal drag to the left on a phone row reads it, the
+// way Linear's inbox does. The row follows the finger; vertical movement
+// hands the gesture back to scrolling (the row sets touch-action: pan-y), and
+// nothing happens unless the drag passes SWIPE_COMMIT.
+function useSwipeToRead(enabled, onRead) {
+  const [dx, setDx] = useState(0);
+  const start = useRef(null);
+  const reset = () => { start.current = null; setDx(0); };
+  if (!enabled) return { dx: 0, bind: {} };
+  return {
+    dx,
+    bind: {
+      onTouchStart: (e) => {
+        const t = e.touches[0];
+        start.current = { x: t.clientX, y: t.clientY, horizontal: false };
+      },
+      onTouchMove: (e) => {
+        const g = start.current;
+        if (!g) return;
+        const t = e.touches[0];
+        const mx = t.clientX - g.x;
+        const my = t.clientY - g.y;
+        if (!g.horizontal) {
+          if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { start.current = null; return; }
+          if (Math.abs(mx) < 10 || Math.abs(mx) < Math.abs(my)) return;
+          g.horizontal = true;
+        }
+        setDx(Math.max(-SWIPE_MAX, Math.min(0, mx)));
+      },
+      onTouchEnd: () => {
+        const commit = start.current?.horizontal && dx <= -SWIPE_COMMIT;
+        reset();
+        if (commit) onRead();
+      },
+      onTouchCancel: reset,
+    },
+  };
+}
+
 const NEWS_ICON = { done: Check, deployed: ArrowUp, problem: TriangleAlert, info: Info };
 
 // A news item without a session is moa's own (a restart's summary): it names
@@ -196,9 +241,15 @@ export function NewsRow({ n, open, phone, onToggle, onLeave }) {
   const owners = useStore((s) => ownersSlice(s).list);
   const { owner, who } = n.session_id ? whoOf(n.session_id, sessions, owners) : { owner: null, who: "moa" };
   const Icon = NEWS_ICON[n.kind] || Info;
+  const swipe = useSwipeToRead(phone && !n.read_at && !open, () => markNewsRead([n]));
   return (
-    <li class={`fy-row fy-news is-${n.kind}${open ? " is-open" : ""}${n.read_at ? " is-read" : " is-unread"}`} data-news={n.id}>
-      <button type="button" class="fy-row-head" aria-expanded={open} onClick={onToggle}>
+    <li
+      class={`fy-row fy-news is-${n.kind}${open ? " is-open" : ""}${n.read_at ? " is-read" : " is-unread"}${swipe.dx < 0 ? " is-swiping" : ""}`}
+      data-news={n.id}
+      {...swipe.bind}
+    >
+      {swipe.dx < 0 && <span class="fy-swipe-hint" aria-hidden="true" style={{ width: `${-swipe.dx}px` }}><Check size={15} />Read</span>}
+      <button type="button" class="fy-row-head" aria-expanded={open} onClick={onToggle} style={swipe.dx < 0 ? { transform: `translateX(${swipe.dx}px)` } : undefined}>
         <span class={`fy-ico is-news-${n.kind}`}><Icon size={15} aria-hidden="true" /></span>
         <span class="fy-main">
           <span class="fy-title">{n.title}</span>
@@ -231,9 +282,12 @@ export function NewsRow({ n, open, phone, onToggle, onLeave }) {
 // News — what sessions chose to tell the user. Opening an item reads it,
 // which archives it; it stays in place until the screen is left, so it does
 // not jump away under the finger.
-function News({ phone, scope, onLeave }) {
+function News({ phone, scope, keep, onLeave }) {
   const allNews = useStore((s) => forYouSlice(s).news);
-  const news = useMemo(() => (scope ? allNews.filter((n) => scope.has(n.session_id)) : allNews), [allNews, scope]);
+  const news = useMemo(() => {
+    const inScope = scope ? allNews.filter((n) => scope.has(n.session_id)) : allNews;
+    return keep ? inScope.filter(keep) : inScope;
+  }, [allNews, scope, keep]);
   const [openId, setOpenId] = useState(null);
   const [kept] = useState(() => new Set());
   // In one session's sheet the read News are the point of opening it with
@@ -288,25 +342,184 @@ function News({ phone, scope, onLeave }) {
   );
 }
 
+function useMinuteClock() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+
+// Radar — runs that have gone quiet. The server says which (data/silence.js);
+// this only names them and offers the two things worth doing: look, or stop.
+// It is a prompt, not a verdict: a long silent build looks the same.
+function Radar({ quiet, phone, onLeave }) {
+  const sessions = useStore((s) => rosterSessions(s.sessions));
+  const owners = useStore((s) => ownersSlice(s).list);
+  const now = useMinuteClock();
+  const [stopping, setStopping] = useState(null);
+  if (quiet.length === 0) return null;
+  const stop = (sess) => {
+    setStopping(sess.id);
+    stopRun(sess.id)
+      .then(() => addToast({ title: "Stopped", detail: sessionTitle(sess), type: "info" }))
+      .catch(() => addToast({ title: "Could not stop the run", detail: "Open the conversation and stop it there.", type: "error" }))
+      .finally(() => setStopping(null));
+  };
+  return (
+    <section class="fy-sec fy-radar">
+      <div class="fy-sec-head">
+        <span class="fy-sec-t">No activity</span>
+        <span class="fy-sum">{quiet.length} running quietly</span>
+      </div>
+      <ul class="fy-list">
+        {quiet.map((sess) => {
+          const { owner, who } = whoOf(sess.id, sessions, owners);
+          return (
+            <li class="fy-row fy-quiet" key={sess.id} data-quiet={sess.id}>
+              <div class="fy-row-head fy-quiet-head">
+                <span class="fy-ico is-quiet"><Hourglass size={15} aria-hidden="true" /></span>
+                <span class="fy-main">
+                  <span class="fy-title">{who === owner?.name ? who : sessionTitle(sess)}</span>
+                  <span class="fy-meta">
+                    {owner && (
+                      <span class="fy-mi fy-mi-who">
+                        <OwnerAvatarFor owner={owner} size={16} />
+                        <span class="fy-who">{owner.name}</span>
+                      </span>
+                    )}
+                    <span class="fy-mi fy-block">No activity for {silenceAge(silentMinutes(sess, now) || 1)}</span>
+                  </span>
+                </span>
+              </div>
+              <div class={`fy-quiet-acts${phone ? " is-phone" : ""}`}>
+                <button type="button" class="fy-btn" onClick={() => openConversation(sess.id, onLeave)}>Open</button>
+                <button type="button" class="fy-btn is-danger" disabled={stopping === sess.id} onClick={() => stop(sess)}>Stop run</button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+// OwnerChips — the quick filter over what asks for you: one chip per owner
+// that has something now, and only when there is more than one to tell apart.
+function OwnerChips({ chips, value, onChange, phone }) {
+  return (
+    <div class={`fy-chips${phone ? " is-phone" : ""}`} role="group" aria-label="Filter by owner">
+      <button type="button" class={`fy-fchip${value === null ? " is-on" : ""}`} aria-pressed={value === null} onClick={() => onChange(null)}>All</button>
+      {chips.map(({ owner, n }) => (
+        <button type="button" key={owner.id} class={`fy-fchip${value === owner.id ? " is-on" : ""}`} aria-pressed={value === owner.id} onClick={() => onChange(value === owner.id ? null : owner.id)}>
+          <OwnerAvatarFor owner={owner} size={16} />
+          <span class="fy-fchip-name">{owner.name}</span>
+          <span class="fy-fchip-n zl-data">{n}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// useTriageKeys — j/k walk the rows, Enter opens one, e reads a news item.
+// The cursor is an attribute on the row, not state: moving it must not
+// re-render a list that did not change. Keys typed into any field belong to
+// the field.
+function useTriageKeys(enabled, news) {
+  const newsRef = useRef(news);
+  newsRef.current = news;
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let cursor = null;
+    const rows = () => [...document.querySelectorAll(".fy-col li.fy-row")];
+    const idOf = (el) => el.dataset.item || el.dataset.news || el.dataset.quiet || null;
+    const place = (el) => {
+      document.querySelectorAll(".fy-row[data-cursor]").forEach((r) => r.removeAttribute("data-cursor"));
+      if (!el) { cursor = null; return; }
+      el.setAttribute("data-cursor", "");
+      cursor = idOf(el);
+      el.scrollIntoView({ block: "nearest" });
+    };
+    const current = (list) => list.findIndex((el) => idOf(el) === cursor);
+    const onKey = (e) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const t = e.target;
+      if (isTypingTarget(t)) return;
+      const list = rows();
+      if (e.key === "j" || e.key === "k") {
+        if (list.length === 0) return;
+        const at = current(list);
+        place(list[nextCursor(e.key, at, list.length)]);
+        e.preventDefault();
+      } else if (e.key === "Enter" && cursor && !t?.closest?.("button, a, summary")) {
+        const el = list[current(list)];
+        (el?.dataset.quiet ? el.querySelector(".fy-quiet-acts .fy-btn") : el?.querySelector(".fy-row-head"))?.click();
+        e.preventDefault();
+      } else if (e.key === "e" && cursor) {
+        const at = current(list);
+        const el = list[at];
+        const n = el?.dataset.news && newsRef.current.find((x) => x.id === el.dataset.news);
+        if (!n || n.read_at) return;
+        markNewsRead([n]);
+        if (list[at + 1]) place(list[at + 1]);
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); place(null); };
+  }, [enabled]);
+}
+
 // List — the whole For you, or with `scope` (a Set of session ids) one
 // conversation's share of it: the same rows and News, filtered, never a copy.
 // What asks or stops a session first, then News, then the agents' requests
 // folded under one line. Nothing opens by itself: it is read at a glance.
 // `onReturn` reopens the host (the header's sheet) when the user comes back
 // from Tasks.
-function List({ phone, scope, onOpenAll, onLeave, onReturn }) {
-  const { rows, loaded } = useRows(scope);
+function List({ phone, scope, keys, onOpenAll, onLeave, onReturn }) {
+  const { rows: scopedRows, loaded } = useRows(scope);
   const allNews = useStore((s) => forYouSlice(s).news);
-  const news = useMemo(() => (scope ? allNews.filter((n) => scope.has(n.session_id)) : allNews), [allNews, scope]);
+  const sessions = useStore((s) => rosterSessions(s.sessions));
+  const owners = useStore((s) => ownersSlice(s).list);
+  const [filter, setFilter] = useState(null);
   const [openId, setOpenId] = useState(null);
   useEffect(() => { loadForYou(); }, []);
+  const scopedNews = useMemo(() => (scope ? allNews.filter((n) => scope.has(n.session_id)) : allNews), [allNews, scope]);
+  const quietAll = useMemo(() => silentSessions(sessions).filter((s) => !scope || scope.has(s.id)), [sessions, scope]);
+
+  const ownerIdOf = (sessionId) => (sessionId ? whoOf(sessionId, sessions, owners).owner?.id || "" : "");
+  // One chip per owner with something now: a question, a permission, an unread
+  // news item or a quiet run. Only worth drawing when there is more than one.
+  const chips = useMemo(() => {
+    if (scope) return [];
+    const count = new Map();
+    const add = (sessionId) => {
+      const id = ownerIdOf(sessionId);
+      if (id) count.set(id, (count.get(id) || 0) + 1);
+    };
+    for (const r of scopedRows) add(r.item.session_id);
+    for (const n of scopedNews) if (!n.read_at) add(n.session_id);
+    for (const q of quietAll) add(q.id);
+    return owners.filter((o) => count.has(o.id)).map((owner) => ({ owner, n: count.get(owner.id) }));
+  }, [scope, scopedRows, scopedNews, quietAll, owners, sessions]);
+  const active = chips.length > 1 && chips.some((c) => c.owner.id === filter) ? filter : null;
+  const matches = (sessionId) => !active || ownerIdOf(sessionId) === active;
+
+  const rows = useMemo(() => scopedRows.filter((r) => matches(r.item.session_id)), [scopedRows, active, sessions, owners]);
+  const keep = useMemo(() => (active ? (n) => matches(n.session_id) : null), [active, sessions, owners]);
+  const news = useMemo(() => (keep ? scopedNews.filter(keep) : scopedNews), [scopedNews, keep]);
+  const quiet = useMemo(() => quietAll.filter((q) => matches(q.id)), [quietAll, active, sessions, owners]);
+  useTriageKeys(!!keys && !phone && !scope, news);
+
   const waiting = rows.filter((r) => isWaitingItem(r.item));
   const requests = rows.filter((r) => !isWaitingItem(r.item));
   const blocking = waiting.filter((r) => r.item.blocking).length;
-  const upToDate = loaded && waiting.length === 0 && requests.length === 0 && !news.some((n) => !n.read_at);
+  const upToDate = loaded && waiting.length === 0 && requests.length === 0 && quiet.length === 0 && !news.some((n) => !n.read_at);
   return (
     <>
       <RememberedBlock onLeave={onLeave} />
+      {chips.length > 1 && <OwnerChips chips={chips} value={active} onChange={setFilter} phone={phone} />}
       {waiting.length > 0 && (
         <section class="fy-sec">
           <div class="fy-sec-head">
@@ -327,12 +540,13 @@ function List({ phone, scope, onOpenAll, onLeave, onReturn }) {
           </ul>
         </section>
       )}
+      <Radar quiet={quiet} phone={phone} onLeave={onLeave} />
       {!scope && <RecurringWatch phone={phone} />}
       {upToDate && <div class="fy-empty">{scope ? "Nothing is waiting on you here." : "You are up to date."}</div>}
       {scope && upToDate && news.length === 0 && onOpenAll && (
         <button type="button" class="fy-open fy-all" onClick={onOpenAll}>See everything in For you<ArrowUpRight size={14} aria-hidden="true" /></button>
       )}
-      <News phone={phone} scope={scope} onLeave={onLeave} />
+      <News phone={phone} scope={scope} keep={keep} onLeave={onLeave} />
       <Requests rows={requests} phone={phone} openId={openId} setOpenId={setOpenId} onLeave={onLeave} onReturn={onReturn} />
     </>
   );
@@ -344,8 +558,9 @@ export function ForYouScreen() {
     <main class="conversation-main fy-main" aria-label="For you">
       <header class="zl-desk-head fy-head">
         <span class="zl-crumb-title">For you</span>
+        <span class="fy-keys" aria-hidden="true"><kbd>J</kbd><kbd>K</kbd> move<kbd>E</kbd> read</span>
       </header>
-      <div class="fy-scroll"><div class="fy-col"><List /></div></div>
+      <div class="fy-scroll"><div class="fy-col"><List keys /></div></div>
     </main>
   );
 }

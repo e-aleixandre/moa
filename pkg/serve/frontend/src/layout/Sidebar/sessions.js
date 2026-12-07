@@ -6,6 +6,7 @@ import { ownerRows } from "../../data/owners-model.js";
 import { ownersHealth, ownersSlice } from "../../data/owners.js";
 import { allTileIds, findTile } from "../../data/tileTree.js";
 import { inboxCards, inboxHealth, inboxHealthSig, inboxPendingCount, inboxSig } from "../../data/events.js"; // wake-on-event
+import { silentMinutes, silenceAge } from "../../data/silence.js";
 import { clockBucket, memoRefs, rosterSessions, sameBy } from "../../data/roster.js";
 
 function relAge(updated) {
@@ -56,6 +57,8 @@ export function sessionRowReason(sess, now = Date.now()) {
   if (kind === "error") return { text: "Stopped with an error", tone: REASON_TONE.error };
   if (kind === "unseen") return { text: "Answered · not read yet", tone: REASON_TONE.unseen };
   if (sessionDisplayDotState(sess) === "running") {
+    const quiet = silentMinutes(sess, now);
+    if (quiet > 0) return { text: `No activity · ${silenceAge(quiet)}`, tone: "yellow" };
     const age = runningFor(sess, now);
     return { text: age ? `Running · ${age}` : "Running", tone: "neutral" };
   }

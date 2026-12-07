@@ -213,6 +213,8 @@ function normalizeSessionInfo(info, existing, visible) {
     // socket (subagentCount / subagents, marked 'socket' by its init), or the
     // poll for one nobody watches — whose zero must beat any stale socket state.
     backgroundJobs: info.background_jobs || 0,
+    // When a quiet run last showed life (server-decided, see data/silence.js).
+    silentSince: info.silent_since ? Date.parse(info.silent_since) : 0,
     jobsFrom: wsOwns ? 'socket' : 'roster',
     // Live subagent transcripts are WS-only state (fed by subagent_start/
     // event/end); the poll response knows nothing about them, so always

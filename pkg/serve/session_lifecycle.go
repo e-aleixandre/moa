@@ -869,6 +869,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	m.subscribeAutoTitle(sess)
 	m.subscribeSessionBrief(sess)
 	m.subscribeUsageCache(sess)
+	m.subscribeSilence(sess)
 	m.subscribeUnreadResults(sess)
 	// A resumed transcript has no in-memory brief after a server restart. Queue
 	// one refresh rather than generating synchronously: briefPending coalesces

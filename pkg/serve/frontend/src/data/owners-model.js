@@ -325,14 +325,31 @@ export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToT
    owners leave the column for one grouped row. After a restart every owner is
    closed until it is opened or woken by a report or an event. */
 
-export function splitOwners(owners = []) {
+// An owner nobody has touched for a week and that asks for nothing leaves the
+// column for a "Dormant" row of its own, apart from the closed ones: it is
+// loaded, just quiet. It comes back by itself the moment anything about it
+// needs a glance — a question, an unread result, work in motion, a call.
+export const DORMANT_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function isDormantOwner(owner, now = Date.now()) {
+  if (ownerState(owner) !== "idle" || owner.wantsToTalk) return false;
+  const summary = childrenSummary(owner.children || []);
+  if (summary.waiting + summary.unread + summary.working > 0) return false;
+  const last = Math.max(owner.updated || 0, ...(owner.children || []).map((c) => c.updated || 0));
+  // No timestamp at all means nothing is known about it: it stays visible.
+  return last > 0 && now - last > DORMANT_AFTER_MS;
+}
+
+export function splitOwners(owners = [], now = Date.now()) {
   const top = [];
   const closed = [];
+  const dormant = [];
   for (const owner of owners) {
     if (owner.session_state === "saved") closed.push(owner);
+    else if (isDormantOwner(owner, now)) dormant.push(owner);
     else top.push(owner);
   }
-  return { top, closed };
+  return { top, closed, dormant };
 }
 
 // ownerOfSession finds the owner row a session belongs to, for the chip.

@@ -234,22 +234,23 @@ function closedAge(updated) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-// One line for the closed owners: faces and how many.
-function ClosedOwnersHead({ closed, open, onToggle, phone }) {
+// One line for a folded group of owners: faces and how many. `label` is what
+// they are ("closed" when parked, "dormant" when loaded but quiet for a week).
+function ClosedOwnersHead({ closed, open, onToggle, phone, label = "closed", faceState = "saved" }) {
   return (
     <button
       type="button"
       class={`ofl-fold${open ? " is-open" : ""}${phone ? " is-phone" : ""}`}
       aria-expanded={open}
-      aria-label={`${closed.length} closed`}
+      aria-label={`${closed.length} ${label}`}
       onClick={onToggle}
     >
       <span class="ofl-stack" aria-hidden="true">
         {closed.slice(0, 3).map((o) => (
-          <span class="ofl-stack-face" key={o.id}><OwnerAvatarFor owner={o} state="saved" size={phone ? 20 : 18} /></span>
+          <span class="ofl-stack-face" key={o.id}><OwnerAvatarFor owner={o} state={faceState === "saved" ? "saved" : ownerState(o)} size={phone ? 20 : 18} /></span>
         ))}
       </span>
-      <span class="ofl-fold-label"><span class="ofl-fold-n">{closed.length}</span> closed</span>
+      <span class="ofl-fold-label"><span class="ofl-fold-n">{closed.length}</span> {label}</span>
       <svg class="ofl-fold-chev" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
         <path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
@@ -395,9 +396,28 @@ export function Sidebar({
   const sectionOpen = (key) => !sectionCollapsed(key, collapsedSections);
   // Closed owners leave the column for one grouped row; the ones that need
   // you stay in it (data/owners-model.js splitOwners).
-  const { top: topOwners, closed: closedOwners } = useMemo(() => splitOwners(owners), [owners]);
+  const { top: topOwners, closed: closedOwners, dormant: dormantOwners } = useMemo(() => splitOwners(owners), [owners]);
   const [closedOpen, setClosedOpen] = useState(false);
+  const [dormantOpen, setDormantOpen] = useState(false);
   const ownersDot = worstOwnerState(topOwners);
+  const renderOwner = (owner) => (
+    <div
+      class={`zl-session${onCloseOwner ? " is-menu ofl-omenu" : ""}`}
+      key={`owner:${owner.id}`}
+      data-flip={`owner:${owner.id}`}
+      data-owner={owner.id}
+    >
+      <OwnerRow
+        owner={owner}
+        active={owner.id === activeOwnerId}
+        onOpen={onOpenOwner}
+        call={ownerCall(owner)}
+      />
+      {onCloseOwner && <OwnerMenu owner={owner} onClose={onCloseOwner} onReopen={onOpenOwner} onCall={callable && owner.session_id ? onCallOwner : undefined} callState={ownerCall(owner)} />}
+    </div>
+  );
+  // The owner on screen is never hidden inside a fold.
+  const dormantShown = dormantOpen || dormantOwners.some((o) => o.id === activeOwnerId);
   const ownersOpen = sectionOpen("owners");
   const activeOpen = sectionOpen("active");
   const savedOpen = sectionOpen("saved");
@@ -645,22 +665,20 @@ export function Sidebar({
                   />
                   {ownersOpen && (
                     <>
-                      {topOwners.map((owner) => (
-                        <div
-                          class={`zl-session${onCloseOwner ? " is-menu ofl-omenu" : ""}`}
-                          key={`owner:${owner.id}`}
-                          data-flip={`owner:${owner.id}`}
-                          data-owner={owner.id}
-                        >
-                          <OwnerRow
-                            owner={owner}
-                            active={owner.id === activeOwnerId}
-                            onOpen={onOpenOwner}
-                                call={ownerCall(owner)}
+                      {topOwners.map(renderOwner)}
+                      {dormantOwners.length > 0 && (
+                        <>
+                          <ClosedOwnersHead
+                            closed={dormantOwners}
+                            label="dormant"
+                            faceState="live"
+                            open={dormantShown}
+                            phone={phone}
+                            onToggle={() => setDormantOpen(!dormantOpen)}
                           />
-                          {onCloseOwner && <OwnerMenu owner={owner} onClose={onCloseOwner} onReopen={onOpenOwner} onCall={callable && owner.session_id ? onCallOwner : undefined} callState={ownerCall(owner)} />}
-                        </div>
-                      ))}
+                          {dormantShown && <div class="ofl-folded">{dormantOwners.map(renderOwner)}</div>}
+                        </>
+                      )}
                       {closedOwners.length > 0 && (
                         <>
                           <ClosedOwnersHead
