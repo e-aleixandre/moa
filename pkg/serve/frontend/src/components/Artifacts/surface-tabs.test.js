@@ -22,3 +22,11 @@ test("neither tab unmounts the other: no code path closes a surface on tab click
   const src = readFileSync(new URL("./SurfaceTabs.jsx", import.meta.url), "utf8");
   expect(src).not.toMatch(/closeArtifacts|previewOpen:\s*false|deactivatePreview/);
 });
+
+import { drawerIsModal } from "./SurfaceTabs.jsx";
+test("an expanded drawer hidden behind the other tab is not modal", () => {
+  expect(drawerIsModal({ isMobile: false, expanded: true, surfaceHidden: false })).toBe(true);
+  expect(drawerIsModal({ isMobile: false, expanded: true, surfaceHidden: true })).toBe(false);
+  expect(drawerIsModal({ isMobile: true, expanded: false, surfaceHidden: false })).toBe(true);
+  expect(drawerIsModal({ isMobile: false, expanded: false, surfaceHidden: false })).toBe(false);
+});

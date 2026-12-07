@@ -22,6 +22,9 @@ export function activeSurface(choice, visible) {
   return choice === 'artifacts' || choice === 'preview' ? choice : 'preview';
 }
 
+// The drawer is modal on a phone or expanded, unless another tab is in front.
+export const drawerIsModal = ({ isMobile, expanded, surfaceHidden }) => !surfaceHidden && !!(isMobile || expanded);
+
 const setRightSurface = (rightSurface) => setState({ rightSurface });
 
 function useBothOpen(sessionId) {

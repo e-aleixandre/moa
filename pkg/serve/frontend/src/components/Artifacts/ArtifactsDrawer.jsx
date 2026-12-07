@@ -23,7 +23,7 @@ import { ArtifactContent, ARTIFACT_ESCAPE, ARTIFACT_SWIPE } from './ArtifactCont
 import { groupArtifactsByDay } from './artifact-groups.js';
 import { useDocNotes, DocNotesDock, NotesReview } from '../DocNotes/DocNotes.jsx';
 import { AreaLayer } from '../DocNotes/AreaLayer.jsx';
-import { SurfaceTabs, useSurfaceHidden } from './SurfaceTabs.jsx';
+import { SurfaceTabs, useSurfaceHidden, drawerIsModal } from './SurfaceTabs.jsx';
 import './Artifacts.css';
 
 // What can be commented on while reading it: text to pick from, or a picture to box.
@@ -86,7 +86,10 @@ export function ArtifactsDrawer() {
   const presence = usePresence(open, isMobile ? MOTION.exitBase : MOTION.exitFast);
   const list = slice.view === 'list';
   const fromList = slice.view === 'reader' && slice.from === 'list';
-  const modal = isMobile || slice.expanded;
+  // Behind the other tab the drawer is display:none: a hidden modal would keep
+  // the app inert and trap Tab with nothing to focus, locking the other tab.
+  const surfaceHidden = useSurfaceHidden('artifacts', slice.ownerSessionId, open);
+  const modal = drawerIsModal({ isMobile, expanded: slice.expanded, surfaceHidden });
   const artifact = currentArtifact(slice);
   const position = artifactPosition(slice.items, slice.fileId);
   const swipeStart = useRef(null);
@@ -292,7 +295,6 @@ export function ArtifactsDrawer() {
     { id: 'close', icon: X, label: 'Close', onClick: closeArtifacts },
   ] : [];
 
-  const surfaceHidden = useSurfaceHidden('artifacts', slice.ownerSessionId, open);
   const panelNode = (
     <aside
       ref={panel}
