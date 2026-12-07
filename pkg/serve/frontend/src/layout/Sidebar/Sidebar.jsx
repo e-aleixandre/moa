@@ -711,9 +711,9 @@ export function Sidebar({
       ) : (
         <div class="zl-list" ref={listRef}>
           {/* Where the order is switched when no Active heading carries it:
-              By project has none, and Recent has none while nothing is
-              active. */}
-          {(groupByProject || restActive.length === 0) && (
+              By project has none. In Recent, with nothing loose active the
+              switch is not drawn at all (an empty band above OWNERS). */}
+          {groupByProject && (
             <div class="zl-order-row"><OrderSwitch mode={mode} onMode={onMode} /></div>
           )}
 

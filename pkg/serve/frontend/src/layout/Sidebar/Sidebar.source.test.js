@@ -61,7 +61,9 @@ test("the two orders are Recent and By project, switched from a menu, not the he
   expect(source).not.toContain('aria-label="Session order"\n                aria-label');
   expect(source).toMatch(/action=\{<OrderSwitch mode=\{mode\} onMode=\{onMode\} \/>\}/);
   // By project has no Active heading: the switch is a thin first row instead.
-  expect(source).toMatch(/groupByProject \|\| restActive\.length === 0\) && \(\s*<div class="zl-order-row">/);
+  expect(source).toMatch(/\{groupByProject && \(\s*<div class="zl-order-row">/);
+  // In Recent with nothing loose active there is no switch and no empty band.
+  expect(source).not.toMatch(/restActive\.length === 0\) && \(\s*<div class="zl-order-row">/);
 });
 
 test("For you, Events and Tasks are one strip of doors under the head", () => {

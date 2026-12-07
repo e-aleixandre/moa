@@ -112,7 +112,17 @@ button.zl-group.ow-sec .zl-dot { flex: none; }
 /* ── The OWNERS heading's "+" ──────────────────────────────────────────── */
 
 .ow-sec-wrap { display: flex; align-items: center; margin-top: 12px; }
-.ow-sec-wrap > .zl-group { flex: 1; min-width: 0; margin-top: 0; }
+.zl-list .ow-sec-wrap > .zl-group {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  /* Symmetric, so the heading's text and the "+" / order button beside it
+     share one centre line (the group's own 8/4 padding pushed it down). */
+  padding-top: 0;
+  padding-bottom: 0;
+  align-self: stretch;
+  min-height: 40px;
+}
 .zl-list > .ow-sec-wrap:first-child { margin-top: 0; }
 .ow-sec-add {
   flex: none;

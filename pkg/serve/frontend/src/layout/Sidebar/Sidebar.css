@@ -459,29 +459,38 @@ button.zl-group.is-proj:focus-visible {
   height: 40px;
   border: 0;
   border-radius: var(--zl-r-md);
-  /* In the accent tint: it is the one thing in the head that CREATES. */
-  background: var(--zl-accent-dim);
-  color: var(--zl-accent);
+  /* Same treatment as the search door beside it: two icons of one weight.
+     The accent tint made "+" a heavy box next to a bare icon; creating is
+     already said by the glyph and the tooltip. */
+  background: transparent;
+  color: var(--zl-t2);
   cursor: pointer;
   transition: background var(--motion-hover) ease, color var(--motion-hover) ease;
 }
 .zl-side-add svg { width: 18px; height: 18px; }
-.zl-side-add:hover { background: var(--zl-accent-med); }
-.zl-side-add:active { background: var(--zl-accent-med); }
+.zl-side-add:hover { background: var(--zl-hi); color: var(--zl-t1); }
+.zl-side-add:active { background: var(--zl-hi); color: var(--zl-t1); }
 .zl-side-add:focus-visible {
   outline: var(--focus-ring-width, 2px) solid var(--focus-ring, #cba6f7);
   outline-offset: var(--focus-ring-offset, 2px);
 }
 
 /* ── 3. Doors: For you · Events · Tasks ───────────────────────────────────
-   Equal chips under the head, on the list's 8px box gutter. The count is a
-   badge on the chip's top-right corner rather than a number inside the label,
-   so the three chips stay the same width whatever they carry. */
+   ONE grouped block under the head, cells separated by hairlines, instead of
+   three bordered chips. A count is an inline element of its cell (never a
+   badge on a corner), so nothing can overflow the drawer's ~320px: cells
+   share the width equally and their content shrinks (label ellipsis) rather
+   than spill. When the column is narrower than ~300px the glyphs step aside
+   and the words and counts keep the room. */
 .zl-doors {
   flex: none;
   display: flex;
-  gap: 6px;
-  padding: 6px 8px 4px;
+  container-type: inline-size;
+  margin: 6px 8px 4px;
+  border-radius: var(--zl-r-md);
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim);
+  overflow: hidden;
 }
 .zl-doors > button {
   position: relative;
@@ -495,11 +504,10 @@ button.zl-group.is-proj:focus-visible {
   height: 40px;
   min-height: 0;
   margin: 0;
-  padding: 0 6px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--zl-r-md);
-  background: var(--zl-raised);
-  box-shadow: var(--zl-rim);
+  border-radius: 0;
+  background: transparent;
   color: var(--zl-t2);
   font-family: inherit;
   font-size: var(--zl-fs-meta);
@@ -507,38 +515,53 @@ button.zl-group.is-proj:focus-visible {
   white-space: nowrap;
   cursor: pointer;
 }
+.zl-doors > button + button::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 1px;
+  background: var(--zl-line);
+}
 .zl-side-body.is-phone .zl-doors > button { height: 44px; }
 @media (hover: hover) {
-  .zl-doors > button:hover { background: var(--zl-control); color: var(--zl-t1); }
+  .zl-doors > button:hover { background: var(--zl-hi); color: var(--zl-t1); }
 }
-.zl-doors > button.is-on { background: var(--zl-control); color: var(--zl-t1); }
+.zl-doors > button.is-on { background: var(--zl-hi); color: var(--zl-t1); }
 .zl-doors > button:focus-visible {
   outline: var(--focus-ring-width, 2px) solid var(--focus-ring, #cba6f7);
-  outline-offset: var(--focus-ring-offset, 2px);
+  outline-offset: -2px;
 }
 .zl-doors .zl-inbox svg { width: 16px; height: 16px; flex: none; color: var(--zl-t3); }
 .zl-doors .zl-inbox-n,
 .zl-doors .fy-door-n,
 .zl-doors .tk-door-n {
-  position: absolute;
-  top: -5px;
-  right: -3px;
+  flex: none;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
   border-radius: 9px;
-  box-shadow: 0 0 0 2px var(--zl-sheet);
   display: inline-grid;
   place-items: center;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
 }
 .zl-doors .zl-inbox-n,
 .zl-doors .fy-door-n { background: var(--zl-yellow); color: #241d0b; }
-/* A request an agent made waits for you, but it is not an alarm: grey. */
-.zl-doors .tk-door-n { background: var(--zl-control); color: var(--zl-t2); }
-.zl-doors .zl-inbox.tk-door.is-on .tk-door-n { color: var(--zl-t1); }
+/* A request an agent made waits for you, but it is not an alarm: a quiet
+   number, no pill. */
+.zl-doors .tk-door-n { padding: 0; min-width: 0; background: none; color: var(--zl-t3); }
+.zl-doors .zl-inbox.tk-door.is-on .tk-door-n { color: var(--zl-t2); }
+.zl-doors .fy-door-dot { flex: none; }
+.zl-doors .fy-door-label,
+.zl-doors .zl-inbox { min-width: 0; }
+@container (max-width: 290px) {
+  .zl-doors > button { gap: 5px; padding: 0 4px; }
+  .zl-doors .fy-door-ico,
+  .zl-doors .zl-inbox svg { display: none; }
+}
 
 /* ── 4. Foot: the things about the APP ───────────────────────────────────
    Settings on the left, the running version on the right, on one line. The
