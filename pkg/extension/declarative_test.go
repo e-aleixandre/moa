@@ -60,12 +60,12 @@ func TestDeclarativeHooks_PreToolUse_MatcherPatternsAndEnv(t *testing.T) {
 		PreToolUse: []HookRule{
 			{
 				Matcher: "edit|write|multiedit|apply_patch",
-				Command: `echo "matched:$MOA_HOOK_EVENT:$MOA_TOOL_NAME" >&2; exit 1`,
+				Command: `echo "matched:$MOA_HOOK_EVENT:$MOA_TOOL_NAME" >&2; exit 2`,
 				Timeout: "5s",
 			},
 			{
 				Matcher: "mcp_*",
-				Command: `echo "glob:$MOA_TOOL_NAME" >&2; exit 1`,
+				Command: `echo "glob:$MOA_TOOL_NAME" >&2; exit 2`,
 				Timeout: "5s",
 			},
 		},
@@ -226,6 +226,71 @@ func TestDeclarativeHooks_Stop_PayloadAndDecision(t *testing.T) {
 	}
 }
 
+func TestDeclarativeHooks_Exit2BlocksOtherNonZeroFailsOpen(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &DeclarativeConfig{
+		PreToolUse: []HookRule{
+			{Matcher: "bash", Command: `echo "script crash" >&2; exit 127`, Timeout: "5s"},
+			{Matcher: "read", Command: `echo "generic error" >&2; exit 1`, Timeout: "5s"},
+		},
+		PostToolUse: []HookRule{
+			{Matcher: "bash", Command: `echo "broken post hook" >&2; exit 127`, Timeout: "5s"},
+		},
+		Stop: []HookRule{
+			{Command: `echo "broken stop hook" >&2; exit 127`, Timeout: "5s"},
+		},
+	}
+
+	host := NewHost(core.NewRegistry(), nil)
+	if err := host.Load(NewDeclarativeExtension(cfg, dir, nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-2 exits (127, 1) fail-open for PreToolUse.
+	if d := host.FireToolCall(context.Background(), "bash", nil); d != nil {
+		t.Fatalf("expected exit 127 to fail-open, got %+v", d)
+	}
+	if d := host.FireToolCall(context.Background(), "read", nil); d != nil {
+		t.Fatalf("expected exit 1 to fail-open, got %+v", d)
+	}
+
+	// Non-0/non-2 exit in PostToolUse is ignored rather than polluting tool result.
+	orig := core.TextResult("ok")
+	res := host.FireToolResult(context.Background(), "bash", orig, false)
+	if len(res.Content) != 1 || res.Content[0].Text != "ok" {
+		t.Fatalf("expected exit 127 PostToolUse to leave result unmodified, got %+v", res.Content)
+	}
+
+	// Non-2 exit in Stop fails open.
+	if d := host.FireBeforeAgentEnd(context.Background(), core.StopContext{}); d != nil {
+		t.Fatalf("expected exit 127 Stop hook to fail-open, got %+v", d)
+	}
+}
+
+func TestDeclarativeHooks_OrphanBackgroundChildKilledOnNormalExit(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "orphan.pid")
+	cfg := &DeclarativeConfig{
+		PreToolUse: []HookRule{
+			{
+				Matcher: "*",
+				Command: `sleep 30 </dev/null >/dev/null 2>&1 & echo $! > "` + pidFile + `"; exit 0`,
+				Timeout: "5s",
+			},
+		},
+	}
+
+	host := NewHost(core.NewRegistry(), nil)
+	if err := host.Load(NewDeclarativeExtension(cfg, dir, nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	if d := host.FireToolCall(context.Background(), "bash", nil); d != nil {
+		t.Fatalf("expected allow, got %+v", d)
+	}
+	assertProcessDead(t, pidFile)
+}
+
 func TestDeclarativeHooks_TimeoutKillsProcessGroup(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
@@ -330,7 +395,7 @@ func TestDeclarativeHooks_LoadValidationAndDegradation(t *testing.T) {
 		}
 		// Isolate global config dir so user's real ~/.config/moa/hooks.json doesn't affect test.
 		t.Setenv("MOA_CONFIG_DIR", t.TempDir())
-		if ext := LoadDeclarativeHooks(dir, nil, nil); ext != nil {
+		if ext := LoadDeclarativeHooks(dir, true, nil, nil); ext != nil {
 			t.Fatalf("expected nil extension when no hooks exist, got %T", ext)
 		}
 	})
@@ -347,7 +412,7 @@ func TestDeclarativeHooks_LoadValidationAndDegradation(t *testing.T) {
 		if _, err := LoadProjectDeclarativeConfig(dir, nil); err == nil {
 			t.Fatal("expected error for invalid JSON")
 		}
-		if ext := LoadDeclarativeHooks(dir, nil, nil); ext != nil {
+		if ext := LoadDeclarativeHooks(dir, true, nil, nil); ext != nil {
 			t.Fatalf("expected nil extension on invalid JSON, got %T", ext)
 		}
 	})
@@ -362,6 +427,10 @@ func TestDeclarativeHooks_LoadValidationAndDegradation(t *testing.T) {
 			{"non-positive timeout", DeclarativeConfig{PostToolUse: []HookRule{{Command: "true", Timeout: "-1s"}}}},
 			{"exceeds max timeout", DeclarativeConfig{Stop: []HookRule{{Command: "true", Timeout: "2m"}}}},
 			{"bad glob matcher", DeclarativeConfig{PreToolUse: []HookRule{{Matcher: "[", Command: "true"}}}},
+			{"bare pipe matcher", DeclarativeConfig{PreToolUse: []HookRule{{Matcher: "|", Command: "true"}}}},
+			{"trailing empty pipe branch", DeclarativeConfig{PreToolUse: []HookRule{{Matcher: "edit|", Command: "true"}}}},
+			{"leading empty pipe branch", DeclarativeConfig{PreToolUse: []HookRule{{Matcher: "|edit", Command: "true"}}}},
+			{"middle empty pipe branch", DeclarativeConfig{PreToolUse: []HookRule{{Matcher: "edit||write", Command: "true"}}}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -369,6 +438,45 @@ func TestDeclarativeHooks_LoadValidationAndDegradation(t *testing.T) {
 					t.Fatalf("expected validation error for %s", tc.name)
 				}
 			})
+		}
+	})
+
+	t.Run("untrusted project skips project hooks but keeps global hooks", func(t *testing.T) {
+		globalDir := t.TempDir()
+		t.Setenv("MOA_CONFIG_DIR", globalDir)
+
+		workspace := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(workspace, ".moa"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(workspace, ".moa", "hooks.json"),
+			[]byte(`{"PreToolUse":[{"matcher":"bash","command":"echo project-block >&2; exit 2"}]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Untrusted project with no global hooks -> nil extension.
+		if ext := LoadDeclarativeHooks(workspace, false, nil, nil); ext != nil {
+			t.Fatalf("expected nil extension for untrusted project, got %T", ext)
+		}
+
+		// Add global hook: still loads even when project is untrusted.
+		if err := os.WriteFile(filepath.Join(globalDir, "hooks.json"),
+			[]byte(`{"PreToolUse":[{"matcher":"read","command":"echo global-only >&2; exit 2"}]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ext := LoadDeclarativeHooks(workspace, false, nil, nil)
+		if ext == nil {
+			t.Fatal("expected global hook extension to load for untrusted project")
+		}
+		host := NewHost(core.NewRegistry(), nil)
+		if err := host.Load(ext); err != nil {
+			t.Fatal(err)
+		}
+		if d := host.FireToolCall(context.Background(), "bash", nil); d != nil {
+			t.Fatalf("expected untrusted project bash hook not to run, got %+v", d)
+		}
+		if d := host.FireToolCall(context.Background(), "read", nil); d == nil || d.Reason != "global-only" {
+			t.Fatalf("expected global read hook to run, got %+v", d)
 		}
 	})
 
@@ -407,7 +515,7 @@ func TestDeclarativeHooks_LoadValidationAndDegradation(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		ext := LoadDeclarativeHooks(workspace, nil, nil)
+		ext := LoadDeclarativeHooks(workspace, true, nil, nil)
 		if ext == nil {
 			t.Fatal("expected merged declarative extension")
 		}

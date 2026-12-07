@@ -759,11 +759,12 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		sessionLogger = sessionLogger.With("session", cfg.SessionID)
 	}
 
-	// Declarative hooks from ~/.config/moa/hooks.json (global) and
-	// <cwd>/.moa/hooks.json (project). Shared with subagents so project
+	// Declarative hooks from ~/.config/moa/hooks.json (global, always trusted)
+	// and <cwd>/.moa/hooks.json (project, gated by trusted_project_paths like
+	// .moa/config.json and .moa/tools/*). Shared with subagents so project
 	// guardrails apply consistently to child runs as well.
 	var declarativeHooks extension.Extension
-	if h := extension.LoadDeclarativeHooks(cfg.CWD, pathPolicy, sessionLogger); h != nil {
+	if h := extension.LoadDeclarativeHooks(cfg.CWD, core.IsProjectPathTrusted(moaCfg, cfg.CWD), pathPolicy, sessionLogger); h != nil {
 		declarativeHooks = h
 	}
 	var childExtensions []extension.Extension

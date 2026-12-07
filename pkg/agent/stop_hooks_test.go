@@ -9,6 +9,7 @@ import (
 
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/extension"
+	"github.com/e-aleixandre/moa/pkg/sessioncheckpoint"
 )
 
 func TestAgent_StopHook_RetryCapOfTwo(t *testing.T) {
@@ -46,6 +47,14 @@ func TestAgent_StopHook_RetryCapOfTwo(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var emittedStopEvents atomic.Int32
+	unsub := ag.Subscribe(func(ev core.AgentEvent) {
+		if ev.Type == core.AgentEventUserMessage && ev.Message.Custom["source"] == "stop_hook" && ev.Message.Custom["internal"] == true {
+			emittedStopEvents.Add(1)
+		}
+	})
+	defer unsub()
+
 	msgs, err := ag.Run(context.Background(), "finish the task")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -60,15 +69,18 @@ func TestAgent_StopHook_RetryCapOfTwo(t *testing.T) {
 	if prov.calls != 3 {
 		t.Fatalf("expected 3 provider turns (1 initial + 2 retries), got %d", prov.calls)
 	}
+	if got := emittedStopEvents.Load(); got != 2 {
+		t.Fatalf("expected 2 live stop_hook user_message events with internal=true, got %d", got)
+	}
 
 	feedbackCount := 0
 	for _, m := range msgs {
-		if m.Custom["source"] == "stop_hook" && len(m.Content) > 0 && strings.Contains(m.Content[0].Text, "still failing checks") {
+		if m.Custom["source"] == "stop_hook" && m.Custom["internal"] == true && len(m.Content) > 0 && strings.Contains(m.Content[0].Text, "still failing checks") {
 			feedbackCount++
 		}
 	}
 	if feedbackCount != 2 {
-		t.Fatalf("expected 2 stop hook feedback messages in transcript, got %d", feedbackCount)
+		t.Fatalf("expected 2 internal stop hook feedback messages in transcript, got %d", feedbackCount)
 	}
 }
 
@@ -189,5 +201,97 @@ func TestAgent_PreToolUseRunsAfterPermissionCheck(t *testing.T) {
 	}
 	if hookRan.Load() {
 		t.Fatal("expected PreToolUse hook not to run when PermissionCheck already denied the call")
+	}
+}
+
+func TestAgent_PrepareCompactDoesNotFireStopHooks(t *testing.T) {
+	var stopCalls atomic.Int32
+	host := extension.NewHost(core.NewRegistry(), nil)
+	if err := host.Load(&testExtension{initFunc: func(api extension.API) error {
+		api.OnBeforeAgentEnd(func(_ context.Context, _ core.StopContext) *core.BeforeAgentEndDecision {
+			stopCalls.Add(1)
+			return &core.BeforeAgentEndDecision{Block: true, Reason: "should never fire during prepare_compact"}
+		})
+		return nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	prov := NewMockProvider(simpleTextResponse("prepared"))
+	ag, err := New(AgentConfig{
+		Provider: prov,
+		Model:    core.Model{ID: "test-model"},
+		Tools:    core.NewRegistry(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &loopConfig{
+		provider: prov,
+		tools:    core.NewRegistry(),
+		hooks:    host,
+		emitter:  NewEmitter(nil),
+		state:    &AgentState{Messages: []core.AgentMessage{core.WrapMessage(core.NewUserMessage("hi"))}},
+		stateMu:  &ag.mu,
+		model:    core.Model{ID: "test-model"},
+	}
+
+	if err := runAutoPrepare(context.Background(), cfg, sessioncheckpoint.New()); err != nil {
+		t.Fatalf("runAutoPrepare failed: %v", err)
+	}
+	if got := stopCalls.Load(); got != 0 {
+		t.Fatalf("expected Stop hooks not to fire during runAutoPrepare, got %d calls", got)
+	}
+}
+
+func TestAgent_PostToolUseSkippedAfterHumanRejection(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &extension.DeclarativeConfig{
+		PostToolUse: []extension.HookRule{
+			{
+				Matcher: "*",
+				Command: `echo "post-hook-ran"`,
+				Timeout: "5s",
+			},
+		},
+	}
+
+	reg := core.NewRegistry()
+	_ = reg.Register(core.Tool{
+		Name: "ask_like",
+		Execute: func(_ context.Context, _ map[string]any, _ func(core.Result)) (core.Result, error) {
+			res := core.ErrorResult("user rejected")
+			res.Custom = map[string]any{"rejected": true}
+			return res, nil
+		},
+	})
+
+	prov := NewMockProvider(
+		toolCallResponse("tc1", "ask_like", map[string]any{}),
+		simpleTextResponse("ok"),
+	)
+
+	ag, err := New(AgentConfig{
+		Provider:      prov,
+		Model:         core.Model{ID: "test-model"},
+		Tools:         reg,
+		WorkspaceRoot: dir,
+		Extensions:    []extension.Extension{extension.NewDeclarativeExtension(cfg, dir, nil, nil)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, err := ag.Run(context.Background(), "try tool")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, m := range msgs {
+		for _, c := range m.Content {
+			if strings.Contains(c.Text, "post-hook-ran") {
+				t.Fatal("expected declarative PostToolUse hook NOT to run after a human rejection")
+			}
+		}
 	}
 }

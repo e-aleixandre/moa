@@ -207,6 +207,22 @@ export function normalizeHistory(raw, liveSubagents = []) {
           timestamp: msg.timestamp,
           text: '⚠ Context filling up — asked the agent to save unsaved work',
         });
+      } else if (msg.custom?.source === 'stop_hook') {
+        // Declarative Stop hook feedback injected by moa, never typed by the
+        // user. Render as a discreet system line matching live streaming.
+        const raw = (msg.content || [])
+          .filter(c => c.type === 'text' && typeof c.text === 'string')
+          .map(c => c.text)
+          .join('\n')
+          .replace(/^\[Stop hook feedback\]\s*\n?/, '')
+          .trim();
+        result.push({
+          _type: 'system',
+          systemType: 'stop_hook',
+          _msg_id: msg.msg_id,
+          timestamp: msg.timestamp,
+          text: raw ? `↩ Stop hook: ${raw}` : '↩ Stop hook blocked completion',
+        });
       } else if (msg.custom?.source === 'secret_batch') {
         result.push({
           _type: 'secret_batch',

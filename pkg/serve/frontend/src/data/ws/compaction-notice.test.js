@@ -1,6 +1,49 @@
 import { describe, it, expect } from 'bun:test';
 import { normalizeHistory } from './history.js';
+import { handleWsUserMessage } from './stream.js';
+import { store, setState } from '../store.js';
 import { projectStream } from '../stream-model.js';
+
+describe('a stop hook feedback message', () => {
+  it('reloads as a system line, never as a user bubble', () => {
+    const rows = normalizeHistory([
+      {
+        role: 'user',
+        msg_id: 's-1',
+        timestamp: 1788359700,
+        custom: { source: 'stop_hook', internal: true },
+        content: [{ type: 'text', text: '[Stop hook feedback]\nrun go test first' }],
+      },
+    ]);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]._type).toBe('system');
+    expect(rows[0].systemType).toBe('stop_hook');
+    expect(rows[0].text).toBe('↩ Stop hook: run go test first');
+    expect(rows[0].role).toBeUndefined();
+  });
+
+  it('streams live as the same system line, never as a user bubble', () => {
+    const id = 'test-stop-hook-live';
+    const prev = store.get().sessions;
+    setState({ sessions: { ...prev, [id]: { id, messages: [] } } });
+    try {
+      handleWsUserMessage(id, {
+        msg_id: 's-live-1',
+        timestamp: 1788359701,
+        custom: { source: 'stop_hook', internal: true },
+        content: [{ type: 'text', text: '[Stop hook feedback]\nfix lint errors' }],
+      });
+      const msgs = store.get().sessions[id].messages;
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0]._type).toBe('system');
+      expect(msgs[0].systemType).toBe('stop_hook');
+      expect(msgs[0].text).toBe('↩ Stop hook: fix lint errors');
+    } finally {
+      setState({ sessions: prev });
+    }
+  });
+});
 
 // The compaction notice is written for the model, but the user reads the
 // transcript: it is the reason the model stops mid-task to save work. Persisted

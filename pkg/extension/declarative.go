@@ -108,7 +108,10 @@ func validateRuleList(event string, rules []HookRule) error {
 		if m := strings.TrimSpace(r.Matcher); m != "" && m != "*" {
 			for _, tok := range strings.Split(m, "|") {
 				tok = strings.TrimSpace(tok)
-				if tok == "" || tok == "*" {
+				if tok == "" {
+					return fmt.Errorf("hooks config: %s[%d] has empty branch in matcher %q", event, i, r.Matcher)
+				}
+				if tok == "*" {
 					continue
 				}
 				if _, err := path.Match(tok, ""); err != nil {
@@ -209,14 +212,18 @@ func LoadProjectDeclarativeConfig(cwd string, allowed PathChecker) (*Declarative
 	return LoadDeclarativeFile(realCfg)
 }
 
-// LoadDeclarativeHooks loads global (~/.config/moa/hooks.json) and project
-// (<cwd>/.moa/hooks.json) declarative hooks and returns an Extension ready to
-// pass to agent.AgentConfig.Extensions.
+// LoadDeclarativeHooks loads global (~/.config/moa/hooks.json) and, when
+// trustProject is true, project (<cwd>/.moa/hooks.json) declarative hooks and
+// returns an Extension ready to pass to agent.AgentConfig.Extensions.
+//
+// Project hooks execute shell commands automatically on tool calls and stops,
+// so they are gated by the same trusted_project_paths check as .moa/config.json
+// and .moa/tools/*.json. Global hooks are owned by the user and always load.
 //
 // Invalid or unreadable files are logged as warnings and skipped so a broken
 // hooks.json never prevents a session from starting. Returns nil when no rules
 // are active.
-func LoadDeclarativeHooks(cwd string, allowed PathChecker, logger *slog.Logger) Extension {
+func LoadDeclarativeHooks(cwd string, trustProject bool, allowed PathChecker, logger *slog.Logger) Extension {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -232,7 +239,7 @@ func LoadDeclarativeHooks(cwd string, allowed PathChecker, logger *slog.Logger) 
 	}
 
 	var projectCfg *DeclarativeConfig
-	if cwd != "" {
+	if trustProject && cwd != "" {
 		cfg, err := LoadProjectDeclarativeConfig(cwd, allowed)
 		if err != nil {
 			logger.Warn("ignoring invalid project hooks.json", "cwd", cwd, "error", err)
@@ -295,6 +302,9 @@ func (e *declarativeExtension) Init(api API) error {
 		r := rule
 		timeout := r.effectiveTimeout()
 		fn := func(ctx context.Context, toolName string, res core.Result, isError bool) (*core.Result, error) {
+			if res.Custom["rejected"] == true {
+				return nil, nil
+			}
 			if !matchTool(r.Matcher, toolName) {
 				return nil, nil
 			}
@@ -348,9 +358,17 @@ func (e *declarativeExtension) runPreToolUse(ctx context.Context, r HookRule, ti
 	if res.exitCode == 0 {
 		return nil
 	}
+	// Exit code 2 explicitly blocks the tool call and feeds stderr/stdout back
+	// to the model (Claude Code convention). Other non-zero exit codes (e.g.
+	// 127 command-not-found or script crash) are treated as hook errors and
+	// fail-open so a broken script cannot brick every tool call in the session.
+	if res.exitCode != 2 {
+		e.logger.Warn("PreToolUse hook failed (fail-open)", "tool", toolName, "exit_code", res.exitCode, "stderr", formatHookFeedback(res.stderr, res.stdout))
+		return nil
+	}
 	reason := formatHookFeedback(res.stderr, res.stdout)
 	if reason == "" {
-		reason = fmt.Sprintf("blocked by PreToolUse hook (exit %d)", res.exitCode)
+		reason = "blocked by PreToolUse hook (exit 2)"
 	}
 	return &core.ToolCallDecision{
 		Block:  true,
@@ -379,12 +397,16 @@ func (e *declarativeExtension) runPostToolUse(ctx context.Context, r HookRule, t
 		e.logger.Warn("PostToolUse hook timed out", "tool", toolName, "timeout", timeout)
 		return nil
 	}
+	if res.exitCode != 0 && res.exitCode != 2 {
+		e.logger.Warn("PostToolUse hook failed (ignored)", "tool", toolName, "exit_code", res.exitCode, "stderr", formatHookFeedback(res.stderr, res.stdout))
+		return nil
+	}
 	feedback := formatHookFeedback(res.stderr, res.stdout)
 	if feedback == "" {
 		if res.exitCode == 0 {
 			return nil
 		}
-		feedback = fmt.Sprintf("PostToolUse hook exited with status %d", res.exitCode)
+		feedback = "PostToolUse hook returned feedback (exit 2)"
 	}
 	modified := appendHookFeedback(result, "[PostToolUse hook feedback]\n"+feedback)
 	return &modified
@@ -413,9 +435,13 @@ func (e *declarativeExtension) runStop(ctx context.Context, r HookRule, timeout 
 	if res.exitCode == 0 {
 		return nil
 	}
+	if res.exitCode != 2 {
+		e.logger.Warn("Stop hook failed (fail-open)", "exit_code", res.exitCode, "stderr", formatHookFeedback(res.stderr, res.stdout))
+		return nil
+	}
 	reason := formatHookFeedback(res.stderr, res.stdout)
 	if reason == "" {
-		reason = fmt.Sprintf("blocked by Stop hook (exit %d)", res.exitCode)
+		reason = "blocked by Stop hook (exit 2)"
 	}
 	return &core.BeforeAgentEndDecision{
 		Block:  true,
@@ -471,10 +497,12 @@ func (e *declarativeExtension) execHook(ctx context.Context, command string, tim
 	}
 
 	err = cmd.Wait()
+	// Always reap the hook's process group so background children (e.g. `sleep &`)
+	// cannot linger after the hook exits, times out, or is cancelled.
+	killProcGroup(cmd)
 
 	// Check parent context first: an explicit stop/cancel unwinds immediately.
 	if ctx.Err() != nil {
-		killProcGroup(cmd)
 		return hookExecResult{
 			stdout:    stdout.String(),
 			stderr:    stderr.String(),
@@ -483,7 +511,6 @@ func (e *declarativeExtension) execHook(ctx context.Context, command string, tim
 		}
 	}
 	if cmdCtx.Err() != nil {
-		killProcGroup(cmd)
 		return hookExecResult{
 			stdout:   stdout.String(),
 			stderr:   stderr.String(),
@@ -499,9 +526,6 @@ func (e *declarativeExtension) execHook(ctx context.Context, command string, tim
 				stderr:   stderr.String(),
 				exitCode: exitErr.ExitCode(),
 			}
-		}
-		if errors.Is(err, exec.ErrWaitDelay) {
-			killProcGroup(cmd)
 		}
 		e.logger.Warn("declarative hook wait error", "error", err)
 		return hookExecResult{

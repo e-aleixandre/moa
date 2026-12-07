@@ -309,6 +309,22 @@ export function handleWsUserMessage(id, data) {
     }] });
     return;
   }
+  if (data.custom?.source === 'stop_hook') {
+    const raw = content
+      .filter(c => c.type === 'text' && typeof c.text === 'string')
+      .map(c => c.text)
+      .join('\n')
+      .replace(/^\[Stop hook feedback\]\s*\n?/, '')
+      .trim();
+    updateSession(id, { messages: [...messages, {
+      _type: 'system',
+      systemType: 'stop_hook',
+      _msg_id: data.msg_id || undefined,
+      ...(data.timestamp ? { timestamp: data.timestamp } : {}),
+      text: raw ? `↩ Stop hook: ${raw}` : '↩ Stop hook blocked completion',
+    }] });
+    return;
+  }
   // A skill the user launched with /<name>: same launch row live and on reload.
   const forkRow = skillForkLaunchRow(data);
   if (forkRow) {

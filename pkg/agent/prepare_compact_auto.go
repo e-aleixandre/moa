@@ -82,6 +82,8 @@ func runAutoPrepare(ctx context.Context, cfg *loopConfig, slot *sessioncheckpoin
 	// a trim it must record, nor commit a compaction.
 	sub.trims = nil
 	sub.commitCompaction = nil
+	// Internal preparation turn: never fire Stop hooks on this ephemeral sub-loop.
+	sub.disableStopHooks = true
 
 	err = agentLoop(ctx, &sub)
 

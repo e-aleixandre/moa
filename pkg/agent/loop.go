@@ -390,6 +390,9 @@ type loopConfig struct {
 	// conversation is discarded: its automatic compactions are flagged so the
 	// session does not record them.
 	ephemeralCompaction bool
+	// disableStopHooks suppresses BeforeAgentEnd (Stop) hooks on internal
+	// sub-loops such as runAutoPrepare.
+	disableStopHooks bool
 	// commitCompaction makes an automatic compaction durable before the loop
 	// adopts it (Agent.SetCompactionCommit). Nil for a preparation run and when
 	// the owner installed none.
@@ -1458,8 +1461,9 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 				return loopErr
 			}
 			// Lightweight Stop hooks: capped strictly at maxStopHookRetries
-			// per run to prevent infinite retry loops.
-			if stopRetries < maxStopHookRetries && ctx.Err() == nil {
+			// per run to prevent infinite retry loops. Suppressed on internal
+			// preparation runs (runAutoPrepare / /prepare-compact).
+			if !cfg.disableStopHooks && !cfg.ephemeralCompaction && stopRetries < maxStopHookRetries && ctx.Err() == nil {
 				decision := cfg.hooks.FireBeforeAgentEnd(ctx, core.StopContext{
 					RetryCount: stopRetries,
 					ToolsUsed:  append([]string(nil), toolsUsed...),
@@ -1476,8 +1480,13 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 						reason = "Stop hook blocked completion."
 					}
 					feedbackMsg := core.WrapMessage(core.NewUserMessage("[Stop hook feedback]\n" + reason))
-					feedbackMsg.Custom = map[string]any{"source": "stop_hook"}
+					feedbackMsg.Custom = map[string]any{"source": "stop_hook", "internal": true}
+					feedbackMsg.EnsureMsgID()
 					cfg.appendState(feedbackMsg)
+					emitLifecycle(cfg, core.AgentEvent{
+						Type:    core.AgentEventUserMessage,
+						Message: feedbackMsg,
+					})
 					inTurn = false
 					emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventTurnEnd})
 					continue

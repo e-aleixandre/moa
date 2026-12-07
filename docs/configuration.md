@@ -277,17 +277,20 @@ Project-specific files live in `<cwd>/.moa/`:
 | `tools/*.json` | Custom [script tools](./tools.md#custom-script-tools) |
 | `skills/<name>/SKILL.md` | Project [skills](./serve.md#skills-and-reload) |
 
-`config.json` and `tools/*.json` are only loaded for directories listed in the
-global `trusted_project_paths`; `.mcp.json` needs `trusted_mcp_paths`. Until a
-path is trusted, moa uses the global config alone. In the web UI, the MCP banner
-offers **Trust & Load** to add the current directory to `trusted_mcp_paths`;
+`config.json`, `hooks.json`, and `tools/*.json` are only loaded for directories
+listed in the global `trusted_project_paths`; `.mcp.json` needs
+`trusted_mcp_paths`. Until a path is trusted, moa uses the global config (and
+global `~/.config/moa/hooks.json`) alone. In the web UI, the MCP banner offers
+**Trust & Load** to add the current directory to `trusted_mcp_paths`;
 `trusted_project_paths` is edited by hand in `~/.config/moa/config.json`.
 
 ## Declarative hooks (`.moa/hooks.json`)
 
-Project hooks live in `<cwd>/.moa/hooks.json` (and optional global hooks in
-`~/.config/moa/hooks.json`). Global rules run before project rules so global
-guardrails cannot be bypassed by repository rules.
+Project hooks live in `<cwd>/.moa/hooks.json` (loaded only when `<cwd>` is in
+`trusted_project_paths`), and optional global hooks live in
+`~/.config/moa/hooks.json` (always loaded). Global rules run before project
+rules so global guardrails cannot be bypassed by repository rules. Changes to
+`hooks.json` take effect when starting a new session.
 
 Three events are supported:
 
@@ -317,7 +320,7 @@ Three events are supported:
 ```
 
 - **`matcher`**: tool name pattern for `PreToolUse` / `PostToolUse` (`""` or `"*"`
-  matches all tools; `|` separates exact names or glob patterns such as
+  matches all tools; `|` separates non-empty exact names or glob patterns such as
   `"edit|write|multiedit|apply_patch"` or `"mcp_*"`). Optional for `Stop`.
 - **`command`**: shell command run via `bash -c` inside the workspace root. Each
   hook receives a JSON event payload on `stdin` (`event`, `tool_name`,
@@ -327,18 +330,23 @@ Three events are supported:
 - **`timeout`**: positive Go duration string (default `10s`, maximum `60s`).
   Exceeding the timeout or cancelling the run kills the hook's entire process
   group immediately.
-- **Exit codes**:
-  - `PreToolUse`: `0` allows execution; non-zero blocks the tool call and returns
-    trimmed `stderr`/`stdout` (capped at 4 KiB) to the model. Runs after
+- **Exit codes (fail-open on hook errors)**:
+  - `PreToolUse`: `0` allows execution; `2` blocks the tool call and returns
+    trimmed `stderr`/`stdout` (capped at 4 KiB) to the model; any other non-zero
+    exit (e.g. `127` command not found) or timeout is logged as a warning and
+    allows execution so a broken script cannot brick the session. Runs after
     permission checks and applies to subagents and Antigravity MCP calls too.
-  - `PostToolUse`: non-empty `stderr`/`stdout` (capped at 4 KiB) is appended as
-    feedback to the tool result.
-  - `Stop`: `0` allows the run to finish; non-zero injects trimmed
-    `stderr`/`stdout` as feedback and continues the loop, strictly capped at **2
-    retries per run** to prevent infinite loops.
-- **Safety & degradation**: project `hooks.json` is resolved with symlinks
-  checked against the workspace and active path policy. Missing or invalid files
-  log a warning and degrade cleanly without breaking session startup.
+  - `PostToolUse`: `0` or `2` with non-empty `stderr`/`stdout` (capped at 4 KiB)
+    appends feedback to the tool result (skipped after human permission
+    rejections); other non-zero exits or timeouts are logged and ignored.
+  - `Stop`: `0` allows the run to finish; `2` injects trimmed `stderr`/`stdout`
+    as internal feedback and continues the loop, strictly capped at **2 retries
+    per run** to prevent infinite loops; other non-zero exits or timeouts are
+    logged and allow completion.
+- **Safety & degradation**: project `hooks.json` requires `trusted_project_paths`
+  and is resolved with symlinks checked against the workspace and active path
+  policy. Missing or invalid files log a warning and degrade cleanly without
+  breaking session startup.
 
 ## Your project state
 
