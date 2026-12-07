@@ -148,6 +148,7 @@
 //     waypoint gutter carry the time where it is read, and a `tick` row between
 //     turns would be a third place saying the same thing.
 
+import { unwrapMoaMcpRow } from './util/mirror-mcp.js';
 import { callBlockModel } from './call-requests-model.js';
 import {
   toolInputLine,
@@ -245,7 +246,7 @@ function uniqueBy(list, key) {
 
 export function projectStream(session) {
   if (!session) return [];
-  const messages = Array.isArray(session.messages) ? session.messages : [];
+  const messages = Array.isArray(session.messages) ? session.messages.map(unwrapMoaMcpRow) : [];
   // Positional IDs are only meaningful for the projection that produced them:
   // the same index names a different block once messages are prepended.
   unstableBlockIDs.clear();

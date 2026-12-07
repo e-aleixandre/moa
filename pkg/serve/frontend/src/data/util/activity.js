@@ -7,6 +7,8 @@
 // rejects for this line). Between tools it falls back to a playful gerund that
 // stays put for that episode; the live elapsed timer is what signals progress.
 
+import { unwrapMoaMcpRow } from './mirror-mcp.js';
+
 export const WORKING_VERBS = [
   'Pondering',
   'Cooking',
@@ -211,8 +213,9 @@ export function inFlightTool(session) {
 // BASH_INTENTS. Honest by construction — it names the *category* of work, never
 // the raw command.
 export function activityAction(session) {
-  const tool = inFlightTool(session);
-  if (!tool) return null;
+  const found = inFlightTool(session);
+  if (!found) return null;
+  const tool = unwrapMoaMcpRow(found);
   const name = (tool.tool_name || '').toLowerCase();
   if (!name) return null;
   if (name === 'bash') {

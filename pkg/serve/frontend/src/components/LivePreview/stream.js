@@ -1,4 +1,5 @@
 import { activityPhase, activityText, inFlightTool, liveVerb } from "../../data/util/activity.js";
+import { unwrapMoaMcpRow } from "../../data/util/mirror-mcp.js";
 import { toolPath } from "../../data/util/format.js";
 import { mapToolToKind } from "../../data/util/tool-kind.js";
 
@@ -66,8 +67,9 @@ export function streamEvents(session, limit = 8) {
   const out = [];
   let prose = 0;
 
-  for (const msg of messages) {
-    if (!msg) continue;
+  for (const raw of messages) {
+    if (!raw) continue;
+    const msg = unwrapMoaMcpRow(raw);
     if (msg._type === "tool_start") {
       const name = msg.tool_name || "";
       if (!name) continue;
@@ -213,6 +215,6 @@ export function stageState(session) {
   const phase = activityPhase(session);
   if (phase === "waiting") return { mode: "waiting", kind: null };
   if (phase === null) return { mode: "idle", kind: null };
-  const tool = inFlightTool(session);
+  const tool = unwrapMoaMcpRow(inFlightTool(session));
   return { mode: "working", kind: tool?.tool_name ? mapToolToKind(tool.tool_name) : null };
 }
