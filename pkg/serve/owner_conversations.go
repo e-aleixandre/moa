@@ -91,8 +91,12 @@ func (m *Manager) converse(ctx context.Context, sessionID string, params map[str
 		return core.ErrorResult("you cannot write to yourself")
 	}
 	if !from.MaySendTasksTo(to.ID) {
-		// Answering whoever wrote to you needs no permission of your own.
-		replying, err := m.tasks.OwnerHasWritten(ctx, to.ID, from.ID)
+		// The one written to may answer, while the user still lets the other
+		// write to it: the grant covers the conversation, not one direction.
+		replying := false
+		if to.MaySendTasksTo(from.ID) {
+			replying, err = m.tasks.OwnerHasWritten(ctx, to.ID, from.ID)
+		}
 		if err != nil {
 			return core.ErrorResult(err.Error())
 		}
@@ -239,7 +243,7 @@ func (m *Manager) threadView(t tasks.OwnerThread, viewer string) ownerThreadView
 	case t.OwnerB:
 		v.OtherID, v.OtherName = t.OwnerA, t.NameA
 	}
-	if last := t.Last; last != nil && t.State == tasks.ThreadOpen && !last.Final {
+	if last := t.Last; last != nil && t.State == tasks.ThreadOpen && t.Burst > 0 && !last.Final {
 		v.Live = m.clock.Now().Sub(time.UnixMilli(last.CreatedAt)) < ownerThreadLiveFor
 	}
 	return v

@@ -76,7 +76,7 @@ type OwnerMessageInput struct {
 	// that became a formal request).
 	TaskID int64
 	// Final marks a closing message (thanks, acknowledgement): it reaches the
-	// other owner without starting a turn.
+	// other owner without waking it and takes no turn of the burst.
 	Final bool
 }
 
@@ -222,11 +222,13 @@ func insertOwnerMessage(ctx context.Context, tx *sql.Tx, m OwnerMessage) (int64,
 // starts a turn: it waits for the recipient's conversation and is appended.
 // t is updated in memory; the caller writes it.
 func (r *Repo) deliverOwnerMessage(ctx context.Context, tx *sql.Tx, t *OwnerThread, m *OwnerMessage, recipient string, now int64) error {
-	t.Burst++
-	m.Turn, m.Held = t.Burst, false
-	if t.Burst >= OwnerTurnLimit {
-		t.State, t.StateAt = ThreadPausedLimit, now
+	if !m.Final {
+		t.Burst++
+		if t.Burst >= OwnerTurnLimit {
+			t.State, t.StateAt = ThreadPausedLimit, now
+		}
 	}
+	m.Turn, m.Held = t.Burst, false
 	deliver, method := DeliverWake, MethodRun
 	if m.Final {
 		deliver, method = DeliverHold, MethodAppend
@@ -254,12 +256,12 @@ func ownerMessageText(m OwnerMessage, paused bool) string {
 		fmt.Fprintf(&b, "It is about task #%d.\n", m.TaskID)
 	}
 	switch {
-	case paused:
+	case paused && !m.Final:
 		b.WriteString("This turn reached the limit: the conversation is paused until the user lets you continue. Do not reply to it now.")
 	case m.Final:
 		b.WriteString("It closes the exchange: no reply is expected.")
 	default:
-		fmt.Fprintf(&b, "Reply with the converse tool (to %q) only if it needs an answer; mark a closing message (thanks, acknowledgement) with final: true.", name)
+		fmt.Fprintf(&b, "Reply with the converse tool (to %q) only if it needs an answer; mark a closing message (thanks, acknowledgement) with final: true.", m.FromOwnerID)
 	}
 	return b.String()
 }
@@ -477,4 +479,40 @@ func (r *Repo) ResetOwnerBursts(ctx context.Context, ownerID string) error {
 		n, _ := res.RowsAffected()
 		return n > 0, nil
 	})
+}
+
+// HoldIfThreadStopped holds again the message a notice carries when the user
+// has stopped its thread: the notice fails, the message waits for Let them
+// continue. It catches what Stop could not (a notice in flight that came back
+// to pending). A paused thread still delivers what it already queued: its
+// last turn is meant to arrive.
+func (r *Repo) HoldIfThreadStopped(ctx context.Context, noticeID string) (bool, error) {
+	held := false
+	err := r.write(ctx, func(tx *sql.Tx) (bool, error) {
+		var msgID int64
+		var state string
+		err := tx.QueryRowContext(ctx, `SELECT m.id, t.state FROM owner_messages m JOIN owner_threads t ON t.id = m.thread_id
+			WHERE m.notice_id = ?`, noticeID).Scan(&msgID, &state)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && state != ThreadStopped) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		now := r.now().UnixMilli()
+		res, err := tx.ExecContext(ctx, `UPDATE task_notifications SET state = 'failed', reason = ?, updated_at = ?
+			WHERE id = ? AND state IN ('pending','held')`, ReasonThreadStopped, now, noticeID)
+		if err != nil {
+			return false, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return false, nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE owner_messages SET held = 1, turn = 0, notice_id = '' WHERE id = ?`, msgID); err != nil {
+			return false, err
+		}
+		held = true
+		return true, nil
+	})
+	return held, err
 }

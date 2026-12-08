@@ -20,6 +20,8 @@ import { openSession } from "../../data/tile-actions.js";
 import { panelPageParent, setSessionPanelPage } from "../../data/session-panel.js";
 import { addToast } from "../../data/notifications.js";
 import { EditOwner } from "./EditOwner.jsx";
+import { OwnerThreadsSection } from "./OwnerThread.jsx";
+import { ownerThreadPage } from "../../data/owner-conversations.js";
 import { folderListing, startingFolder } from "./owner-folder.js";
 import { OwnerIdentityPicker } from "./OwnerIdentityPicker.jsx";
 
@@ -544,6 +546,7 @@ export function OwnerOverview({ owner, onOpenChild, onEdit, headerHasEdit = fals
         <>
           <OwnerStateSummary owner={owner} />
           <p class="ow-quiet">No session has run in this project yet.</p>
+          <OwnerThreadsSection ownerId={owner.id} onOpen={(otherId) => setSessionPanelPage(ownerThreadPage(otherId))} />
           {onEdit && !headerHasEdit && (
             <button type="button" class="ow-btn ow-edit-owner" onClick={() => onEdit()}>Edit owner</button>
           )}
@@ -614,6 +617,8 @@ export function OwnerOverview({ owner, onOpenChild, onEdit, headerHasEdit = fals
               </div>
             </div>
           )}
+
+          <OwnerThreadsSection ownerId={owner.id} onOpen={(otherId) => setSessionPanelPage(ownerThreadPage(otherId))} />
 
           {idleChildren.length > 0 && (
             <div class="ow-cgroup">

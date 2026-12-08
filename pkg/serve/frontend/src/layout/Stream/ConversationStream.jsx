@@ -18,6 +18,9 @@ import {
 import { Prose } from "../../components/AssistantDocument/AssistantDocument.jsx";
 import { TurnFoot } from "../../components/AssistantDocument/TurnFoot.jsx";
 import { VoiceMinutesForSession } from "../../components/VoiceCallBlock/VoiceMinutesBlock.jsx";
+import { OwnerNote } from "../../components/Owners/OwnerThread.jsx";
+import { openSessionPanel } from "../../data/session-panel.js";
+import { ownerThreadPage } from "../../data/owner-conversations.js";
 import { SkillInvocation } from "../../components/SkillInvocation/SkillInvocation.jsx";
 import { SecretBatchCard } from "../../components/SecretBatchCard/SecretBatchCard.jsx";
 import { ProviderErrorAction } from "../../components/ProviderErrorAction/ProviderErrorAction.jsx";
@@ -184,6 +187,9 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
     // A voice call the owner had with the delegate: the questions it asked
     // this session and what this session answered, grouped as one exchange
     // between two agents — never as the owner's own messages.
+    // An owner wrote to another owner, or another owner wrote to this one.
+    case "owner_note":
+      return <OwnerNote block={block} sessionId={sessionId} onOpen={(sid, otherId) => openSessionPanel(sid, ownerThreadPage(otherId))} />;
     case "voice_call":
       return <VoiceCallBlock exchanges={block.exchanges} time={block.time} />;
     // The record a call left at hangup, with its transcript to download.

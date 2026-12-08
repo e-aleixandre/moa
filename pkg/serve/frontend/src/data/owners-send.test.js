@@ -7,7 +7,7 @@ const web = { id: "own_web", name: "Web" };
 const alpha = { id: "own_a", name: "Alpha" };
 const owners = [moa, infra, web, alpha];
 
-test("Can send tasks to lists the owners the roster still knows, once each", () => {
+test("Can write to lists the owners the roster still knows, once each", () => {
   expect(sendTargets(moa, owners)).toEqual([infra]);
   expect(sendTargets(moa, owners, ["own_web", "own_web", "own_moa"])).toEqual([web]);
   expect(sendTargets({ id: "x" }, owners)).toEqual([]);

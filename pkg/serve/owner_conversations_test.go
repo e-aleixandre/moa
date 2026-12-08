@@ -257,3 +257,25 @@ func TestConverseIsTheOwnersOwn(t *testing.T) {
 		t.Fatal("a session of the project has the converse tool")
 	}
 }
+
+// Answering needs no grant of its own only while the user still lets the
+// other owner write: revoking "Can write to" ends the conversation both ways.
+func TestConverseRevokedPermissionEndsBothWays(t *testing.T) {
+	prov := &converseProvider{}
+	srv, mgr := newNoticeTestServer(t, prov)
+	moa, _ := mgr.CreateOwner(CreateOwnerOpts{Root: t.TempDir(), Name: "moa"})
+	infra, _ := mgr.CreateOwner(CreateOwnerOpts{Root: t.TempDir(), Name: "Infra"})
+	base := srv.URL
+	moa = setCanSend(t, base, moa, infra.ID)
+	ownerSays(t, mgr, moa, "CONVERSE Infra|question")
+	ownerSays(t, mgr, infra, "CONVERSE moa|answer")
+	if d := converseDetail(t, base, moa, infra); len(d.Messages) != 2 {
+		t.Fatalf("exchange = %+v", d.Messages)
+	}
+	moa = setCanSend(t, base, moa)
+	ownerSays(t, mgr, moa, "CONVERSE Infra|after revoking")
+	ownerSays(t, mgr, infra, "CONVERSE moa|after revoking")
+	if d := converseDetail(t, base, moa, infra); len(d.Messages) != 2 {
+		t.Fatalf("written after the user revoked Can write to: %+v", d.Messages)
+	}
+}

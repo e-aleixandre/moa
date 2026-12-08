@@ -371,3 +371,54 @@ func TestOwnerThreadsCompat8PreservesOutboxAndOldBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A notice the dispatcher had taken (sent) when the user pressed Stop, and
+// that comes back to pending (refused, or found unsaved after a restart), is
+// held again instead of delivered on the stopped thread.
+func TestOwnerThreadStoppedNoticeBackToPendingIsHeld(t *testing.T) {
+	r := newRepo(t)
+	res := sendOwner(t, r, ownerMoa, ownerInfra, "in flight")
+	n := ownerNotices(t, r)[0]
+	if ok, err := r.SetNoticeState(bg, n.ID, NoticeChange{From: []string{NoticePending}, State: NoticeSent}); err != nil || !ok {
+		t.Fatalf("reserve: %v %v", ok, err)
+	}
+	if _, err := r.StopOwnerThread(bg, res.Thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := r.SetNoticeState(bg, n.ID, NoticeChange{From: []string{NoticeSent}, State: NoticePending}); err != nil || !ok {
+		t.Fatalf("back to pending: %v %v", ok, err)
+	}
+	held, err := r.HoldIfThreadStopped(bg, n.ID)
+	if err != nil || !held {
+		t.Fatalf("not held: %v %v", held, err)
+	}
+	got, _ := r.Notice(bg, n.ID)
+	_, msgs, _ := r.OwnerThread(bg, res.Thread.ID)
+	if got.State != NoticeFailed || got.Reason != ReasonThreadStopped || !msgs[0].Held {
+		t.Fatalf("notice %+v message %+v", got, msgs[0])
+	}
+	// An open thread's notice is left alone.
+	other := sendOwner(t, r, ownerMoa, OwnerRef{ID: "own_web", Name: "Web", SessionID: "s-web"}, "hi")
+	_ = other
+	ns := ownerNotices(t, r)
+	if held, err := r.HoldIfThreadStopped(bg, ns[len(ns)-1].ID); err != nil || held {
+		t.Fatalf("open thread held: %v %v", held, err)
+	}
+}
+
+// A closing message takes no turn: it neither counts toward the limit nor
+// pauses the thread.
+func TestOwnerThreadFinalTakesNoTurn(t *testing.T) {
+	r := newRepo(t)
+	var last OwnerSendResult
+	for i := 1; i < OwnerTurnLimit; i++ {
+		last = sendOwner(t, r, ownerMoa, ownerInfra, fmt.Sprintf("turn %d", i))
+	}
+	fin, err := r.SendOwnerMessage(bg, ownerInfra, ownerMoa, OwnerMessageInput{Body: "Thanks!", Final: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fin.Thread.State != ThreadOpen || fin.Thread.Burst != last.Thread.Burst || fin.Message.Held {
+		t.Fatalf("final took a turn: %+v / %+v", fin.Thread, fin.Message)
+	}
+}

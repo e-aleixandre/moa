@@ -19,6 +19,7 @@ import { sessionTitle } from "../../data/util/format.js";
 import { renameSession } from "../../data/session-actions.js";
 import { addToast } from "../../data/notifications.js";
 import { OwnerPanelAvatar, OwnerPanelPage } from "../Owners/Owners.jsx";
+import { OwnerThreadHead, OwnerThreadPage } from "../Owners/OwnerThread.jsx";
 import { loadOwnerBook, ownersSlice } from "../../data/owners.js";
 import "./SessionPanel.css";
 
@@ -250,6 +251,7 @@ export function SessionPanel({
   const ownerStats = isOwner ? ownerTelemetryStrip(session) : [];
 
   const panelName = panelAccessibleName(session, page);
+  const threadWith = parsePanelPage(page).kind === "ownerThread" ? parsePanelPage(page).id : null;
   const facts = factList || runFacts(session);
   const mcp = mcpVerdict(session);
   const mcpDot = mcp && !mcp.warn ? "green" : "";
@@ -273,7 +275,21 @@ export function SessionPanel({
       style={style}
     >
       <div class={`zl-side-head${sub ? " is-sub" : ""}${!sub && isOwner ? " is-owner" : ""}`}>
-        {sub ? (
+        {sub && threadWith ? (
+          <>
+            {/* The thread opened from the chat goes back to the chat. */}
+            <button
+              type="button"
+              class="zl-back"
+              ref={backRef}
+              onClick={() => (parent ? goPage(parent) : close())}
+              aria-label={parent ? `Back to ${panelPageTitle(parent)}` : "Back to the chat"}
+            >
+              <BackIcon />
+            </button>
+            <OwnerThreadHead session={session} otherId={threadWith} />
+          </>
+        ) : sub ? (
           <>
             {parent && (
               <button
@@ -334,7 +350,9 @@ export function SessionPanel({
         </button>
       </div>
 
-      {sub && TASK_PAGE_KINDS.has(parsePanelPage(page).kind) ? (
+      {sub && threadWith ? (
+        <OwnerThreadPage key={page} session={session} otherId={threadWith} />
+      ) : sub && TASK_PAGE_KINDS.has(parsePanelPage(page).kind) ? (
         <SessionTasksPage key={page} session={session} page={page} sheet={sheet} goPage={goPage} />
       ) : sub ? (
         <div class={`zl-panel-body is-sub${page === "ownerEdit" ? " is-edit" : ""}`} key={page}>

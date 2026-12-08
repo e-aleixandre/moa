@@ -354,6 +354,23 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 		}
 		answered = q
 	}
+	// A message on a thread the user stopped waits, held, for Let them
+	// continue: also one already admitted once and back to pending.
+	if n.Kind == tasks.NoticeOwnerMessage {
+		held, err := m.tasks.HoldIfThreadStopped(ctx, n.ID)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("owner conversations: checking the thread of a message failed", "notice", n.ID, "error", err)
+			}
+			return n
+		}
+		if held {
+			if fresh, err := m.tasks.Notice(ctx, n.ID); err == nil {
+				n = fresh
+			}
+			return n
+		}
+	}
 	to := n.RecipientSessionID
 	if _, live := m.Get(to); !live {
 		if _, known := m.sessionCWD(to); !known {
