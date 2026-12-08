@@ -82,7 +82,7 @@ func NewTool(path string) core.Tool {
 }
 
 // Append validates, redacts and appends one record.
-func Append(path, category, summary, detail string) error {
+func Append(path, category, summary, detail string) (err error) {
 	if path == "" {
 		return fmt.Errorf("friction log unavailable: no config directory")
 	}
@@ -125,8 +125,12 @@ func Append(path, category, summary, detail string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if st, err := f.Stat(); err == nil && st.Size() >= MaxFileBytes {
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	if st, serr := f.Stat(); serr == nil && st.Size() >= MaxFileBytes {
 		return fmt.Errorf("friction log is full; the owner has to rotate it")
 	}
 	_, err = f.Write(line)

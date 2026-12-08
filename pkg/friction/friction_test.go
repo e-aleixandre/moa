@@ -33,8 +33,11 @@ func TestConcurrentAppendsAreWholeLines(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	f, _ := os.Open(path)
-	defer f.Close()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
 	n := 0
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
