@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"maps"
 	"net"
 	"net/http"
@@ -19,11 +20,28 @@ var (
 	remoteResponseHeaderTimeout = 15 * time.Second
 )
 
+type slowResponseKey struct{}
+
+// withSlowResponse marks ctx as belonging to a tool call, whose response
+// headers may legitimately take minutes (a remote tool that renders an image
+// sends nothing until it is done). Such requests skip the header timeout; the
+// caller's context (or remoteToolCallTimeout) is their only bound.
+func withSlowResponse(ctx context.Context) context.Context {
+	return context.WithValue(ctx, slowResponseKey{}, true)
+}
+
+func isSlowResponse(ctx context.Context) bool {
+	v, _ := ctx.Value(slowResponseKey{}).(bool)
+	return v
+}
+
 // headerRoundTripper adds fixed headers (typically Authorization) to every
 // request the streamable transport makes. The SDK transport takes an
 // *http.Client, not a header map, so this is where per-server credentials go.
 type headerRoundTripper struct {
-	base    http.RoundTripper
+	base http.RoundTripper
+	// slow carries tool-call requests; see withSlowResponse. Nil falls back to base.
+	slow    http.RoundTripper
 	headers map[string]string
 }
 
@@ -39,6 +57,9 @@ func (h headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		clone.Header.Set(k, v)
 	}
 	base := h.base
+	if h.slow != nil && isSlowResponse(req.Context()) {
+		base = h.slow
+	}
 	if base == nil {
 		base = http.DefaultTransport
 	}
@@ -50,8 +71,10 @@ func (h headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 // No Client.Timeout is set on purpose: the streamable transport keeps a
 // long-lived SSE stream open for server-initiated messages, and an overall
 // deadline would tear it down mid-session. Connect is bounded by
-// serverStartTimeout, tool calls by the caller's context, and every individual
-// request by the transport's dial/response-header timeouts.
+// serverStartTimeout, tool calls by the caller's context, and every other
+// request (handshake, SSE open, DELETE, cancellation notices) by the
+// transport's dial/response-header timeouts. Tool-call requests alone skip the
+// header timeout (withSlowResponse).
 //
 // Redirects are never followed: the round tripper re-applies the configured
 // headers on every hop, so a 30x to another origin would ship the server's
@@ -59,19 +82,24 @@ func (h headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 // instead.
 func remoteHTTPClient(headers map[string]string) *http.Client {
 	return &http.Client{
-		Transport: headerRoundTripper{base: remoteTransport(), headers: maps.Clone(headers)},
+		Transport: headerRoundTripper{
+			base:    remoteTransport(remoteResponseHeaderTimeout),
+			slow:    remoteTransport(0),
+			headers: maps.Clone(headers),
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 }
 
-// remoteTransport is the bounded transport every remote MCP client uses.
-func remoteTransport() *http.Transport {
+// remoteTransport builds a remote MCP transport; headerTimeout 0 disables the
+// response-header cap (tool calls only, see withSlowResponse).
+func remoteTransport(headerTimeout time.Duration) *http.Transport {
 	return &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: remoteDialTimeout}).DialContext,
-		ResponseHeaderTimeout: remoteResponseHeaderTimeout,
+		ResponseHeaderTimeout: headerTimeout,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          10,
 		IdleConnTimeout:       90 * time.Second,

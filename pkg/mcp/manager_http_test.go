@@ -316,3 +316,72 @@ func TestRemoteToolCallGetsADeadline(t *testing.T) {
 		t.Fatalf("stalled call returned after %v, want ~%v (the remote cap)", elapsed, remoteToolCallTimeout)
 	}
 }
+
+// A tool call that sends no response headers for longer than the transport's
+// header timeout must still complete while the caller's context lives, and
+// abort when it is cancelled. The header cap used to kill it at 15s.
+func TestRemoteSlowToolCallOutlivesHeaderTimeout(t *testing.T) {
+	t.Setenv("MOA_CONFIG_DIR", t.TempDir())
+	prev := remoteResponseHeaderTimeout
+	remoteResponseHeaderTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { remoteResponseHeaderTimeout = prev })
+
+	entered := make(chan struct{}, 2)
+	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "slow", Version: "0.1"}, nil)
+	sdkmcp.AddTool(server, &sdkmcp.Tool{Name: "slow", Description: "Slow"},
+		func(ctx context.Context, req *sdkmcp.CallToolRequest, input struct {
+			Hold bool `json:"hold"`
+		}) (*sdkmcp.CallToolResult, any, error) {
+			entered <- struct{}{}
+			if input.Hold {
+				<-ctx.Done()
+				return nil, nil, ctx.Err()
+			}
+			time.Sleep(3 * remoteResponseHeaderTimeout) // no bytes sent meanwhile
+			return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: "done"}}}, nil, nil
+		})
+	handler := sdkmcp.NewStreamableHTTPHandler(func(r *http.Request) *sdkmcp.Server { return server }, &sdkmcp.StreamableHTTPOptions{JSONResponse: true})
+	httpServer := httptest.NewServer(handler)
+	t.Cleanup(httpServer.Close)
+
+	mgr := NewManager(nil, "")
+	startWait(t, mgr, map[string]core.MCPServer{"remote": {URL: httpServer.URL}}, nil)
+	defer mgr.Close()
+	tools := mgr.Tools()
+	if len(tools) != 1 {
+		t.Fatalf("Tools() = %d, want 1", len(tools))
+	}
+
+	start := time.Now()
+	res, err := tools[0].Execute(context.Background(), map[string]any{"hold": false}, nil)
+	if err != nil || res.IsError {
+		t.Fatalf("slow call failed after %v: %+v, %v", time.Since(start), res, err)
+	}
+	if elapsed := time.Since(start); elapsed < 2*remoteResponseHeaderTimeout {
+		t.Fatalf("call returned in %v, handler did not actually stall past the response-header timeout", elapsed)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		res, err := tools[0].Execute(ctx, map[string]any{"hold": true}, nil)
+		if err == nil && !res.IsError {
+			t.Errorf("cancelled call succeeded: %+v", res)
+		}
+	}()
+	<-entered
+	<-entered
+	time.Sleep(2 * remoteResponseHeaderTimeout) // well past the old header cap, still pending
+	select {
+	case <-done:
+		t.Fatal("held call ended before ctx was cancelled")
+	default:
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("call did not abort after ctx cancel")
+	}
+}

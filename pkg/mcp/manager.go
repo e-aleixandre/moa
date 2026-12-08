@@ -1350,6 +1350,9 @@ func (m *Manager) wrapTool(sess *serverSession, ti toolInfo) core.Tool {
 				ctx, cancel = context.WithTimeout(ctx, remoteToolCallTimeout)
 				defer cancel()
 			}
+			if remote {
+				ctx = withSlowResponse(ctx)
+			}
 			// ClientSession.CallTool is concurrency-safe (jsonrpc2 uses
 			// internal locking for writes, request IDs for response routing).
 			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
