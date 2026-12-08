@@ -561,7 +561,7 @@ function List({ phone, scope, keys, onOpenAll, onLeave, onReturn }) {
 export function ForYouScreen() {
   return (
     <main class="conversation-main fy-main" aria-label="For you">
-      <header class="zl-desk-head fy-head">
+      <header class="zl-desk-head is-place fy-head">
         <span class="zl-crumb-title">For you</span>
         <span class="fy-keys" aria-hidden="true"><kbd>J</kbd><kbd>K</kbd> move<kbd>E</kbd> read</span>
       </header>

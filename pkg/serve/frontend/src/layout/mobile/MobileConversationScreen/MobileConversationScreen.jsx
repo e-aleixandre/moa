@@ -650,7 +650,7 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
         <GlobalSettings
           phone
           onClose={closeSettingsView}
-          initialPage={providerFocus ? "providers" : "root"}
+          initialPage={providerFocus ? "providers-models" : "root"}
           providerFocus={providerFocus}
           onReturnToSession={(id) => openSession(id)}
           soundEnabled={chrome.soundEnabled}

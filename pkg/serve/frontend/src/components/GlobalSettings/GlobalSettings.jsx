@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  KeyRound, Laptop, MonitorSmartphone, QrCode, Smartphone, Tablet,
+  Cpu, Info, KeyRound, Laptop, MessagesSquare, MonitorSmartphone, Phone, QrCode, Smartphone, Tablet,
 } from "lucide-preact";
 import { api } from "../../data/api.js";
 import { addToast } from "../../data/notifications.js";
@@ -25,7 +25,7 @@ import {
   loadFailure, markRevoked, sortDevices, untilLabel,
 } from "./devices-model.js";
 import {
-  SETTINGS_PAGES, STRATEGY_OPTIONS, compactAtValue, providerHue, strategyValue, subagentValue,
+  GROUP_OF, SETTINGS_GROUPS, SETTINGS_PAGES, STRATEGY_OPTIONS, isGroup, compactAtValue, providerHue, strategyValue, subagentValue,
 } from "./settings-rows.js";
 import { savedSecretsBridge, listSaved } from "../../data/saved-secrets.js";
 import { savedLine, savedValue, sortSaved, withoutAlias } from "./saved-secrets-model.js";
@@ -35,7 +35,7 @@ import { openOwnerConversation } from "../../data/owners.js";
 import { openSessionPanel } from "../../data/session-panel.js";
 import { ProvidersPage } from "./ProvidersPage.jsx";
 import { voiceValue, planOptions, paidOptions, usageLine, backendModelChoices, backendModelName } from "./voice-settings-model.js";
-import { providersValue } from "./providers-model.js";
+import { attentionNotice, providersGroupValue } from "./providers-model.js";
 import { useProviderStatus } from "../../data/providers.js";
 import { formatUsd, normalizeKeepAlive } from "./keepalive-model.js";
 import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
@@ -710,8 +710,8 @@ function useVoiceSettings(active) {
 
 // Calls: which plan a call uses, which paid provider is offered when
 // the plan fails (only ever on a tap), and what recent calls measured.
-export function VoicePage({ state, onProviders, onModel, onEditOwner }) {
-  const { status, loaded, save, models = [] } = state;
+export function VoicePage({ state, onProviders, onEditOwner }) {
+  const { status, loaded, save } = state;
   if (loaded && !status) return <p class="zl-set-empty">Voice settings are unavailable on this server.</p>;
   const plans = planOptions(status);
   const paid = paidOptions(status);
@@ -755,15 +755,6 @@ export function VoicePage({ state, onProviders, onModel, onEditOwner }) {
       </div>
       {paid.some((o) => !o.ready) && onProviders && (
         <button type="button" class="zl-set-link zl-set-inline" onClick={onProviders}>Open Providers</button>
-      )}
-      {status?.backend_model && (
-        <Row
-          label="Requests run on"
-          hint="The model that works for the call."
-          value={backendModelName(models, status.backend_model)}
-          onOpen={onModel}
-          pageLabel="Requests run on"
-        />
       )}
       <OwnerCallsSettings state={state} onEditOwner={onEditOwner} />
       <span class="zl-set-k is-page">Recent calls</span>
@@ -1166,7 +1157,44 @@ function SavedSecretsPage({ state }) {
   );
 }
 
-// ── The sheet ──────────────────────────────────────────────────────────────
+// ── The place ──────────────────────────────────────────────────────────────
+
+// One row of the root (phone) or of the column (desktop): a group, with its
+// icon and, on the phone, a one-line reading of what is inside. The reading is
+// amber only when something in the group waits for the owner.
+const GROUP_ICON = {
+  "providers-models": Cpu,
+  conversations: MessagesSquare,
+  "voice-devices": Phone,
+  about: Info,
+};
+
+// The notice that leads the root and the pane when a provider needs the owner.
+// One compact row, one action: Fix lands on that provider.
+function AttentionNotice({ notice, onFix }) {
+  return (
+    <div class="zl-set-notice" role="status">
+      <span class="zl-set-notice-dot" aria-hidden="true" />
+      <span class="zl-set-notice-txt">
+        <strong>{notice.title}</strong>
+        {notice.detail && <> {notice.detail}</>}
+      </span>
+      <button type="button" class="zl-set-notice-go" onClick={onFix}>Fix</button>
+    </div>
+  );
+}
+
+// A titled list of rows: the label above, the rows in one card with hairlines
+// between them, an optional note under it.
+function Section({ label, note, children }) {
+  return (
+    <section class="zl-set-sec">
+      {label && <span class="zl-set-k">{label}</span>}
+      {children}
+      {note && <p class="zl-set-note-under">{note}</p>}
+    </section>
+  );
+}
 
 export function GlobalSettings({
   soundEnabled, version = null, phone = false, open = true, onClose, initialPage = "root",
@@ -1179,7 +1207,7 @@ export function GlobalSettings({
   // this one (Voice → Providers goes back to Voice) rather than to the root.
   const trail = useRef([]);
   const goTo = (next) => {
-    if (next === "root") trail.current = [];
+    if (next === "root" || (!phone && isGroup(next))) trail.current = [];
     else trail.current.push(page);
     setPage(next);
   };
@@ -1188,16 +1216,34 @@ export function GlobalSettings({
     setPage(prev || "root");
   };
   const titleRef = useRef(null);
-  const sub = page !== "root";
+  const subTitleRef = useRef(null);
+  // The desktop has no root: the column is always there, and "root" reads as
+  // its first group. The phone's root is the list of groups.
+  const shown = !phone && page === "root" ? SETTINGS_GROUPS[0] : page;
+  const group = [...trail.current, shown].reverse().find(isGroup) || (shown === "root" ? null : GROUP_OF[shown]) || SETTINGS_GROUPS[0];
+  // On the phone a group is a page (‹, Esc and the edge go back to the list);
+  // on the desktop a group is a column entry and only its own pages are deeper.
+  const deep = phone ? shown !== "root" : !isGroup(shown);
   // A page goes back from the left edge on the phone; the root has ☰ and no
   // edge gesture.
   const edge = useEdgeSwipeBack({ onBack: goBack });
-  useEffect(() => { if (phone) setPlaceSub(sub); }, [phone, sub]);
+  useEffect(() => { if (phone) setPlaceSub(deep); }, [phone, deep]);
   useEffect(() => () => { if (phone) setPlaceSub(false); }, [phone]);
   // `providerFocus.seq` re-pushes the page even when Settings was left on it.
   // Reopening Settings starts from where it was asked to, not from a stale subpage.
-  useEffect(() => { trail.current = []; setPage(initialPage); }, [initialPage, providerFocus?.seq, open]);
+  useEffect(() => {
+    const parent = GROUP_OF[initialPage];
+    trail.current = parent && phone ? ["root", parent] : parent ? [parent] : [];
+    setPage(initialPage);
+  }, [initialPage, providerFocus?.seq, open]);
   const providerStatus = useProviderStatus();
+  const notice = attentionNotice(providerStatus);
+  // The provider Fix lands on (or the one a session's error asked for).
+  const [fixFocus, setFixFocus] = useState("");
+  const fix = () => {
+    setFixFocus(notice?.focus || "");
+    goTo("providers-models");
+  };
 
   const compactAt = useCompactAt(open);
   const strategy = useCompactStrategy(open);
@@ -1234,7 +1280,7 @@ export function GlobalSettings({
     if (!open) return undefined;
     const onKey = (event) => {
       if (event.key !== "Escape" || event.defaultPrevented || hasBlockingOverlay()) return;
-      if (sub) {
+      if (deep) {
         event.preventDefault();
         event.stopPropagation();
         goBack();
@@ -1245,7 +1291,7 @@ export function GlobalSettings({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, sub, phone]);
+  }, [open, deep, phone]);
 
   // Focus follows a page change, so a
   // keyboard is never left behind on the row that pushed the page. The head's
@@ -1256,201 +1302,265 @@ export function GlobalSettings({
   // are and rings nothing.
   useEffect(() => {
     if (!open) return;
-    titleRef.current?.focus?.();
-  }, [open, page]);
+    (!phone && deep ? subTitleRef : titleRef).current?.focus?.();
+  }, [open, shown, group]);
 
   if (!open) return null;
 
-  return (
-    <section
-      class={`zl-set zl-set-place${phone ? " is-phone" : ""}${phone && edge.dragging ? " is-swiping" : ""}`}
-      aria-label="Settings"
-      ref={phone ? edge.screenRef : undefined}
-      {...(phone && sub ? edge.swipeBind : {})}
-    >
-        <div class={`zl-set-head${sub ? " is-sub" : ""}`}>
-          {sub ? (
-            <>
-              <button type="button" class="zl-set-back" onClick={goBack} aria-label="Back to settings">
-                <BackIcon />
-              </button>
-              <span class="zl-set-title" key={page} ref={titleRef} tabIndex={-1}>{SETTINGS_PAGES[page]}</span>
-            </>
-          ) : (
-            <>
-              {phone && <PlaceMenu />}
-              <span class={`zl-set-title${phone ? "" : " is-eyebrow"}`} ref={titleRef} tabIndex={-1}>Settings</span>
-            </>
-          )}
-        </div>
+  const focusedProvider = fixFocus || providerFocus?.provider || "";
+  const rootNotice = notice && (
+    <AttentionNotice notice={notice} onFix={fix} />
+  );
 
-        {sub ? (
-          <div class="zl-set-body is-sub" key={page}>
-            {page === "compact-at" && <CompactAtPage state={compactAt} />}
-            {page === "compact-strategy" && <CompactStrategyPage state={strategy} onDone={() => goTo("root")} />}
-            {page === "compact-model" && <CompactModelPage state={compactModel} onDone={() => goTo("root")} />}
-            {page === "subagent-models" && <SubagentModelsPage state={subagents} />}
-            {ROLES.map((role) => page === `dreaming-${role}` && (
-              <DreamingModelPage key={role} state={dreaming} role={role} onDone={() => goTo("root")} />
-            ))}
-            {page === "devices" && <DevicesPage state={devices} onClose={onClose} />}
-            {page === "saved-secrets" && <SavedSecretsPage state={saved} />}
-            {page === "voice" && <VoicePage state={voiceSettings} onProviders={() => goTo("providers")} onModel={() => goTo("voice-model")} onEditOwner={editOwner} />}
-            {page === "voice-model" && <VoiceModelPage state={voiceSettings} onDone={goBack} />}
-            {page === "providers" && (
-              <ProvidersPage
-                focusProvider={providerFocus?.provider || ""}
-                returnSessionId={providerFocus?.returnSessionId || ""}
-                onReturn={onReturnToSession ? (id) => { onClose?.(); onReturnToSession(id); } : undefined}
+  const groupValue = {
+    "providers-models": providersGroupValue(providerStatus),
+    conversations: compactAt.loaded ? (compactAt.tokens > 0 ? `Compact at ${compactAtValue(compactAt.tokens, true)}` : "Automatic compaction") : "…",
+    "voice-devices": [
+      voiceSettings.loaded ? voiceValue(voiceSettings.status, true) : null,
+      devices.loaded && !devices.failure ? devicesValue(devices.devices, true, false) : null,
+    ].filter(Boolean).join(" · ") || "…",
+    about: version?.current || "—",
+  };
+
+  const groupRow = (id) => (
+    <GroupRow
+      key={id}
+      id={id}
+      value={groupValue[id]}
+      attention={id === "providers-models" && providerStatus.attentionCount > 0}
+      active={!phone && group === id}
+      onOpen={() => goTo(id)}
+    />
+  );
+
+  const calls = voiceSettings.status?.backend_model
+    ? backendModelName(voiceSettings.models, voiceSettings.status.backend_model)
+    : null;
+
+  const groups = {
+    "providers-models": (
+      <>
+        <Section label="Sign-ins">
+          <ProvidersPage
+            focusProvider={focusedProvider}
+            returnSessionId={providerFocus?.returnSessionId || ""}
+            onReturn={onReturnToSession ? (id) => { onClose?.(); onReturnToSession(id); } : undefined}
+          />
+        </Section>
+        <Section label="Models by role">
+          <div class="zl-set-card">
+            <Row
+              label="Summaries"
+              hint="The model that writes the summary when a chat compacts."
+              value={compactModel.loaded ? summaryValue(compactModel) : null}
+              loading={!compactModel.loaded}
+              onOpen={() => goTo("compact-model")}
+              pageLabel={SETTINGS_PAGES["compact-model"]}
+            />
+            <Row
+              label="Dreaming · read"
+              hint="The model that reads what changed."
+              value={rowValue(dreaming.policy, "reader")}
+              loading={!dreaming.loaded}
+              onOpen={() => goTo("dreaming-reader")}
+              pageLabel={SETTINGS_PAGES["dreaming-reader"]}
+            />
+            <Row
+              label="Dreaming · organize"
+              hint="The model that writes the sheets."
+              value={rowValue(dreaming.policy, "organizer")}
+              loading={!dreaming.loaded}
+              onOpen={() => goTo("dreaming-organizer")}
+              pageLabel={SETTINGS_PAGES["dreaming-organizer"]}
+            />
+            {calls && (
+              <Row
+                label="Calls"
+                hint="The model that works for you during a call."
+                value={calls}
+                onOpen={() => goTo("voice-model")}
+                pageLabel={SETTINGS_PAGES["voice-model"]}
+              />
+            )}
+            <Row
+              label="Subagents may use"
+              hint="Anything else is refused."
+              value={subagentValue(subagents.allowed, subagents.models.length, subagents.loaded)}
+              loading={!subagents.loaded}
+              onOpen={() => goTo("subagent-models")}
+              pageLabel={SETTINGS_PAGES["subagent-models"]}
+            />
+          </div>
+        </Section>
+      </>
+    ),
+    conversations: (
+      <>
+        <Section label="Compaction">
+          <div class="zl-set-card">
+            <Row
+              label="Before compacting"
+              hint="How full the window gets before moa summarizes."
+              value={compactAtValue(compactAt.tokens, compactAt.loaded)}
+              loading={!compactAt.loaded}
+              onOpen={() => goTo("compact-at")}
+              pageLabel={SETTINGS_PAGES["compact-at"]}
+            />
+            <Row
+              label="Before the limit"
+              hint="What the agent is told before it happens."
+              value={strategyValue(strategy.strategy, strategy.loaded)}
+              loading={!strategy.loaded}
+              onOpen={() => goTo("compact-strategy")}
+              pageLabel={SETTINGS_PAGES["compact-strategy"]}
+            />
+          </div>
+        </Section>
+        <Section label="Cache keep-alive" note="Keeps idle conversations ready so the next message is cheaper.">
+          <div class="zl-set-card">
+            <Row label="Owners" hint="Your owner conversations.">
+              <Switch on={keepAlive.owner} disabled={!keepAlive.loaded} onChange={(on) => keepAlive.setRole("owner", on)} label="Keep owners ready" />
+            </Row>
+            <Row label="Sessions" hint="Your other conversations.">
+              <Switch on={keepAlive.session} disabled={!keepAlive.loaded} onChange={(on) => keepAlive.setRole("session", on)} label="Keep sessions ready" />
+            </Row>
+            <Row label="Subagents" hint="While they wait on a tool.">
+              <Switch on={keepAlive.subagent} disabled={!keepAlive.loaded} onChange={(on) => keepAlive.setRole("subagent", on)} label="Keep subagents waiting on a tool ready" />
+            </Row>
+            <Row label="Spent today" value={keepAlive.loaded ? formatUsd(keepAlive.spent) : null} loading={!keepAlive.loaded} />
+            <Row label="Saved today" hint="Estimated, on messages that found it ready." value={keepAlive.loaded ? formatUsd(keepAlive.saved) : null} loading={!keepAlive.loaded} />
+          </div>
+        </Section>
+      </>
+    ),
+    "voice-devices": (
+      <>
+        <Section label="Calls">
+          <VoicePage state={voiceSettings} onProviders={() => goTo("providers-models")} onEditOwner={editOwner} />
+        </Section>
+        <Section label="This device">
+          <div class="zl-set-card">
+            <Row label="Sound" hint="A chime when a session needs you.">
+              <Switch on={!!soundEnabled} onChange={toggleSound} label="Notification sound" />
+            </Row>
+            <Row label="Notifications" hint={PUSH_HINT[push]}>
+              <Switch
+                on={pushOn}
+                disabled={pushBusy}
+                onChange={(next) => (next ? enablePush() : disablePush())}
+                label="Push notifications on this device"
+              />
+            </Row>
+            {saved.available && (
+              <Row
+                label="Saved passwords"
+                hint="Kept on this iPhone, behind Face ID."
+                value={savedValue(saved.items.length, saved.loaded)}
+                loading={!saved.loaded}
+                onOpen={() => goTo("saved-secrets")}
+                pageLabel={SETTINGS_PAGES["saved-secrets"]}
               />
             )}
           </div>
+        </Section>
+        <Section label="Paired devices">
+          <DevicesPage state={devices} onClose={onClose} />
+        </Section>
+      </>
+    ),
+    about: <AboutVersion version={version} label="Version" />,
+  };
+
+  const subPages = (
+    <>
+      {shown === "compact-at" && <CompactAtPage state={compactAt} />}
+      {shown === "compact-strategy" && <CompactStrategyPage state={strategy} onDone={goBack} />}
+      {shown === "compact-model" && <CompactModelPage state={compactModel} onDone={goBack} />}
+      {shown === "subagent-models" && <SubagentModelsPage state={subagents} />}
+      {ROLES.map((role) => shown === `dreaming-${role}` && (
+        <DreamingModelPage key={role} state={dreaming} role={role} onDone={goBack} />
+      ))}
+      {shown === "saved-secrets" && <SavedSecretsPage state={saved} />}
+      {shown === "voice-model" && <VoiceModelPage state={voiceSettings} onDone={goBack} />}
+    </>
+  );
+
+  // The page's title and its way back, for the phone head and the desktop pane.
+  const backButton = (
+    <button type="button" class="zl-set-back" onClick={goBack} aria-label="Back to settings">
+      <BackIcon />
+    </button>
+  );
+
+  const content = deep && !(phone && isGroup(shown)) ? (
+    <div class="zl-set-body is-sub" key={shown}>{subPages}</div>
+  ) : phone && shown === "root" ? (
+    <div class="zl-set-body">
+      {rootNotice}
+      <div class="zl-set-card is-groups">{SETTINGS_GROUPS.map(groupRow)}</div>
+    </div>
+  ) : (
+    <div class="zl-set-body" key={shown}>
+      {!phone && shown === "providers-models" && rootNotice}
+      {groups[shown]}
+    </div>
+  );
+
+  return (
+    <section
+      class={`zl-set zl-set-place${phone ? " is-phone" : " is-desk"}${phone && edge.dragging ? " is-swiping" : ""}`}
+      aria-label="Settings"
+      ref={phone ? edge.screenRef : undefined}
+      {...(phone && deep ? edge.swipeBind : {})}
+    >
+      <div class={`zl-set-head${phone && deep ? " is-sub" : ""}`}>
+        {phone && deep ? (
+          <>
+            {backButton}
+            <span class="zl-set-title" key={shown} ref={titleRef} tabIndex={-1}>{SETTINGS_PAGES[shown]}</span>
+          </>
         ) : (
-          <div class="zl-set-body">
-            <div class="zl-set-sec">
-              <span class="zl-set-k">Context</span>
-              <Row
-                label="Before compacting"
-                hint="How full the window gets before moa summarizes."
-                value={compactAtValue(compactAt.tokens, compactAt.loaded)}
-                loading={!compactAt.loaded}
-                onOpen={() => goTo("compact-at")}
-                pageLabel={SETTINGS_PAGES["compact-at"]}
-              />
-              <Row
-                label="Before the limit"
-                hint="What the agent is told before it happens."
-                value={strategyValue(strategy.strategy, strategy.loaded)}
-                loading={!strategy.loaded}
-                onOpen={() => goTo("compact-strategy")}
-                pageLabel={SETTINGS_PAGES["compact-strategy"]}
-              />
-              <Row
-                label="Summarize with"
-                hint="The model that writes the summary."
-                value={compactModel.loaded ? summaryValue(compactModel) : null}
-                loading={!compactModel.loaded}
-                onOpen={() => goTo("compact-model")}
-                pageLabel={SETTINGS_PAGES["compact-model"]}
-              />
-            </div>
-
-            <div class="zl-set-sec">
-              <span class="zl-set-k">Notifications</span>
-              <Row label="Sound" hint="A chime when a session needs you.">
-                <Switch on={!!soundEnabled} onChange={toggleSound} label="Notification sound" />
-              </Row>
-              <Row label="On this device" hint={PUSH_HINT[push]}>
-                <Switch
-                  on={pushOn}
-                  disabled={pushBusy}
-                  onChange={(next) => (next ? enablePush() : disablePush())}
-                  label="Push notifications on this device"
-                />
-              </Row>
-            </div>
-
-            <div class="zl-set-sec">
-              <span class="zl-set-k">Voice</span>
-              <Row
-                label="Calls"
-                hint="Which plan answers when you call a session."
-                value={voiceValue(voiceSettings.status, voiceSettings.loaded)}
-                loading={!voiceSettings.loaded}
-                onOpen={() => goTo("voice")}
-                pageLabel={SETTINGS_PAGES.voice}
-              />
-            </div>
-
-            <div class="zl-set-sec">
-              <span class="zl-set-k">Subagents</span>
-              <Row
-                label="Models they may use"
-                hint="Anything else is refused."
-                value={subagentValue(subagents.allowed, subagents.models.length, subagents.loaded)}
-                loading={!subagents.loaded}
-                onOpen={() => goTo("subagent-models")}
-                pageLabel={SETTINGS_PAGES["subagent-models"]}
-              />
-            </div>
-
-            <div class="zl-set-sec">
-              <span class="zl-set-k">Dreaming</span>
-              <Row
-                label="Read with"
-                hint="The model that reads what changed."
-                value={rowValue(dreaming.policy, "reader")}
-                loading={!dreaming.loaded}
-                onOpen={() => goTo("dreaming-reader")}
-                pageLabel={SETTINGS_PAGES["dreaming-reader"]}
-              />
-              <Row
-                label="Organize with"
-                hint="The model that writes the sheets."
-                value={rowValue(dreaming.policy, "organizer")}
-                loading={!dreaming.loaded}
-                onOpen={() => goTo("dreaming-organizer")}
-                pageLabel={SETTINGS_PAGES["dreaming-organizer"]}
-              />
-            </div>
-
-            <div class="zl-set-sec">
-              <span class="zl-set-k">Cache keep-alive</span>
-              <p class="zl-set-sum is-root">
-                Keeps idle conversations ready so the next message is cheaper.
-              </p>
-              <Row label="Owners" hint="Your owner conversations.">
-                <Switch on={keepAlive.owner} disabled={!keepAlive.loaded} onChange={(on) => keepAlive.setRole("owner", on)} label="Keep owners ready" />
-              </Row>
-              <Row label="Sessions" hint="Your other conversations.">
-                <Switch on={keepAlive.session} disabled={!keepAlive.loaded} onChange={(on) => keepAlive.setRole("session", on)} label="Keep sessions ready" />
-              </Row>
-              <Row label="Subagents" hint="While they wait on a tool.">
-                <Switch on={keepAlive.subagent} disabled={!keepAlive.loaded} onChange={(on) => keepAlive.setRole("subagent", on)} label="Keep subagents waiting on a tool ready" />
-              </Row>
-              <Row label="Spent today" value={keepAlive.loaded ? formatUsd(keepAlive.spent) : null} loading={!keepAlive.loaded} />
-              <Row label="Saved today" hint="Estimated, on messages that found it ready." value={keepAlive.loaded ? formatUsd(keepAlive.saved) : null} loading={!keepAlive.loaded} />
-            </div>
-
-            {/* Access sits after Subagents and before About: the three
-                sections above it are what moa DOES with a conversation, and
-                this one is about the machine itself — who may reach it. That
-                puts it next to About, which is the other row about this
-                installation rather than about the work. */}
-            <div class="zl-set-sec">
-              <span class="zl-set-k">Access</span>
-              <Row
-                label="Providers"
-                hint="Sign-ins and API keys for models."
-                value={providersValue(providerStatus)}
-                attention={providerStatus.attentionCount}
-                onOpen={() => goTo("providers")}
-                pageLabel={SETTINGS_PAGES.providers}
-              />
-              <Row
-                label="Devices"
-                hint="Apps paired with this server."
-                value={devicesValue(devices.devices, devices.loaded, !!devices.failure)}
-                loading={!devices.loaded}
-                onOpen={() => goTo("devices")}
-                pageLabel={SETTINGS_PAGES.devices}
-              />
-              {saved.available && (
-                <Row
-                  label="Saved passwords"
-                  hint="Kept on this iPhone, behind Face ID."
-                  value={savedValue(saved.items.length, saved.loaded)}
-                  loading={!saved.loaded}
-                  onOpen={() => goTo("saved-secrets")}
-                  pageLabel={SETTINGS_PAGES["saved-secrets"]}
-                />
-              )}
-            </div>
-
-            <AboutVersion version={version} />
-          </div>
+          <>
+            {phone && <PlaceMenu />}
+            <span class="zl-set-title is-root" ref={titleRef} tabIndex={-1}>Settings</span>
+          </>
         )}
+      </div>
+      {phone ? content : (
+        <div class="zl-set-split">
+          <nav class="zl-set-nav" aria-label="Settings groups">
+            {SETTINGS_GROUPS.map(groupRow)}
+          </nav>
+          <div class="zl-set-pane">
+            {deep && (
+              <div class="zl-set-subhead">
+                {backButton}
+                <span class="zl-set-title" key={shown} ref={subTitleRef} tabIndex={-1}>{SETTINGS_PAGES[shown]}</span>
+              </div>
+            )}
+            {content}
+          </div>
+        </div>
+      )}
     </section>
+  );
+}
+
+function GroupRow({ id, value, attention, active, onOpen }) {
+  const Icon = GROUP_ICON[id];
+  return (
+    <button
+      type="button"
+      class={`zl-set-group${active ? " is-active" : ""}`}
+      aria-current={active ? "page" : undefined}
+      onClick={onOpen}
+    >
+      <Icon size={18} strokeWidth={1.6} aria-hidden="true" />
+      <span class="zl-set-group-l">{SETTINGS_PAGES[id]}</span>
+      {value && <span class={`zl-set-group-v${attention ? " is-attn" : ""}`}>{value}</span>}
+      {attention && <span class="zl-set-group-dot" aria-hidden="true" />}
+      <span class="zl-set-caret" aria-hidden="true">›</span>
+    </button>
   );
 }
 
@@ -1459,28 +1569,36 @@ export const RELEASES_URL = "https://github.com/e-aleixandre/moa/releases/latest
 // AboutVersion — the build this server runs, in full, and the newer release
 // when there is one. It lived in the sidebar foot until the chip outgrew it;
 // the foot keeps only a dot on the gear that opens this.
-export function AboutVersion({ version }) {
+export function AboutVersion({ version, label = "About" }) {
   const current = version?.current || null;
   const latest = version?.latest || null;
   const update = !!(version?.update_available && latest);
   return (
     <div class="zl-set-sec">
-      <span class="zl-set-k">About</span>
-      <div class="zl-set-row is-static">
-        <span class="zl-set-l">Version</span>
-        <span class="zl-set-v zl-data">{current || "—"}</span>
-      </div>
-      {update && (
+      <span class="zl-set-k">{label === "Version" ? "This server" : label}</span>
+      <div class="zl-set-card">
         <div class="zl-set-row is-static">
-          <span class="zl-set-l">
-            Update available
-            <em>{latest} is out.</em>
-          </span>
-          <a class="zl-set-v zl-set-link" href={RELEASES_URL} target="_blank" rel="noreferrer">
-            See {latest}
+          <span class="zl-set-l">Version</span>
+          <span class="zl-set-v zl-data">{current || "—"}</span>
+        </div>
+        {update && (
+          <div class="zl-set-row is-static">
+            <span class="zl-set-l">
+              Update available
+              <em>{latest} is out.</em>
+            </span>
+            <a class="zl-set-v zl-set-link" href={RELEASES_URL} target="_blank" rel="noreferrer">
+              See {latest}
+            </a>
+          </div>
+        )}
+        <div class="zl-set-row is-static">
+          <span class="zl-set-l">Release notes</span>
+          <a class="zl-set-v zl-set-link is-quiet" href={RELEASES_URL} target="_blank" rel="noreferrer">
+            Open on GitHub
           </a>
         </div>
-      )}
+      </div>
     </div>
   );
 }

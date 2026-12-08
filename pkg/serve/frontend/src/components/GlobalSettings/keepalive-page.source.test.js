@@ -10,7 +10,7 @@ describe("Cache keep-alive in Settings", () => {
   });
 
   test("one switch per role, then what it spent and saved today; no limit", () => {
-    const sec = jsx.slice(jsx.indexOf('class="zl-set-k">Cache keep-alive'), jsx.indexOf("Access sits after Subagents"));
+    const sec = jsx.slice(jsx.indexOf('<Section label="Cache keep-alive"'), jsx.indexOf('"voice-devices": ('));
     const labels = [...sec.matchAll(/<Row label="([^"]+)"/g)].map((m) => m[1]);
     expect(labels).toEqual(["Owners", "Sessions", "Subagents", "Spent today", "Saved today"]);
     expect([...sec.matchAll(/<Switch /g)].length).toBe(3);

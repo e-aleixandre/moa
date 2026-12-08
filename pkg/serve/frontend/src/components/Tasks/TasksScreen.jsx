@@ -96,7 +96,7 @@ export function TasksScreen() {
   return (
     <>
       <main class="conversation-main tk-main tk-root" aria-label="Tasks">
-        <header class="zl-desk-head tk-head">
+        <header class="zl-desk-head is-place tk-head">
           <div class="tk-crumb">
             <span class="zl-crumb-title">Tasks</span>
             {count > 0 && !only && <span class="tk-crumb-n zl-data">{count} open</span>}

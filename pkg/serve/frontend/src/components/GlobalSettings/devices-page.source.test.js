@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { SETTINGS_PAGES } from "./settings-rows.js";
+import { SETTINGS_GROUPS } from "./settings-rows.js";
 
 // The Devices page reached the product as a MOCKUP the owner chose from, and
 // what is easy to lose on the way in is not the look but the two decisions
@@ -14,22 +14,18 @@ const jsx = readFileSync(new URL("./GlobalSettings.jsx", import.meta.url), "utf8
 const css = readFileSync(new URL("./GlobalSettings.css", import.meta.url), "utf8");
 
 describe("how Devices is reached", () => {
-  test("it is a page of this sheet, not a surface of its own", () => {
-    expect(SETTINGS_PAGES.devices).toBe("Devices");
-    // The same mechanism as Before compacting / Summarize with / Subagent
-    // models: a row calls setPage and the head swaps to back + title.
-    expect(jsx).toMatch(/onOpen=\{\(\) => goTo\("devices"\)\}/);
-    expect(jsx).toMatch(/page === "devices" && <DevicesPage/);
+  test("it is a section of the Voice & Devices group, not a surface of its own", () => {
+    expect(jsx).toMatch(/<Section label="Paired devices">\s*<DevicesPage state=\{devices\}/);
   });
 
-  test("the row sits in an Access section, after Subagents, Dreaming and Cache keep-alive, before About", () => {
-    const keys = [...jsx.matchAll(/class="zl-set-k">([^<]+)</g)].map((m) => m[1]);
-    expect(keys).toEqual(["Context", "Notifications", "Voice", "Subagents", "Dreaming", "Cache keep-alive", "Access", "About"]);
+  test("the four groups, in order, with Devices inside Voice & Devices", () => {
+    expect(SETTINGS_GROUPS).toEqual(["providers-models", "conversations", "voice-devices", "about"]);
+    const keys = [...jsx.matchAll(/<Section label="([^"]+)"/g)].map((m) => m[1]);
+    expect(keys).toEqual(["Sign-ins", "Models by role", "Compaction", "Cache keep-alive", "Calls", "This device", "Paired devices"]);
   });
 
-  test("the row states its count on the right, like every other row's value", () => {
-    expect(jsx).toMatch(/value=\{devicesValue\(devices\.devices, devices\.loaded, !!devices\.failure\)\}/);
-    expect(jsx).toMatch(/loading=\{!devices\.loaded\}/);
+  test("the group's root row states its count of devices, like every other reading", () => {
+    expect(jsx).toMatch(/devicesValue\(devices\.devices, true, false\)/);
   });
 });
 
@@ -74,7 +70,7 @@ describe("the page's motion and colour", () => {
   });
 
   test("it uses the canonical tokens, never a var() with a fallback of its own", () => {
-    const own = css.slice(css.indexOf("── The devices page"));
+    const own = css.slice(css.indexOf("── The devices page"), css.indexOf("── Settings redesign"));
     expect(own).not.toMatch(/var\(--zl-[a-z0-9-]+,/);
   });
 });

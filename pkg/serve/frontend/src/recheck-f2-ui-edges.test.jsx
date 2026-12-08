@@ -204,7 +204,7 @@ test('Settings actual entry: readonly level row opens existing ownerEdit panel a
   setState({ isMobile: false, view: 'grid', focusedTile: 1, tileTree: { type: 'tile', id: 1, sessionId: 'other' }, sessions: { s1: { id: 's1', kind: 'owner' }, other: { id: 'other' } }, owners: { list: [owner], loaded: true } });
   let closed = 0; const requests = [];
   globalThis.fetch = async (p, init) => { requests.push({ p, method: init.method }); return Response.json([]); };
-  const globalTree = render(GlobalSettings, { initialPage: 'voice', open: true, inline: true, onClose: () => closed++ });
+  const globalTree = render(GlobalSettings, { initialPage: 'voice-devices', open: true, inline: true, onClose: () => closed++ });
   const voice = find(globalTree, n => n.type === VoicePage)[0];
   const page = render(voice.type, voice.props);
   const calls = section(page, 'OwnerCallsSettings');

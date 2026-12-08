@@ -55,6 +55,7 @@
 .tk-head { gap: 8px; }
 .tk-crumb { display: flex; align-items: baseline; gap: 10px; height: 36px; padding: 0 10px; line-height: 36px; }
 .tk-crumb-n { color: var(--zl-t4); }
+.tk-head.is-place .tk-crumb { padding: 0; }
 .tk-newbtn { height: 32px; padding: 0 10px 0 12px; }
 
 .tk-filters { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 22px 10px 26px; border-bottom: 1px solid var(--zl-line); }

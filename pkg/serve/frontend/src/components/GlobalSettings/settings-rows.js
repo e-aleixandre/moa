@@ -18,18 +18,39 @@ const HUES = [210, 265, 170, 320, 40, 190];
 // (a switch) or on the page it already has (the number field lives on the
 // compaction page, beside the choice that makes it relevant).
 export const SETTINGS_PAGES = {
+  "providers-models": "Providers & Models",
+  conversations: "Conversations",
+  "voice-devices": "Voice & Devices",
+  about: "About moa",
   "compact-at": "Compact at",
   "compact-strategy": "Before compacting",
   "compact-model": "Summarize with",
   "subagent-models": "Subagent models",
   "dreaming-reader": "Read with",
   "dreaming-organizer": "Organize with",
-  devices: "Devices",
   "saved-secrets": "Saved passwords",
-  providers: "Providers",
-  voice: "Calls",
   "voice-model": "Requests run on",
 };
+
+// The four groups of the root, in order. Everything else in SETTINGS_PAGES is
+// a page inside one of them: GROUP_OF says which, so the desktop's column keeps
+// the group lit while one of its pages is open.
+export const SETTINGS_GROUPS = ["providers-models", "conversations", "voice-devices", "about"];
+
+export const GROUP_OF = {
+  "compact-at": "conversations",
+  "compact-strategy": "conversations",
+  "compact-model": "providers-models",
+  "subagent-models": "providers-models",
+  "dreaming-reader": "providers-models",
+  "dreaming-organizer": "providers-models",
+  "voice-model": "providers-models",
+  "saved-secrets": "voice-devices",
+};
+
+export function isGroup(page) {
+  return SETTINGS_GROUPS.includes(page);
+}
 
 // providerHue — the catalogue's identity hue (zones-lab.jsx:46), so a provider
 // is the same colour here as its monogram is in the list. Exported for the
