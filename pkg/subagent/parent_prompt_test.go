@@ -2,6 +2,7 @@ package subagent
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -210,4 +211,35 @@ func countParentTasks(msgs []core.AgentMessage) int {
 		}
 	}
 	return n
+}
+
+// A child learns its limits ahead of the task, so it can plan the work to fit
+// them. The task stays as the parent wrote it, and stays the last message the
+// child's first request carries.
+func TestChildIsToldItsBudgetBeforeTheTask(t *testing.T) {
+	provider := newMockProvider(textResponse("child done"))
+	sub, _, _, jobs := newSubagentToolsWithStore(t, Config{
+		DefaultModel:    core.Model{ID: "default", Provider: "mock"},
+		ProviderFactory: func(model core.Model) (core.Provider, error) { return provider, nil },
+	})
+	res, err := sub.Execute(context.Background(), map[string]any{"task": "do the thing", "async": true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID := jobIDFromResult(t, res)
+	waitFor(t, 2*time.Second, func() bool {
+		snap, ok := jobs.snapshot(jobID)
+		return ok && snap.Status == statusCompleted
+	})
+	msgs := jobs.messages(jobID)
+	if len(msgs) < 3 {
+		t.Fatalf("messages=%d, want budget, task, answer", len(msgs))
+	}
+	notice := textOf(core.Result{Content: msgs[0].Content})
+	if msgs[0].Custom["source"] != "budget_notice" || !strings.Contains(notice, "10m of active time and 100 turns") {
+		t.Fatalf("first message = %v %q, want the run budget", msgs[0].Custom, notice)
+	}
+	if got := textOf(core.Result{Content: msgs[1].Content}); got != "do the thing" {
+		t.Fatalf("task = %q", got)
+	}
 }

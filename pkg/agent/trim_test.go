@@ -265,7 +265,7 @@ func TestTrim_DoesNotRepeatWithoutNewMaterial(t *testing.T) {
 // The notice survives a trim, so matching on its presence alone would let the
 // eventual compaction arrive unannounced. It is per context epoch.
 func TestAlreadyWarned_IsPerEpoch(t *testing.T) {
-	notice := compactionNotice(20_000, 0)
+	notice := compactionNotice(20_000, 0, false)
 	msgs := []core.AgentMessage{notice}
 
 	if !alreadyWarned(msgs, 0) {
@@ -277,13 +277,13 @@ func TestAlreadyWarned_IsPerEpoch(t *testing.T) {
 
 	// A notice persisted before epochs were stamped reads as epoch 0, which is
 	// where it was emitted.
-	legacy := compactionNotice(20_000, 0)
+	legacy := compactionNotice(20_000, 0, false)
 	delete(legacy.Custom, "epoch")
 	if !alreadyWarned([]core.AgentMessage{legacy}, 0) {
 		t.Fatal("a legacy notice stopped counting in epoch 0")
 	}
 	// Custom round-trips through JSON when a session is persisted.
-	jsonish := compactionNotice(20_000, 2)
+	jsonish := compactionNotice(20_000, 2, false)
 	jsonish.Custom["epoch"] = float64(2)
 	if !alreadyWarned([]core.AgentMessage{jsonish}, 2) {
 		t.Fatal("a JSON-decoded epoch did not match")

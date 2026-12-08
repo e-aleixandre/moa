@@ -1,6 +1,11 @@
 // WebSocket history normalization and transcript projections.
 import { toolImageRefs } from '../util/tool-images.js';
 
+// The rows moa's own reminders leave in the transcript, live and on reload,
+// in a session and in a subagent's view alike.
+export const BUDGET_NOTICE_TEXT = '⏱ Reminded the agent of its run limits (time, turns or spend)';
+export const COMPACTION_NOTICE_TEXT = '⚠ Context filling up — asked the agent to save unsaved work';
+
 
 // skillForkLaunchRow renders a slash-launched forked skill as the SAME launch
 // row the reloaded transcript builds (ws/history.js), so live and reload agree.
@@ -205,7 +210,15 @@ export function normalizeHistory(raw, liveSubagents = []) {
           _type: 'system',
           _msg_id: msg.msg_id,
           timestamp: msg.timestamp,
-          text: '⚠ Context filling up — asked the agent to save unsaved work',
+          text: COMPACTION_NOTICE_TEXT,
+        });
+      } else if (msg.custom?.source === 'budget_notice') {
+        // moa reminding the agent of its run limits (time, turns, spend).
+        result.push({
+          _type: 'system',
+          _msg_id: msg.msg_id,
+          timestamp: msg.timestamp,
+          text: BUDGET_NOTICE_TEXT,
         });
       } else if (msg.custom?.source === 'stop_hook') {
         // Declarative Stop hook feedback injected by moa, never typed by the

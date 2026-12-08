@@ -425,7 +425,8 @@ func TestProviderWaitServeChildTargetedControlSidecarAndParentIsolation(t *testi
 	}
 	notes, users := 0, 0
 	for _, m := range saved.Messages {
-		if m.Role == "user" {
+		// The run-budget statement ahead of the task is moa's, not a user turn.
+		if m.Role == "user" && m.Custom["source"] != "budget_notice" {
 			users++
 		}
 		if m.Custom["type"] == "provider_wait_note" {

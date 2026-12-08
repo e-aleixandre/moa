@@ -826,3 +826,12 @@ func TestVerifierRegistry_CanReadStateFileOutsideWorkDir(t *testing.T) {
 		t.Fatalf("sibling of STATE.md must stay denied, got %+v", res)
 	}
 }
+
+// The default judge is Anthropic (decisions/solo-anthropic.md) and priced, so
+// its budget cap is enforceable.
+func TestDefaultVerifierIsSonnet(t *testing.T) {
+	model, ok := core.ResolveModel(DefaultVerifierSpec)
+	if !ok || model.ID != "claude-sonnet-5-5" || model.Provider != "anthropic" || model.Pricing == nil {
+		t.Fatalf("default verifier = %+v (ok=%v), want priced claude-sonnet-5-5", model, ok)
+	}
+}

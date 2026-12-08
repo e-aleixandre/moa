@@ -26,7 +26,7 @@ func TestBuildSystemPrompt_NoToolInventory(t *testing.T) {
 		}
 	}
 	// Adaptive guidelines still depend on which tools exist.
-	if !strings.Contains(prompt, "Use bash for file operations") {
+	if !strings.Contains(prompt, "# Git") {
 		t.Fatalf("tool-dependent guidelines lost")
 	}
 }

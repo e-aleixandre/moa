@@ -26,6 +26,7 @@ var skippedSources = map[string]bool{
 	"secret_batch":            true,
 	"doom_loop_nudge":         true,
 	"compaction_notice":       true,
+	"budget_notice":           true,
 	"stop_hook":               true,
 	"provider_wait":           true,
 	"retry_after":             true,

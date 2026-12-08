@@ -29,8 +29,9 @@ type stuckPermissionProvider struct {
 }
 
 func (p *stuckPermissionProvider) Stream(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
-	if len(req.Messages) > 0 {
-		for _, c := range req.Messages[0].Content {
+	// The child's task opens its conversation, after moa's run-budget statement.
+	for _, m := range req.Messages[:min(len(req.Messages), 2)] {
+		for _, c := range m.Content {
 			if c.Type == "text" && c.Text == stuckPermissionChildTask {
 				return p.child.Stream(ctx, req)
 			}

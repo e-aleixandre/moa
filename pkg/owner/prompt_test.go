@@ -45,3 +45,32 @@ func TestRolePromptSaysTheBookIsWrittenOnlyWithItsTool(t *testing.T) {
 		t.Error("the prompt still talks about warnings")
 	}
 }
+
+// The owner applies Book deltas; it does not emit them. Its own book section
+// carries the index only, without the instructions meant for its sessions.
+func TestOwnerBookSectionIsTheIndexOnly(t *testing.T) {
+	p := OwnerBookSection("# Project\nstate\n")
+	if !strings.HasPrefix(p, "## Project book\n\n# Project\nstate\n") {
+		t.Fatalf("owner book section = %q", p)
+	}
+	for _, child := range []string{"## Book delta", "Project owner:", "ask_user"} {
+		if strings.Contains(p, child) {
+			t.Errorf("owner book section carries the sessions' instruction %q", child)
+		}
+	}
+	if got := OwnerBookSection(""); !strings.Contains(got, "The book has no index yet.") {
+		t.Errorf("empty index = %q", got)
+	}
+}
+
+// The call criterion travels in request_call's description; the role prompt
+// only points at it instead of paying for it twice.
+func TestRolePromptPointsAtTheCallCriterion(t *testing.T) {
+	p := RolePrompt("Winerim", "master", "")
+	if strings.Contains(p, CallCriterion) || strings.Contains(p, "Call when:") {
+		t.Fatal("the role prompt repeats the call criterion")
+	}
+	if !strings.Contains(p, "request_call") || !strings.Contains(p, "A call never authorizes anything") {
+		t.Fatalf("the role prompt lost its pointer to request_call")
+	}
+}

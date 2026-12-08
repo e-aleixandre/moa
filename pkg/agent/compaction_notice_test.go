@@ -14,7 +14,7 @@ import (
 // real API.
 func TestCompactionNotice_TellsTheAgentWhatToDo(t *testing.T) {
 	text := ""
-	for _, c := range compactionNotice(45000, 0).Content {
+	for _, c := range compactionNotice(45000, 0, false).Content {
 		text += c.Text
 	}
 
@@ -34,7 +34,7 @@ func TestCompactionNotice_TellsTheAgentWhatToDo(t *testing.T) {
 // The notice is moa speaking, not the user. Marking it is what lets the UI and
 // the transcript tell them apart.
 func TestCompactionNotice_IsMarkedInternal(t *testing.T) {
-	msg := compactionNotice(1000, 0)
+	msg := compactionNotice(1000, 0, false)
 	if msg.Custom["source"] != "compaction_notice" {
 		t.Errorf("source = %v, want compaction_notice", msg.Custom["source"])
 	}
@@ -147,16 +147,38 @@ func TestCompactionNotice_ReachesTheConversationOnce(t *testing.T) {
 	}
 }
 
-// A child's tool set has no memory, which is how a subagent is told apart here:
-// warning it could only produce stray files.
-func TestCompactionNotice_SubagentIsNotWarned(t *testing.T) {
-	reg := core.NewRegistry() // no memory tool: this is a child
+// An agent without memory has nowhere to persist to: unless it is a subagent,
+// it is not warned.
+func TestCompactionNotice_MemorylessAgentIsNotWarned(t *testing.T) {
+	if notices := runNearThreshold(t, ""); len(notices) != 0 {
+		t.Fatal("an agent without memory or a subagent role was warned")
+	}
+}
+
+// A subagent is warned so a long child does not redo work after compacting,
+// but asked to restate its progress in the conversation, not to write files.
+func TestCompactionNotice_SubagentRestatesProgress(t *testing.T) {
+	notices := runNearThreshold(t, core.SessionRoleSubagent)
+	if len(notices) != 1 {
+		t.Fatalf("subagent notices = %d, want 1", len(notices))
+	}
+	text := messageText(notices[0])
+	if !strings.Contains(text, "what remains") || !strings.Contains(text, "Do not write files") {
+		t.Errorf("unexpected subagent notice: %s", text)
+	}
+	if strings.Contains(text, "memory") {
+		t.Errorf("a subagent has no memory to persist to: %s", text)
+	}
+}
+
+func runNearThreshold(t *testing.T, role string) []core.AgentMessage {
+	t.Helper()
 	ag, err := New(AgentConfig{
 		Provider:            NewMockProvider(simpleTextResponse("done")),
 		Model:               core.Model{ID: "test", MaxInput: 1000},
 		Compaction:          &core.CompactionSettings{Enabled: true, ReserveTokens: 10, KeepRecent: 200},
-		CompactStrategy:     core.CompactNotify,
-		Tools:               reg,
+		Tools:               core.NewRegistry(), // no memory tool
+		SessionRole:         role,
 		MaxTurns:            10,
 		MaxToolCallsPerTurn: 5,
 		MaxRunDuration:      30 * time.Second,
@@ -168,11 +190,13 @@ func TestCompactionNotice_SubagentIsNotWarned(t *testing.T) {
 	if _, err := ag.Send(context.Background(), "go on"); err != nil {
 		t.Fatal(err)
 	}
+	var notices []core.AgentMessage
 	for _, m := range ag.Messages() {
 		if m.Custom != nil && m.Custom["source"] == "compaction_notice" {
-			t.Fatal("a subagent was warned, but it cannot persist anything")
+			notices = append(notices, m)
 		}
 	}
+	return notices
 }
 
 // A narrow window leaves a band proportional to it, and that band can end up

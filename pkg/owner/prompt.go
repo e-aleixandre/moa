@@ -22,15 +22,30 @@ func BookSection(ownerName, projectIndex string) string {
 	// full final message before any truncation (pkg/serve/reports.go).
 	sb.WriteString("End your final message with `## Book delta`: one bullet per changed book file " +
 		"(`- <path>: <what changes>`), or `- none`. Name your branch if not the default.\n\n")
+	appendIndex(&sb, projectIndex)
+	return sb.String()
+}
+
+// OwnerBookSection is the book section of the owner's own conversation: the
+// index only. What BookSection tells the other sessions (defer to the owner,
+// end with a Book delta) is addressed to the owner's sessions, not to the
+// owner, whose role prompt already says how it keeps the book.
+func OwnerBookSection(projectIndex string) string {
+	var sb strings.Builder
+	sb.WriteString("## Project book\n\n")
+	appendIndex(&sb, projectIndex)
+	return sb.String()
+}
+
+func appendIndex(sb *strings.Builder, projectIndex string) {
 	if strings.TrimSpace(projectIndex) == "" {
 		sb.WriteString("The book has no index yet.\n")
-		return sb.String()
+		return
 	}
 	sb.WriteString(projectIndex)
 	if !strings.HasSuffix(projectIndex, "\n") {
 		sb.WriteString("\n")
 	}
-	return sb.String()
 }
 
 // RolePrompt is the owner's own role, injected only into the owner's
@@ -44,9 +59,9 @@ func BookSection(ownerName, projectIndex string) string {
 // an owner is the capability set of each session — its permission mode and
 // allowed paths — not this text.
 // CallCriterion is when an owner calls the user (the user's criterion,
-// 16/10). It is both in the owner's prompt and in request_call's
-// description; whether a call actually rings (level, hours, pause) is the
-// server's decision.
+// 16/10). It lives in request_call's description, which travels with the tool
+// wherever it is offered; the owner's prompt only points at it. Whether a call
+// actually rings (level, hours, pause) is the server's decision.
 const CallCriterion = `Act like a PM who directs developers and keeps the person in charge informed. If calls are enabled, use request_call when warranted instead of defaulting to text.
 Call when:
 - a deployment or a decision blocks work and the user has not answered in writing for a while;
@@ -112,7 +127,7 @@ A session's question already reaches the user; asking it again with ask_user wou
 ## Other owners
 
 Delegate other-project work to its owner via tasks (action send). For incoming owner tasks, judge it with your book and permissions; ask missing context via action comment, or escalate to the user.`, ownerName, canonicalBranch(canonicalRef), canonicalBranch(canonicalRef))
-	sb.WriteString("\n\n## Calling the user\n\n" + CallCriterion)
+	sb.WriteString("\n\n## Calling the user\n\nWhen request_call is available, its description says when to call the user. A call never authorizes anything.")
 
 	if trimmed := strings.TrimSpace(prefs); trimmed != "" {
 		sb.WriteString("\n\n## The user's instructions for this project (book/OWNER.md)\n\n")

@@ -643,8 +643,13 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		// Read through the store on every build and reload: the owner edits the
 		// book from its own turns, so a value captured here would go stale in
 		// exactly the session that changed it.
+		ownerSession := cfg.OwnerSession
 		promptSources.WithOwnerBook(func() string {
-			return owner.BookSection(projectOwner.Name, ownerStore.ProjectIndex(projectOwner.CodebaseKey))
+			index := ownerStore.ProjectIndex(projectOwner.CodebaseKey)
+			if ownerSession {
+				return owner.OwnerBookSection(index)
+			}
+			return owner.BookSection(projectOwner.Name, index)
 		})
 		// The book tool is registered in every session of the codebase, writable
 		// only in the owner's own conversation: one author is what keeps the book

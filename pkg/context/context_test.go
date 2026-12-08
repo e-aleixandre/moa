@@ -14,12 +14,10 @@ func TestBuildSystemPrompt_MemoryAndCheckpointGuidanceWithoutIndex(t *testing.T)
 	prompt := BuildSystemPrompt(SystemPromptOptions{Tools: []core.ToolSpec{{Name: "memory"}, {Name: "checkpoint"}, {Name: "load_skill"}, {Name: "tasks"}}, CWD: "/test"})
 	for _, want := range []string{
 		"Memory is a last resort",
-		"costly or hard to reconstruct",
-		"A pointer to an external canonical source can be appropriate",
-		"durable or invalidate_when is required but does not make",
-		"standing instructions belong in AGENTS.md",
+		"a pointer to an external one can be appropriate",
+		"Standing instructions belong in AGENTS.md",
 		"never write it yourself",
-		"credentials, tokens, keys, private signed URLs or other secrets",
+		"secrets in protected config",
 		"canonical source",
 		"matching skill exists",
 		"Keep your checklist in tasks; list before creating duplicates; use ask for something you need from the owner, then continue work; claim only from your project's backlog",
@@ -28,6 +26,13 @@ func TestBuildSystemPrompt_MemoryAndCheckpointGuidanceWithoutIndex(t *testing.T)
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q", want)
+		}
+	}
+	// Eligibility, lifecycle and update/delete live in the memory tool's
+	// description; repeating them here paid for them twice on every request.
+	for _, dup := range []string{"costly or hard to reconstruct", "durable or invalidate_when", "Update existing facts"} {
+		if strings.Contains(prompt, dup) {
+			t.Fatalf("prompt repeats the memory tool's description: %q", dup)
 		}
 	}
 }

@@ -3,7 +3,7 @@
 import { wsState } from './shared.js';
 import { store, setState, updateSession } from '../store.js';
 import { markUnseen, acknowledgeVisibleLiveAttention } from './attention.js';
-import { parseSubagentNotification, skillForkLaunchRow, skillRow } from './history.js';
+import { BUDGET_NOTICE_TEXT, COMPACTION_NOTICE_TEXT, parseSubagentNotification, skillForkLaunchRow, skillRow } from './history.js';
 import { nextRunEpoch } from './init.js';
 import { endOperation, isOwnOperation, restoreDiscarded } from '../steer-restore.js';
 
@@ -305,7 +305,16 @@ export function handleWsUserMessage(id, data) {
       _type: 'system',
       _msg_id: data.msg_id || undefined,
       ...(data.timestamp ? { timestamp: data.timestamp } : {}),
-      text: '⚠ Context filling up — asked the agent to save unsaved work',
+      text: COMPACTION_NOTICE_TEXT,
+    }] });
+    return;
+  }
+  if (data.custom?.source === 'budget_notice') {
+    updateSession(id, { messages: [...messages, {
+      _type: 'system',
+      _msg_id: data.msg_id || undefined,
+      ...(data.timestamp ? { timestamp: data.timestamp } : {}),
+      text: BUDGET_NOTICE_TEXT,
     }] });
     return;
   }

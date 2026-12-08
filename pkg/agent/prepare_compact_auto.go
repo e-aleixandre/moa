@@ -84,6 +84,9 @@ func runAutoPrepare(ctx context.Context, cfg *loopConfig, slot *sessioncheckpoin
 	sub.commitCompaction = nil
 	// Internal preparation turn: never fire Stop hooks on this ephemeral sub-loop.
 	sub.disableStopHooks = true
+	// The preparation turn is discarded; a limit reminder belongs to the run
+	// that goes on.
+	sub.signals = nil
 
 	err = agentLoop(ctx, &sub)
 

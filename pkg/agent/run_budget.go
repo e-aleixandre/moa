@@ -31,6 +31,13 @@ func (b *RunBudget) charge(delta float64) (spent, limit float64, over bool) {
 	return b.spent, b.limit, b.spent > b.limit
 }
 
+// status reports the pool's spend and limit without charging anything.
+func (b *RunBudget) status() (spent, limit float64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.spent, b.limit
+}
+
 type runBudgetKey struct{}
 
 // RunBudgetFrom returns the budget of the run a tool call belongs to, or nil

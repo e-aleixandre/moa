@@ -44,7 +44,7 @@ It is scratch, not the book: it is outside the book, outside the repository, pla
 
 You do not know what this project contains, and you are not going to ask the user to list it.
 
-Send one cheap reconnaissance subagent (luna, low, explicit `max_duration`) with a brief that names the worktree and forbids writing anything. Ask it for **candidate verticals, not sheets**: for each one a name, a line of what it seems to do, the directories it lives in, and its entry point (route, screen, command, job). Tell it to read the tree, README, AGENTS.md, docs, routes and menus — and to keep the whole answer under about 2 KiB.
+Send one cheap reconnaissance subagent (haiku, low, explicit `max_duration`) with a brief that names the worktree and forbids writing anything. Ask it for **candidate verticals, not sheets**: for each one a name, a line of what it seems to do, the directories it lives in, and its entry point (route, screen, command, job). Tell it to read the tree, README, AGENTS.md, docs, routes and menus — and to keep the whole answer under about 2 KiB.
 
 Then ask the user **once**, with that map in front of them:
 
@@ -58,7 +58,7 @@ After this first question, everything is one at a time, as it comes up.
 
 Take the first area from INGEST.md and stay on it until it is closed.
 
-**Delegate.** One to three subagents (luna low for straight reconnaissance, terra low when the code is subtle), each with the brief below, each writing at most 5 drafts into the area's scratch directory. Do not run more than about three at once; this is a long job and cost is real.
+**Delegate.** One to three subagents (haiku low for straight reconnaissance, sonnet low when the code is subtle), each with the brief below, each writing at most 5 drafts into the area's scratch directory. Do not run more than about three at once; this is a long job and cost is real.
 
 **Read the drafts one by one, and work each one to a finished sheet before opening the next.** For each draft:
 

@@ -1965,6 +1965,11 @@ func runChild(ctx context.Context, child *agent.Agent, task string, seedMsgs []c
 	// its source is distinct from a user steering the child through the UI.
 	// Persist the provenance so every resumed task can be rendered accurately.
 	custom := map[string]any{"source": "subagent_parent"}
+	// The child is told its limits ahead of the task, so it plans the task to
+	// fit them; the loop reminds it as they run low.
+	if notice, ok := child.RunBudgetNotice(); ok {
+		seedMsgs = append(seedMsgs[:len(seedMsgs):len(seedMsgs)], notice)
+	}
 	if len(seedMsgs) > 0 {
 		if err := child.LoadMessages(seedMsgs); err != nil {
 			return nil, err

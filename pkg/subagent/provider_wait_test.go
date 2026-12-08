@@ -78,7 +78,7 @@ func TestChildWeeklyWaitPreservesRemainingBudgetAndExternalAuthority(t *testing.
 				}
 				users, notes := 0, 0
 				for _, m := range saved.Messages {
-					if m.Role == "user" {
+					if m.Role == "user" && m.Custom["source"] != "budget_notice" {
 						users++
 					}
 					if m.Custom["type"] == "provider_wait_note" {

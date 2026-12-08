@@ -8,9 +8,10 @@ import (
 )
 
 // The owner's criterion for calling (16/10) is what decides when an owner
-// calls: it is in request_call's description and in the owner's own prompt.
-// The server still enforces level, hours and pause.
-func TestRequestCall_CriterionInDescriptionAndOwnerPrompt(t *testing.T) {
+// calls: it is in request_call's description, and the owner's own prompt only
+// points at it (decisions/unhobbling-y-hooks.md, phase 2). The server still
+// enforces level, hours and pause.
+func TestRequestCall_CriterionInDescriptionOwnerPromptPointsAtIt(t *testing.T) {
 	want := []string{
 		"like a PM who directs developers and keeps the person in charge informed",
 		"a deployment or a decision blocks work and the user has not answered in writing for a while",
@@ -29,9 +30,12 @@ func TestRequestCall_CriterionInDescriptionAndOwnerPrompt(t *testing.T) {
 		if !strings.Contains(desc, w) {
 			t.Errorf("request_call description lacks %q", w)
 		}
-		if !strings.Contains(prompt, w) {
-			t.Errorf("owner prompt lacks %q", w)
+		if w != "A call never authorizes anything" && strings.Contains(prompt, w) {
+			t.Errorf("owner prompt repeats %q", w)
 		}
+	}
+	if !strings.Contains(prompt, "request_call") || !strings.Contains(prompt, "A call never authorizes anything") {
+		t.Error("owner prompt lost its pointer to request_call")
 	}
 	if strings.Contains(desc, "deployments and permissions still need") || strings.Contains(prompt, "deployments and permissions still need") {
 		t.Error("the call criterion still names what needs authorization instead of deferring to the user")

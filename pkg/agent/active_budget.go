@@ -13,6 +13,7 @@ type activeBudget struct {
 	ctx                     context.Context
 	cancel                  context.CancelFunc
 	timer                   *time.Timer
+	total                   time.Duration
 	remaining               time.Duration
 	started                 time.Time
 	paused, expired, closed bool
@@ -39,7 +40,7 @@ func (c budgetContext) Err() error {
 
 func newActiveBudget(parent context.Context, duration time.Duration) (context.Context, *activeBudget) {
 	ctx, cancel := context.WithCancel(parent)
-	b := &activeBudget{ctx: ctx, cancel: cancel, remaining: duration, started: time.Now()}
+	b := &activeBudget{ctx: ctx, cancel: cancel, total: duration, remaining: duration, started: time.Now()}
 	b.timer = time.AfterFunc(duration, b.expire)
 	return budgetContext{Context: ctx, budget: b}, b
 }
@@ -90,6 +91,30 @@ func (b *activeBudget) resume() {
 	b.paused = false
 	b.started = time.Now()
 	b.timer.Reset(b.remaining)
+}
+
+// Total is the active time the run was granted.
+func (b *activeBudget) Total() time.Duration {
+	return b.total
+}
+
+// Remaining is the active time left. Time spent paused does not count.
+func (b *activeBudget) Remaining() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.expired {
+		return 0
+	}
+	left := b.remaining
+	if !b.paused {
+		left -= time.Since(b.started)
+	}
+	return max(left, 0)
+}
+
+// Elapsed is the active time used so far.
+func (b *activeBudget) Elapsed() time.Duration {
+	return b.total - b.Remaining()
 }
 
 func (b *activeBudget) close() {

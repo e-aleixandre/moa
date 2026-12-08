@@ -65,42 +65,10 @@ func BuildSystemPrompt(opts SystemPromptOptions) string {
 
 	sb.WriteString("Guidelines:\n")
 
-	// File exploration
-	if toolSet["bash"] && (toolSet["grep"] || toolSet["find"] || toolSet["ls"]) {
-		sb.WriteString("- Prefer grep/find/ls over bash for file exploration (faster, respects .gitignore)\n")
-	} else if toolSet["bash"] {
-		sb.WriteString("- Use bash for file operations (ls, rg, find)\n")
-	}
-
-	// Read before edit
-	if toolSet["read"] && toolSet["edit"] {
-		sb.WriteString("- Use read before editing; never cat or sed\n")
-	}
-
-	// Edit
-	if toolSet["edit"] {
-		sb.WriteString("- Use edit for targeted changes (supports fuzzy whitespace matching)\n")
-	}
-
-	// MultiEdit
-	if toolSet["multiedit"] {
-		sb.WriteString("- Prefer multiedit over multiple edit calls on the same file\n")
-	}
-
-	// ApplyPatch
-	if toolSet["apply_patch"] {
-		sb.WriteString("- Prefer apply_patch over multiple edit/write calls across files\n")
-	}
-
-	// Write
-	if toolSet["write"] {
-		sb.WriteString("- Use write only for new files or full rewrites\n")
-	}
-
-	// Output behavior
-	if toolSet["edit"] || toolSet["write"] {
-		sb.WriteString("- Summarize actions in plain text — do not use cat/bash to echo changes\n")
-	}
+	// No per-tool usage rules (grep over bash, read before edit, which edit
+	// tool to prefer): frontier models choose tools well without them, so they
+	// were dead weight on every request. Some are also in the tool
+	// descriptions, and the file tracker enforces read-before-edit.
 
 	// Verify
 	if opts.HasVerify && toolSet["verify"] {
@@ -114,11 +82,11 @@ func BuildSystemPrompt(opts SystemPromptOptions) string {
 `)
 	}
 
-	// Memory
+	// Memory. What is eligible, its lifecycle and when to update or delete are
+	// in the memory tool's description; only what that description cannot say
+	// is here.
 	if toolSet["memory"] {
-		sb.WriteString(`- Memory is a last resort for one small, non-secret cross-session fact that is costly or hard to reconstruct with no discoverable canonical source (AGENTS.md, skills, code, tests, config, docs, scripts, issues, versioned artifacts): reference that source instead of copying it. A pointer to an external canonical source can be appropriate. Declaring durable or invalidate_when is required but does not make an ineligible fact eligible. Keep index hooks short.
-- Never store rules, preferences, conventions, prohibitions or procedures in memory (standing instructions belong in AGENTS.md: propose the change to the user, never write it yourself; procedures belong in scripts/tools), nor credentials, tokens, keys, private signed URLs or other secrets (use protected config, env vars or a secret manager).
-`)
+		sb.WriteString("- Memory is a last resort: reference a canonical source instead of copying it (a pointer to an external one can be appropriate). Standing instructions belong in AGENTS.md: propose the change to the user, never write it yourself. Procedures belong in scripts/tools; secrets in protected config, env vars or a secret manager.\n")
 		if toolSet["load_skill"] {
 			sb.WriteString("- When a matching skill exists for a reusable workflow, load it instead of recreating the procedure.\n")
 		}
@@ -127,7 +95,6 @@ func BuildSystemPrompt(opts SystemPromptOptions) string {
 		} else {
 			sb.WriteString("- Backlog, task state and handoffs are not memory. Use a tracker chosen by the user.\n")
 		}
-		sb.WriteString("- Update existing facts instead of duplicating; delete facts that become wrong, expired, or superseded by a confirmed canonical source.\n")
 	}
 	if toolSet["checkpoint"] {
 		sb.WriteString("- Use the checkpoint tool as a session-local ephemeral slot for active, non-reconstructible progress when preparing to compact (not durable memory).\n")

@@ -116,3 +116,37 @@ describe('the trim marker', () => {
     expect(projectStream({ messages: rows, subagents: {} }).some(b => b.kind === 'compaction')).toBe(false);
   });
 });
+
+// A run-limit reminder is moa talking to the agent: a thin system line, live
+// and on reload, never the raw reminder under the user's name.
+describe('a budget notice', () => {
+  const notice = {
+    role: 'user',
+    msg_id: 'b-1',
+    custom: { source: 'budget_notice', internal: true },
+    content: [{ type: 'text', text: '<system-reminder>\nActive time: 7m30s of 10m used\n</system-reminder>' }],
+  };
+
+  it('reloads as a system line', () => {
+    const rows = normalizeHistory([notice]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]._type).toBe('system');
+    expect(rows[0].text).toContain('run limits');
+    expect(rows[0].text).not.toContain('system-reminder');
+  });
+
+  it('streams live as the same system line', () => {
+    const id = 'test-budget-notice-live';
+    const prev = store.get().sessions;
+    setState({ sessions: { ...prev, [id]: { id, messages: [] } } });
+    try {
+      handleWsUserMessage(id, { msg_id: 'b-live', custom: notice.custom, content: notice.content });
+      const msgs = store.get().sessions[id].messages;
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0]._type).toBe('system');
+      expect(msgs[0].text).toBe(normalizeHistory([notice])[0].text);
+    } finally {
+      setState({ sessions: prev });
+    }
+  });
+});

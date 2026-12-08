@@ -44,7 +44,7 @@ func TestChildSessionPromptCarriesTheBook(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := systemPromptOf(t, child)
-	for _, want := range []string{"## Project book", "Winerim", "vale-basta closed", "ask_user"} {
+	for _, want := range []string{"## Project book", "Winerim", "vale-basta closed", "ask_user", "## Book delta"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("child prompt missing %q:\n%s", want, prompt)
 		}
@@ -73,6 +73,17 @@ func TestOwnerSessionPromptCarriesRoleAndBook(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "## Project book") {
 		t.Fatalf("owner prompt missing the book:\n%s", prompt)
+	}
+	// The owner applies deltas and is the one sessions defer to: what the
+	// book section tells them is not addressed to it.
+	for _, child := range []string{"End your final message with `## Book delta`", "Project owner: Winerim"} {
+		if strings.Contains(prompt, child) {
+			t.Fatalf("owner prompt carries the sessions' instruction %q", child)
+		}
+	}
+	// The call criterion travels in request_call's description only.
+	if strings.Contains(prompt, owner.CallCriterion) {
+		t.Fatal("owner prompt repeats the call criterion request_call carries")
 	}
 }
 

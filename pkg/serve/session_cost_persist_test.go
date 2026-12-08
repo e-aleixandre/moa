@@ -30,10 +30,11 @@ func (p *costProvider) Stream(ctx context.Context, req core.Request) (<-chan cor
 	if isTestAutoTitleRequest(req) {
 		return simpleResponse("title"), nil
 	}
-	// A child's conversation starts with its task; the parent's with "start".
+	// A child's conversation opens with its task (after moa's run-budget
+	// statement); the parent's with "start".
 	isChild := false
-	if len(req.Messages) > 0 {
-		for _, c := range req.Messages[0].Content {
+	for _, m := range req.Messages[:min(len(req.Messages), 2)] {
+		for _, c := range m.Content {
 			if strings.Contains(c.Text, costChildTask) {
 				isChild = true
 			}

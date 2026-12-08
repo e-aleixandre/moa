@@ -365,6 +365,10 @@ type loopConfig struct {
 	// budgetCharged is the part of runCost already charged to budget.
 	budgetCharged float64
 	runCost       float64 // accumulated USD cost this run
+	// clock is the run's active-time limit (nil = none) and signals the
+	// limit reminders it has given (nil = never remind; see budget_notice.go).
+	clock   runClock
+	signals *budgetSignals
 
 	// Custom conversion (nil = default)
 	convertToLLM func([]core.AgentMessage) []core.Message
@@ -787,7 +791,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 					// appendState, not a bare append: it takes stateMu and
 					// assigns the MsgID the tree needs to sync this message
 					// under a stable identity.
-					notice := compactionNotice(remaining, cfg.state.CompactionEpoch)
+					notice := compactionNotice(remaining, cfg.state.CompactionEpoch, cfg.sessionRole == core.SessionRoleSubagent)
 					notice.EnsureMsgID()
 					cfg.appendState(notice)
 					// Announce it: without an event the notice only shows up on
@@ -996,6 +1000,11 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 		if cfg.maxTurns > 0 && turnCount > cfg.maxTurns {
 			loopErr = fmt.Errorf("%w (%d)", ErrMaxTurnsExceeded, cfg.maxTurns)
 			return loopErr
+		}
+		// A continuation resends the paused request as-is; the reminder waits
+		// for the next ordinary one.
+		if !justPaused {
+			cfg.appendBudgetNotice(turnCount)
 		}
 
 		// Fire context hooks (can modify message list for this turn)
@@ -2500,11 +2509,6 @@ func toolResultMessage(tc core.Content, result core.Result, isError bool, reject
 
 // strategyAllowsNotice reports whether this run should warn the agent before an
 // automatic compaction.
-//
-// Subagents never do: they cannot write memory or the ephemeral checkpoint
-// (both are excluded from a child's tool set), so the only thing a warning
-// could prompt is stray files in the workspace. A child's findings already have
-// a durable home — the report it returns to its parent.
 func strategyAllowsNotice(cfg *loopConfig) bool {
 	if cfg.compactStrategy == nil {
 		return false
@@ -2544,11 +2548,19 @@ func doomLoopNudge(repeats int) core.AgentMessage {
 // in a trim or a summary, and the message is asking the agent to spend a turn
 // persisting work — a promise of a summary that does not come would be paying
 // for that turn under a false premise.
-func compactionNotice(remaining, epoch int) core.AgentMessage {
+//
+// A subagent has neither memory nor a task list, and files written only to
+// survive a summary would be stray output in the workspace. It is asked instead
+// to restate its progress in the conversation, which is what the summary is
+// made from: that is what keeps a long child from redoing work it already did.
+func compactionNotice(remaining, epoch int, subagent bool) core.AgentMessage {
+	action := "If you are holding findings, decisions or partial results that only exist in this conversation, persist them now — a file, memory, or the task list — before continuing. If there is nothing worth keeping, carry on without comment."
+	if subagent {
+		action = "Before continuing, state briefly what you have done, what is verified and what remains, so the summary keeps it and you do not repeat work. Do not write files just for this."
+	}
 	text := fmt.Sprintf(
-		"<system-reminder>\nContext is close to the compaction threshold: about %s tokens remain before this conversation is automatically trimmed or summarized. Older tool output may be elided, and anything not written down can be replaced by a summary.\n\n"+
-			"If you are holding findings, decisions or partial results that only exist in this conversation, persist them now — a file, memory, or the task list — before continuing. If there is nothing worth keeping, carry on without comment.\n</system-reminder>",
-		humanizeTokens(remaining),
+		"<system-reminder>\nContext is close to the compaction threshold: about %s tokens remain before this conversation is automatically trimmed or summarized. Older tool output may be elided, and anything not written down can be replaced by a summary.\n\n%s\n</system-reminder>",
+		humanizeTokens(remaining), action,
 	)
 	msg := core.WrapMessage(core.NewUserMessage(text))
 	msg.Custom = map[string]any{"source": "compaction_notice", "internal": true, "epoch": epoch}

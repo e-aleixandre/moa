@@ -16,6 +16,7 @@
 // for any batching of high-frequency deltas.
 
 import { toolImageRefs } from './util/tool-images.js';
+import { BUDGET_NOTICE_TEXT, COMPACTION_NOTICE_TEXT } from './ws/history.js';
 
 export function newBuffers() {
   return {
@@ -301,6 +302,14 @@ export function reduceUserMessage(target, data) {
     if (data.timestamp && !target.messages[existingIdx].timestamp) {
       target.messages = target.messages.map((m, i) => i === existingIdx ? { ...m, timestamp: data.timestamp } : m);
     }
+    return target;
+  }
+  // moa's own reminders ride as user messages but are not the user's words:
+  // the same thin system line the session view shows.
+  const notice = { budget_notice: BUDGET_NOTICE_TEXT, compaction_notice: COMPACTION_NOTICE_TEXT }[data.custom?.source];
+  if (notice) {
+    target.messages = [...target.messages, { _type: 'system', _msg_id: msgID,
+      ...(data.timestamp ? { timestamp: data.timestamp } : {}), text: notice }];
     return target;
   }
   if (data.custom?.source === 'provider_wait') {

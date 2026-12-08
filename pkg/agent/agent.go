@@ -2441,9 +2441,17 @@ func (a *Agent) executeWithOptions(ctx context.Context, prepare, announce func()
 			return nil
 		}
 	}
+	var clock runClock
+	if quotaBudget != nil {
+		clock = quotaBudget
+	} else if a.config.MaxRunDuration > 0 {
+		clock = wallClock{started: time.Now(), total: a.config.MaxRunDuration}
+	}
 	cfg = &loopConfig{
 		budget:              budget,
 		quotaBudget:         quotaBudget,
+		clock:               clock,
+		signals:             &budgetSignals{},
 		background:          background,
 		agent:               a,
 		provider:            initial.provider,
@@ -2503,11 +2511,15 @@ func (a *Agent) executeWithOptions(ctx context.Context, prepare, announce func()
 			}
 			return a.checkpointReader()
 		}(),
-		// Nil for a subagent: a child has neither memory nor the ephemeral
-		// checkpoint, so a warning could only prompt stray files. Its findings
-		// already travel back in the report it returns.
+		// Without memory there is nowhere to persist to. A subagent is still
+		// warned, with a notice that asks it to restate its progress in the
+		// conversation the summary is made from, so a long child does not redo
+		// work after compacting.
 		compactStrategy: func() string {
 			if _, ok := a.tools.Get("memory"); !ok {
+				if a.config.SessionRole == core.SessionRoleSubagent {
+					return core.CompactNotify
+				}
 				return core.CompactPlain
 			}
 			a.mu.Lock()
