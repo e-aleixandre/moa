@@ -134,7 +134,7 @@ func (m *Manager) converse(ctx context.Context, sessionID string, params map[str
 	case th.State == tasks.ThreadPausedLimit:
 		out = fmt.Sprintf("Sent to %s. That was turn %d of %d: the conversation is now paused until the user lets you continue.", to.Name, msg.Turn, tasks.OwnerTurnLimit)
 	case msg.Final:
-		out = fmt.Sprintf("Sent to %s as a closing message (turn %d of %d); no answer is expected.", to.Name, msg.Turn, tasks.OwnerTurnLimit)
+		out = fmt.Sprintf("Sent to %s as a closing message; no answer is expected.", to.Name)
 	default:
 		out = fmt.Sprintf("Sent to %s (turn %d of %d). Their answer arrives as a message.", to.Name, msg.Turn, tasks.OwnerTurnLimit)
 	}

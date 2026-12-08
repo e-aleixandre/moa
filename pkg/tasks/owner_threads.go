@@ -249,8 +249,11 @@ func (r *Repo) deliverOwnerMessage(ctx context.Context, tx *sql.Tx, t *OwnerThre
 func ownerMessageText(m OwnerMessage, paused bool) string {
 	var b strings.Builder
 	name := oneLine(m.FromOwnerName)
-	fmt.Fprintf(&b, "The owner %q wrote to you (a direct conversation between owners, turn %d of %d). Not the user: the user reads it.\n",
-		name, m.Turn, OwnerTurnLimit)
+	turn := fmt.Sprintf(", turn %d of %d", m.Turn, OwnerTurnLimit)
+	if m.Final {
+		turn = ""
+	}
+	fmt.Fprintf(&b, "The owner %q wrote to you (a direct conversation between owners%s). Not the user: the user reads it.\n", name, turn)
 	writeQuoted(&b, "owner_message", m.Body)
 	if m.TaskID != 0 {
 		fmt.Fprintf(&b, "It is about task #%d.\n", m.TaskID)
