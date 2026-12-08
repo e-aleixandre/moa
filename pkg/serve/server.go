@@ -107,8 +107,8 @@ func WithDeviceAuthentication() ServerOption {
 }
 
 // WithPreviewController wires the Live Preview proxy's lifecycle. The listener
-// is not opened here: the controller binds a port only when someone actually
-// opens a preview, and closes it again when they turn it off.
+// is not opened here: the controller binds a port when someone first opens a
+// preview, and ties each paired device's previews to its pairing.
 func WithPreviewController(controller *PreviewController) ServerOption {
 	return func(o *serverOptions) { o.preview = controller }
 }
@@ -240,6 +240,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("GET /api/capabilities", handleCapabilities(manager))
 	mux.HandleFunc("GET /api/preview/target", handlePreviewTarget(o.preview))
 	mux.HandleFunc("PUT /api/preview/target", handlePreviewTarget(o.preview))
+	mux.HandleFunc("GET /api/preview/servers", handlePreviewServers(o.preview))
 	mux.HandleFunc("GET /api/usage", handleUsage(manager))
 	mux.HandleFunc("POST /api/transcribe", handleTranscribe(manager))
 	// Voice calls: one registry per server, owned by the Manager lifecycle.
@@ -296,6 +297,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 		}
 	}
 	manager.attachNativePush(devices)
+	o.preview.attachDevices(devices)
 	// Device handlers receive the store selected above; the rest of Serve stays
 	// independent of device pairing.
 	mux.HandleFunc("POST /api/pulse/pairings", handlePulsePairing(devices))

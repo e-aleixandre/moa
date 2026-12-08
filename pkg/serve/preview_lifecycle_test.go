@@ -119,25 +119,27 @@ func TestPreviewControllerOpensAndClosesARealListener(t *testing.T) {
 	}
 }
 
-func TestPreviewFailedActivationDoesNotCloseAnotherDevicesListener(t *testing.T) {
+// Each browser reaches the listener through its own address. Activating from
+// another address must reuse the running listener, never restart it: a
+// restart cut the preview another device was using.
+func TestPreviewActivationFromAnotherAddressKeepsTheListener(t *testing.T) {
 	port := freePort(t)
 	c := NewPreviewController(7401, nil, &memoryPreviewStore{})
 	t.Cleanup(c.Close)
-	first, _, err := c.Activate("http://localhost:"+strconv.Itoa(port), port)
+	first, started, err := c.Activate("http://localhost:"+strconv.Itoa(port), port)
+	if err != nil || !started {
+		t.Fatalf("first activation: started=%v err=%v", started, err)
+	}
+	second, started, err := c.Activate("http://127.0.0.1:"+strconv.Itoa(port), port)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := c.Activate("http://127.0.0.1:"+strconv.Itoa(port), port)
-	if err != nil {
-		t.Fatal(err)
+	if second != first || started {
+		t.Fatal("a second address restarted the listener")
 	}
 	c.deactivateIfCurrent(first)
-	if c.Proxy() != second || !listening(port) {
-		t.Fatal("failed activation closed the newer device's preview")
-	}
-	c.deactivateIfCurrent(second)
 	if c.Proxy() != nil || listening(port) {
-		t.Fatal("failed activation left its own listener running")
+		t.Fatal("deactivateIfCurrent left its own listener running")
 	}
 }
 
@@ -242,7 +244,7 @@ func TestPreviewDeactivationSeversRequestsInFlight(t *testing.T) {
 	// Wait until the request is actually parked upstream before pulling the rug.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if proxy.targetSnapshot() != nil {
+		if proxy.latestTarget() != nil {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -273,6 +275,9 @@ func TestPreviewCycleInvalidatesOldCredentials(t *testing.T) {
 
 	first, _, err := c.Activate(address, 0)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.SetTarget("http://127.0.0.1:5173", nil); err != nil {
 		t.Fatal(err)
 	}
 	oldPreviewURL := first.PreviewURL()
@@ -324,7 +329,7 @@ func TestPreviewCloseDropsALateDial(t *testing.T) {
 	if err := p.SetTarget("http://127.0.0.1:5173", nil); err != nil {
 		t.Fatal(err)
 	}
-	target := p.targetSnapshot()
+	target := p.latestTarget()
 	client, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
 	dialing := make(chan struct{})
@@ -336,7 +341,7 @@ func TestPreviewCloseDropsALateDial(t *testing.T) {
 
 	result := make(chan error, 1)
 	go func() {
-		ctx := context.WithValue(context.Background(), previewDialPlanKey{}, previewDialPlan{ips: target.ips, port: target.port, gen: target.generation})
+		ctx := context.WithValue(context.Background(), previewDialPlanKey{}, previewDialPlan{ips: target.ips, port: target.port, ctx: target.ctx})
 		conn, err := p.dialContext(ctx, "tcp", "ignored")
 		if err == nil && conn != nil {
 			result <- errors.New("a dial completed after Close and was handed back")
@@ -524,11 +529,13 @@ func TestPreviewLegacyPublicURLSurvivesActivation(t *testing.T) {
 }
 
 // The API is the contract the web UI depends on: GET never claims a listener
-// that is not there, PUT starts one, and PUT {enabled:false} takes it down.
-func TestPreviewTargetAPIActivatesAndDeactivates(t *testing.T) {
+// that is not there, PUT starts one, and closing one browser's panel
+// (PUT {enabled:false}) or opening another app in it leaves every other
+// browser's preview running.
+func TestPreviewTargetAPIKeepsOtherBrowsersPreviews(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = io.WriteString(w, "<head></head>")
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, r.URL.Path)
 	}))
 	defer upstream.Close()
 
@@ -550,30 +557,89 @@ func TestPreviewTargetAPIActivatesAndDeactivates(t *testing.T) {
 		t.Fatalf("no port was suggested for the first run: %v", status)
 	}
 
-	body := fmt.Sprintf(`{"url":%q,"public_url":"http://127.0.0.1:%d","parent_origin":"http://moa.test"}`, upstream.URL, port)
-	activated := httptest.NewRecorder()
-	handler(activated, httptest.NewRequest("PUT", "/api/preview/target", strings.NewReader(body)))
-	if activated.Code != http.StatusOK {
-		t.Fatalf("activation = %d %s", activated.Code, activated.Body)
+	base := "http://127.0.0.1:" + strconv.Itoa(port)
+	activate := func(cookies []*http.Cookie, path string) string {
+		t.Helper()
+		body := fmt.Sprintf(`{"url":%q,"public_url":%q,"parent_origin":"http://moa.test"}`, upstream.URL+path, base)
+		req := httptest.NewRequest("PUT", "/api/preview/target", strings.NewReader(body))
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		handler(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("activation = %d %s", w.Code, w.Body)
+		}
+		var result map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		u, _ := result["preview_url"].(string)
+		if result["enabled"] != true || !strings.Contains(u, "preview_token=") {
+			t.Fatalf("activation response = %v", result)
+		}
+		return u
 	}
-	var result map[string]any
-	if err := json.Unmarshal(activated.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	exchange := func(previewURL string) []*http.Cookie {
+		t.Helper()
+		resp, err := client.Get(previewURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusFound {
+			t.Fatalf("exchange = %d", resp.StatusCode)
+		}
+		return resp.Cookies()
 	}
-	if result["enabled"] != true || !strings.Contains(result["preview_url"].(string), "preview_token=") {
-		t.Fatalf("activation response = %v", result)
+	page := func(cookies []*http.Cookie) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", base+"/", nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
 	}
+
+	mac := exchange(activate(nil, "/mac"))
+	phone := exchange(activate(nil, "/phone"))
 	if !listening(port) {
 		t.Fatal("the API did not bind the listener")
 	}
 
 	off := httptest.NewRecorder()
-	handler(off, httptest.NewRequest("PUT", "/api/preview/target", strings.NewReader(`{"enabled":false}`)))
+	offReq := httptest.NewRequest("PUT", "/api/preview/target", strings.NewReader(`{"enabled":false}`))
+	for _, c := range mac {
+		offReq.AddCookie(c)
+	}
+	handler(off, offReq)
 	if off.Code != http.StatusOK {
 		t.Fatalf("deactivation = %d %s", off.Code, off.Body)
 	}
-	if listening(port) {
-		t.Fatal("the API left the listener open")
+	if !listening(port) {
+		t.Fatal("closing one panel took the listener down")
+	}
+	if code, _ := page(phone); code != http.StatusOK {
+		t.Fatalf("closing the Mac panel broke the phone's preview: %d", code)
+	}
+
+	// The Mac opens another page: its own target is replaced, the phone's is not.
+	macAgain := exchange(activate(mac, "/mac-again"))
+	if code, _ := page(mac); code != http.StatusUnauthorized {
+		t.Fatalf("the Mac's replaced credential still works: %d", code)
+	}
+	if code, _ := page(macAgain); code != http.StatusOK {
+		t.Fatalf("the Mac's new preview = %d", code)
+	}
+	if code, _ := page(phone); code != http.StatusOK {
+		t.Fatalf("the Mac's new target replaced the phone's: %d", code)
 	}
 }
 

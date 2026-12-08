@@ -1,0 +1,206 @@
+package serve
+
+import (
+	"bufio"
+	"encoding/hex"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// previewServer is a TCP listener on this machine that Live Preview could
+// open: what the panel offers before the user types an address.
+type previewServer struct {
+	Port    int    `json:"port"`
+	URL     string `json:"url"`
+	Address string `json:"address"`
+	Process string `json:"process,omitempty"`
+}
+
+// handlePreviewServers lists listening ports from /proc, without probing them
+// or starting a process. Moa's own listeners and privileged ports are left
+// out; telling an HTTP server from a database is the panel's job.
+func handlePreviewServers(c *PreviewController) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if runtime.GOOS != "linux" {
+			writeJSON(w, http.StatusOK, map[string]any{"supported": false, "servers": []previewServer{}})
+			return
+		}
+		exclude := map[int]bool{}
+		if c != nil {
+			status := c.Status()
+			exclude[c.moaPort] = true
+			exclude[status.Port] = true
+		}
+		servers := listPreviewServers("/proc", os.Getpid(), exclude)
+		writeJSON(w, http.StatusOK, map[string]any{"supported": true, "servers": servers})
+	}
+}
+
+type procListener struct {
+	ip    net.IP
+	port  int
+	inode string
+}
+
+func listPreviewServers(procRoot string, ownPID int, exclude map[int]bool) []previewServer {
+	var listeners []procListener
+	for _, name := range []string{"tcp", "tcp6"} {
+		listeners = append(listeners, readProcListeners(filepath.Join(procRoot, "net", name))...)
+	}
+	inodes := map[string]bool{}
+	for _, l := range listeners {
+		inodes[l.inode] = true
+	}
+	owners := socketOwners(procRoot, inodes)
+
+	byPort := map[int]previewServer{}
+	rank := map[int]int{}
+	for _, l := range listeners {
+		if l.port < 1024 || exclude[l.port] {
+			continue
+		}
+		owner := owners[l.inode]
+		if owner.pid == ownPID {
+			continue
+		}
+		var u string
+		var r int
+		switch {
+		case l.ip.IsUnspecified() || l.ip.To4() != nil && l.ip.IsLoopback():
+			u, r = "http://127.0.0.1:"+strconv.Itoa(l.port), 0
+		case l.ip.IsLoopback():
+			// An IPv6-only loopback listener (Vite on Node 18+): localhost
+			// resolves to ::1 as well, 127.0.0.1 would be refused.
+			u, r = "http://localhost:"+strconv.Itoa(l.port), 1
+		case allowedPreviewIP(l.ip):
+			u, r = "http://"+net.JoinHostPort(l.ip.String(), strconv.Itoa(l.port)), 2
+		default:
+			continue
+		}
+		if prev, ok := byPort[l.port]; ok && rank[l.port] <= r {
+			if prev.Process == "" && owner.name != "" {
+				prev.Process = owner.name
+				byPort[l.port] = prev
+			}
+			continue
+		}
+		rank[l.port] = r
+		byPort[l.port] = previewServer{Port: l.port, URL: u, Address: net.JoinHostPort(l.ip.String(), strconv.Itoa(l.port)), Process: owner.name}
+	}
+	out := make([]previewServer, 0, len(byPort))
+	for _, s := range byPort {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	return out
+}
+
+// readProcListeners parses /proc/net/tcp{,6} for sockets in LISTEN state.
+func readProcListeners(path string) []procListener {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	var out []procListener
+	scanner := bufio.NewScanner(f)
+	scanner.Scan() // header
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 10 || fields[3] != "0A" {
+			continue
+		}
+		addr, portHex, ok := strings.Cut(fields[1], ":")
+		if !ok {
+			continue
+		}
+		port, err := strconv.ParseUint(portHex, 16, 16)
+		if err != nil {
+			continue
+		}
+		ip := parseProcIP(addr)
+		if ip == nil {
+			continue
+		}
+		out = append(out, procListener{ip: ip, port: int(port), inode: fields[9]})
+	}
+	return out
+}
+
+// parseProcIP decodes the kernel's hex address: 32-bit words in host (little
+// endian on every platform Moa runs on) byte order.
+func parseProcIP(s string) net.IP {
+	raw, err := hex.DecodeString(s)
+	if err != nil || (len(raw) != 4 && len(raw) != 16) {
+		return nil
+	}
+	ip := make(net.IP, len(raw))
+	for i := 0; i < len(raw); i += 4 {
+		ip[i], ip[i+1], ip[i+2], ip[i+3] = raw[i+3], raw[i+2], raw[i+1], raw[i]
+	}
+	if len(ip) == 16 {
+		if v4 := ip.To4(); v4 != nil && !ip.IsUnspecified() {
+			return v4
+		}
+	}
+	return ip
+}
+
+type socketOwner struct {
+	pid  int
+	name string
+}
+
+// socketOwners maps socket inodes to the process holding them. Processes of
+// other users are unreadable and simply stay unnamed. It stops as soon as
+// every wanted inode is found.
+func socketOwners(procRoot string, wanted map[string]bool) map[string]socketOwner {
+	out := map[string]socketOwner{}
+	if len(wanted) == 0 {
+		return out
+	}
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		fdDir := filepath.Join(procRoot, e.Name(), "fd")
+		fds, err := os.ReadDir(fdDir)
+		if err != nil {
+			continue
+		}
+		var name string
+		for _, fd := range fds {
+			link, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
+			if err != nil || !strings.HasPrefix(link, "socket:[") {
+				continue
+			}
+			inode := strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")
+			if !wanted[inode] {
+				continue
+			}
+			if _, done := out[inode]; done {
+				continue
+			}
+			if name == "" {
+				comm, _ := os.ReadFile(filepath.Join(procRoot, e.Name(), "comm"))
+				name = strings.TrimSpace(string(comm))
+			}
+			out[inode] = socketOwner{pid: pid, name: name}
+		}
+		if len(out) == len(wanted) {
+			break
+		}
+	}
+	return out
+}

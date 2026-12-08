@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -100,14 +101,20 @@ func TestPreviewTargetIsAGenericOwnerSurfaceForPairedDevices(t *testing.T) {
 		t.Fatalf("live status for the paired device = %v", live)
 	}
 
-	// The owner can deactivate it just the same — this is a shared listener,
-	// not a per-device one — and the PUT contract stays the generic one.
+	// Closing a panel no longer takes the shared listener down: the owner's
+	// {enabled:false} must leave the device's preview running.
 	off := pairingRequest(handler, http.MethodPut, "/api/preview/target", `{"enabled":false}`, owner, "")
 	if off.Code != http.StatusOK {
 		t.Fatalf("owner deactivation = %d: %s", off.Code, off.Body.String())
 	}
-	if listening(port) {
-		t.Fatal("deactivation left the listener open")
+	if !listening(port) {
+		t.Fatal("the owner's deactivation closed the device's listener")
+	}
+
+	// Port detection is part of the same surface.
+	servers := pairingRequest(handler, http.MethodGet, "/api/preview/servers", "", nil, device.Credential)
+	if servers.Code != http.StatusOK || !strings.Contains(servers.Body.String(), `"servers"`) {
+		t.Fatalf("paired device GET /api/preview/servers = %d: %s", servers.Code, servers.Body.String())
 	}
 
 	// Pairing already authorizes another own device, including administration.

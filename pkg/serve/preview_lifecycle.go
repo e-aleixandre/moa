@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
@@ -59,15 +60,20 @@ func (globalPreviewStore) Save(s PreviewSettings) error {
 
 // PreviewController owns the lifetime of the Live Preview listener.
 //
-// The listener is created on demand — when someone actually loads a URL in the
-// preview panel — and destroyed on demand. With no preview in use Moa opens no
-// extra port at all, which is exactly the posture of a Moa started without the
-// preview flags. That is the whole point: turning the preview on must not cost
-// a restart of a server that is running six agent sessions.
+// The listener is created on demand — when someone first loads a URL in the
+// preview panel — and then stays up for every browser until Moa stops or the
+// port changes. Closing a panel only concerns that browser: taking the port
+// down with it cut the preview another device was using, and raced the next
+// open. A Moa nobody previewed with still opens no extra port, and turning the
+// preview on never costs a restart.
 type PreviewController struct {
 	moaPort      int
 	allowedHosts []string
 	store        PreviewStore
+
+	// devices answers whether a paired device is still paired; the proxy
+	// asks on every request so a revoked device is shut out at once.
+	devices atomic.Pointer[deviceStore]
 
 	mu         sync.Mutex
 	settings   PreviewSettings
@@ -77,6 +83,9 @@ type PreviewController struct {
 	listener   net.Listener
 	activePort int
 	activeURL  string
+
+	sessionMu   sync.Mutex
+	sessionURLs map[string]previewSessionURL
 }
 
 // NewPreviewController loads the remembered public URL and port. A store that
@@ -189,7 +198,10 @@ func (c *PreviewController) Activate(publicURL string, port int) (*PreviewProxy,
 	}
 
 	if c.proxy != nil {
-		if c.activeURL == origin && c.activePort == port {
+		// Each browser reaches the listener through its own address; only a
+		// different port needs a different listener.
+		if c.activePort == port {
+			c.activeURL = origin
 			return c.proxy, false, nil
 		}
 		c.stopLocked()
@@ -200,6 +212,7 @@ func (c *PreviewController) Activate(publicURL string, port int) (*PreviewProxy,
 		return nil, false, fmt.Errorf("port %d is not available for the preview proxy: %w", port, err)
 	}
 	proxy := NewPreviewProxy(origin, c.moaPort, port)
+	proxy.deviceActive = c.deviceActive
 	server := &http.Server{
 		Handler:           proxy.ProtectedHandler(c.allowedHosts),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -234,8 +247,9 @@ func (c *PreviewController) remember(port int) {
 }
 
 // Deactivate tears the listener down and severs everything in flight: pending
-// upstream dials, established upstream connections, and any client connection
-// (including HMR websocket upgrades) still parked on the listener.
+// upstream dials, upstream requests, and any client connection (including HMR
+// websocket upgrades) still parked on the listener. It is the shutdown and
+// port-change path; closing one browser's panel does not get here.
 func (c *PreviewController) Deactivate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -255,8 +269,8 @@ func (c *PreviewController) stopLocked() {
 	if c.proxy == nil {
 		return
 	}
-	// Upstream first: Close cancels in-progress dials and drops every tracked
-	// connection, so no late dial can outlive the shutdown.
+	// Upstream first: Close cancels every target, which ends its requests and
+	// in-progress dials, so no late dial can outlive the shutdown.
 	c.proxy.Close()
 	// The listener is closed directly as well as through the server. Close only
 	// closes listeners Serve has already registered, and Serve runs on another
@@ -282,4 +296,25 @@ func portFromOrigin(origin string) int {
 		}
 	}
 	return 0
+}
+
+// attachDevices ties every paired device's previews to its pairing: each
+// request checks the device is still active, and revoking or expiring it ends
+// its targets and the connections they hold.
+func (c *PreviewController) attachDevices(devices *deviceStore) {
+	if c == nil || devices == nil {
+		return
+	}
+	c.devices.Store(devices)
+	devices.addOnDeactivate(func(id string) error {
+		if proxy := c.Proxy(); proxy != nil {
+			proxy.dropDevice(id)
+		}
+		return nil
+	})
+}
+
+func (c *PreviewController) deviceActive(id string) bool {
+	devices := c.devices.Load()
+	return devices != nil && devices.isActive(id)
 }

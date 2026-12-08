@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,21 +24,47 @@ import (
 //go:embed frontend/src/components/LivePreview/inspector.js
 var previewInspector []byte
 
-const previewHTMLPrefix = 64 << 10
-const previewAuthCookie = "moa_preview_auth"
+const (
+	previewAuthCookie = "moa_preview_auth"
+	// previewTargetCookie names the browser's target ("<id>.<origin tag>").
+	// It is not a credential: the auth cookie is. Because cookies ignore
+	// ports, Moa's own API on the same host also receives it, which is how a
+	// browser's next activation replaces its own target and nobody else's.
+	previewTargetCookie = "moa_preview_target"
+	previewMaxTargets   = 32
+	previewTargetIdle   = 24 * time.Hour
+)
 
+// previewTarget is one browser's preview: the upstream it points at and the
+// credentials that reach it. A target is immutable once published except for
+// capability and lastUsed, which the proxy guards; replacing a target swaps
+// in a new value under the same id and cancels the old one.
 type previewTarget struct {
+	id string
 	// url is the upstream origin only. Whatever path the user typed lives in
 	// initial: joining it to every proxied request turned /page.html into
 	// /page.html/ for upstreams that serve files.
-	url             *url.URL
-	initial         previewInitial
-	aliases         []string
-	ips             []net.IP
-	port            string
-	generation      uint64
-	cookieNamespace string
-	parentOrigin    string
+	url          *url.URL
+	initial      previewInitial
+	aliases      []string
+	ips          []net.IP
+	port         string
+	parentOrigin string
+	// publicURL is how the browser that created the target reaches the
+	// listener: each device derives its own from its own host.
+	publicURL string
+	secure    bool
+	owner     string
+	// deviceID is set when a paired device created the target: the target
+	// lives only while that device is paired (SEC-06).
+	deviceID   string
+	authSecret string
+	ctx        context.Context
+	cancel     context.CancelFunc
+
+	// Guarded by PreviewProxy.mu.
+	capability string
+	lastUsed   time.Time
 }
 
 // previewInitial is the first page the iframe opens, taken from the URL the
@@ -52,69 +77,53 @@ type previewDialPlanKey struct{}
 type previewDialPlan struct {
 	ips  []net.IP
 	port string
-	gen  uint64
+	ctx  context.Context // the target's lifetime
 }
 
-// PreviewProxy is the single, switchable upstream exposed by the preview port.
-// It owns one bounded transport; targets are validated and pinned at dial time.
+type previewTargetContextKey struct{}
+
+// PreviewProxy serves every browser's preview from one listener. It owns one
+// bounded transport; targets are validated and pinned at dial time.
 type PreviewProxy struct {
-	publicURL  string
+	publicURL  string // default for targets that do not bring their own
 	moaPort    int
 	listenPort int
-	capability string
-	authSecret string
-	secure     bool
 	transport  *http.Transport
 	resolve    func(string) ([]net.IP, error)
 	localIPs   func() ([]net.IP, error)
 	dial       func(context.Context, string, string) (net.Conn, error)
-	// closed is cancelled by Close. Dials in flight watch it, so shutting the
-	// proxy down cannot leave a connection being opened to the old target.
+	// deviceActive answers whether a paired device is still paired. Without it
+	// a device's target is refused: failing closed is the point of SEC-06.
+	deviceActive func(string) bool
+	now          func() time.Time
+	// closeCtx is cancelled by Close. Dials in flight watch it, so shutting the
+	// proxy down cannot leave a connection being opened to an old target.
 	closeCtx    context.Context
 	closeCancel context.CancelFunc
 
-	mu              sync.RWMutex
-	target          *previewTarget
-	generation      uint64
-	cookieNamespace string
-	connections     map[uint64]map[net.Conn]struct{}
-	clearPending    bool
-	closed          bool
+	mu      sync.Mutex
+	targets map[string]*previewTarget
+	latest  *previewTarget
+	closed  bool
 }
 
 func NewPreviewProxy(publicURL string, moaPort, listenPort int) *PreviewProxy {
-	capability, err := newPreviewSecret()
-	if err != nil {
-		panic(fmt.Sprintf("preview capability: %v", err))
-	}
-	authSecret, err := newPreviewSecret()
-	if err != nil {
-		panic(fmt.Sprintf("preview authentication: %v", err))
-	}
-	cookieNamespace, err := newPreviewSecret()
-	if err != nil {
-		panic(fmt.Sprintf("preview cookie namespace: %v", err))
-	}
 	closeCtx, closeCancel := context.WithCancel(context.Background())
 	p := &PreviewProxy{
 		publicURL: strings.TrimRight(publicURL, "/"), moaPort: moaPort, listenPort: listenPort,
-		capability: capability, authSecret: authSecret, cookieNamespace: cookieNamespace, resolve: net.LookupIP, localIPs: localInterfaceIPs,
-		connections: make(map[uint64]map[net.Conn]struct{}),
-		closeCtx:    closeCtx,
-		closeCancel: closeCancel,
-	}
-	if u, err := url.Parse(p.publicURL); err == nil {
-		p.secure = u.Scheme == "https"
+		resolve: net.LookupIP, localIPs: localInterfaceIPs, now: time.Now,
+		targets:  make(map[string]*previewTarget),
+		closeCtx: closeCtx, closeCancel: closeCancel,
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil // Never let environment proxy settings bypass the validated dial.
 	tr.DisableCompression = true
 	tr.MaxIdleConns = 32
 	tr.MaxIdleConnsPerHost = 8
-	tr.MaxConnsPerHost = 16
+	tr.MaxConnsPerHost = 64
 	tr.IdleConnTimeout = 30 * time.Second
 	tr.TLSHandshakeTimeout = 10 * time.Second
-	tr.ResponseHeaderTimeout = 20 * time.Second
+	tr.ResponseHeaderTimeout = 30 * time.Second
 	tr.ExpectContinueTimeout = time.Second
 	p.dial = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	tr.DialContext = p.dialContext
@@ -132,65 +141,246 @@ func newPreviewSecret() (string, error) {
 
 func (p *PreviewProxy) PublicURL() string { return p.publicURL }
 
-// PreviewURL is a one-hop capability URL. The listener exchanges it for an
-// HttpOnly cookie and redirects to a clean URL, so the app never receives it.
-func (p *PreviewProxy) PreviewURL() string {
-	u, err := url.Parse(p.publicURL)
+// previewTargetSpec is one activation request.
+type previewTargetSpec struct {
+	raw          string
+	aliases      []string
+	parentOrigin string
+	publicURL    string
+	owner        string
+	deviceID     string
+	// replace is the id of the browser's previous target. It is honoured only
+	// when that target belongs to the same owner.
+	replace string
+}
+
+// SetTarget points the most recent owner target at raw (tests and the single-
+// browser path); browsers go through addTarget with their own identity.
+func (p *PreviewProxy) SetTarget(raw string, aliases []string) error {
+	return p.setTarget(raw, aliases, p.publicURL)
+}
+
+func (p *PreviewProxy) setTarget(raw string, aliases []string, parentOrigin string) error {
+	replace := ""
+	if t := p.latestTarget(); t != nil {
+		replace = t.id
+	}
+	_, err := p.addTarget(previewTargetSpec{raw: raw, aliases: aliases, parentOrigin: parentOrigin, owner: "owner", replace: replace})
+	return err
+}
+
+func (p *PreviewProxy) addTarget(spec previewTargetSpec) (*previewTarget, error) {
+	u, err := url.Parse(spec.raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return nil, errors.New("target must be an absolute http(s) URL")
+	}
+	parent, err := normalizedOrigin(spec.parentOrigin)
 	if err != nil {
+		return nil, errors.New("parent origin must be an absolute URL")
+	}
+	publicURL := spec.publicURL
+	if publicURL == "" {
+		publicURL = p.publicURL
+	}
+	public, err := normalizedOrigin(publicURL)
+	if err != nil {
+		return nil, errors.New("the preview address must be an absolute http(s) URL")
+	}
+	ips, port, err := p.validateTarget(u)
+	if err != nil {
+		return nil, err
+	}
+	capability, err := newPreviewSecret()
+	if err != nil {
+		return nil, fmt.Errorf("preview capability: %w", err)
+	}
+	authSecret, err := newPreviewSecret()
+	if err != nil {
+		return nil, fmt.Errorf("preview authentication: %w", err)
+	}
+	id, err := newPreviewSecret()
+	if err != nil {
+		return nil, fmt.Errorf("preview target: %w", err)
+	}
+	id = id[:22]
+	clean := make([]string, 0, len(spec.aliases))
+	for _, a := range spec.aliases {
+		x, e := url.Parse(a)
+		if e == nil && (x.Scheme == "http" || x.Scheme == "https") && x.Host != "" && x.User == nil {
+			clean = append(clean, x.Scheme+"://"+x.Host)
+		}
+	}
+	owner := spec.owner
+	if owner == "" {
+		owner = "owner"
+	}
+	ctx, cancel := context.WithCancel(p.closeCtx)
+	t := &previewTarget{
+		url:     &url.URL{Scheme: u.Scheme, Host: u.Host},
+		initial: previewInitial{path: sameOriginPath(u.EscapedPath()), query: u.RawQuery, fragment: u.EscapedFragment()},
+		aliases: clean, ips: ips, port: port, parentOrigin: parent,
+		publicURL: public, secure: strings.HasPrefix(public, "https:"),
+		owner: owner, deviceID: spec.deviceID,
+		capability: capability, authSecret: authSecret,
+		ctx: ctx, cancel: cancel,
+	}
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		cancel()
+		return nil, errors.New("the preview proxy is no longer running")
+	}
+	now := p.now()
+	t.lastUsed = now
+	var dropped []*previewTarget
+	if old := p.targets[spec.replace]; old != nil && old.owner == owner && old.deviceID == spec.deviceID {
+		id = old.id
+		dropped = append(dropped, old)
+	}
+	t.id = id
+	p.targets[id] = t
+	p.latest = t
+	for key, other := range p.targets {
+		if other != t && now.Sub(other.lastUsed) > previewTargetIdle {
+			dropped = append(dropped, other)
+			delete(p.targets, key)
+		}
+	}
+	for len(p.targets) > previewMaxTargets {
+		var oldest *previewTarget
+		for _, other := range p.targets {
+			if other != t && (oldest == nil || other.lastUsed.Before(oldest.lastUsed)) {
+				oldest = other
+			}
+		}
+		dropped = append(dropped, oldest)
+		delete(p.targets, oldest.id)
+	}
+	p.mu.Unlock()
+	for _, old := range dropped {
+		old.cancel()
+	}
+	return t, nil
+}
+
+// latestTarget is the most recently activated live target, if any.
+func (p *PreviewProxy) latestTarget() *previewTarget {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.latest != nil && p.targets[p.latest.id] == p.latest {
+		return p.latest
+	}
+	return nil
+}
+
+// targetFor is the target a browser is looking at: the one its cookie names
+// when that belongs to the same owner, else the owner's most recent one.
+func (p *PreviewProxy) targetFor(owner, cookieID string) *previewTarget {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if t := p.targets[cookieID]; t != nil && t.owner == owner {
+		return t
+	}
+	var best *previewTarget
+	for _, t := range p.targets {
+		if t.owner == owner && (best == nil || t.lastUsed.After(best.lastUsed)) {
+			best = t
+		}
+	}
+	return best
+}
+
+func (p *PreviewProxy) targetCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.targets)
+}
+
+// dropDevice ends every target a device created: the device was revoked or
+// expired. Cancelling a target severs its requests and WebSockets in flight.
+func (p *PreviewProxy) dropDevice(deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	p.mu.Lock()
+	var dropped []*previewTarget
+	for key, t := range p.targets {
+		if t.deviceID == deviceID {
+			dropped = append(dropped, t)
+			delete(p.targets, key)
+		}
+	}
+	p.mu.Unlock()
+	for _, t := range dropped {
+		t.cancel()
+	}
+}
+
+func (p *PreviewProxy) removeTarget(t *previewTarget) {
+	p.mu.Lock()
+	if p.targets[t.id] == t {
+		delete(p.targets, t.id)
+	}
+	p.mu.Unlock()
+	t.cancel()
+}
+
+// PreviewURL is the most recent target's capability URL.
+func (p *PreviewProxy) PreviewURL() string {
+	t := p.latestTarget()
+	if t == nil {
 		return p.publicURL
 	}
-	p.mu.RLock()
-	capability := p.capability
-	var initial previewInitial
-	if p.target != nil {
-		initial = p.target.initial
+	return p.previewURLFor(t)
+}
+
+// previewURLFor is a one-hop capability URL. The listener exchanges it for
+// HttpOnly cookies and redirects to a clean URL, so the app never receives it.
+// Once the capability is spent it is the plain first-page URL.
+func (p *PreviewProxy) previewURLFor(t *previewTarget) string {
+	p.mu.Lock()
+	capability := t.capability
+	p.mu.Unlock()
+	u, err := url.Parse(t.publicURL)
+	if err != nil {
+		return t.publicURL
 	}
-	p.mu.RUnlock()
 	u.Path, u.RawPath = "", ""
-	if initial.path != "" {
-		u.RawPath = initial.path
-		u.Path, _ = url.PathUnescape(initial.path)
+	if t.initial.path != "" {
+		u.RawPath = t.initial.path
+		u.Path, _ = url.PathUnescape(t.initial.path)
 	}
-	u.RawQuery = initial.query
-	u.RawFragment = initial.fragment
-	u.Fragment, _ = url.PathUnescape(initial.fragment)
+	u.RawQuery = t.initial.query
+	u.RawFragment = t.initial.fragment
+	u.Fragment, _ = url.PathUnescape(t.initial.fragment)
+	// A preview_token the user typed must never stand in for the capability.
+	u.RawQuery = withoutPreviewToken(u.RawQuery)
 	if capability == "" {
 		return u.String()
 	}
-	// A preview_token the user typed must never stand in for the capability.
-	u.RawQuery = withoutPreviewToken(u.RawQuery)
 	if u.RawQuery != "" {
 		u.RawQuery += "&"
 	}
-	u.RawQuery += "preview_token=" + url.QueryEscape(capability)
+	u.RawQuery += "preview_token=" + url.QueryEscape(t.id+"."+capability)
 	return u.String()
 }
 
-// Close makes the proxy permanently unusable: dials in flight are cancelled,
-// every tracked upstream connection is dropped, and a dial that completes after
-// this point is closed instead of handed back. Deactivating the preview must
-// not leave a single connection to the previewed app alive.
+// Close makes the proxy permanently unusable: every target is cancelled, dials
+// in flight are abandoned, and a dial that completes after this point is closed
+// instead of handed back.
 func (p *PreviewProxy) Close() {
 	p.mu.Lock()
 	p.closed = true
-	p.capability, p.authSecret = "", ""
+	targets := p.targets
+	p.targets = make(map[string]*previewTarget)
+	p.latest = nil
 	p.mu.Unlock()
+	for _, t := range targets {
+		t.cancel()
+	}
 	p.closeCancel()
 	p.transport.CloseIdleConnections()
-	p.closeGenerations(^uint64(0))
-}
-
-func (p *PreviewProxy) targetSnapshot() *previewTarget {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if p.target == nil {
-		return nil
-	}
-	out := *p.target
-	out.url = cloneURL(p.target.url)
-	out.aliases = append([]string(nil), p.target.aliases...)
-	out.ips = append([]net.IP(nil), p.target.ips...)
-	return &out
 }
 
 // reachable reports whether the dev server accepts a TCP connection right now.
@@ -221,58 +411,22 @@ func (t *previewTarget) typedURL() string {
 	return u.String()
 }
 
-func cloneURL(u *url.URL) *url.URL { v := *u; return &v }
+func (t *previewTarget) origin() string { return t.url.Scheme + "://" + t.url.Host }
 
-func (p *PreviewProxy) SetTarget(raw string, aliases []string) error {
-	return p.setTarget(raw, aliases, p.publicURL)
+// originTag identifies the upstream origin in the target cookie without
+// naming it: the next activation compares it to decide whether the app
+// changed, which survives a Moa restart because it lives in the browser.
+func (t *previewTarget) originTag() string {
+	sum := sha256.Sum256([]byte(t.origin()))
+	return base64.RawURLEncoding.EncodeToString(sum[:9])
 }
-func (p *PreviewProxy) setTarget(raw string, aliases []string, parentOrigin string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
-		return errors.New("target must be an absolute http(s) URL")
+
+// public is the address the browser uses for this target.
+func (p *PreviewProxy) public(t *previewTarget) string {
+	if t.publicURL != "" {
+		return t.publicURL
 	}
-	parent, err := normalizedOrigin(parentOrigin)
-	if err != nil {
-		return errors.New("parent origin must be an absolute URL")
-	}
-	ips, port, err := p.validateTarget(u)
-	if err != nil {
-		return err
-	}
-	initial := previewInitial{path: sameOriginPath(u.EscapedPath()), query: u.RawQuery, fragment: u.EscapedFragment()}
-	origin := &url.URL{Scheme: u.Scheme, Host: u.Host}
-	capability, err := newPreviewSecret()
-	if err != nil {
-		return fmt.Errorf("preview capability: %w", err)
-	}
-	authSecret, err := newPreviewSecret()
-	if err != nil {
-		return fmt.Errorf("preview authentication: %w", err)
-	}
-	clean := make([]string, 0, len(aliases))
-	for _, a := range aliases {
-		x, e := url.Parse(a)
-		if e == nil && (x.Scheme == "http" || x.Scheme == "https") && x.Host != "" && x.User == nil {
-			clean = append(clean, x.Scheme+"://"+x.Host)
-		}
-	}
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return errors.New("the preview proxy is no longer running")
-	}
-	oldGeneration := p.generation
-	p.generation++
-	p.target = &previewTarget{url: origin, initial: initial, aliases: clean, ips: ips, port: port, generation: p.generation, cookieNamespace: p.cookieNamespace, parentOrigin: parent}
-	p.capability = capability
-	p.authSecret = authSecret
-	p.clearPending = true
-	p.mu.Unlock()
-	if oldGeneration != 0 {
-		p.closeGenerations(oldGeneration)
-	}
-	p.transport.CloseIdleConnections()
-	return nil
+	return p.publicURL
 }
 
 func normalizedOrigin(raw string) (string, error) {
@@ -324,6 +478,7 @@ func (p *PreviewProxy) validateTarget(u *url.URL) ([]net.IP, string, error) {
 	}
 	return ips, port, nil
 }
+
 func allowedPreviewIP(ip net.IP) bool {
 	if ip == nil || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return false
@@ -334,6 +489,7 @@ func allowedPreviewIP(ip net.IP) bool {
 	}
 	return ip.IsLoopback() || ip.IsPrivate() || (ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 0x40)
 }
+
 func localInterfaceIPs() ([]net.IP, error) {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
@@ -395,23 +551,80 @@ func previewReferrerPolicy(next http.Handler) http.Handler {
 	})
 }
 
+// previewTargetCookieValue reads the browser's target cookie: its id and the
+// tag of the origin it last opened.
+func previewTargetCookieValue(r *http.Request) (id, tag string) {
+	c, err := r.Cookie(previewTargetCookie)
+	if err != nil {
+		return "", ""
+	}
+	id, tag, _ = strings.Cut(c.Value, ".")
+	return id, tag
+}
+
 func (p *PreviewProxy) requireCapability(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie(previewAuthCookie); err == nil && p.validAuthCookie(c.Value) {
+		cookieID, previousTag := previewTargetCookieValue(r)
+		if token := r.URL.Query().Get("preview_token"); token != "" {
+			if t, ok := p.exchangeCapability(token); ok {
+				if !p.deviceAllowed(t) {
+					p.removeTarget(t)
+					writePreviewProblem(w, http.StatusForbidden, previewRevokedProblem())
+					return
+				}
+				http.SetCookie(w, &http.Cookie{Name: previewAuthCookie, Value: t.authSecret, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: t.secure})
+				http.SetCookie(w, &http.Cookie{Name: previewTargetCookie, Value: t.id + "." + t.originTag(), Path: "/", MaxAge: 30 * 24 * 3600, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: t.secure})
+				// Reopening the same app keeps its session and storage. Another
+				// app must not inherit them: it would receive the first app's
+				// cookies and read its localStorage on the same proxy origin.
+				if previousTag != t.originTag() {
+					clearPreviousApp(w, r, t.secure)
+				}
+				redirectWithoutPreviewToken(w, r)
+				return
+			}
+		}
+		t, status := p.authenticate(r, cookieID)
+		switch status {
+		case http.StatusOK:
 			if r.URL.Query().Has("preview_token") {
 				redirectWithoutPreviewToken(w, r)
 				return
 			}
-			next.ServeHTTP(w, r)
-			return
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), previewTargetContextKey{}, t)))
+		case http.StatusForbidden:
+			writePreviewProblem(w, http.StatusForbidden, previewRevokedProblem())
+		default:
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 		}
-		if authSecret, ok := p.exchangeCapability(r.URL.Query().Get("preview_token")); ok {
-			http.SetCookie(w, &http.Cookie{Name: previewAuthCookie, Value: authSecret, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: p.secure})
-			redirectWithoutPreviewToken(w, r)
-			return
-		}
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	})
+}
+
+// clearPreviousApp expires every cookie the browser sent that is not Moa's
+// and asks it to drop storage and cache for the proxy origin. Cookies are
+// left out of Clear-Site-Data on purpose: they are shared by every port of
+// this host, Moa's own login included.
+func clearPreviousApp(w http.ResponseWriter, r *http.Request, secure bool) {
+	w.Header().Set("Clear-Site-Data", `"storage", "cache"`)
+	seen := map[string]bool{}
+	for _, c := range r.Cookies() {
+		// Older Moa stored app cookies as moa_preview_<namespace>_<name>; they
+		// are dead weight now and go with the rest.
+		legacy := strings.HasPrefix(c.Name, "moa_preview_") && c.Name != previewAuthCookie && c.Name != previewTargetCookie
+		if (reservedPreviewCookie(c.Name) && !legacy) || seen[c.Name] {
+			continue
+		}
+		seen[c.Name] = true
+		http.SetCookie(w, &http.Cookie{Name: c.Name, Value: "", Path: "/", MaxAge: -1, Secure: secure})
+	}
+}
+
+// reservedPreviewCookie names Moa's own cookies. Cookies ignore ports, so the
+// browser sends Moa's login to the preview port as well: none of these may
+// reach the previewed app, and the app may not set them.
+func reservedPreviewCookie(name string) bool {
+	n := strings.ToLower(name)
+	return strings.HasPrefix(n, "moa_") || strings.HasPrefix(n, "__host-moa_") || strings.HasPrefix(n, "__secure-moa_")
 }
 
 // sameOriginPath makes a path safe to put after our own origin: a leading run
@@ -455,61 +668,133 @@ func redirectWithoutPreviewToken(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusFound)
 }
 
-func (p *PreviewProxy) validAuthCookie(value string) bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	// An empty secret means the proxy was closed (or never issued one): an empty
-	// cookie must never compare equal to it.
-	if p.authSecret == "" {
-		return false
+// authenticate finds the target the auth cookie opens: the one the target
+// cookie names, or — for a browser that has only the auth cookie — any target
+// whose secret it matches.
+func (p *PreviewProxy) authenticate(r *http.Request, cookieID string) (*previewTarget, int) {
+	c, err := r.Cookie(previewAuthCookie)
+	if err != nil || c.Value == "" {
+		return nil, http.StatusUnauthorized
 	}
-	return subtle.ConstantTimeCompare([]byte(value), []byte(p.authSecret)) == 1
+	p.mu.Lock()
+	var found *previewTarget
+	if t := p.targets[cookieID]; t != nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(t.authSecret)) == 1 {
+		found = t
+	} else {
+		for _, t := range p.targets {
+			if subtle.ConstantTimeCompare([]byte(c.Value), []byte(t.authSecret)) == 1 {
+				found = t
+				break
+			}
+		}
+	}
+	if found != nil {
+		found.lastUsed = p.now()
+	}
+	p.mu.Unlock()
+	if found == nil {
+		return nil, http.StatusUnauthorized
+	}
+	if !p.deviceAllowed(found) {
+		p.removeTarget(found)
+		return nil, http.StatusForbidden
+	}
+	return found, http.StatusOK
 }
 
-func (p *PreviewProxy) exchangeCapability(token string) (string, bool) {
+func (p *PreviewProxy) deviceAllowed(t *previewTarget) bool {
+	if t.deviceID == "" {
+		return true
+	}
+	return p.deviceActive != nil && p.deviceActive(t.deviceID)
+}
+
+// exchangeCapability spends a one-hop "<id>.<capability>" token.
+func (p *PreviewProxy) exchangeCapability(token string) (*previewTarget, bool) {
+	id, capability, ok := strings.Cut(token, ".")
+	if !ok || capability == "" {
+		return nil, false
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if token == "" || p.capability == "" || subtle.ConstantTimeCompare([]byte(token), []byte(p.capability)) != 1 {
-		return "", false
+	t := p.targets[id]
+	if t == nil || t.capability == "" || subtle.ConstantTimeCompare([]byte(capability), []byte(t.capability)) != 1 {
+		return nil, false
 	}
-	p.capability = ""
-	return p.authSecret, true
+	t.capability = ""
+	t.lastUsed = p.now()
+	return t, true
 }
 
 func (p *PreviewProxy) serve(w http.ResponseWriter, r *http.Request) {
-	target := p.targetSnapshot()
+	target, _ := r.Context().Value(previewTargetContextKey{}).(*previewTarget)
 	if target == nil {
-		http.Error(w, "No preview target is configured. Change destination in moa.", http.StatusBadGateway)
+		// Only the unauthenticated Handler (tests, embedding) gets here; the
+		// protected handler always names the browser's own target.
+		target = p.latestTarget()
+	}
+	if target == nil {
+		writePreviewProblem(w, http.StatusBadGateway, previewProblem{
+			Title:  "No preview is open",
+			Detail: "Open Live Preview in moa and enter your app's address.",
+		})
 		return
 	}
-	p.mu.Lock()
-	clear := p.clearPending
-	p.clearPending = false
-	p.mu.Unlock()
-	proxy := &httputil.ReverseProxy{Transport: p.transport}
+	// The request lives no longer than its target: replacing the target, a
+	// revoked device or shutdown cancels it, WebSocket upgrades included.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(target.ctx, cancel)()
+	r = r.WithContext(ctx)
+
+	public := p.public(target)
+	proxy := &httputil.ReverseProxy{Transport: p.transport, FlushInterval: -1}
 	proxy.Rewrite = func(pr *httputil.ProxyRequest) {
 		pr.SetURL(target.url)
-		pr.Out = pr.Out.WithContext(context.WithValue(pr.Out.Context(), previewDialPlanKey{}, previewDialPlan{ips: target.ips, port: target.port, gen: target.generation}))
-		pr.Out.Host = "localhost"
-		if target.url.Port() != "" {
-			pr.Out.Host += ":" + target.url.Port()
-		}
+		pr.Out = pr.Out.WithContext(context.WithValue(pr.Out.Context(), previewDialPlanKey{}, previewDialPlan{ips: target.ips, port: target.port, ctx: target.ctx}))
+		// Dev servers check Host (Vite's allowedHosts, Next's origin checks):
+		// they see the address the user typed, as if opened directly.
+		pr.Out.Host = target.url.Host
+		// Bodies are rewritten, so they must arrive uncompressed.
 		pr.Out.Header.Del("Accept-Encoding")
-		pr.Out.Header.Del("Authorization")
-		filterRequestCookies(pr.Out, target.cookieNamespace, target.generation)
-		pr.Out.Header.Set("X-Forwarded-Proto", target.url.Scheme)
+		if moaAuthorization(pr.Out.Header.Get("Authorization")) {
+			pr.Out.Header.Del("Authorization")
+		}
+		filterRequestCookies(pr.Out)
+		if strings.HasPrefix(public, "https:") {
+			pr.Out.Header.Set("X-Forwarded-Proto", "https")
+		} else {
+			pr.Out.Header.Set("X-Forwarded-Proto", "http")
+		}
 		pr.Out.Header.Set("X-Forwarded-Host", r.Host)
+		// HMR sockets (Vite, Next) refuse foreign origins: the upgrade comes
+		// from the proxy's origin, so present the app's own.
+		if pr.In.Header.Get("Upgrade") != "" && pr.Out.Header.Get("Origin") != "" {
+			pr.Out.Header.Set("Origin", target.origin())
+		}
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
-		if clear {
-			resp.Header.Set("Clear-Site-Data", `"storage", "cache"`)
-		}
 		return p.rewriteResponse(resp, target)
 	}
-	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
-		http.Error(w, "The preview server is unavailable. Change destination in moa.", http.StatusBadGateway)
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		if r.Context().Err() != nil && target.ctx.Err() == nil {
+			return // the browser went away; nobody is left to read a page
+		}
+		problem, status := previewUpstreamProblem(err, target)
+		writePreviewProblem(w, status, problem)
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// moaAuthorization reports Moa's own device or voice credential. The native
+// app may attach it to every request to this host; it must not reach the
+// previewed app. Any other Authorization header is the app's own and passes.
+func moaAuthorization(header string) bool {
+	if _, ok := parseDeviceAuthorization(header); ok {
+		return true
+	}
+	_, ok := parseVoiceAuthorization(header)
+	return ok
 }
 
 func (p *PreviewProxy) dialContext(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -517,81 +802,34 @@ func (p *PreviewProxy) dialContext(ctx context.Context, network, _ string) (net.
 	if !ok || len(plan.ips) == 0 {
 		return nil, errors.New("preview target was not validated")
 	}
-	// A dial started just before Deactivate must not complete afterwards: tie
-	// its lifetime to the proxy's, not only to the request's.
+	// A dial must not outlive its target or the proxy: a connection opened
+	// after the target was replaced or shut down is closed, not handed back.
 	dialCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(p.closeCtx, cancel)()
+	if plan.ctx != nil {
+		defer context.AfterFunc(plan.ctx, cancel)()
+	}
 	var last error
 	for _, ip := range plan.ips {
 		conn, err := p.dial(dialCtx, network, net.JoinHostPort(ip.String(), plan.port))
 		if err == nil {
-			tracked, current := p.trackConnection(plan.gen, conn)
-			if !current {
+			if dialCtx.Err() != nil || p.closeCtx.Err() != nil || (plan.ctx != nil && plan.ctx.Err() != nil) {
 				_ = conn.Close()
 				return nil, errors.New("the preview target changed or was turned off while connecting")
 			}
-			return tracked, nil
+			return conn, nil
 		}
 		last = err
 	}
 	return nil, last
 }
 
-type trackedPreviewConn struct {
-	net.Conn
-	p    *PreviewProxy
-	gen  uint64
-	once sync.Once
-}
-
-func (c *trackedPreviewConn) Close() error {
-	err := c.Conn.Close()
-	c.once.Do(func() { c.p.untrackConnection(c.gen, c) })
-	return err
-}
-func (p *PreviewProxy) trackConnection(gen uint64, conn net.Conn) (net.Conn, bool) {
-	c := &trackedPreviewConn{Conn: conn, p: p, gen: gen}
-	p.mu.Lock()
-	if gen != p.generation || p.closed {
-		p.mu.Unlock()
-		return nil, false
-	}
-	if p.connections[gen] == nil {
-		p.connections[gen] = make(map[net.Conn]struct{})
-	}
-	p.connections[gen][c] = struct{}{}
-	p.mu.Unlock()
-	return c, true
-}
-func (p *PreviewProxy) untrackConnection(gen uint64, conn net.Conn) {
-	p.mu.Lock()
-	delete(p.connections[gen], conn)
-	p.mu.Unlock()
-}
-func (p *PreviewProxy) closeGenerations(through uint64) {
-	p.mu.Lock()
-	var closeList []net.Conn
-	for gen, conns := range p.connections {
-		if gen <= through {
-			for c := range conns {
-				closeList = append(closeList, c)
-			}
-			delete(p.connections, gen)
-		}
-	}
-	p.mu.Unlock()
-	for _, c := range closeList {
-		_ = c.Close()
-	}
-}
-
-func filterRequestCookies(r *http.Request, namespace string, generation uint64) {
-	prefix := previewCookiePrefix(namespace, generation)
+func filterRequestCookies(r *http.Request) {
 	var keep []string
 	for _, c := range r.Cookies() {
-		if strings.HasPrefix(c.Name, prefix) {
-			keep = append(keep, strings.TrimPrefix(c.Name, prefix)+"="+c.Value)
+		if !reservedPreviewCookie(c.Name) {
+			keep = append(keep, c.Name+"="+c.Value)
 		}
 	}
 	r.Header.Del("Cookie")
@@ -599,18 +837,14 @@ func filterRequestCookies(r *http.Request, namespace string, generation uint64) 
 		r.Header.Set("Cookie", strings.Join(keep, "; "))
 	}
 }
-func previewCookiePrefix(namespace string, generation uint64) string {
-	return "moa_preview_" + namespace + "_" + strconv.FormatUint(generation, 10) + "_"
-}
-
-var metaCSP = regexp.MustCompile(`(?is)<meta\b[^>]*\bhttp-equiv\s*=\s*(?:"content-security-policy"|'content-security-policy'|content-security-policy)[^>]*>`)
-var headTag = regexp.MustCompile(`(?is)<head\b[^>]*>`)
 
 func (p *PreviewProxy) rewriteResponse(resp *http.Response, target *previewTarget) error {
 	resp.Header.Del("X-Frame-Options")
 	resp.Header.Del("Content-Security-Policy")
 	resp.Header.Del("Content-Security-Policy-Report-Only")
-	resp.Header.Set("Content-Security-Policy", "frame-ancestors "+target.parentOrigin)
+	if target.parentOrigin != "" {
+		resp.Header.Set("Content-Security-Policy", "frame-ancestors "+target.parentOrigin)
+	}
 	if location := resp.Header.Get("Location"); location != "" {
 		if err := p.validateRedirect(location, target); err != nil {
 			return err
@@ -619,8 +853,8 @@ func (p *PreviewProxy) rewriteResponse(resp *http.Response, target *previewTarge
 	for _, h := range []string{"Location", "Refresh", "Link"} {
 		rewriteHeaderValues(resp.Header, h, func(v string) string { return p.rewrite(v, target) })
 	}
-	filterResponseCookies(resp.Header, target.cookieNamespace, target.generation, p.secure)
-	if resp.Body == nil || resp.Header.Get("Content-Encoding") != "" || resp.Request.Method == http.MethodHead || resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
+	filterResponseCookies(resp.Header, target.secure || strings.HasPrefix(p.public(target), "https:"))
+	if resp.Body == nil || resp.Header.Get("Content-Encoding") != "" || resp.Request.Method == http.MethodHead || resp.StatusCode == http.StatusSwitchingProtocols || resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
 		return nil
 	}
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
@@ -629,24 +863,13 @@ func (p *PreviewProxy) rewriteResponse(resp *http.Response, target *previewTarge
 		return nil
 	}
 
-	// URL rewriting still matters in large HTML: inline scripts and serialized
-	// state near the end can contain the upstream origin. Stream every textual
-	// body through bounded origin replacers rather than preserving the old 8 MiB
-	// all-or-nothing buffer. HTML alone needs a small prefix to place the
-	// inspector and remove meta CSP declarations. If a malformed document has no
-	// <head> in that prefix, injecting at byte zero is safer than making document
-	// size disable inspection. Memory is bounded by this prefix plus a small
-	// lookahead buffer per configured origin, never by the response size.
+	// Everything streams: origins are replaced with a lookahead of one origin,
+	// and HTML gets the inspector as soon as its <head> goes by, holding back
+	// at most an unfinished tag. A streamed SSR page or a slow first chunk is
+	// forwarded as it arrives instead of waiting for a prefix to fill.
 	body := io.Reader(resp.Body)
 	if strings.HasPrefix(ct, "text/html") {
-		prefix, err := io.ReadAll(io.LimitReader(resp.Body, previewHTMLPrefix))
-		if err != nil {
-			_ = resp.Body.Close()
-			return err
-		}
-		prefix = metaCSP.ReplaceAll(prefix, nil)
-		prefix = injectInspector(prefix, target.parentOrigin)
-		body = io.MultiReader(bytes.NewReader(prefix), resp.Body)
+		body = newHTMLInjectReader(body, target.parentOrigin)
 	}
 	resp.Body = &readerReadCloser{Reader: p.rewriteReader(body, target), Closer: resp.Body}
 	resp.ContentLength = -1
@@ -733,6 +956,7 @@ func (r *originReplaceReader) process(final bool) {
 	r.input = r.input[i:]
 	r.output = out
 }
+
 func rewriteHeaderValues(h http.Header, name string, rewrite func(string) string) {
 	values := h.Values(name)
 	if len(values) == 0 {
@@ -743,13 +967,20 @@ func rewriteHeaderValues(h http.Header, name string, rewrite func(string) string
 		h.Add(name, rewrite(v))
 	}
 }
+
+// previewRedirectError is an upstream redirect to an origin the target does
+// not cover. It is refused rather than followed through the proxy.
+type previewRedirectError struct{ origin string }
+
+func (e *previewRedirectError) Error() string { return "preview redirect left the validated target" }
+
 func (p *PreviewProxy) validateRedirect(location string, target *previewTarget) error {
 	u, err := url.Parse(location)
 	if err != nil || !u.IsAbs() {
 		return nil
 	}
 	origin := u.Scheme + "://" + u.Host
-	if origin == target.url.Scheme+"://"+target.url.Host {
+	if origin == target.origin() {
 		return nil
 	}
 	for _, alias := range target.aliases {
@@ -757,27 +988,57 @@ func (p *PreviewProxy) validateRedirect(location string, target *previewTarget) 
 			return nil
 		}
 	}
-	return errors.New("preview redirect left the validated target")
+	return &previewRedirectError{origin: origin}
 }
-func (p *PreviewProxy) rewrite(s string, target *previewTarget) string {
-	for _, origin := range rewriteOrigins(target) {
-		s = replaceOrigin(s, origin, p.publicURL)
-	}
-	return s
-}
-func (p *PreviewProxy) rewriteReader(r io.Reader, target *previewTarget) io.Reader {
-	for _, origin := range rewriteOrigins(target) {
-		r = &originReplaceReader{r: r, origin: []byte(origin), replacement: []byte(p.publicURL)}
-	}
-	return r
-}
-func rewriteOrigins(target *previewTarget) []string {
-	origins := []string{target.url.Scheme + "://" + target.url.Host}
+
+type originRewrite struct{ from, to string }
+
+// rewriteRules maps every spelling of the upstream origin — including the
+// ws:// and wss:// ones HMR clients embed — to the browser's proxy address.
+func (p *PreviewProxy) rewriteRules(target *previewTarget) []originRewrite {
+	public := p.public(target)
+	origins := []string{target.origin()}
 	if target.url.Port() != "" {
 		origins = append(origins, "http://localhost:"+target.url.Port(), "http://127.0.0.1:"+target.url.Port(), "http://[::1]:"+target.url.Port())
 	}
-	return append(origins, target.aliases...)
+	origins = append(origins, target.aliases...)
+	rules := make([]originRewrite, 0, 2*len(origins))
+	seen := map[string]bool{}
+	for _, o := range origins {
+		for _, rule := range []originRewrite{{o, public}, {websocketOrigin(o), websocketOrigin(public)}} {
+			if !seen[rule.from] {
+				seen[rule.from] = true
+				rules = append(rules, rule)
+			}
+		}
+	}
+	return rules
 }
+
+func websocketOrigin(origin string) string {
+	if rest, ok := strings.CutPrefix(origin, "https://"); ok {
+		return "wss://" + rest
+	}
+	if rest, ok := strings.CutPrefix(origin, "http://"); ok {
+		return "ws://" + rest
+	}
+	return origin
+}
+
+func (p *PreviewProxy) rewrite(s string, target *previewTarget) string {
+	for _, rule := range p.rewriteRules(target) {
+		s = replaceOrigin(s, rule.from, rule.to)
+	}
+	return s
+}
+
+func (p *PreviewProxy) rewriteReader(r io.Reader, target *previewTarget) io.Reader {
+	for _, rule := range p.rewriteRules(target) {
+		r = &originReplaceReader{r: r, origin: []byte(rule.from), replacement: []byte(rule.to)}
+	}
+	return r
+}
+
 func replaceOrigin(s, origin, replacement string) string {
 	var b strings.Builder
 	for from := 0; ; {
@@ -798,40 +1059,27 @@ func replaceOrigin(s, origin, replacement string) string {
 		from = end
 	}
 }
+
 func isOriginContinuation(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_'
 }
-func injectInspector(b []byte, parentOrigin string) []byte {
-	if bytes.Contains(b, []byte("/__moa/inspector.js")) {
-		return b
-	}
-	tag := []byte(`<script src="/__moa/inspector.js" data-moa-origin="` + parentOrigin + `"></script>`)
-	if loc := headTag.FindIndex(b); loc != nil {
-		return insertBytes(b, loc[1], tag)
-	}
-	return insertBytes(b, 0, tag)
-}
-func insertBytes(body []byte, at int, addition []byte) []byte {
-	out := make([]byte, 0, len(body)+len(addition))
-	out = append(out, body[:at]...)
-	out = append(out, addition...)
-	return append(out, body[at:]...)
-}
-func filterResponseCookies(h http.Header, namespace string, generation uint64, secure bool) {
+
+// filterResponseCookies passes the app's cookies under their own names, so
+// document.cookie and CSRF double-submit see exactly what the app set. Only
+// Moa's reserved names are dropped, and Domain goes because the proxy host is
+// not the app's.
+func filterResponseCookies(h http.Header, secure bool) {
 	out := []string{}
 	for _, v := range h.Values("Set-Cookie") {
 		parts := strings.Split(v, ";")
-		if len(parts) == 0 {
+		name, _, ok := strings.Cut(strings.TrimSpace(parts[0]), "=")
+		if !ok || reservedPreviewCookie(strings.TrimSpace(name)) {
 			continue
 		}
-		name, value, ok := strings.Cut(strings.TrimSpace(parts[0]), "=")
-		if !ok || strings.EqualFold(name, authCookieName) || strings.EqualFold(name, previewAuthCookie) {
-			continue
-		}
-		kept := []string{previewCookiePrefix(namespace, generation) + name + "=" + value}
+		kept := []string{strings.TrimSpace(parts[0])}
 		for _, part := range parts[1:] {
 			t := strings.TrimSpace(part)
-			if strings.HasPrefix(strings.ToLower(t), "domain=") {
+			if t == "" || strings.HasPrefix(strings.ToLower(t), "domain=") {
 				continue
 			}
 			kept = append(kept, t)
@@ -846,6 +1094,7 @@ func filterResponseCookies(h http.Header, namespace string, generation uint64, s
 		h.Add("Set-Cookie", v)
 	}
 }
+
 func containsAttr(parts []string, want string) bool {
 	for _, p := range parts {
 		if strings.EqualFold(p, want) {
@@ -853,93 +1102,4 @@ func containsAttr(parts []string, want string) bool {
 		}
 	}
 	return false
-}
-
-// handlePreviewTarget is the whole hot-activation surface.
-//
-// GET reports what is configured and what is actually listening. PUT with a
-// URL brings the listener up (creating it if needed) and points it at the dev
-// server; PUT with "enabled": false takes it down. Nothing about running state
-// is persisted: the listener exists only while a preview is in use.
-func handlePreviewTarget(c *PreviewController) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if c == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "supported": false})
-			return
-		}
-		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			status := c.Status()
-			out := map[string]any{
-				"enabled":        status.Enabled,
-				"supported":      true,
-				"public_url":     status.PublicURL,
-				"port":           status.Port,
-				"suggested_port": status.SuggestedPort,
-			}
-			if status.Error != "" {
-				out["error"] = status.Error
-			}
-			if proxy := c.Proxy(); proxy != nil {
-				out["preview_url"] = proxy.PreviewURL()
-				if t := proxy.targetSnapshot(); t != nil {
-					out["url"] = t.typedURL()
-					// ?probe=1 asks whether the dev server still answers, so the
-					// panel can say "Not answering" instead of showing a blank frame.
-					if r.URL.Query().Get("probe") == "1" {
-						out["target_reachable"] = t.reachable(r.Context(), 800*time.Millisecond)
-					}
-				}
-			}
-			writeJSON(w, http.StatusOK, out)
-			return
-		}
-		if r.Method != http.MethodPut {
-			w.Header().Set("Allow", "GET, HEAD, PUT")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var in struct {
-			URL          string   `json:"url"`
-			Aliases      []string `json:"aliases"`
-			ParentOrigin string   `json:"parent_origin"`
-			PublicURL    string   `json:"public_url"`
-			Port         int      `json:"port"`
-			Enabled      *bool    `json:"enabled"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			http.Error(w, "invalid JSON", http.StatusBadRequest)
-			return
-		}
-		if in.Enabled != nil && !*in.Enabled {
-			c.Deactivate()
-			writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "supported": true})
-			return
-		}
-		if in.ParentOrigin == "" {
-			in.ParentOrigin = r.Header.Get("Origin")
-		}
-		proxy, started, err := c.Activate(in.PublicURL, in.Port)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if err := proxy.setTarget(in.URL, in.Aliases, in.ParentOrigin); err != nil {
-			// This call opened the port and then found the target unusable:
-			// close it again rather than leave a listener nobody asked for.
-			if started {
-				c.deactivateIfCurrent(proxy)
-			}
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		status := c.Status()
-		writeJSON(w, http.StatusOK, map[string]any{
-			"enabled":     true,
-			"supported":   true,
-			"url":         in.URL,
-			"public_url":  proxy.PublicURL(),
-			"port":        status.Port,
-			"preview_url": proxy.PreviewURL(),
-		})
-	}
 }

@@ -26,19 +26,24 @@ func newPreviewFor(t *testing.T, upstream string) *PreviewProxy {
 	return p
 }
 
-func TestPreviewRewritesInjectsAndNamespacesCookies(t *testing.T) {
+func TestPreviewRewritesInjectsAndPassesAppCookies(t *testing.T) {
 	var upURL string
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Authorization"); got != "" {
-			t.Errorf("Authorization reached upstream: %q", got)
+		// The app's own Authorization reaches it; Moa's credentials never do.
+		if got := r.Header.Get("Authorization"); got != "Bearer app-token" {
+			t.Errorf("Authorization upstream = %q", got)
 		}
-		if got := r.Header.Get("Cookie"); got != "app=y" {
+		if got := r.Header.Get("Cookie"); got != "app=y; csrftoken=t" {
 			t.Errorf("cookies upstream = %q", got)
+		}
+		if r.Host != strings.TrimPrefix(upURL, "http://") {
+			t.Errorf("Host upstream = %q, want the typed address", r.Host)
 		}
 		w.Header().Set("Content-Type", "text/html")
 		w.Header().Set("Location", upURL+"/login")
 		w.Header().Add("Set-Cookie", "app=x; Domain=tailnet.ts.net; SameSite=Lax")
 		w.Header().Add("Set-Cookie", "moa_auth=nope")
+		w.Header().Add("Set-Cookie", "__Host-moa_device=nope; Path=/; Secure")
 		w.Header().Set("X-Frame-Options", "DENY")
 		_, _ = io.WriteString(w, `<head></head><meta http-equiv="Content-Security-Policy" content="default-src 'none'"><a href="`+upURL+`/a">x</a>`)
 	}))
@@ -46,8 +51,8 @@ func TestPreviewRewritesInjectsAndNamespacesCookies(t *testing.T) {
 	upURL = up.URL
 	p := newPreviewFor(t, up.URL)
 	r := httptest.NewRequest("GET", "http://node.ts.net:7492/", nil)
-	r.Header.Set("Authorization", "Bearer owner")
-	r.Header.Set("Cookie", previewCookiePrefix(p.cookieNamespace, 1)+"app=y; moa_auth=x; app=z")
+	r.Header.Set("Authorization", "Bearer app-token")
+	r.Header.Set("Cookie", "app=y; moa_auth=x; __Host-moa_device=d; moa_preview_auth=s; moa_preview_target=i.t; csrftoken=t")
 	w := httptest.NewRecorder()
 	p.Handler().ServeHTTP(w, r)
 	if got := w.Header().Get("Location"); got != "https://node.ts.net:7492/login" {
@@ -57,7 +62,7 @@ func TestPreviewRewritesInjectsAndNamespacesCookies(t *testing.T) {
 		t.Fatal("frame options survived")
 	}
 	cookies := strings.Join(w.Header().Values("Set-Cookie"), ";")
-	if !strings.Contains(cookies, previewCookiePrefix(p.cookieNamespace, 1)+"app=x") || !strings.Contains(cookies, "SameSite=Lax") || !strings.Contains(cookies, "Secure") || strings.Contains(cookies, "Domain=") || strings.Contains(cookies, "moa_auth") {
+	if !strings.HasPrefix(cookies, "app=x") || !strings.Contains(cookies, "SameSite=Lax") || !strings.Contains(cookies, "Secure") || strings.Contains(cookies, "Domain=") || strings.Contains(cookies, "moa_") {
 		t.Fatalf("cookies=%s", cookies)
 	}
 	body := w.Body.String()
@@ -67,36 +72,113 @@ func TestPreviewRewritesInjectsAndNamespacesCookies(t *testing.T) {
 	if strings.Contains(strings.ToLower(body), "content-security-policy") {
 		t.Fatalf("meta CSP survived: %q", body)
 	}
+
+	// Moa's own device credential (the native app attaches it) is stripped.
+	device := httptest.NewRequest("GET", "http://node.ts.net:7492/", nil)
+	device.Header.Set("Authorization", deviceAuthorizationScheme+" id.secret")
+	var leaked string
+	up.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaked = r.Header.Get("Authorization") })
+	p.Handler().ServeHTTP(httptest.NewRecorder(), device)
+	if leaked != "" {
+		t.Fatalf("Moa device credential reached the app: %q", leaked)
+	}
 }
 
-func TestPreviewCookiesAreNotForwardedAcrossActivations(t *testing.T) {
+// openPreview drives the browser side of an activation: exchange the
+// capability on the protected handler and keep the cookies a browser would.
+type previewBrowser struct {
+	t   *testing.T
+	jar map[string]*http.Cookie
+}
+
+func newPreviewBrowser(t *testing.T) *previewBrowser {
+	return &previewBrowser{t: t, jar: map[string]*http.Cookie{}}
+}
+
+func (b *previewBrowser) do(h http.Handler, rawURL string) *httptest.ResponseRecorder {
+	b.t.Helper()
+	req := httptest.NewRequest("GET", rawURL, nil)
+	req.Host = "node.ts.net:7492"
+	for _, c := range b.jar {
+		req.AddCookie(c)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	for _, c := range w.Result().Cookies() {
+		if c.MaxAge < 0 {
+			delete(b.jar, c.Name)
+			continue
+		}
+		b.jar[c.Name] = c
+	}
+	return w
+}
+
+// Reopening the same app keeps its login; switching to another app must not
+// hand it the first app's cookies or storage.
+func TestPreviewCookiesSurviveTheSameOriginAndAreClearedForAnother(t *testing.T) {
+	var receivedByA, receivedByB []string
 	upstreamA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Set-Cookie", "session=app-a; HttpOnly")
+		receivedByA = append(receivedByA, r.Header.Get("Cookie"))
+		w.Header().Add("Set-Cookie", "session=app-a; Path=/; HttpOnly")
 	}))
 	defer upstreamA.Close()
-	proxyA := newPreviewFor(t, upstreamA.URL)
-	responseA := httptest.NewRecorder()
-	proxyA.Handler().ServeHTTP(responseA, httptest.NewRequest(http.MethodGet, "https://preview.test/", nil))
-	cookieA := findCookie(responseA.Result().Cookies(), previewCookiePrefix(proxyA.cookieNamespace, 1)+"session")
-	if cookieA == nil {
-		t.Fatal("app A cookie was not rewritten")
-	}
-	proxyA.Close()
-
-	var receivedByB string
 	upstreamB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedByB = r.Header.Get("Cookie")
+		receivedByB = append(receivedByB, r.Header.Get("Cookie"))
 	}))
 	defer upstreamB.Close()
-	proxyB := newPreviewFor(t, upstreamB.URL)
-	if proxyA.cookieNamespace == proxyB.cookieNamespace {
-		t.Fatal("separate activations reused a cookie namespace")
+
+	p := NewPreviewProxy("https://node.ts.net:7492", 7392, 7492)
+	t.Cleanup(p.Close)
+	h := p.ProtectedHandler([]string{"node.ts.net"})
+	browser := newPreviewBrowser(t)
+	open := func(upstream string) *httptest.ResponseRecorder {
+		if err := p.SetTarget(upstream, nil); err != nil {
+			t.Fatal(err)
+		}
+		grant := browser.do(h, p.PreviewURL())
+		if grant.Code != http.StatusFound {
+			t.Fatalf("exchange = %d", grant.Code)
+		}
+		if w := browser.do(h, "https://node.ts.net:7492/"); w.Code != http.StatusOK {
+			t.Fatalf("page = %d %s", w.Code, w.Body)
+		}
+		return grant
 	}
-	requestB := httptest.NewRequest(http.MethodGet, "https://preview.test/", nil)
-	requestB.AddCookie(cookieA)
-	proxyB.Handler().ServeHTTP(httptest.NewRecorder(), requestB)
-	if receivedByB != "" {
-		t.Fatalf("app B received app A cookie: %q", receivedByB)
+
+	first := open(upstreamA.URL)
+	if first.Header().Get("Clear-Site-Data") == "" {
+		t.Fatal("a first activation did not clear whatever the origin held before")
+	}
+	if browser.jar["session"] == nil {
+		t.Fatal("app A's cookie did not reach the browser under its own name")
+	}
+
+	again := open(upstreamA.URL)
+	if again.Header().Get("Clear-Site-Data") != "" {
+		t.Fatal("reopening the same app cleared its storage")
+	}
+	if browser.jar["session"] == nil || receivedByA[len(receivedByA)-1] != "session=app-a" {
+		t.Fatalf("reopening the same app lost its session: jar=%v received=%q", browser.jar, receivedByA)
+	}
+
+	other := open(upstreamB.URL)
+	if got := other.Header().Get("Clear-Site-Data"); got != `"storage", "cache"` {
+		t.Fatalf("switching apps: Clear-Site-Data = %q", got)
+	}
+	expired := false
+	for _, c := range other.Result().Cookies() {
+		if c.Name == "session" && c.MaxAge < 0 {
+			expired = true
+		}
+	}
+	if !expired {
+		t.Fatalf("switching apps did not expire app A's cookie: %v", other.Header().Values("Set-Cookie"))
+	}
+	for _, got := range receivedByB {
+		if strings.Contains(got, "session=") {
+			t.Fatalf("app B received app A's cookie: %q", got)
+		}
 	}
 }
 
@@ -325,10 +407,17 @@ func TestPreviewRejectsRedirectOutsideValidatedTarget(t *testing.T) {
 	if w.Code != http.StatusBadGateway {
 		t.Fatalf("redirect escaped target: %d", w.Code)
 	}
+	if body := w.Body.String(); !strings.Contains(body, "redirected outside the preview") || !strings.Contains(body, "169.254.169.254") {
+		t.Fatalf("redirect page does not explain itself: %q", body)
+	}
 }
 
 func TestPreviewProtectedHandlerRequiresCapability(t *testing.T) {
 	p := NewPreviewProxy("https://preview.test", 1, 2)
+	t.Cleanup(p.Close)
+	if err := p.SetTarget("http://127.0.0.1:5173", nil); err != nil {
+		t.Fatal(err)
+	}
 	protected := p.ProtectedHandler([]string{"preview.test"})
 	denied := httptest.NewRecorder()
 	protected.ServeHTTP(denied, httptest.NewRequest("GET", "https://preview.test/", nil))
@@ -415,22 +504,22 @@ func TestPreviewRotatesCapabilityWhenTargetChanges(t *testing.T) {
 	}
 }
 
-func TestPreviewRejectsLateDialFromPreviousGeneration(t *testing.T) {
+func TestPreviewRejectsLateDialFromAReplacedTarget(t *testing.T) {
 	p := NewPreviewProxy("https://preview.test", 7392, 7492)
 	t.Cleanup(p.Close)
 	if err := p.SetTarget("http://127.0.0.1:5173", nil); err != nil {
 		t.Fatal(err)
 	}
-	old := p.targetSnapshot()
+	old := p.latestTarget()
 	client, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
 	p.dial = func(context.Context, string, string) (net.Conn, error) { return client, nil }
 	if err := p.SetTarget("http://127.0.0.1:5174", nil); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.WithValue(context.Background(), previewDialPlanKey{}, previewDialPlan{ips: old.ips, port: old.port, gen: old.generation})
+	ctx := context.WithValue(context.Background(), previewDialPlanKey{}, previewDialPlan{ips: old.ips, port: old.port, ctx: old.ctx})
 	if conn, err := p.dialContext(ctx, "tcp", "ignored"); err == nil || conn != nil {
-		t.Fatalf("late old-generation dial survived: conn=%v err=%v", conn, err)
+		t.Fatalf("late dial for a replaced target survived: conn=%v err=%v", conn, err)
 	}
 	_ = peer.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
 	if _, err := peer.Write([]byte("x")); err == nil {
