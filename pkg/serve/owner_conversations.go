@@ -338,19 +338,20 @@ func handleOwnerThreadAction(mgr *Manager, action string) http.HandlerFunc {
 			http.Error(w, "invalid conversation id", http.StatusBadRequest)
 			return
 		}
-		var th tasks.OwnerThread
 		switch action {
 		case "stop":
-			th, err = mgr.tasks.StopOwnerThread(r.Context(), id)
+			_, err = mgr.tasks.StopOwnerThread(r.Context(), id)
 		default:
-			th, err = mgr.tasks.ContinueOwnerThread(r.Context(), id, mgr.ownerSessionOf)
+			_, err = mgr.tasks.ContinueOwnerThread(r.Context(), id, mgr.ownerSessionOf)
 		}
 		if err != nil {
 			ownerThreadError(w, err)
 			return
 		}
 		mgr.notices.nudge()
-		if th, _, err = mgr.tasks.OwnerThread(r.Context(), id); err != nil {
+		// Read back with its last message: what the thread's views show.
+		th, _, err := mgr.tasks.OwnerThread(r.Context(), id)
+		if err != nil {
 			ownerThreadError(w, err)
 			return
 		}
