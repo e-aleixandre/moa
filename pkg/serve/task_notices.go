@@ -471,6 +471,9 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 				return questionAnswerCustom(n, answered, run, steer)
 			}
 			c := noticeCustom(n, run, steer)
+			if n.Kind == tasks.NoticeOwnerMessage {
+				m.ownerMessageCustom(ctx, c, n)
+			}
 			if occ != nil {
 				scheduledCustom(c, *occ, m.clock.Now())
 			}

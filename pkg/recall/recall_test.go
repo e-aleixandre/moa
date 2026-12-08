@@ -771,3 +771,28 @@ func TestQuery_SearchSkipsTheCallersOwnSession(t *testing.T) {
 		}
 	}
 }
+
+// A message another owner wrote in a direct conversation is indexed as that
+// owner's, never as something the user said (decisions/busqueda-historial-y-autoria).
+func TestAuthorship_OwnerMessageIsNotTheUser(t *testing.T) {
+	f := newFixture(t)
+	repo := f.repo("pi")
+	s := f.newSession(repo, "x", nil)
+	id := s.say("user", "Owner Infra wrote: the plover container has 2 GB", map[string]any{
+		"source": "event", "source_name": "tasks", "kind": "owner_message", "owner_id": "own_infra", "owner_name": "Infra",
+	})
+	s.say("user", "the user asked about the plover budget", nil)
+	f.sync()
+	c := peer(s)
+	out := f.search(c, "plover container")
+	if !strings.Contains(out, `message from the owner agent "Infra", not the user`) {
+		t.Fatalf("owner message not attributed to its owner:\n%s", out)
+	}
+	read, isErr := f.call(c, map[string]any{"action": "read", "ref": "sess:" + s.s.ID + "#" + id})
+	if isErr || !strings.Contains(read, `owner agent "Infra"`) || strings.Contains(read, "· user]") {
+		t.Fatalf("read labels the owner message as the user's:\n%s", read)
+	}
+	if out := f.search(c, "plover budget"); !strings.Contains(out, "· user]") {
+		t.Fatalf("a real user message lost its author:\n%s", out)
+	}
+}

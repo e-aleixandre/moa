@@ -38,6 +38,7 @@ const (
 
 var antigravityAlwaysAllowedTools = []string{
 	"book",
+	"converse",
 	"dreaming_undo",
 	"history",
 	"load_skill",

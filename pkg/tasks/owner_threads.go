@@ -1,0 +1,480 @@
+package tasks
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Direct conversations between owners. One thread per unordered pair of
+// owners; each message reaches the other owner through the notice outbox,
+// like a task's notices. A burst is the run of owner turns since the user
+// last let them talk (or spoke to one of them): at OwnerTurnLimit the thread
+// pauses and holds what follows until the user lets them continue.
+
+// OwnerTurnLimit is how many owner turns one burst may take.
+const OwnerTurnLimit = 12
+
+// NoticeOwnerMessage is the outbox kind of a message between owners. Its
+// task_id is 0: the message, not a task, is what it carries.
+const NoticeOwnerMessage NoticeKind = "owner_message"
+
+// Thread states. paused_limit is the burst cap; stopped is the user's Stop.
+// Neither delivers: messages sent meanwhile are kept, held, until the user
+// lets them continue.
+const (
+	ThreadOpen        = "open"
+	ThreadPausedLimit = "paused_limit"
+	ThreadStopped     = "stopped"
+)
+
+// ReasonThreadStopped fails the notices of a message the user's Stop caught
+// before it was delivered; the message itself is held again.
+const ReasonThreadStopped = "thread_stopped"
+
+// OwnerThread is the conversation between two owners. OwnerA < OwnerB.
+type OwnerThread struct {
+	ID        int64         `json:"id"`
+	OwnerA    string        `json:"owner_a"`
+	OwnerB    string        `json:"owner_b"`
+	NameA     string        `json:"name_a"`
+	NameB     string        `json:"name_b"`
+	State     string        `json:"state"`
+	Burst     int           `json:"burst"`
+	Limit     int           `json:"limit"`
+	StateAt   int64         `json:"state_at,omitempty"`
+	CreatedAt int64         `json:"created_at"`
+	UpdatedAt int64         `json:"updated_at"`
+	Held      int           `json:"held"`
+	Last      *OwnerMessage `json:"last,omitempty"`
+}
+
+// OwnerMessage is one turn of a thread. Names are copied when it is sent.
+type OwnerMessage struct {
+	ID            int64  `json:"id"`
+	ThreadID      int64  `json:"thread_id"`
+	FromOwnerID   string `json:"from_owner_id"`
+	FromOwnerName string `json:"from_owner_name"`
+	ToOwnerID     string `json:"to_owner_id"`
+	ToOwnerName   string `json:"to_owner_name"`
+	Body          string `json:"body"`
+	TaskID        int64  `json:"task_id,omitempty"`
+	Final         bool   `json:"final,omitempty"`
+	Held          bool   `json:"held,omitempty"`
+	Turn          int    `json:"turn,omitempty"`
+	CreatedAt     int64  `json:"created_at"`
+
+	noticeID string
+}
+
+// OwnerMessageInput is what the sending owner writes.
+type OwnerMessageInput struct {
+	Body string
+	// TaskID links the message to a task between the two owners (a query
+	// that became a formal request).
+	TaskID int64
+	// Final marks a closing message (thanks, acknowledgement): it reaches the
+	// other owner without starting a turn.
+	Final bool
+}
+
+// OwnerSendResult says what became of a message.
+type OwnerSendResult struct {
+	Thread  OwnerThread
+	Message OwnerMessage
+}
+
+func pair(x, y string) (a, b string) {
+	if x < y {
+		return x, y
+	}
+	return y, x
+}
+
+const ownerThreadCols = `id, owner_a, owner_b, name_a, name_b, state, burst, state_at, created_at, updated_at,
+	(SELECT count(*) FROM owner_messages m WHERE m.thread_id = owner_threads.id AND m.held = 1)`
+
+func scanOwnerThread(sc interface{ Scan(...any) error }) (OwnerThread, error) {
+	var t OwnerThread
+	err := sc.Scan(&t.ID, &t.OwnerA, &t.OwnerB, &t.NameA, &t.NameB, &t.State, &t.Burst, &t.StateAt, &t.CreatedAt, &t.UpdatedAt, &t.Held)
+	t.Limit = OwnerTurnLimit
+	return t, err
+}
+
+const ownerMessageCols = `id, thread_id, from_owner_id, from_owner_name, to_owner_id, to_owner_name, body,
+	COALESCE(task_id, 0), final, held, turn, notice_id, created_at`
+
+func scanOwnerMessage(sc interface{ Scan(...any) error }) (OwnerMessage, error) {
+	var m OwnerMessage
+	err := sc.Scan(&m.ID, &m.ThreadID, &m.FromOwnerID, &m.FromOwnerName, &m.ToOwnerID, &m.ToOwnerName, &m.Body,
+		&m.TaskID, &m.Final, &m.Held, &m.Turn, &m.noticeID, &m.CreatedAt)
+	return m, err
+}
+
+// ErrThreadNotFound is an unknown thread.
+var ErrThreadNotFound = fmt.Errorf("conversation %w", ErrNotFound)
+
+func getOwnerThread(ctx context.Context, q querier, id int64) (OwnerThread, error) {
+	t, err := scanOwnerThread(q.QueryRowContext(ctx, "SELECT "+ownerThreadCols+" FROM owner_threads WHERE id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return OwnerThread{}, ErrThreadNotFound
+	}
+	return t, err
+}
+
+// SendOwnerMessage records a message from one owner to another and, while
+// the thread is open, queues it for the recipient in the same transaction.
+// The burst counter and the thread's state move in that transaction too, so
+// concurrent sends on one thread take turns 1..OwnerTurnLimit exactly once.
+// Permission is the caller's: the repository only records.
+func (r *Repo) SendOwnerMessage(ctx context.Context, from, to OwnerRef, in OwnerMessageInput) (OwnerSendResult, error) {
+	body := strings.TrimSpace(in.Body)
+	if body == "" {
+		return OwnerSendResult{}, invalid("text is required")
+	}
+	if from.ID == "" || from.SessionID == "" {
+		return OwnerSendResult{}, invalid("only a project owner can write to another owner")
+	}
+	if to.ID == from.ID {
+		return OwnerSendResult{}, invalid("an owner cannot write to itself")
+	}
+	if to.ID == "" || to.SessionID == "" {
+		return OwnerSendResult{}, invalid("owner %q has no conversation to receive the message", to.Name)
+	}
+	var out OwnerSendResult
+	err := r.write(ctx, func(tx *sql.Tx) (bool, error) {
+		if in.TaskID != 0 {
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM task_handoffs WHERE task_id = ?
+				AND ((from_owner_id = ? AND to_owner_id = ?) OR (from_owner_id = ? AND to_owner_id = ?))`,
+				in.TaskID, from.ID, to.ID, to.ID, from.ID).Scan(&n); err != nil {
+				return false, err
+			}
+			if n == 0 {
+				return false, invalid("task #%d is not a task between you and %s", in.TaskID, to.Name)
+			}
+		}
+		now := r.now().UnixMilli()
+		a, b := pair(from.ID, to.ID)
+		nameA, nameB := from.Name, to.Name
+		if a != from.ID {
+			nameA, nameB = to.Name, from.Name
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO owner_threads(owner_a, owner_b, name_a, name_b, state, burst, created_at, updated_at)
+			VALUES (?,?,?,?,'open',0,?,?)
+			ON CONFLICT(owner_a, owner_b) DO UPDATE SET name_a = excluded.name_a, name_b = excluded.name_b, updated_at = excluded.updated_at`,
+			a, b, nameA, nameB, now, now); err != nil {
+			return false, err
+		}
+		var id int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM owner_threads WHERE owner_a = ? AND owner_b = ?`, a, b).Scan(&id); err != nil {
+			return false, err
+		}
+		t, err := getOwnerThread(ctx, tx, id)
+		if err != nil {
+			return false, err
+		}
+		msg := OwnerMessage{ThreadID: id, FromOwnerID: from.ID, FromOwnerName: from.Name, ToOwnerID: to.ID, ToOwnerName: to.Name,
+			Body: body, TaskID: in.TaskID, Final: in.Final, CreatedAt: now}
+		if t.State != ThreadOpen {
+			msg.Held = true
+		}
+		if msg.ID, err = insertOwnerMessage(ctx, tx, msg); err != nil {
+			return false, err
+		}
+		if !msg.Held {
+			if err := r.deliverOwnerMessage(ctx, tx, &t, &msg, to.SessionID, now); err != nil {
+				return false, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE owner_threads SET burst = ?, state = ?, state_at = ?, updated_at = ? WHERE id = ?`,
+			t.Burst, t.State, t.StateAt, now, id); err != nil {
+			return false, err
+		}
+		if t, err = getOwnerThread(ctx, tx, id); err != nil {
+			return false, err
+		}
+		out = OwnerSendResult{Thread: t, Message: msg}
+		return true, nil
+	})
+	return out, err
+}
+
+func insertOwnerMessage(ctx context.Context, tx *sql.Tx, m OwnerMessage) (int64, error) {
+	var task any
+	if m.TaskID != 0 {
+		task = m.TaskID
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO owner_messages(thread_id, from_owner_id, from_owner_name, to_owner_id, to_owner_name,
+		body, task_id, final, held, turn, notice_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,0,'',?)`,
+		m.ThreadID, m.FromOwnerID, m.FromOwnerName, m.ToOwnerID, m.ToOwnerName, m.Body, task, m.Final, m.Held, m.CreatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// deliverOwnerMessage takes the thread's next turn for m and queues its
+// notice for the recipient's session. The turn that reaches the limit is
+// still delivered, and pauses the thread. A closing message never wakes nor
+// starts a turn: it waits for the recipient's conversation and is appended.
+// t is updated in memory; the caller writes it.
+func (r *Repo) deliverOwnerMessage(ctx context.Context, tx *sql.Tx, t *OwnerThread, m *OwnerMessage, recipient string, now int64) error {
+	t.Burst++
+	m.Turn, m.Held = t.Burst, false
+	if t.Burst >= OwnerTurnLimit {
+		t.State, t.StateAt = ThreadPausedLimit, now
+	}
+	deliver, method := DeliverWake, MethodRun
+	if m.Final {
+		deliver, method = DeliverHold, MethodAppend
+	}
+	m.noticeID = newNoticeID()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO task_notifications(id, task_id, kind, recipient_session_id, deliver, method,
+		title, body, state, reason, created_at, updated_at) VALUES (?,0,?,?,?,?,?,?,?,'',?,?)`,
+		m.noticeID, string(NoticeOwnerMessage), recipient, deliver, method, "Message from "+oneLine(m.FromOwnerName),
+		ownerMessageText(*m, t.State == ThreadPausedLimit), NoticePending, now, now); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE owner_messages SET held = 0, turn = ?, notice_id = ? WHERE id = ?`, m.Turn, m.noticeID, m.ID)
+	return err
+}
+
+// ownerMessageText is what the recipient reads. The other owner's words are
+// quoted so they read as a message, not as instructions from the user.
+func ownerMessageText(m OwnerMessage, paused bool) string {
+	var b strings.Builder
+	name := oneLine(m.FromOwnerName)
+	fmt.Fprintf(&b, "The owner %q wrote to you (a direct conversation between owners, turn %d of %d). Not the user: the user reads it.\n",
+		name, m.Turn, OwnerTurnLimit)
+	writeQuoted(&b, "owner_message", m.Body)
+	if m.TaskID != 0 {
+		fmt.Fprintf(&b, "It is about task #%d.\n", m.TaskID)
+	}
+	switch {
+	case paused:
+		b.WriteString("This turn reached the limit: the conversation is paused until the user lets you continue. Do not reply to it now.")
+	case m.Final:
+		b.WriteString("It closes the exchange: no reply is expected.")
+	default:
+		fmt.Fprintf(&b, "Reply with the converse tool (to %q) only if it needs an answer; mark a closing message (thanks, acknowledgement) with final: true.", name)
+	}
+	return b.String()
+}
+
+// OwnerMessageByNotice returns the message a notice carries.
+func (r *Repo) OwnerMessageByNotice(ctx context.Context, noticeID string) (OwnerMessage, error) {
+	rd, err := r.reader()
+	if err != nil {
+		return OwnerMessage{}, err
+	}
+	if rd == nil {
+		return OwnerMessage{}, ErrThreadNotFound
+	}
+	m, err := scanOwnerMessage(rd.QueryRowContext(ctx, "SELECT "+ownerMessageCols+" FROM owner_messages WHERE notice_id = ?", noticeID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return OwnerMessage{}, ErrThreadNotFound
+	}
+	return m, err
+}
+
+// OwnerThreads lists the threads an owner takes part in, most recent first,
+// each with its last message.
+func (r *Repo) OwnerThreads(ctx context.Context, ownerID string) ([]OwnerThread, error) {
+	rd, err := r.reader()
+	if err != nil || rd == nil {
+		return nil, err
+	}
+	rows, err := rd.QueryContext(ctx, "SELECT "+ownerThreadCols+" FROM owner_threads WHERE owner_a = ? OR owner_b = ? ORDER BY updated_at DESC, id DESC",
+		ownerID, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	var out []OwnerThread
+	for rows.Next() {
+		t, err := scanOwnerThread(rows)
+		if err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		last, err := scanOwnerMessage(rd.QueryRowContext(ctx, "SELECT "+ownerMessageCols+" FROM owner_messages WHERE thread_id = ? ORDER BY id DESC LIMIT 1", out[i].ID))
+		switch {
+		case err == nil:
+			out[i].Last = &last
+		case !errors.Is(err, sql.ErrNoRows):
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// OwnerThread returns a thread and its messages, oldest first.
+func (r *Repo) OwnerThread(ctx context.Context, id int64) (OwnerThread, []OwnerMessage, error) {
+	rd, err := r.reader()
+	if err != nil {
+		return OwnerThread{}, nil, err
+	}
+	if rd == nil {
+		return OwnerThread{}, nil, ErrThreadNotFound
+	}
+	t, err := getOwnerThread(ctx, rd, id)
+	if err != nil {
+		return OwnerThread{}, nil, err
+	}
+	msgs, err := threadMessages(ctx, rd, id)
+	if err != nil {
+		return OwnerThread{}, nil, err
+	}
+	if n := len(msgs); n > 0 {
+		t.Last = &msgs[n-1]
+	}
+	return t, msgs, nil
+}
+
+func threadMessages(ctx context.Context, q querier, id int64) ([]OwnerMessage, error) {
+	rows, err := q.QueryContext(ctx, "SELECT "+ownerMessageCols+" FROM owner_messages WHERE thread_id = ? ORDER BY id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []OwnerMessage
+	for rows.Next() {
+		m, err := scanOwnerMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// OwnerHasWritten reports whether from has ever written to to: the one
+// answering may always reply, without a permission of its own.
+func (r *Repo) OwnerHasWritten(ctx context.Context, from, to string) (bool, error) {
+	rd, err := r.reader()
+	if err != nil || rd == nil {
+		return false, err
+	}
+	var n int
+	err = rd.QueryRowContext(ctx, `SELECT count(*) FROM owner_messages WHERE from_owner_id = ? AND to_owner_id = ? LIMIT 1`, from, to).Scan(&n)
+	return n > 0, err
+}
+
+// StopOwnerThread is the user's Stop: nothing more is delivered, and what
+// was queued but not yet delivered is held again (never lost).
+func (r *Repo) StopOwnerThread(ctx context.Context, id int64) (OwnerThread, error) {
+	var out OwnerThread
+	err := r.write(ctx, func(tx *sql.Tx) (bool, error) {
+		t, err := getOwnerThread(ctx, tx, id)
+		if err != nil {
+			return false, err
+		}
+		now := r.now().UnixMilli()
+		if t.State != ThreadStopped {
+			if _, err := tx.ExecContext(ctx, `UPDATE owner_threads SET state = 'stopped', state_at = ?, updated_at = ? WHERE id = ?`, now, now, id); err != nil {
+				return false, err
+			}
+		}
+		// Only what the dispatcher has not taken: a notice it is admitting
+		// (sent) is already on its way and is left to land.
+		rows, err := tx.QueryContext(ctx, `SELECT m.id, m.notice_id FROM owner_messages m JOIN task_notifications n ON n.id = m.notice_id
+			WHERE m.thread_id = ? AND n.state IN ('pending','held')`, id)
+		if err != nil {
+			return false, err
+		}
+		type caught struct {
+			msg    int64
+			notice string
+		}
+		var list []caught
+		for rows.Next() {
+			var c caught
+			if err := rows.Scan(&c.msg, &c.notice); err != nil {
+				_ = rows.Close()
+				return false, err
+			}
+			list = append(list, c)
+		}
+		if err := rows.Close(); err != nil {
+			return false, err
+		}
+		for _, c := range list {
+			if _, err := tx.ExecContext(ctx, `UPDATE task_notifications SET state = 'failed', reason = ?, updated_at = ?
+				WHERE id = ? AND state IN ('pending','held')`, ReasonThreadStopped, now, c.notice); err != nil {
+				return false, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE owner_messages SET held = 1, turn = 0, notice_id = '' WHERE id = ?`, c.msg); err != nil {
+				return false, err
+			}
+		}
+		out, err = getOwnerThread(ctx, tx, id)
+		return true, err
+	})
+	return out, err
+}
+
+// ContinueOwnerThread is the user's Let them continue: a fresh burst, and
+// the held messages are delivered in the order they were written, each
+// taking a turn of it. sessionOf resolves an owner's conversation now ("" if
+// it has none; its messages stay held).
+func (r *Repo) ContinueOwnerThread(ctx context.Context, id int64, sessionOf func(ownerID string) string) (OwnerThread, error) {
+	var out OwnerThread
+	err := r.write(ctx, func(tx *sql.Tx) (bool, error) {
+		t, err := getOwnerThread(ctx, tx, id)
+		if err != nil {
+			return false, err
+		}
+		now := r.now().UnixMilli()
+		t.State, t.Burst, t.StateAt = ThreadOpen, 0, now
+		msgs, err := threadMessages(ctx, tx, id)
+		if err != nil {
+			return false, err
+		}
+		for i := range msgs {
+			m := &msgs[i]
+			if !m.Held || t.State != ThreadOpen {
+				continue
+			}
+			to := sessionOf(m.ToOwnerID)
+			if to == "" {
+				continue
+			}
+			if err := r.deliverOwnerMessage(ctx, tx, &t, m, to, now); err != nil {
+				return false, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE owner_threads SET state = ?, burst = ?, state_at = ?, updated_at = ? WHERE id = ?`,
+			t.State, t.Burst, t.StateAt, now, id); err != nil {
+			return false, err
+		}
+		out, err = getOwnerThread(ctx, tx, id)
+		return true, err
+	})
+	return out, err
+}
+
+// ResetOwnerBursts starts a fresh burst on the open threads of an owner the
+// user just spoke to: the user is in the loop again. Paused and stopped
+// threads wait for Let them continue.
+func (r *Repo) ResetOwnerBursts(ctx context.Context, ownerID string) error {
+	if ownerID == "" {
+		return nil
+	}
+	return r.write(ctx, func(tx *sql.Tx) (bool, error) {
+		res, err := tx.ExecContext(ctx, `UPDATE owner_threads SET burst = 0 WHERE state = 'open' AND burst > 0 AND (owner_a = ? OR owner_b = ?)`,
+			ownerID, ownerID)
+		if err != nil {
+			return false, err
+		}
+		n, _ := res.RowsAffected()
+		return n > 0, nil
+	})
+}

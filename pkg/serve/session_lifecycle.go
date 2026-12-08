@@ -643,6 +643,9 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 		core.RegisterOrLog(bs.ToolReg, m.newNotifyTool(id))
 	}
 	core.RegisterOrLog(bs.ToolReg, newSendFileTool(tool.ToolConfig{WorkspaceRoot: bs.CWD, PathPolicy: bs.PathPolicy}, id, artifactStore))
+	if opts != nil && opts.ownerSession {
+		core.RegisterOrLog(bs.ToolReg, m.newConverseTool(id))
+	}
 
 	bs.BindTranscript(func(fn func(*core.AgentMessage)) error {
 		s := sess
