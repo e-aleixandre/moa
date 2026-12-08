@@ -213,7 +213,8 @@ func (g *Gate) Check(ctx context.Context, name string, args map[string]any) *cor
 	g.mu.RUnlock()
 
 	// Anti prompt-injection trust gate: a shell command that downloads and
-	// executes remote code (e.g. `curl … | sh`) always requires an explicit
+	// executes remote code (e.g. `curl … | sh`) or restarts moa itself
+	// (moa-update, systemctl restart moa) always requires an explicit
 	// user confirmation, overriding yolo, allow globs, readOnly and the auto
 	// evaluator. Heuristic mitigation, not a sandbox — see dangerous.go. An
 	// explicit deny glob still wins (blocks outright) in non-yolo modes, so it

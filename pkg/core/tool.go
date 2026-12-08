@@ -113,7 +113,22 @@ type ToolCallDecision struct {
 type StopContext struct {
 	RetryCount int      // Number of Stop hook retries already triggered in this run (0 on first check).
 	ToolsUsed  []string // Distinct tool names executed during this run.
+	// LastAssistantText is the text of the final assistant message the run is
+	// about to end with.
+	LastAssistantText string
+	// SessionRole is who is ending: SessionRoleSession, SessionRoleOwner or
+	// SessionRoleSubagent. Empty for agents with no session (embedders).
+	SessionRole string
+	// HasProjectOwner reports whether the session's codebase has an owner.
+	HasProjectOwner bool
 }
+
+// Session roles reported to Stop hooks.
+const (
+	SessionRoleSession  = "session"
+	SessionRoleOwner    = "owner"
+	SessionRoleSubagent = "subagent"
+)
 
 // BeforeAgentEndDecision is returned by BeforeAgentEnd (Stop) hooks to block
 // the agent from finishing and inject feedback for another turn.

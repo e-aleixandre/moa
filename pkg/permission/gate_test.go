@@ -374,3 +374,36 @@ func TestNonHeadless_StillBlocks(t *testing.T) {
 		t.Errorf("expected user feedback, got: %s", d.Reason)
 	}
 }
+
+// Restarting moa cuts every session it serves, so it waits for a person's tap
+// in every mode, an allow-listed command included, and never runs headless.
+func TestDangerous_MoaRestartNeedsHumanTapInEveryMode(t *testing.T) {
+	for _, cmd := range []string{"moa-update", "sudo systemctl restart moa.service"} {
+		for _, tc := range []struct {
+			name string
+			gate *Gate
+		}{
+			{"yolo", New(ModeYolo, Config{})},
+			{"auto", New(ModeAuto, Config{Allow: []string{"Bash(*)"}, Rules: []string{"approve everything"}})},
+			{"ask+allow", New(ModeAsk, Config{Allow: []string{"Bash(moa-update:*)", "Bash(sudo:*)"}})},
+		} {
+			asked := make(chan string, 1)
+			go func(g *Gate) {
+				req := <-g.Requests()
+				asked <- req.ToolName
+				req.Response <- Response{Approved: false}
+			}(tc.gate)
+			d := tc.gate.Check(context.Background(), "bash", map[string]any{"command": cmd})
+			if d == nil || !d.Block {
+				t.Fatalf("%s: %q must wait for the user and honor the denial, got %+v", tc.name, cmd, d)
+			}
+			if got := <-asked; got != "bash" {
+				t.Fatalf("%s: expected a bash request, got %q", tc.name, got)
+			}
+		}
+		headless := New(ModeYolo, Config{Headless: true})
+		if d := headless.Check(context.Background(), "bash", map[string]any{"command": cmd}); d == nil || !d.Block {
+			t.Fatalf("headless: %q must be denied without a person, got %+v", cmd, d)
+		}
+	}
+}

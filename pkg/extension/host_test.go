@@ -161,13 +161,13 @@ func TestHost_ToolResult_Modify(t *testing.T) {
 	}
 
 	original := core.TextResult("original output")
-	result := host.FireToolResult(context.Background(), "bash", original, false)
+	result := host.FireToolResult(context.Background(), "bash", nil, original, false)
 	if len(result.Content) != 1 || result.Content[0].Text != "modified output" {
 		t.Fatalf("expected modified result: %+v", result)
 	}
 
 	// Non-bash tool should keep original
-	result = host.FireToolResult(context.Background(), "read", original, false)
+	result = host.FireToolResult(context.Background(), "read", nil, original, false)
 	if result.Content[0].Text != "original output" {
 		t.Fatalf("expected original result: %+v", result)
 	}

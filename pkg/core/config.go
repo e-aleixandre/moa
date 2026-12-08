@@ -31,14 +31,92 @@ func IsMCPPathTrusted(cfg MoaConfig, path string) bool {
 // Paths are compared after canonicalization (abs + symlink-resolved) so a dir
 // trusted via one spelling still matches when a caller later canonicalizes cwd
 // (e.g. the serve path resolves /var → /private/var on macOS).
+//
+// A linked worktree is trusted when its repository is: the top level of a
+// worktree whose common git dir (or the parent of a ".bare"/".git" common dir)
+// is a trusted path inherits that trust, so every worktree of a trusted bare
+// checkout loads its .moa/ without listing each one.
 func IsProjectPathTrusted(cfg MoaConfig, path string) bool {
+	if len(cfg.TrustedProjectPaths) == 0 {
+		return false
+	}
 	target := canonicalOrRaw(path)
+	repoRoots := worktreeRepoPaths(target)
 	for _, p := range cfg.TrustedProjectPaths {
-		if p == path || canonicalOrRaw(p) == target {
+		if p == path {
 			return true
+		}
+		trusted := canonicalOrRaw(p)
+		if trusted == target {
+			return true
+		}
+		for _, r := range repoRoots {
+			if trusted == r {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// worktreeRepoPaths returns the paths that identify the repository of the
+// linked worktree whose top level is dir: its common git dir and, for the
+// ".bare"/".git" layouts, that dir's parent. It returns nil unless dir/.git is
+// a regular file naming a gitdir under <common>/worktrees/ that links back to
+// dir/.git, so a stray .git file cannot borrow another repository's trust.
+func worktreeRepoPaths(dir string) []string {
+	if !filepath.IsAbs(dir) {
+		return nil
+	}
+	dotGit := filepath.Join(dir, ".git")
+	info, err := os.Lstat(dotGit)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	gitDir, ok := readGitPointer(dotGit, "gitdir: ", dir)
+	if !ok {
+		return nil
+	}
+	common, ok := readGitPointer(filepath.Join(gitDir, "commondir"), "", gitDir)
+	if !ok || filepath.Dir(gitDir) != filepath.Join(common, "worktrees") {
+		return nil
+	}
+	// The worktree's admin dir records where its .git file lives; it must be
+	// this one, not a copy elsewhere pointing at a trusted repository.
+	back, err := os.ReadFile(filepath.Join(gitDir, "gitdir"))
+	if err != nil || canonicalOrRaw(strings.TrimSpace(string(back))) != dotGit {
+		return nil
+	}
+	paths := []string{common}
+	if base := filepath.Base(common); base == ".bare" || base == ".git" {
+		paths = append(paths, filepath.Dir(common))
+	}
+	return paths
+}
+
+// readGitPointer reads a one-line git pointer file (".git" or "commondir"),
+// strips prefix, resolves a relative target against base and canonicalizes it.
+func readGitPointer(file, prefix, base string) (string, bool) {
+	data, err := os.ReadFile(file)
+	if err != nil || len(data) > 4096 {
+		return "", false
+	}
+	line := strings.TrimSpace(string(data))
+	if !strings.HasPrefix(line, prefix) {
+		return "", false
+	}
+	target := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+	if target == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(base, target)
+	}
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return "", false
+	}
+	return resolved, true
 }
 
 // canonicalOrRaw canonicalizes path, falling back to the raw value if that

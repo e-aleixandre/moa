@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -418,6 +419,112 @@ func TestIsProjectPathTrusted(t *testing.T) {
 	trusted := MoaConfig{TrustedProjectPaths: []string{dir}}
 	if !IsProjectPathTrusted(trusted, canon) {
 		t.Fatalf("trusted %q should match canonical %q", dir, canon)
+	}
+}
+
+// bareWithWorktree lays out <root>/.bare plus a linked worktree <root>/wt the
+// way the moa checkout is organized, using the real git binary.
+func bareWithWorktree(t *testing.T) (root, wt string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	root, err := CanonicalizePath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	src := filepath.Join(root, "src")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(src, "init", "-q")
+	git(src, "commit", "-q", "--allow-empty", "-m", "init")
+	git(root, "clone", "-q", "--bare", src, ".bare")
+	wt = filepath.Join(root, "wt")
+	git(filepath.Join(root, ".bare"), "worktree", "add", "-q", "--detach", wt)
+	return root, wt
+}
+
+func TestIsProjectPathTrusted_WorktreeOfTrustedBare(t *testing.T) {
+	root, wt := bareWithWorktree(t)
+	for _, trusted := range []string{root, filepath.Join(root, ".bare")} {
+		if !IsProjectPathTrusted(MoaConfig{TrustedProjectPaths: []string{trusted}}, wt) {
+			t.Errorf("worktree %s should be trusted via %s", wt, trusted)
+		}
+	}
+	// Only the worktree's top level inherits trust, not what lies below it.
+	sub := filepath.Join(wt, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if IsProjectPathTrusted(MoaConfig{TrustedProjectPaths: []string{root}}, sub) {
+		t.Error("a subdirectory of a worktree must not inherit trust")
+	}
+}
+
+func TestIsProjectPathTrusted_WorktreeOfUntrustedRepo(t *testing.T) {
+	_, wt := bareWithWorktree(t)
+	other := t.TempDir()
+	if IsProjectPathTrusted(MoaConfig{TrustedProjectPaths: []string{other}}, wt) {
+		t.Error("worktree of an untrusted repository must stay untrusted")
+	}
+}
+
+func TestIsProjectPathTrusted_NoEscapeFromTrustedRepo(t *testing.T) {
+	root, wt := bareWithWorktree(t)
+	cfg := MoaConfig{TrustedProjectPaths: []string{root}}
+
+	// A symlinked worktree spelling resolves to the real worktree.
+	link := filepath.Join(t.TempDir(), "wt-link")
+	if err := os.Symlink(wt, link); err != nil {
+		t.Fatal(err)
+	}
+	if !IsProjectPathTrusted(cfg, link) {
+		t.Error("a symlink to a trusted worktree should resolve to it")
+	}
+
+	// A symlink inside the trusted checkout pointing outside it is judged by
+	// its target.
+	outside := t.TempDir()
+	escape := filepath.Join(root, "escape")
+	if err := os.Symlink(outside, escape); err != nil {
+		t.Fatal(err)
+	}
+	if IsProjectPathTrusted(cfg, escape) {
+		t.Error("a symlink out of the trusted checkout must not be trusted")
+	}
+
+	// A copied .git file pointing at the trusted repository's worktree admin
+	// dir does not borrow its trust: the admin dir links back to wt only.
+	stray := t.TempDir()
+	gitFile, err := os.ReadFile(filepath.Join(wt, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stray, ".git"), gitFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if IsProjectPathTrusted(cfg, stray) {
+		t.Error("a stray .git file must not borrow a trusted repository's trust")
+	}
+
+	// Nor does a symlinked .git file.
+	symGit := t.TempDir()
+	if err := os.Symlink(filepath.Join(wt, ".git"), filepath.Join(symGit, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if IsProjectPathTrusted(cfg, symGit) {
+		t.Error("a symlinked .git must not borrow a trusted repository's trust")
 	}
 }
 

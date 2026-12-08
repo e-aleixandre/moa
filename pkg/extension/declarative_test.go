@@ -146,7 +146,7 @@ func TestDeclarativeHooks_PostToolUse_FeedbackAndSilentSuccess(t *testing.T) {
 
 	// edit gets hook feedback appended without clobbering original content.
 	orig := core.TextResult("file updated")
-	res := host.FireToolResult(context.Background(), "edit", orig, false)
+	res := host.FireToolResult(context.Background(), "edit", nil, orig, false)
 	if len(res.Content) != 2 {
 		t.Fatalf("expected 2 content blocks, got %d: %+v", len(res.Content), res.Content)
 	}
@@ -158,7 +158,7 @@ func TestDeclarativeHooks_PostToolUse_FeedbackAndSilentSuccess(t *testing.T) {
 	}
 
 	// Silent exit 0 leaves result untouched.
-	readRes := host.FireToolResult(context.Background(), "read", orig, false)
+	readRes := host.FireToolResult(context.Background(), "read", nil, orig, false)
 	if len(readRes.Content) != 1 || readRes.Content[0].Text != "file updated" {
 		t.Fatalf("expected unmodified result, got %+v", readRes)
 	}
@@ -256,7 +256,7 @@ func TestDeclarativeHooks_Exit2BlocksOtherNonZeroFailsOpen(t *testing.T) {
 
 	// Non-0/non-2 exit in PostToolUse is ignored rather than polluting tool result.
 	orig := core.TextResult("ok")
-	res := host.FireToolResult(context.Background(), "bash", orig, false)
+	res := host.FireToolResult(context.Background(), "bash", nil, orig, false)
 	if len(res.Content) != 1 || res.Content[0].Text != "ok" {
 		t.Fatalf("expected exit 127 PostToolUse to leave result unmodified, got %+v", res.Content)
 	}
@@ -528,4 +528,61 @@ func TestDeclarativeHooks_LoadValidationAndDegradation(t *testing.T) {
 			t.Fatalf("expected global hook to take precedence, got %+v", d)
 		}
 	})
+}
+
+func TestDeclarativeHooks_Stop_PayloadCarriesSessionFacts(t *testing.T) {
+	dir := t.TempDir()
+	payloadFile := filepath.Join(dir, "stop-payload.json")
+	cfg := &DeclarativeConfig{Stop: []HookRule{{Command: `cat > "` + payloadFile + `"`, Timeout: "5s"}}}
+	host := NewHost(core.NewRegistry(), nil)
+	if err := host.Load(NewDeclarativeExtension(cfg, dir, nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if d := host.FireBeforeAgentEnd(context.Background(), core.StopContext{
+		LastAssistantText: "Done.\n\n## Book delta\n- none",
+		SessionRole:       core.SessionRoleOwner,
+		HasProjectOwner:   true,
+	}); d != nil {
+		t.Fatalf("expected allow, got %+v", d)
+	}
+	raw, err := os.ReadFile(payloadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		LastAssistantText string `json:"last_assistant_text"`
+		SessionRole       string `json:"session_role"`
+		HasProjectOwner   bool   `json:"has_project_owner"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.LastAssistantText != "Done.\n\n## Book delta\n- none" || got.SessionRole != "owner" || !got.HasProjectOwner {
+		t.Fatalf("unexpected stop payload: %s", raw)
+	}
+}
+
+func TestDeclarativeHooks_PostToolUse_PayloadCarriesToolInput(t *testing.T) {
+	dir := t.TempDir()
+	payloadFile := filepath.Join(dir, "post-payload.json")
+	cfg := &DeclarativeConfig{PostToolUse: []HookRule{{Matcher: "edit", Command: `cat > "` + payloadFile + `"`, Timeout: "5s"}}}
+	host := NewHost(core.NewRegistry(), nil)
+	if err := host.Load(NewDeclarativeExtension(cfg, dir, nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	host.FireToolResult(context.Background(), "edit", map[string]any{"path": "pkg/x.go"}, core.TextResult("ok"), false)
+	raw, err := os.ReadFile(payloadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		ToolName  string         `json:"tool_name"`
+		ToolInput map[string]any `json:"tool_input"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ToolName != "edit" || got.ToolInput["path"] != "pkg/x.go" {
+		t.Fatalf("unexpected PostToolUse payload: %s", raw)
+	}
 }

@@ -1,0 +1,19 @@
+{
+  "PreToolUse": [
+    {
+      "matcher": "bash",
+      "command": "bash .moa/hooks/pre-commit-bundle.sh",
+      "timeout": "10s"
+    }
+  ],
+  "Stop": [
+    {
+      "command": "bash .moa/hooks/stop-book-delta.sh",
+      "timeout": "5s"
+    },
+    {
+      "command": "bash .moa/hooks/stop-verify.sh",
+      "timeout": "10s"
+    }
+  ]
+}

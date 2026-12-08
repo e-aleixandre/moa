@@ -1,6 +1,16 @@
 {
   "checks": [
     {
+      "name": "frontend-sync",
+      "command": "bash .moa/checks/frontend-sync.sh",
+      "timeout": "3m"
+    },
+    {
+      "name": "ios-input-16px",
+      "command": "node pkg/serve/frontend/scripts/check-fields.mjs --font-size-only",
+      "timeout": "1m"
+    },
+    {
       "name": "build",
       "command": "go build ./...",
       "timeout": "5m"

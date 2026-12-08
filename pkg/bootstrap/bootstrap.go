@@ -818,6 +818,7 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		Logger:              sessionLogger,
 		BashState:           bashState,
 		AttachmentScope:     cfg.AttachmentScope,
+		HasProjectOwner:     sess.HasProjectOwner,
 		OnAsyncJobChange:    cfg.OnAsyncJobChange,
 		OnAsyncComplete:     cfg.OnAsyncComplete,
 		ChildMaxTurns:       moaCfg.SubagentMaxTurns,
@@ -923,6 +924,8 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		Tools:                toolReg,
 		CompactStrategy:      core.GetCompactStrategy(moaCfg),
 		WorkspaceRoot:        cfg.CWD,
+		SessionRole:          sessionRole(cfg.OwnerSession),
+		HasProjectOwner:      sess.HasProjectOwner,
 		MaxTurns:             maxTurns,
 		MaxToolCallsPerTurn:  maxToolCallsPerTurn,
 		MaxRunDuration:       maxRunDuration,
@@ -1099,4 +1102,12 @@ func loadProjectOwner(cwd string) (owner.Owner, *owner.Store) {
 		return owner.Owner{}, store
 	}
 	return own, store
+}
+
+// sessionRole is how Stop hooks see a principal session.
+func sessionRole(owner bool) string {
+	if owner {
+		return core.SessionRoleOwner
+	}
+	return core.SessionRoleSession
 }

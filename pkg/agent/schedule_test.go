@@ -24,7 +24,7 @@ func (h schedHooks) FireBeforeAgentEnd(context.Context, core.StopContext) *core.
 func (h schedHooks) FireToolCall(context.Context, string, map[string]any) *core.ToolCallDecision {
 	return nil
 }
-func (h schedHooks) FireToolResult(_ context.Context, _ string, r core.Result, _ bool) core.Result {
+func (h schedHooks) FireToolResult(_ context.Context, _ string, _ map[string]any, r core.Result, _ bool) core.Result {
 	return r
 }
 func (h schedHooks) FireContext(_ context.Context, msgs []core.AgentMessage) []core.AgentMessage {

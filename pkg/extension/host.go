@@ -23,8 +23,12 @@ type toolCallEntry struct {
 	deadline time.Duration
 }
 
+// toolResultInputHook is ToolResultHook plus the call's input, which the
+// public hook type does not carry; declarative PostToolUse hooks need it.
+type toolResultInputHook func(ctx context.Context, toolName string, args map[string]any, result core.Result, isError bool) (*core.Result, error)
+
 type toolResultEntry struct {
-	fn       ToolResultHook
+	fn       toolResultInputHook
 	deadline time.Duration
 }
 
@@ -192,7 +196,7 @@ func (h *Host) FireToolCall(ctx context.Context, name string, args map[string]an
 }
 
 // FireToolResult runs tool_result hooks. Returns modified result (or original).
-func (h *Host) FireToolResult(ctx context.Context, name string, result core.Result, isError bool) core.Result {
+func (h *Host) FireToolResult(ctx context.Context, name string, args map[string]any, result core.Result, isError bool) core.Result {
 	h.mu.RLock()
 	hooks := h.toolResult
 	h.mu.RUnlock()
@@ -202,7 +206,7 @@ func (h *Host) FireToolResult(ctx context.Context, name string, result core.Resu
 		if ctx.Err() != nil {
 			return current
 		}
-		modified := h.runToolResult(ctx, entry, name, current, isError)
+		modified := h.runToolResult(ctx, entry, name, args, current, isError)
 		if modified != nil {
 			current = *modified
 		}
@@ -321,9 +325,9 @@ func (h *Host) runToolCall(ctx context.Context, entry toolCallEntry, name string
 	})
 }
 
-func (h *Host) runToolResult(ctx context.Context, entry toolResultEntry, name string, res core.Result, isError bool) *core.Result {
+func (h *Host) runToolResult(ctx context.Context, entry toolResultEntry, name string, args map[string]any, res core.Result, isError bool) *core.Result {
 	return runWithTimeout(ctx, effectiveDeadline(entry.deadline), h.logger, "tool_result:"+name, func(ctx context.Context) *core.Result {
-		modified, err := entry.fn(ctx, name, res, isError)
+		modified, err := entry.fn(ctx, name, args, res, isError)
 		if err != nil {
 			h.logger.Error("tool_result hook error", "tool", name, "error", err)
 			return nil
@@ -394,10 +398,12 @@ func (a *hostAPI) onToolCallWithDeadline(fn ToolCallHook, deadline time.Duration
 }
 
 func (a *hostAPI) OnToolResult(fn ToolResultHook) {
-	a.onToolResultWithDeadline(fn, 0)
+	a.onToolResultWithDeadline(func(ctx context.Context, name string, _ map[string]any, res core.Result, isError bool) (*core.Result, error) {
+		return fn(ctx, name, res, isError)
+	}, 0)
 }
 
-func (a *hostAPI) onToolResultWithDeadline(fn ToolResultHook, deadline time.Duration) {
+func (a *hostAPI) onToolResultWithDeadline(fn toolResultInputHook, deadline time.Duration) {
 	a.host.mu.Lock()
 	a.host.toolResult = append(a.host.toolResult, toolResultEntry{fn: fn, deadline: deadline})
 	a.host.mu.Unlock()

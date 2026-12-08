@@ -158,6 +158,10 @@ type Config struct {
 	// restart. nil = children work inline.
 	AttachmentScope *attachment.Scope
 
+	// HasProjectOwner is reported to the children's Stop hooks, like the
+	// parent's own.
+	HasProjectOwner bool
+
 	// OnAsyncComplete is called when an async subagent finishes (completed, failed, or cancelled).
 	// truncated is true when resultTail is only the last N lines of the full output.
 	OnAsyncComplete func(jobID, task, status, resultTail string, truncated bool)
@@ -1389,6 +1393,8 @@ func newChildAgent(cfg Config, provider core.Provider, model core.Model, thinkin
 		MaxTurns:             maxTurns,
 		MaxRunDuration:       runDuration,
 		PauseQuotaBudget:     true,
+		SessionRole:          core.SessionRoleSubagent,
+		HasProjectOwner:      cfg.HasProjectOwner,
 		// Explicitly passed, never inherited: the child's context derives from
 		// cfg.AppCtx (see the jobCtx derivations in the subagent tool), not from
 		// the parent's tool call, so the capability must travel through the

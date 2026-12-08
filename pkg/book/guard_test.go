@@ -253,7 +253,7 @@ func TestGuardBatchWithAReadBetweenAndExplicitCwd(t *testing.T) {
 	host = newHost()
 	host.FireToolCall(ctx, "bash", bash("cd "+dir+" && cat work/a.md"))
 	host.FireToolCall(ctx, "bash", bash("cd "+repo))
-	host.FireToolResult(ctx, "bash", core.TextResult("ok"), false)
+	host.FireToolResult(ctx, "bash", nil, core.TextResult("ok"), false)
 	if d := host.FireToolCall(ctx, "bash", bash("echo x >> notes.md")); d != nil {
 		t.Fatalf("a write after the batch completed was blocked: %+v", d)
 	}

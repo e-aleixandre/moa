@@ -48,3 +48,53 @@ func TestIsDangerousCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestIsDangerousCommand_MoaRestart(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		want bool
+	}{
+		// Redeploying or restarting moa — must reach a person.
+		{"moa-update", true},
+		{"moa-update --ref main", true},
+		{"~/bin/moa-update", true},
+		{"/usr/local/bin/moa-update && echo ok", true},
+		{"cd /srv && moa-update", true},
+		{"sudo moa-update", true},
+		{"sudo -E moa-update", true},
+		{"nohup moa-update >/tmp/u.log 2>&1 &", true},
+		{`bash -c "moa-update"`, true},
+		{"echo $(moa-update)", true},
+		{"ssh dev moa-update", true},
+		{"git pull\nmoa-update", true},
+		{"systemctl restart moa", true},
+		{"sudo systemctl restart moa.service", true},
+		{"systemctl --user restart moa", true},
+		{"systemctl --user stop moa.service", true},
+		{"systemctl reload moa", true},
+		{"systemctl kill moa", true},
+		{"systemctl restart nginx moa", true},
+		{"systemctl --user restart 'moa.service'", true},
+		{"systemctl restart moa@dev.service", true},
+		{"service moa restart", true},
+
+		// Reading about it or touching other units — no prompt.
+		{"grep -rn moa-update docs/", false},
+		{"cat ~/bin/moa-update", false},
+		{"less /usr/local/bin/moa-update", false},
+		{"git log --oneline | grep moa-update", false},
+		{"systemctl status moa", false},
+		{"systemctl --user status moa.service", false},
+		{"journalctl -u moa -n 50", false},
+		{"systemctl restart nginx", false},
+		{"systemctl --user restart moa-companion", false},
+		{"systemctl restart moa-tts.service", false},
+		{"systemctl show moa -p MainPID; echo restart", false},
+		{"go test ./pkg/release/...", false},
+	}
+	for _, c := range cases {
+		if got := IsDangerousCommand(c.cmd); got != c.want {
+			t.Errorf("IsDangerousCommand(%q) = %v, want %v", c.cmd, got, c.want)
+		}
+	}
+}

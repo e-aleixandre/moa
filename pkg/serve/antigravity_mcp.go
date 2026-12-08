@@ -417,9 +417,9 @@ func buildAntigravityMCPServer(sess *ManagedSession, reqCtx context.Context) *sd
 			}
 			if sess.runtime != nil {
 				if hooker, ok := sess.runtime.Context().Agent.(interface {
-					FireToolResult(context.Context, string, core.Result, bool) core.Result
+					FireToolResult(context.Context, string, map[string]any, core.Result, bool) core.Result
 				}); ok {
-					res = hooker.FireToolResult(callCtx, t.Name, res, res.IsError)
+					res = hooker.FireToolResult(callCtx, t.Name, params, res, res.IsError)
 				}
 			}
 			return mcpCallToolResult(res), nil

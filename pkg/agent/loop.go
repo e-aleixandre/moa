@@ -86,7 +86,7 @@ type Hooks interface {
 	FireBeforeAgentStart(ctx context.Context) []core.AgentMessage
 	FireBeforeAgentEnd(ctx context.Context, info core.StopContext) *core.BeforeAgentEndDecision
 	FireToolCall(ctx context.Context, name string, args map[string]any) *core.ToolCallDecision
-	FireToolResult(ctx context.Context, name string, result core.Result, isError bool) core.Result
+	FireToolResult(ctx context.Context, name string, args map[string]any, result core.Result, isError bool) core.Result
 	FireContext(ctx context.Context, msgs []core.AgentMessage) []core.AgentMessage
 	FireObserver(event core.AgentEvent)
 }
@@ -393,6 +393,9 @@ type loopConfig struct {
 	// disableStopHooks suppresses BeforeAgentEnd (Stop) hooks on internal
 	// sub-loops such as runAutoPrepare.
 	disableStopHooks bool
+	// sessionRole and hasProjectOwner are reported to Stop hooks.
+	sessionRole     string
+	hasProjectOwner bool
 	// commitCompaction makes an automatic compaction durable before the loop
 	// adopts it (Agent.SetCompactionCommit). Nil for a preparation run and when
 	// the owner installed none.
@@ -1465,8 +1468,11 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			// preparation runs (runAutoPrepare / /prepare-compact).
 			if !cfg.disableStopHooks && !cfg.ephemeralCompaction && stopRetries < maxStopHookRetries && ctx.Err() == nil {
 				decision := cfg.hooks.FireBeforeAgentEnd(ctx, core.StopContext{
-					RetryCount: stopRetries,
-					ToolsUsed:  append([]string(nil), toolsUsed...),
+					RetryCount:        stopRetries,
+					ToolsUsed:         append([]string(nil), toolsUsed...),
+					LastAssistantText: core.ExtractAssistantText(core.WrapMessage(*assistantMsg)),
+					SessionRole:       cfg.sessionRole,
+					HasProjectOwner:   cfg.hasProjectOwner,
 				})
 				if err := ctx.Err(); err != nil {
 					inTurn = false
@@ -2133,7 +2139,7 @@ func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content
 		resultWithFeedback := appendPermissionFeedback(slots[i].result, slots[i].permissionFeedback)
 		// Read before the hooks, which may replace Custom.
 		slots[i].humanRejected = resultWithFeedback.Custom["rejected"] == true
-		result := cfg.hooks.FireToolResult(ctx, slots[i].tc.ToolName, resultWithFeedback, slots[i].isError)
+		result := cfg.hooks.FireToolResult(ctx, slots[i].tc.ToolName, slots[i].tc.Arguments, resultWithFeedback, slots[i].isError)
 		if slots[i].humanRejected {
 			custom := make(map[string]any, len(result.Custom)+1)
 			for k, v := range result.Custom {

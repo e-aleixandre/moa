@@ -301,19 +301,21 @@ func (e *declarativeExtension) Init(api API) error {
 	for _, rule := range e.cfg.PostToolUse {
 		r := rule
 		timeout := r.effectiveTimeout()
-		fn := func(ctx context.Context, toolName string, res core.Result, isError bool) (*core.Result, error) {
+		fn := func(ctx context.Context, toolName string, args map[string]any, res core.Result, isError bool) (*core.Result, error) {
 			if res.Custom["rejected"] == true {
 				return nil, nil
 			}
 			if !matchTool(r.Matcher, toolName) {
 				return nil, nil
 			}
-			return e.runPostToolUse(ctx, r, timeout, toolName, res, isError), nil
+			return e.runPostToolUse(ctx, r, timeout, toolName, args, res, isError), nil
 		}
 		if hasCustomDeadline {
 			ha.onToolResultWithDeadline(fn, timeout+hookHostGrace)
 		} else {
-			api.OnToolResult(fn)
+			api.OnToolResult(func(ctx context.Context, toolName string, res core.Result, isError bool) (*core.Result, error) {
+				return fn(ctx, toolName, nil, res, isError)
+			})
 		}
 	}
 
@@ -377,10 +379,11 @@ func (e *declarativeExtension) runPreToolUse(ctx context.Context, r HookRule, ti
 	}
 }
 
-func (e *declarativeExtension) runPostToolUse(ctx context.Context, r HookRule, timeout time.Duration, toolName string, result core.Result, isError bool) *core.Result {
+func (e *declarativeExtension) runPostToolUse(ctx context.Context, r HookRule, timeout time.Duration, toolName string, args map[string]any, result core.Result, isError bool) *core.Result {
 	payload, _ := json.Marshal(map[string]any{
 		"event":       "PostToolUse",
 		"tool_name":   toolName,
+		"tool_input":  args,
 		"tool_output": extractResultText(result),
 		"is_error":    isError,
 		"cwd":         e.cwd,
@@ -414,11 +417,14 @@ func (e *declarativeExtension) runPostToolUse(ctx context.Context, r HookRule, t
 
 func (e *declarativeExtension) runStop(ctx context.Context, r HookRule, timeout time.Duration, info core.StopContext) *core.BeforeAgentEndDecision {
 	payload, _ := json.Marshal(map[string]any{
-		"event":            "Stop",
-		"cwd":              e.cwd,
-		"stop_hook_active": info.RetryCount > 0,
-		"retry_count":      info.RetryCount,
-		"tools_used":       info.ToolsUsed,
+		"event":               "Stop",
+		"cwd":                 e.cwd,
+		"stop_hook_active":    info.RetryCount > 0,
+		"retry_count":         info.RetryCount,
+		"tools_used":          info.ToolsUsed,
+		"last_assistant_text": info.LastAssistantText,
+		"session_role":        info.SessionRole,
+		"has_project_owner":   info.HasProjectOwner,
 	})
 	res := e.execHook(ctx, r.Command, timeout, payload, []string{
 		"MOA_HOOK_EVENT=Stop",

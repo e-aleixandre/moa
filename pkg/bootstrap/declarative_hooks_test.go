@@ -65,7 +65,7 @@ func TestBuildSession_DeclarativeHooks_TrustGateAndDegradation(t *testing.T) {
 			t.Fatalf("expected read to be allowed, got %+v", d)
 		}
 
-		res := sess.Agent.FireToolResult(context.Background(), "edit", core.TextResult("edited"), false)
+		res := sess.Agent.FireToolResult(context.Background(), "edit", nil, core.TextResult("edited"), false)
 		if len(res.Content) != 2 || !strings.Contains(res.Content[1].Text, "post-edit-note") {
 			t.Fatalf("expected post-edit-note feedback, got %+v", res.Content)
 		}

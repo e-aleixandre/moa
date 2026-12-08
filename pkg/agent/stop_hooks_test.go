@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -293,5 +296,72 @@ func TestAgent_PostToolUseSkippedAfterHumanRejection(t *testing.T) {
 				t.Fatal("expected declarative PostToolUse hook NOT to run after a human rejection")
 			}
 		}
+	}
+}
+
+// The loop hands Stop hooks the final text and the session facts from the
+// config, and PostToolUse hooks the input of the call they follow.
+func TestAgent_HookPayloadsCarrySessionFactsAndToolInput(t *testing.T) {
+	dir := t.TempDir()
+	stopFile := filepath.Join(dir, "stop.json")
+	postFile := filepath.Join(dir, "post.json")
+	hooks := extension.NewDeclarativeExtension(&extension.DeclarativeConfig{
+		PostToolUse: []extension.HookRule{{Matcher: "echo", Command: `cat > "` + postFile + `"`}},
+		Stop:        []extension.HookRule{{Command: `cat > "` + stopFile + `"`}},
+	}, dir, nil, nil)
+
+	reg := core.NewRegistry()
+	if err := reg.Register(core.Tool{
+		Name:       "echo",
+		Parameters: json.RawMessage(`{"type":"object"}`),
+		Execute: func(context.Context, map[string]any, func(core.Result)) (core.Result, error) {
+			return core.TextResult("ok"), nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ag, err := New(AgentConfig{
+		Provider:        NewMockProvider(toolCallResponse("tc-1", "echo", map[string]any{"path": "a.go"}), simpleTextResponse("all done")),
+		Model:           core.Model{ID: "test-model"},
+		Tools:           reg,
+		WorkspaceRoot:   dir,
+		Extensions:      []extension.Extension{hooks},
+		SessionRole:     core.SessionRoleSession,
+		HasProjectOwner: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ag.Run(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+
+	var stop struct {
+		LastAssistantText string   `json:"last_assistant_text"`
+		SessionRole       string   `json:"session_role"`
+		HasProjectOwner   bool     `json:"has_project_owner"`
+		ToolsUsed         []string `json:"tools_used"`
+	}
+	readJSON(t, stopFile, &stop)
+	if stop.LastAssistantText != "all done" || stop.SessionRole != "session" || !stop.HasProjectOwner || len(stop.ToolsUsed) != 1 {
+		t.Fatalf("unexpected Stop payload: %+v", stop)
+	}
+	var post struct {
+		ToolInput map[string]any `json:"tool_input"`
+	}
+	readJSON(t, postFile, &post)
+	if post.ToolInput["path"] != "a.go" {
+		t.Fatalf("unexpected PostToolUse tool_input: %+v", post.ToolInput)
+	}
+}
+
+func readJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		t.Fatalf("%s: %v", raw, err)
 	}
 }

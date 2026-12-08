@@ -13,7 +13,7 @@
 //      A ratchet rather than a ban: the remaining ones are listed, not
 //      forbidden, and the number can only go down.
 //
-// Run: node scripts/check-fields.mjs
+// Run: node scripts/check-fields.mjs [--font-size-only]
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -54,6 +54,95 @@ const files = [];
   }
 })(SRC);
 
+const fontOnly = process.argv.includes("--font-size-only");
+
+// Rule 1 reads CSS as rules, not lines: a selector list, @media nesting and
+// var() tokens are all resolved, and anything it cannot size for certain
+// (calc, em, %, a token defined twice) is left alone rather than guessed.
+const stripComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+
+const tokens = new Map();
+for (const file of files) {
+  if (!file.endsWith(".css")) continue;
+  for (const m of stripComments(readFileSync(file, "utf8")).matchAll(/(--[\w-]+)\s*:\s*([^;{}]+)/g)) {
+    const v = m[2].trim();
+    if (!tokens.has(m[1])) tokens.set(m[1], v);
+    else if (tokens.get(m[1]) !== v) tokens.set(m[1], null); // ambiguous
+  }
+}
+
+function toPx(value, depth = 0) {
+  const v = value.trim().replace(/\s*!important$/, "");
+  if (depth > 8) return null;
+  let m = v.match(/^(\d+(?:\.\d+)?)px$/);
+  if (m) return parseFloat(m[1]);
+  m = v.match(/^(\d+(?:\.\d+)?)rem$/);
+  if (m) return parseFloat(m[1]) * 16;
+  m = v.match(/^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/);
+  if (m) {
+    const t = tokens.get(m[1]);
+    if (t) return toPx(t, depth + 1);
+    if (t === undefined && m[2]) return toPx(m[2], depth + 1);
+  }
+  return null;
+}
+
+// Types iOS never zooms into: they take no typed text.
+const NON_TEXT = /\[type=["']?(checkbox|radio|range|color|file|submit|button|reset|image|hidden)["']?\]/;
+
+// Whether any selector in the list styles an editable control itself (its
+// subject, the last compound), not a label beside it or its placeholder.
+function targetsEditable(selectorList) {
+  return selectorList.split(",").some((sel) => {
+    const parts = sel.trim().split(/\s*[>+~]\s*|\s+/);
+    const subject = parts[parts.length - 1];
+    if (subject.includes("::") || NON_TEXT.test(subject)) return false;
+    return /(^|[^\w-])(input|textarea|select)(?![\w-])|field-input/.test(subject);
+  });
+}
+
+function smallEditableFonts(source) {
+  const text = stripComments(source);
+  const found = [];
+  const stack = [];
+  let start = 0;
+  for (let p = 0; p < text.length; p++) {
+    const c = text[p];
+    if (c === "{") {
+      stack.push({ selector: text.slice(start, p).trim(), from: p + 1, nested: [] });
+      start = p + 1;
+    } else if (c === "}") {
+      const rule = stack.pop();
+      start = p + 1;
+      if (!rule) continue;
+      if (stack.length) stack[stack.length - 1].nested.push([rule.from - 1, p + 1]);
+      if (rule.selector.startsWith("@") || !targetsEditable(rule.selector)) continue;
+      // The rule's own declarations: its body without nested rules.
+      let body = "";
+      let at = rule.from;
+      for (const [a, b] of rule.nested) {
+        body += text.slice(at, a) + " ".repeat(b - a);
+        at = b;
+      }
+      body += text.slice(at, p);
+      for (const m of body.matchAll(/(?:^|[;\s])font-size\s*:\s*([^;}]+)/g)) {
+        const px = toPx(m[1]);
+        if (px !== null && px < MIN_INPUT_PX) {
+          found.push({
+            line: text.slice(0, rule.from + m.index).split("\n").length + (m[0].match(/^\s*\n/) ? 1 : 0),
+            px,
+            value: m[1].trim(),
+            selector: rule.selector.replace(/\s+/g, " "),
+          });
+        }
+      }
+    } else if (c === ";") {
+      start = p + 1;
+    }
+  }
+  return found;
+}
+
 const problems = [];
 
 for (const file of files) {
@@ -62,24 +151,15 @@ for (const file of files) {
   const lines = text.split("\n");
 
   if (file.endsWith(".css")) {
-    // A font-size under 16px inside a rule that targets an editable element.
-    // Deliberately narrow: it only looks at rules naming input/textarea or a
-    // field-input class, so ordinary small text is left alone.
-    let selector = "";
-    lines.forEach((line, i) => {
-      if (line.includes("{")) selector = line.slice(0, line.indexOf("{"));
-      const editable = /\b(input|textarea)\b|field-input/.test(selector);
-      if (!editable) return;
-      const m = line.match(/font-size:\s*(\d+(?:\.\d+)?)px/);
-      if (m && parseFloat(m[1]) < MIN_INPUT_PX) {
-        problems.push(
-          `${rel}:${i + 1}  editable control at ${m[1]}px (min ${MIN_INPUT_PX}px — iOS zooms below this)\n` +
-          `    ${line.trim()}`,
-        );
-      }
-    });
+    for (const p of smallEditableFonts(text)) {
+      problems.push(
+        `${rel}:${p.line}  editable control at ${p.px}px (min ${MIN_INPUT_PX}px — iOS zooms below this)\n` +
+        `    ${p.selector} { font-size: ${p.value} }`,
+      );
+    }
     continue;
   }
+  if (fontOnly) continue;
 
   const raw = lines.reduce((n, line) => n + (/<(input|textarea)[\s>]/.test(line) ? 1 : 0), 0);
   if (raw > 0 && !ALLOWED_RAW.has(rel)) {
@@ -96,4 +176,6 @@ if (problems.length) {
   process.exit(1);
 }
 
-console.log(`check-fields: ok (${files.length} files, ${ALLOWED_RAW.size} documented exceptions)`);
+console.log(fontOnly
+  ? `check-fields: ok (no editable control below ${MIN_INPUT_PX}px)`
+  : `check-fields: ok (${files.length} files, ${ALLOWED_RAW.size} documented exceptions)`);

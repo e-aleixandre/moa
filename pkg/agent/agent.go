@@ -531,6 +531,12 @@ type AgentConfig struct {
 	Extensions      []extension.Extension
 	WorkspaceRoot   string
 
+	// SessionRole (core.SessionRole*) and HasProjectOwner describe the
+	// session to Stop hooks, so one shared hooks.json can tell a principal
+	// session from an owner or a subagent.
+	SessionRole     string
+	HasProjectOwner bool
+
 	// Guardrails
 	MaxTurns            int           // Default: 50. 0 = unlimited.
 	MaxToolCallsPerTurn int           // Default: 20. 0 = unlimited.
@@ -1547,11 +1553,11 @@ func (a *Agent) FireToolCall(ctx context.Context, name string, args map[string]a
 // FireToolResult runs registered extension OnToolResult hooks (such as
 // declarative PostToolUse hooks) for callers invoking tools outside the native
 // agent loop.
-func (a *Agent) FireToolResult(ctx context.Context, name string, result core.Result, isError bool) core.Result {
+func (a *Agent) FireToolResult(ctx context.Context, name string, args map[string]any, result core.Result, isError bool) core.Result {
 	if a == nil || a.hooks == nil {
 		return result
 	}
-	return a.hooks.FireToolResult(ctx, name, result, isError)
+	return a.hooks.FireToolResult(ctx, name, args, result, isError)
 }
 
 // stripThinkingFromHistory returns msgs without thinking content blocks on
@@ -2444,6 +2450,8 @@ func (a *Agent) executeWithOptions(ctx context.Context, prepare, announce func()
 		requestRevision:     initial.revision,
 		tools:               tools,
 		hooks:               a.hooks,
+		sessionRole:         a.config.SessionRole,
+		hasProjectOwner:     a.config.HasProjectOwner,
 		emitter:             a.emitter,
 		state:               &a.state,
 		stateMu:             &a.mu,
