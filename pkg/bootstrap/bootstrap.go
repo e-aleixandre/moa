@@ -23,6 +23,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/dreaming"
 	"github.com/e-aleixandre/moa/pkg/extension"
+	"github.com/e-aleixandre/moa/pkg/friction"
 	"github.com/e-aleixandre/moa/pkg/goal"
 	"github.com/e-aleixandre/moa/pkg/history"
 	"github.com/e-aleixandre/moa/pkg/mcp"
@@ -455,6 +456,10 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 	// questions about how to configure or integrate moa can come up in any
 	// session, not just one opened inside this repo.
 	core.RegisterOrLog(toolReg, moadocs.NewTool())
+
+	// 3c. report_friction: deferred, so it costs no schema until an unattended
+	// run needs it. Subagents inherit it from this registry.
+	core.RegisterOrLog(toolReg, friction.NewTool(""))
 
 	// 4. Verify tool. Registered even when the session's own directory has no
 	// config: in multi-repo work the code being changed often lives in another

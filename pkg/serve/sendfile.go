@@ -30,8 +30,9 @@ import (
 // live file across restarts and shows whatever that path holds when it is read.
 func newSendFileTool(cfg tool.ToolConfig, sessionID string, store *session.ArtifactStore) core.Tool {
 	return core.Tool{
-		Name:  "send_file",
-		Label: "Send file",
+		Name:       "send_file",
+		Deferrable: true,
+		Label:      "Send file",
 		Description: "Deliver a file to the user (download card in web, share sheet on mobile, saved in Artifacts). Writing a file is not delivering it. " +
 			"Keep the source path in place (reference points to live file; read-only). One file per call; zip multiple files first.",
 		Parameters: json.RawMessage(`{
