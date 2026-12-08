@@ -29,3 +29,13 @@
   will-change: transform;
   box-shadow: -8px 0 24px rgb(0 0 0 / 0.35);
 }
+
+/* A PLACE (For you, Events, Tasks, Settings) is opened UNDER the drawer while
+   the drawer slides away: it only fades in, so the one movement on screen is
+   the drawer's and not a second screen arriving from the right. */
+.minbox.is-place { animation: minbox-place-in var(--motion-fast) var(--motion-ease); }
+.minbox.is-place.is-swiping { animation: none; }
+@keyframes minbox-place-in { from { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) {
+  .minbox.is-place { animation: none; }
+}

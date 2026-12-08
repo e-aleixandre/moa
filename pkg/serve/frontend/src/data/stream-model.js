@@ -449,6 +449,21 @@ export function projectStream(session) {
         continue;
       }
 
+      // An owner writing to another owner is not a tool row: it reads as a
+      // centered "Wrote to ◉ X" after the turn, which opens the thread
+      // (decisions/conversaciones-entre-owners). A refused call keeps its row,
+      // so the failure stays visible.
+      // A message kept on a stopped or paused thread was not delivered: its
+      // row says so instead.
+      if (msg.tool_name === 'converse' && msg.status === 'done' && !/^Not delivered/.test(String(msg.result || ''))) {
+        const args = typeof msg.args === 'string' ? tryParse(msg.args) : (msg.args || {});
+        const to = String(args?.to || '').trim();
+        if (to) {
+          (doc.ownerWrites ||= []).push({ ref: to, time: msg.timestamp });
+          continue;
+        }
+      }
+
       closeDelegation();
       // A valid completed delivery has its own card. Do not also retain its
       // generic ledger row; failed/rejected/invalid deliveries have no file
@@ -613,6 +628,21 @@ export function projectStream(session) {
       // how the model must receive it; it is not the owner's turn, so it never
       // becomes a waypoint. The custom envelope is set by the server on
       // delivery and survives resumes and reloads (like subagent_parent).
+      // A message another owner wrote to this one: the centered
+      // "Message from ◉ X" that opens their thread, not an event card.
+      if (msg.custom?.source === 'event' && msg.custom.kind === 'owner_message') {
+        blocks.push({
+          kind: 'owner_note',
+          id: blockID('ownernote', msg, i),
+          direction: 'in',
+          owners: [{ id: msg.custom.owner_id || '', name: msg.custom.owner_name || '' }],
+          time: msg.timestamp,
+        });
+        currentDoc = null;
+        currentLedger = null;
+        closeDelegation();
+        continue;
+      }
       if (msg.custom?.source === 'event') {
         // A scheduled task's run arrives as its assignment notice. The server
         // wrote its title in the schedule's own zone ("Scheduled task · … ·
@@ -852,7 +882,48 @@ export function projectStream(session) {
   // line (SUBAGENTS-REDESIGN-SPEC §1.3).
   finalizeDelegations(blocks);
 
+  return withNoteTimes(withOwnerWrites(blocks));
+}
+
+// withNoteTimes stamps the hour on an owner event only when it is the first
+// thing in a while (ten minutes): a run of them reads as one moment.
+function withNoteTimes(blocks) {
+  let prev = 0;
+  for (const b of blocks) {
+    const t = Number(b.time) || 0;
+    if (b.kind === 'owner_note') b.showTime = !!t && (!prev || t - prev > 600);
+    if (t) prev = Math.max(prev, t);
+  }
   return blocks;
+}
+
+// withOwnerWrites puts, after each turn in which the owner wrote to other
+// owners, one "Wrote to" event naming them (a turn writing to two names two).
+// Owners are named as the call named them (name or id); the renderer resolves
+// faces from the roster.
+function withOwnerWrites(blocks) {
+  if (!blocks.some((b) => b.ownerWrites)) return blocks;
+  const out = [];
+  for (const b of blocks) {
+    if (!b.ownerWrites) {
+      out.push(b);
+      continue;
+    }
+    const writes = b.ownerWrites;
+    const { ownerWrites: _, ...doc } = b;
+    // A turn that only wrote to owners is just the event.
+    if ((doc.blocks || []).length > 0) out.push(doc);
+    const seen = new Set();
+    const owners = [];
+    for (const w of writes) {
+      const key = w.ref.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      owners.push({ ref: w.ref });
+    }
+    out.push({ kind: 'owner_note', id: `${b.id}-wrote`, direction: 'out', owners, time: writes[writes.length - 1].time });
+  }
+  return out;
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────

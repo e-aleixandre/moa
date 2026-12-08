@@ -217,6 +217,37 @@ export function providersValue(status) {
   return connected ? `${connected} connected` : "None connected";
 }
 
+// providersGroupValue — the Settings root's reading of Providers & Models:
+// how many are connected and, in the same breath, how many need the owner.
+export function providersGroupValue(status) {
+  if (!status?.loaded) return "—";
+  const connected = (status.providers || []).filter((row) => row.state !== "missing" && row.state !== "store_unavailable").length;
+  const base = connected ? `${connected} connected` : "None connected";
+  return status.attentionCount > 0 ? `${base} · ${status.attentionCount} to fix` : base;
+}
+
+// attentionNotice — the line Settings leads with when a provider needs the
+// owner: which one and what to do, in words. Null when nothing does. The
+// `focus` is the provider to land on, or "" when several need it.
+const ATTENTION_STATES = new Set(["reconnect", "key_rejected", "save_failed", "store_unavailable"]);
+
+export function attentionNotice(status) {
+  if (!status?.loaded || !(status.attentionCount > 0)) return null;
+  const rows = (status.providers || []).filter((row) => ATTENTION_STATES.has(row.state));
+  if (rows.length !== 1) {
+    return { title: attentionLabel(status.attentionCount), detail: "", focus: "" };
+  }
+  const [row] = rows;
+  const name = providerName(row.id);
+  const copy = {
+    reconnect: [`${name} needs you to sign in again.`, `Chats on ${name} fail until you do.`],
+    key_rejected: [`${name} rejected its API key.`, "Replace it to keep using it."],
+    save_failed: [`${name} could not save its sign-in.`, "Try again."],
+    store_unavailable: ["The credential file can't be read.", "Repair it on the server."],
+  }[row.state];
+  return { title: copy[0], detail: copy[1], focus: row.id };
+}
+
 // Copy for an attempt that ended on the server (xAI progress). The progress
 // body carries a class, not the server's copy, so the page states it here in
 // the same words the action endpoints use.

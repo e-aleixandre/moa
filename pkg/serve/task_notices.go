@@ -424,6 +424,24 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 			return n
 		}
 	}
+	// A message on a thread the user stopped waits, held, for Let them
+	// continue: also one already admitted once and back to pending. Checked
+	// after the transcript, so one that did land settles as delivered.
+	if n.Kind == tasks.NoticeOwnerMessage {
+		held, err := m.tasks.HoldIfThreadStopped(ctx, n.ID)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("owner conversations: checking the thread of a message failed", "notice", n.ID, "error", err)
+			}
+			return n
+		}
+		if held {
+			if fresh, err := m.tasks.Notice(ctx, n.ID); err == nil {
+				n = fresh
+			}
+			return n
+		}
+	}
 	steerID := core.NewSteerID()
 	// Persist the recovery decision before admission. If this write fails, no
 	// message or turn may start; a crash afterwards is reconciled as sent.
@@ -471,6 +489,9 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 				return questionAnswerCustom(n, answered, run, steer)
 			}
 			c := noticeCustom(n, run, steer)
+			if n.Kind == tasks.NoticeOwnerMessage {
+				m.ownerMessageCustom(ctx, c, n)
+			}
 			if occ != nil {
 				scheduledCustom(c, *occ, m.clock.Now())
 			}

@@ -141,9 +141,13 @@ export function openForYouView() {
   const view = store.get().view;
   if (view === 'foryou') return;
   from = view;
+  if (store.get().inboxOpen) setState({ inboxOpen: false });
   loadForYou();
   navigate('foryou');
 }
+
+// forgetForYouOrigin: see forgetTasksOrigin.
+export function forgetForYouOrigin() { from = null; }
 
 export function closeForYouView() {
   if (store.get().view !== 'foryou') return;

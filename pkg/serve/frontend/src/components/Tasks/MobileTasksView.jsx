@@ -14,11 +14,12 @@ import { DepsPage, TaskDetail, useTaskLookup } from "./TaskDetail.jsx";
 import { ReroutePage, TargetPage, WhenPage } from "./Scheduled.jsx";
 import { scheduledRows } from "../../data/schedule-model.js";
 import { ScheduledByProject } from "./ScheduledVisible.jsx";
+import { setPlaceSub } from "../../data/places.js";
+import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
 import "../../layout/mobile/MobileConversationScreen/MobileInboxView.css";
 
-// MobileTasksView — the Tasks screen on the phone: a full-screen push, like
-// the inbox. A task and its Move are PAGES of this same screen, each with ‹
-// back to the one before (decisions: one sheet at a time on the phone), and
+// MobileTasksView — the Tasks place on the phone: ☰ at its root, and a task
+// and its Move are PAGES of this same screen, each with ‹ back to the one before (decisions: one sheet at a time on the phone), and
 // the edge swipe walks back the same way.
 export function MobileTasksView({ onBack }) {
   const slice = useStore(tasksSlice);
@@ -36,6 +37,8 @@ export function MobileTasksView({ onBack }) {
   const push = (p) => setStack([...stack, p]);
   const pop = () => setStack(stack.slice(0, -1));
   const back = top ? pop : onBack;
+  useEffect(() => { setPlaceSub(!!top); }, [!!top]);
+  useEffect(() => () => setPlaceSub(false), []);
   const { screenRef, dragging, swipeBind } = useEdgeSwipeBack({ onBack: back });
   // Escape walks back one page, like ‹ (a decision line on a page answers
   // first: it is newer on the escape stack). The root registers nothing, so a
@@ -192,10 +195,12 @@ export function MobileTasksView({ onBack }) {
   }
 
   return (
-    <div class={dragging ? "minbox is-swiping" : "minbox"} ref={screenRef} {...swipeBind}>
+    <div class={`minbox is-place${dragging ? " is-swiping" : ""}`} ref={screenRef} {...(top ? swipeBind : {})}>
       <div class="zi-inbox is-phone tk-push-in tk-root">
         <div class="zi-head">
-          <button type="button" class="zi-back" onClick={back} aria-label={top ? "Back" : "Back to the conversation"}><BackIcon /></button>
+          {top
+            ? <button type="button" class="zi-back" onClick={back} aria-label="Back"><BackIcon /></button>
+            : <PlaceMenu />}
           <span class="zi-title">{title}</span>
           {!top && (
             <button type="button" class="zi-x tk-plus" aria-label="New task" onClick={() => push({ kind: "new" })}>

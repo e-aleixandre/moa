@@ -160,3 +160,23 @@ test("antigravityQuotaView maps quotas and provider statuses cleanly", () => {
 
   expect(antigravityStatusLine({ state: "idle", bars: [], stale: false }, true)).toEqual({ text: "Reading quota…", tone: "muted" });
 });
+
+import { attentionNotice, providersGroupValue } from "./providers-model.js";
+
+const status = (providers, attentionCount) => ({ loaded: true, attentionCount, providers });
+
+test("the root's notice names the provider and the way out; nothing when nothing waits", () => {
+  expect(attentionNotice(status([row()], 0))).toBeNull();
+  expect(attentionNotice({ loaded: false, attentionCount: 1, providers: [] })).toBeNull();
+  expect(attentionNotice(status([row({ state: "ready" }), row({ id: "xai", state: "reconnect" })], 1))).toEqual({
+    title: "Grok (xAI) needs you to sign in again.", detail: "Chats on Grok (xAI) fail until you do.", focus: "xai",
+  });
+  const two = attentionNotice(status([row({ state: "reconnect" }), row({ id: "xai", state: "key_rejected" })], 2));
+  expect(two).toEqual({ title: "2 providers need attention", detail: "", focus: "" });
+});
+
+test("the group's reading says how many are connected and how many to fix", () => {
+  expect(providersGroupValue({ loaded: false })).toBe("—");
+  expect(providersGroupValue(status([row({ state: "missing" })], 0))).toBe("None connected");
+  expect(providersGroupValue(status([row(), row({ id: "xai", state: "reconnect" })], 1))).toBe("2 connected · 1 to fix");
+});

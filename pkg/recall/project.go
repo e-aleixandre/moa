@@ -234,6 +234,13 @@ func authorOf(m *Message) string {
 	case "owner":
 		name, _ := m.Custom["owner_name"].(string)
 		return "owner agent " + quoteName(name)
+	case "event":
+		// Another owner wrote it, in a direct conversation; the user did not.
+		if m.Custom["kind"] == "owner_message" {
+			name, _ := m.Custom["owner_name"].(string)
+			return "message from the owner agent " + quoteName(name) + ", not the user"
+		}
+		return "user-role message from " + short(src, sourceNameBytes)
 	default:
 		return "user-role message from " + short(src, sourceNameBytes)
 	}

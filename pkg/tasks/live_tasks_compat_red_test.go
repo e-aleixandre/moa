@@ -52,16 +52,16 @@ func TestLiveTasksCompat7PreservesDataAndBackup(t *testing.T) {
 	if v := pragmaInt(t, p, "PRAGMA user_version"); v != 4 {
 		t.Errorf("user_version=%d, want unchanged base 4", v)
 	}
-	if v := compatVersion(t, p); v != 7 {
-		t.Errorf("compat=%d, want 7 (execution-link migration missing)", v)
+	if v := compatVersion(t, p); v != len(compatMigrations) {
+		t.Errorf("compat=%d, want %d (execution-link migration missing)", v, len(compatMigrations))
 	}
 	after := reviewFullDump(t, p)
 	for table, want := range before {
-		if table != "tasks_compat" && after[table] != want {
+		if table != "tasks_compat" && !sameAfterLaterCompat(table, after[table], want) {
 			t.Errorf("compat7 changed existing schema/rowids/data/revisions in %s", table)
 		}
 	}
-	if len(after) != len(before)+1 || after["task_execution_links"] == "" {
+	if len(after) != len(before)+1+compat8Tables || after["task_execution_links"] == "" {
 		t.Errorf("want only task_execution_links added: tables %d -> %d", len(before), len(after))
 	}
 	bak := p + ".pre-compat7.bak"
@@ -150,7 +150,7 @@ func TestLiveTasksCompat7OldBinaryWritesAndRevokesLinks(t *testing.T) {
 			if n != want {
 				t.Fatalf("old UPDATE/DELETE left %d links, want %d", n, want)
 			}
-			if v := compatVersion(t, p); v != 7 {
+			if v := compatVersion(t, p); v != len(compatMigrations) {
 				t.Fatalf("old binary rewrote compat level to %d", v)
 			}
 		})

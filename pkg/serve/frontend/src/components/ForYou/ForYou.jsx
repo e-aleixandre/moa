@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { RememberedBlock } from "../RememberedSecrets/RememberedSecrets.jsx";
 import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, UserCheck, Hourglass } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
-import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
 import { forYouSlice, forgetForYouItem, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, orderWaiting } from "../../data/for-you.js";
 import { forYouScopeIds } from "../../data/for-you-session.js";
 import { ownersSlice } from "../../data/owners.js";
@@ -13,7 +12,8 @@ import { resolvePermission, stopRun } from "../../data/session-actions.js";
 import { silentSessions, silenceAge, silentMinutes } from "../../data/silence.js";
 import { sessionTitle } from "../../data/util/format.js";
 import { addToast } from "../../data/notifications.js";
-import { openTaskSession, BackIcon } from "../Tasks/parts.jsx";
+import { openTaskSession } from "../Tasks/parts.jsx";
+import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
 import { AskUserPrompt } from "../AskUserCard/AskUserPrompt.jsx";
 import "./ForYou.css";
@@ -561,7 +561,7 @@ function List({ phone, scope, keys, onOpenAll, onLeave, onReturn }) {
 export function ForYouScreen() {
   return (
     <main class="conversation-main fy-main" aria-label="For you">
-      <header class="zl-desk-head fy-head">
+      <header class="zl-desk-head is-place fy-head">
         <span class="zl-crumb-title">For you</span>
         <span class="fy-keys" aria-hidden="true"><kbd>J</kbd><kbd>K</kbd> move<kbd>E</kbd> read</span>
       </header>
@@ -570,14 +570,13 @@ export function ForYouScreen() {
   );
 }
 
-// MobileForYouView — the phone's full-screen push, with ‹ back.
-export function MobileForYouView({ onBack }) {
-  const { screenRef, dragging, swipeBind } = useEdgeSwipeBack({ onBack });
+// MobileForYouView — the phone's For you place: ☰ opens the drawer.
+export function MobileForYouView() {
   return (
-    <div class={dragging ? "minbox is-swiping" : "minbox"} ref={screenRef} {...swipeBind}>
+    <div class="minbox is-place">
       <div class="zi-inbox is-phone fy-phone">
         <div class="zi-head">
-          <button type="button" class="zi-back" onClick={onBack} aria-label="Back to the conversation"><BackIcon /></button>
+          <PlaceMenu />
           <span class="zi-title">For you</span>
         </div>
         <div class="fy-scroll"><List phone /></div>

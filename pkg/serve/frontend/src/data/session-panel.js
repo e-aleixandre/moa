@@ -49,11 +49,15 @@ const PANEL_PAGE_KINDS = {
   taskWhen: { title: 'When', parent: (id) => `task:${id}` },
   taskTarget: { title: 'Send to', parent: (id) => `task:${id}` },
   taskReroute: { title: 'Send to', parent: (id) => `task:${id}` },
+  // The conversation with another owner, by that owner's id.
+  ownerThread: { title: 'Conversation', parent: () => 'overview' },
 };
 
 export function parsePanelPage(page) {
   const m = /^(task|taskMove|taskDeps|taskWhen|taskTarget|taskReroute):(\d+)$/.exec(String(page || ''));
   if (m) return { kind: m[1], id: Number(m[2]) };
+  const t = /^ownerThread:(.+)$/.exec(String(page || ''));
+  if (t) return { kind: 'ownerThread', id: t[1] };
   return { kind: page || 'root', id: null };
 }
 
@@ -176,7 +180,8 @@ export function openSessionPanel(sessionId, page = 'root') {
     ownerSessionId: sessionId,
     open: true,
     page: next,
-    direct: next === 'usage' && !wasHere,
+    // A thread opened from the chat goes back to the chat, not to Overview.
+    direct: (next === 'usage' || next.startsWith('ownerThread:')) && !wasHere,
     editFrom,
   });
 }

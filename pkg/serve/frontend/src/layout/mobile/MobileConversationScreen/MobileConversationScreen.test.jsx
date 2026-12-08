@@ -218,23 +218,23 @@ test('a row with nothing to say keeps its path: the second line is not wasted', 
   expect(row.props.path).toBe('~/repo');
 });
 
-test('the closed mobile screen mounts its settings surface and an opened drawer without render-time errors', () => {
-  // Exercise the always-mounted global settings from the screen root, then the
-  // drawer's menu-bearing rows. The hook shim is enough here because this
-  // regression is an undefined render-time binding, not effect lifecycle.
-  //
-  // The surface used to be a MobileSheet wrapping the settings body; it is now
-  // GlobalSettings itself, which draws its own sheet (it is the catalogue's
-  // panel, with its own head and its own pushed pages). What this test defends
-  // is unchanged and is not the wrapper's name: settings are mounted CLOSED
-  // from the screen root, and rendering them in that state throws nothing.
+test('the mobile screen mounts Settings only as a place, and an opened drawer without render-time errors', () => {
+  // Settings is a place now (view === 'settings'), not an always-mounted
+  // sheet: closed it is not in the tree at all, and the drawer renders fine.
   const screen = MobileConversationScreen({});
-  const settings = componentNode(screen, 'GlobalSettings');
   const drawer = componentNode(screen, 'SessionDrawer');
-  expect(settings.props.open).toBe(false);
-  // Closed, it renders nothing at all — and asking for nothing must not throw.
-  expect(() => settings.type(settings.props)).not.toThrow();
-  expect(settings.type(settings.props)).toBe(null);
+  expect(componentNode(screen, 'GlobalSettings')).toBeNull();
+
+  const previous = store.get();
+  setState({ view: 'settings' });
+  try {
+    const open = MobileConversationScreen({});
+    const settings = componentNode(open, 'GlobalSettings');
+    expect(settings.props.phone).toBe(true);
+    expect(settings.props.onClose).toBeInstanceOf(Function);
+  } finally {
+    setState({ view: previous.view });
+  }
 
   const session = { id: 's1', title: 'Session', state: 'idle', subagents: {} };
   let drawerTree;
@@ -475,7 +475,7 @@ test('the mobile composer turns + into a menu carrying Live preview and Artifact
   }
 });
 
-test('the mobile inbox door lives in the drawer and opens after the drawer leaves', () => {
+test('the mobile inbox door lives in the drawer and opens as the drawer closes', () => {
   const previous = store.get();
   setState({
     sessions: { s1: { id: 's1', title: 'Build', state: 'idle', messages: [], subagents: {} } },
@@ -493,12 +493,10 @@ test('the mobile inbox door lives in the drawer and opens after the drawer leave
     expect(drawer.props.inboxVisible).toBe(true);
     expect(drawer.props.inboxCount).toBe(1);
 
-    // The drawer hands off like Settings: the tap closes it, and only once the
-    // leave animation has settled does the inbox open. Never both at once.
+    // A place opens UNDER the drawer in the same movement as it closes: no
+    // second step once the drawer has left.
     drawer.props.onInbox();
     expect(store.get().drawerOpen).toBe(false);
-    expect(store.get().inboxOpen).toBe(false);
-    drawer.props.onClosed();
     expect(store.get().inboxOpen).toBe(true);
 
     // The door itself moved from the drawer's head to the sidebar's foot when

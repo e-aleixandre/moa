@@ -679,6 +679,7 @@ func projectWSMessageCustom(custom map[string]any) map[string]any {
 		if steer, ok := custom["steer"].(bool); ok {
 			projected["steer"] = steer
 		}
+		projectOwnerMessage(custom, projected)
 	}
 	// A scheduled prompt names when it was meant to run and when it did, so
 	// the transcript can tell it from a message the user typed.

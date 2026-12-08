@@ -71,8 +71,8 @@ test("For you, Events and Tasks are one strip of doors under the head", () => {
   // Not at the top of the list and not in the foot any more.
   expect(source).not.toMatch(/<div class="zl-list"[^>]*>\s*<ForYouDoor/);
   expect(source).not.toContain("tasksCount={tasksCount}\n        tasksOpen={tasksOpen}\n        onTasks={onTasks}\n        version");
-  // The strip is outside the `!inboxOpen` head, so it stays with the inbox open.
-  expect(source).toMatch(/<\/div>\s*\)\}\s*<SidebarDoors/);
+  // The strip sits right under the head.
+  expect(source).toMatch(/<\/div>\s*<SidebarDoors/);
 });
 
 test("Owners has a + in its heading and no + New owner row", () => {

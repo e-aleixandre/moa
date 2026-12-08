@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { tap } from "../data/haptics.js";
 import { MOTION, prefersReducedMotion } from "./motion.js";
+import { hasOpenLayer } from "../data/overlay-layers.js";
+import { hasBlockingOverlay } from "../data/overlays.js";
 import { classifyDrag, releaseVelocity, shouldDismiss } from "../data/dismiss-gesture.js";
 
 // The drawer is mounted only after an opening drag has crossed the intent
@@ -93,6 +95,8 @@ export function useEdgeSwipeDrawer({ open, enabled, onOpen, onClose }) {
     if (openRef.current) {
       if (!panelRef.current) return;
     } else {
+      // A sheet or overlay is on top: the edge belongs to it, not the drawer.
+      if (hasOpenLayer() || hasBlockingOverlay()) return;
       const left = surfaceRef.current?.getBoundingClientRect().left || 0;
       if (touch.clientX - left > EDGE_ZONE) return;
     }

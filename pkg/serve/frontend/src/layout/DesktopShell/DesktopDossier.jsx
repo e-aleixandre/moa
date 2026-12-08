@@ -18,7 +18,8 @@ import { desktopDossierView } from "./dossier.js";
 // there is one DOM position and two behaviours, because a media query cannot
 // move a node between parents.
 export function DesktopDossier() {
-  const view = useStore((s) => s.view);
+  // Events is a place held in a flag, not a view: it takes the area all the same.
+  const view = useStore((s) => (s.inboxOpen ? "events" : s.view));
   const activeId = useStore(focusedSessionId);
   const session = useStore(focusedSession);
   const usage = useStore((s) => s.usage);

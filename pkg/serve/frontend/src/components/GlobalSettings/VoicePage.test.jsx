@@ -49,11 +49,12 @@ test('a plan that is not signed in is disabled and offers Sign in under Provider
   expect(saved).toEqual([]);
 });
 
-test('the page and its Settings row are both called Calls', async () => {
+test('the Calls section and the model row are in their groups', async () => {
   const { SETTINGS_PAGES } = await import('./settings-rows.js');
-  expect(SETTINGS_PAGES.voice).toBe('Calls');
+  expect(SETTINGS_PAGES['voice-devices']).toBe('Voice & Devices');
   const source = (await import('node:fs')).readFileSync(new URL('./GlobalSettings.jsx', import.meta.url), 'utf8');
-  expect(source).toContain('label="Calls"');
+  expect(source).toContain('<Section label="Calls">');
+  expect(source).toContain('label="Calls"\n                hint="The model that works for you during a call."');
 });
 
 const models = [
@@ -62,16 +63,13 @@ const models = [
   { catalogId: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic' },
 ];
 
-test('Requests run on is a row that opens the model page and reads the model by name', () => {
-  let opened = 0;
-  const tree = VoicePage({
-    state: { status: { ...status, backend_model: 'gpt-6.1-sol' }, loaded: true, save() {}, models },
-    onModel: () => { opened += 1; },
-  });
-  const row = find(tree, (n) => n.props?.label === 'Requests run on')[0];
-  expect(row.props.value).toBe('GPT-6.1 Sol');
-  row.props.onOpen();
-  expect(opened).toBe(1);
+test('Requests run on is a "Calls" row of Models by role that opens the model page', async () => {
+  const source = (await import('node:fs')).readFileSync(new URL('./GlobalSettings.jsx', import.meta.url), 'utf8');
+  expect(source).toMatch(/label="Calls"[\s\S]{0,160}value=\{calls\}[\s\S]{0,80}goTo\("voice-model"\)/);
+  expect(source).toContain('backendModelName(voiceSettings.models, voiceSettings.status.backend_model)');
+  // The call settings page no longer carries it: one place for models by role.
+  const tree = VoicePage({ state: { status: { ...status, backend_model: 'gpt-6.1-sol' }, loaded: true, save() {}, models } });
+  expect(find(tree, (n) => n.props?.label === 'Requests run on')).toEqual([]);
 });
 
 test('the model page offers only OpenAI models, marks the current one and saves the pick', () => {

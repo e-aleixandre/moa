@@ -61,6 +61,9 @@ var excludedTools = map[string]bool{
 	// Directing the project's other sessions is the owner's own job; a child
 	// only ever sees the slice of context its task carried.
 	"sessions": true,
+	// Writing to another owner is the owner's own conversation, never a
+	// child's (the tool refuses a subagent too).
+	"converse": true,
 	// The history tool reads the session it is registered in, which for a
 	// child would be its parent's.
 	"history": true,

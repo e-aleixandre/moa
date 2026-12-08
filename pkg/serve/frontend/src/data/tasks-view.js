@@ -3,7 +3,7 @@
 // back to whichever view it was opened from.
 
 import { navigate } from './router.js';
-import { store } from './store.js';
+import { store, setState } from './store.js';
 import { setTasksSession } from './tasks.js';
 
 let from = null;
@@ -18,8 +18,13 @@ export function openTasksView({ sessionId = null, back = null } = {}) {
   const view = store.get().view;
   if (view === 'tasks') return;
   from = view;
+  if (store.get().inboxOpen) setState({ inboxOpen: false });
   navigate('tasks');
 }
+
+// forgetTasksOrigin: the next close lands on the conversation, not on the view
+// Tasks was opened from (a conversation was chosen meanwhile).
+export function forgetTasksOrigin() { from = null; }
 
 export function closeTasksView() {
   if (store.get().view !== 'tasks') return;

@@ -104,7 +104,8 @@ test("About without an update shows the version and no update row", () => {
   const tree = AboutVersion({ version: noUpdate });
   expect(texts(tree)).toContain("v0.44.0");
   expect(texts(tree)).not.toContain("Update available");
-  expect(elements(tree).some((n) => n.type === "a")).toBe(false);
+  // Only the release notes link: no "See vX" link to a newer release.
+  expect(elements(tree).filter((n) => n.type === "a").map((n) => texts(n).trim())).toEqual(["Open on GitHub"]);
 });
 
 test("providers that need the owner get their own mark and words, apart from the update dot", () => {

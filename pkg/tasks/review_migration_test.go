@@ -105,16 +105,16 @@ func TestReviewCompat6BackupAdditiveIdempotent(t *testing.T) {
 	}
 	// Later compat levels apply in the same open: compat 7 adds the
 	// execution links (live_tasks_compat_red_test.go covers it).
-	if got := compatVersion(t, p); got != 7 {
-		t.Fatalf("compat=%d, want 7", got)
+	if got := compatVersion(t, p); got != len(compatMigrations) {
+		t.Fatalf("compat=%d, want %d", got, len(compatMigrations))
 	}
 	after := reviewFullDump(t, p)
 	for table, want := range before {
-		if table != "tasks_compat" && after[table] != want {
+		if table != "tasks_compat" && !sameAfterLaterCompat(table, after[table], want) {
 			t.Errorf("compat6 changed existing table %s", table)
 		}
 	}
-	if len(after) != len(before)+2 || after["task_execution_links"] == "" {
+	if len(after) != len(before)+2+compat8Tables || after["task_execution_links"] == "" {
 		t.Fatalf("tables %d -> %d; want exactly the compat 6 and 7 additions", len(before), len(after))
 	}
 	if _, ok := after["task_schedule_reviews"]; !ok {

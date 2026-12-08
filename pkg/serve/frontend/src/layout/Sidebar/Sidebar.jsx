@@ -4,7 +4,6 @@ import { useFlip } from "../../hooks/useFlip.js";
 import { useLongPress } from "../../hooks/useLongPress.js";
 import { useStore } from "../../hooks/useStore.js";
 import { voiceCallSupported } from "../../data/voice-call-session.js";
-import { InboxView } from "../../components/InboxView/InboxView.jsx";
 import { SessionCardMenu, cardMenuActions } from "../../components/SessionCardMenu/SessionCardMenu.jsx";
 import { Sheet } from "../../components/Sheet/Sheet.jsx";
 import { SessionRow, Dot } from "../../components/SessionRow/SessionRow.jsx";
@@ -201,7 +200,7 @@ export function SidebarDoors({
 // pushed the doors aside; now it is the leading semver on one ellipsised mono
 // line, the rest in Settings › About. The gear carries a dot when there is an
 // update, and says so in its name, not only in colour.
-export function SidebarFoot({ version = null, onSettings, providerAttention = 0 }) {
+export function SidebarFoot({ version = null, onSettings, providerAttention = 0, on = false }) {
   const update = updateAvailable(version);
   // Two separate reasons to open Settings, each said in words: a provider
   // that needs the owner (red) and a newer release (the yellow dot).
@@ -215,8 +214,9 @@ export function SidebarFoot({ version = null, onSettings, providerAttention = 0 
     <div class="zl-side-foot">
       <button
         type="button"
-        class={`zl-gear${update ? " has-update" : ""}${providerAttention > 0 ? " has-attn" : ""}`}
+        class={`zl-gear${on ? " is-on" : ""}${update ? " has-update" : ""}${providerAttention > 0 ? " has-attn" : ""}`}
         aria-label={gearLabel}
+        aria-pressed={on}
         title={gearLabel}
         onClick={onSettings}
       >
@@ -457,22 +457,13 @@ export function Sidebar({
   // not in it — it is a promotion, not a list you keep.
   collapsedSections = {},
   onToggleSection,
-  // wake-on-event: on the desktop the inbox is the sidebar's OTHER list and
-  // takes over the same slot, so an event arriving never pushes the sessions
-  // down. On the phone it is a handoff: the caller closes this and opens the
-  // inbox screen, so `inboxOpen` stays false and only `onInbox` is used.
-  inbox = [],
-  inboxHealth,
+  // wake-on-event: Events is a PLACE (the main area on the desktop, a full
+  // screen on the phone), so this column only draws its door and whether it is
+  // the place on screen.
   inboxOpen = false,
   inboxCount = 0,
   inboxVisible = false,
   onInbox,
-  onRetryInbox,
-  onRouteEvent,
-  onRouteEventOwner,
-  onNewSessionForEvent,
-  onDismissEvent,
-  onDismissEventSource,
   // Tasks: the door beside Inbox. tasksCount is the open requests only.
   tasksCount = 0,
   tasksOpen = false,
@@ -520,6 +511,7 @@ export function Sidebar({
   const forYouN = useStore(forYouCount);
   const forYouNews = useStore(unreadNewsCount);
   const forYouOn = useStore((s) => s.view === "foryou");
+  const settingsOn = useStore((s) => s.view === "settings");
   const ownerCall = (owner) => (!voiceCall?.active ? ""
     : voiceCall.sessionId === owner.session_id ? "here" : "elsewhere");
   const callable = !!onCallOwner && voiceCallSupported();
@@ -601,7 +593,7 @@ export function Sidebar({
       ...(savedOpen ? savedPreview.visible.map((s) => s.id) : []),
     ]
   ).join("\n");
-  const listRef = useFlip([order, inboxOpen, collapsedProjects, collapsedSections, expandedProjects, showAllSaved]);
+  const listRef = useFlip([order, collapsedProjects, collapsedSections, expandedProjects, showAllSaved]);
 
   const row = (s, underProject = false) => (
     <div class={`zl-session${hasMenu ? " is-menu" : ""}`} key={s.id} data-flip={s.id} {...sessionPress(s.id)}>
@@ -636,50 +628,48 @@ export function Sidebar({
 
   return (
     <aside class={`zl-side-body${phone ? " is-phone" : ""}`}>
-      {!inboxOpen && (
-        <div class="zl-side-head">
-          <span class="zl-side-title">moa</span>
-          {/* One search, not two. This used to be a field that FILTERED this
-              list, sitting beside a keycap that opened the palette — two ways
-              to look for a session in a 272px column, and the weaker one held
-              the better seat. The palette finds sessions, goes to projects and
-              runs actions; filtering only ever shortened what was already in
-              front of you, and still left you pointing at a row.
+      <div class="zl-side-head">
+        <span class="zl-side-title">moa</span>
+        {/* One search, not two. This used to be a field that FILTERED this
+            list, sitting beside a keycap that opened the palette — two ways
+            to look for a session in a 272px column, and the weaker one held
+            the better seat. The palette finds sessions, goes to projects and
+            runs actions; filtering only ever shortened what was already in
+            front of you, and still left you pointing at a row.
 
-              So the head keeps the door and not the field. The door is an icon
-              and not a labelled box, because the label never fitted: measured
-              in the head, a box wanting 10+16+8+45("Search")+8+24(⌘K)+8 = 119px
-              was handed 73, so the keycap sat on top of the word and the head
-              read "S⌘Kch". The door is therefore the icon plus the bare chord
-              (no word), on desktop only; the name lives in the tooltip and
-              the accessible name. */}
-          {onSearch ? (
-            <button
-              type="button"
-              class="zl-search is-door"
-              onClick={onSearch}
-              aria-label={`Search ${paletteShortcut}`}
-              title={`Search ${paletteShortcut}`}
-            >
-              <SearchIcon />
-              {!phone && <kbd class="zl-search-kbd" aria-hidden="true">{paletteShortcut}</kbd>}
-            </button>
-          ) : (
-            <span class="zl-search is-door is-inert" title="Search">
-              <SearchIcon />
-            </span>
-          )}
-          {/* New is a "+" in the head rather than a filled bar across the
-              bottom. Starting a session is frequent but it is not the reason
-              the sidebar exists -- the list is -- and a full-width accent
-              button spent a whole row, plus the eye's first stop, on an action
-              the palette also offers. As an icon it sits with the other things
-              you DO here, and the list gets the room back. */}
-          <button type="button" class="zl-side-add" onClick={onNewSession} title="New session" aria-label="New session">
-            <PlusIcon />
+            So the head keeps the door and not the field. The door is an icon
+            and not a labelled box, because the label never fitted: measured
+            in the head, a box wanting 10+16+8+45("Search")+8+24(⌘K)+8 = 119px
+            was handed 73, so the keycap sat on top of the word and the head
+            read "S⌘Kch". The door is therefore the icon plus the bare chord
+            (no word), on desktop only; the name lives in the tooltip and
+            the accessible name. */}
+        {onSearch ? (
+          <button
+            type="button"
+            class="zl-search is-door"
+            onClick={onSearch}
+            aria-label={`Search ${paletteShortcut}`}
+            title={`Search ${paletteShortcut}`}
+          >
+            <SearchIcon />
+            {!phone && <kbd class="zl-search-kbd" aria-hidden="true">{paletteShortcut}</kbd>}
           </button>
-        </div>
-      )}
+        ) : (
+          <span class="zl-search is-door is-inert" title="Search">
+            <SearchIcon />
+          </span>
+        )}
+        {/* New is a "+" in the head rather than a filled bar across the
+            bottom. Starting a session is frequent but it is not the reason
+            the sidebar exists -- the list is -- and a full-width accent
+            button spent a whole row, plus the eye's first stop, on an action
+            the palette also offers. As an icon it sits with the other things
+            you DO here, and the list gets the room back. */}
+        <button type="button" class="zl-side-add" onClick={onNewSession} title="New session" aria-label="New session">
+          <PlusIcon />
+        </button>
+      </div>
 
       <SidebarDoors
         forYou={{ n: forYouN, news: forYouNews, on: forYouOn, onOpen: onForYou || toggleForYouView }}
@@ -693,239 +683,222 @@ export function Sidebar({
         phone={phone}
       />
 
-      {inboxOpen ? (
-        <div class="zl-list is-inbox">
-          <InboxView
-            cards={inbox}
-            health={inboxHealth}
-            onRetry={onRetryInbox}
-            onSend={onRouteEvent}
-            onSendOwner={onRouteEventOwner}
-            onNewSession={onNewSessionForEvent}
-            onIgnore={onDismissEvent}
-            onIgnoreSource={onDismissEventSource}
-            onOpenSession={onSelectSession}
-            onBack={onInbox}
-          />
-        </div>
-      ) : (
-        <div class="zl-list" ref={listRef}>
-          {/* Where the order is switched when no Active heading carries it:
-              By project has none. In Recent, with nothing loose active the
-              switch is not drawn at all (an empty band above OWNERS). */}
-          {groupByProject && (
-            <div class="zl-order-row"><OrderSwitch mode={mode} onMode={onMode} /></div>
-          )}
+      <div class="zl-list" ref={listRef}>
+        {/* Where the order is switched when no Active heading carries it:
+            By project has none. In Recent, with nothing loose active the
+            switch is not drawn at all (an empty band above OWNERS). */}
+        {groupByProject && (
+          <div class="zl-order-row"><OrderSwitch mode={mode} onMode={onMode} /></div>
+        )}
 
-          {hitCount === 0 && (
-            <button type="button" class="zl-empty-new" onClick={onNewSession}>
-              + New session
-            </button>
-          )}
+        {hitCount === 0 && (
+          <button type="button" class="zl-empty-new" onClick={onNewSession}>
+            + New session
+          </button>
+        )}
 
-          {groupByProject ? projectSections.map((section) => {
-            const canToggle = typeof onToggleProject === "function";
-            const collapsed = canToggle ? projectCollapsed(section, collapsedProjects, false) : false;
-            const expanded = expandedProjects.has(section.key);
-            const shownSessions = visibleProjectSessions(section, expanded, false);
-            const hiddenSaved = hiddenProjectSavedCount(section, expanded, false);
-            const worst = sectionWorst(section);
-            const sectionOwner = section.ownerId ? owners.find((o) => o.id === section.ownerId) || null : null;
-            // The heading says the project's name, not its last two segments:
-            // "moa" over ~/dev/moa/main, when the path beside it already has
-            // the branch.
-            const name = projectName(section.key) || section.label;
-            const label = section.attention === "permission"
-              ? `${section.label}, ${section.openCount} open, ${section.attentionCount} needs permission`
-              : section.attention === "error"
-                ? `${section.label}, ${section.openCount} open, ${section.attentionCount} has an error`
-                : `${section.label}, ${section.openCount} open${section.savedCount ? `, ${section.savedCount} saved` : ""}`;
-            const heading = (
-              <>
-                {canToggle && <ChevronIcon />}
-                <span>{name}</span>
-                {worst && <Dot state={worst} />}
-                <span class="zl-proj-path zl-data">{section.path}</span>
-                <span class="zl-group-n zl-data">{section.sessions.length}</span>
-              </>
-            );
-            return (
-              <div class={`zl-proj${collapsed ? "" : " is-open"}`} key={section.key}>
-                {canToggle ? (
-                  <button
-                    type="button"
-                    class="zl-group is-proj"
-                    aria-expanded={!collapsed}
-                    aria-label={label}
-                    onClick={() => onToggleProject(section.key, !collapsed)}
-                  >
-                    {heading}
-                  </button>
-                ) : (
-                  <div class="zl-group is-proj">{heading}</div>
-                )}
-                {!collapsed && (
-                  <>
-                    {/* The owner is the first row of its group. Not a section
-                        of its own here: it belongs to this project, and the
-                        heading has just named it. A project with no owner is
-                        exactly what it is today. */}
-                    {sectionOwner && (
-                      <div
-                        class={`zl-session${onCloseOwner ? " is-menu ofl-omenu" : ""}`}
-                        data-owner={sectionOwner.id}
-                        {...ownerPress(sectionOwner.id)}
-                      >
-                        <OwnerRow
-                          owner={sectionOwner}
-                          project
-                          active={sectionOwner.id === activeOwnerId}
-                          onOpen={onOpenOwner}
-                          call={ownerCall(sectionOwner)}
-                        />
-                        {onCloseOwner && !phone && (
-                          <OwnerMenu
-                            owner={sectionOwner}
-                            onClose={onCloseOwner}
-                            onReopen={onOpenOwner}
-                            onCall={callable && sectionOwner.session_id ? onCallOwner : undefined}
-                            callState={ownerCall(sectionOwner)}
-                          />
-                        )}
-                      </div>
-                    )}
-                    {shownSessions.map((s) => row(s, true))}
-                    {hiddenSaved > 0 && (
-                      <button
-                        type="button"
-                        class="zl-show-all"
-                        onClick={() => setExpandedProjects((keys) => new Set(keys).add(section.key))}
-                      >
-                        Show all {hiddenSaved} saved
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          }) : (
+        {groupByProject ? projectSections.map((section) => {
+          const canToggle = typeof onToggleProject === "function";
+          const collapsed = canToggle ? projectCollapsed(section, collapsedProjects, false) : false;
+          const expanded = expandedProjects.has(section.key);
+          const shownSessions = visibleProjectSessions(section, expanded, false);
+          const hiddenSaved = hiddenProjectSavedCount(section, expanded, false);
+          const worst = sectionWorst(section);
+          const sectionOwner = section.ownerId ? owners.find((o) => o.id === section.ownerId) || null : null;
+          // The heading says the project's name, not its last two segments:
+          // "moa" over ~/dev/moa/main, when the path beside it already has
+          // the branch.
+          const name = projectName(section.key) || section.label;
+          const label = section.attention === "permission"
+            ? `${section.label}, ${section.openCount} open, ${section.attentionCount} needs permission`
+            : section.attention === "error"
+              ? `${section.label}, ${section.openCount} open, ${section.attentionCount} has an error`
+              : `${section.label}, ${section.openCount} open${section.savedCount ? `, ${section.savedCount} saved` : ""}`;
+          const heading = (
             <>
-              {/* OWNERS first, above everything. They are what the sessions
-                  below belong TO, and they are two or three rows: a section
-                  that never grows can afford the top of the column. */}
-              {onNewOwner && (
+              {canToggle && <ChevronIcon />}
+              <span>{name}</span>
+              {worst && <Dot state={worst} />}
+              <span class="zl-proj-path zl-data">{section.path}</span>
+              <span class="zl-group-n zl-data">{section.sessions.length}</span>
+            </>
+          );
+          return (
+            <div class={`zl-proj${collapsed ? "" : " is-open"}`} key={section.key}>
+              {canToggle ? (
+                <button
+                  type="button"
+                  class="zl-group is-proj"
+                  aria-expanded={!collapsed}
+                  aria-label={label}
+                  onClick={() => onToggleProject(section.key, !collapsed)}
+                >
+                  {heading}
+                </button>
+              ) : (
+                <div class="zl-group is-proj">{heading}</div>
+              )}
+              {!collapsed && (
                 <>
-                  <SectionHead
-                    label="Owners"
-                    n={owners.length}
-                    open={ownersOpen}
-                    dot={ownersDot}
-                    onToggle={() => onToggleSection?.("owners", ownersOpen)}
-                    action={(
-                      <button type="button" class="ow-sec-add" aria-label="New owner" title="New owner" onClick={onNewOwner}>
-                        <PlusIcon />
-                      </button>
-                    )}
-                  />
-                  {ownersOpen && (
-                    <>
-                      {topOwners.map(renderOwner)}
-                      {dormantOwners.length > 0 && (
-                        <>
-                          <ClosedOwnersHead
-                            closed={dormantOwners}
-                            label="dormant"
-                            faceState="live"
-                            open={dormantShown}
-                            phone={phone}
-                            onToggle={() => setDormantOpen(!dormantOpen)}
-                          />
-                          {dormantShown && <div class="ofl-folded">{dormantOwners.map(renderOwner)}</div>}
-                        </>
+                  {/* The owner is the first row of its group. Not a section
+                      of its own here: it belongs to this project, and the
+                      heading has just named it. A project with no owner is
+                      exactly what it is today. */}
+                  {sectionOwner && (
+                    <div
+                      class={`zl-session${onCloseOwner ? " is-menu ofl-omenu" : ""}`}
+                      data-owner={sectionOwner.id}
+                      {...ownerPress(sectionOwner.id)}
+                    >
+                      <OwnerRow
+                        owner={sectionOwner}
+                        project
+                        active={sectionOwner.id === activeOwnerId}
+                        onOpen={onOpenOwner}
+                        call={ownerCall(sectionOwner)}
+                      />
+                      {onCloseOwner && !phone && (
+                        <OwnerMenu
+                          owner={sectionOwner}
+                          onClose={onCloseOwner}
+                          onReopen={onOpenOwner}
+                          onCall={callable && sectionOwner.session_id ? onCallOwner : undefined}
+                          callState={ownerCall(sectionOwner)}
+                        />
                       )}
-                      {closedOwners.length > 0 && (
-                        <>
-                          <ClosedOwnersHead
-                            closed={closedOwners}
-                            open={closedOpen}
-                            phone={phone}
-                            onToggle={() => setClosedOpen(!closedOpen)}
-                          />
-                          {closedOpen && (
-                            <div class="ofl-folded">
-                              {closedOwners.map((owner) => (
-                                <ClosedOwnerRow
-                                  key={`closed:${owner.id}`}
-                                  owner={owner}
-                                  phone={phone}
-                                  active={owner.id === activeOwnerId}
-                                  onOpen={onOpenOwner}
-                                  onClose={onCloseOwner}
-                                  press={ownerPress(owner.id)}
-                                />
-                              ))}
-                            </div>
-                          )}
-                        </>
-                      )}
-                      {/* Empty, the section says what an owner IS in one line
-                          and offers the action — inside the section, above a
-                          list of real sessions. It does not take half the
-                          column to explain a feature nobody asked for yet. */}
-                      {owners.length === 0 && (
-                        <p class="ow-sec-empty">
-                          One standing agent per project: it keeps the project's book and reads what its sessions report.
-                        </p>
-                      )}
-                    </>
+                    </div>
                   )}
-                </>
-              )}
-              {/* Needs attention comes second, and belongs to this view only:
-                  grouped by folder, a session listed here AND inside its folder
-                  is the same row printed twice, so there the alarm rides on the
-                  folder heading instead. */}
-              {needsAttention.length > 0 && (
-                <>
-                  <SectionHead label="Needs attention" n={needsAttention.length} attn />
-                  {needsAttention.map((s) => row(s))}
-                </>
-              )}
-              {restActive.length > 0 && (
-                <>
-                  <SectionHead
-                    label="Active"
-                    n={restActive.length}
-                    open={activeOpen}
-                    onToggle={() => onToggleSection?.("active", activeOpen)}
-                    action={<OrderSwitch mode={mode} onMode={onMode} />}
-                  />
-                  {activeOpen && restActive.map((s) => row(s))}
-                </>
-              )}
-              {shownSaved.length > 0 && (
-                <>
-                  <SectionHead
-                    label="Saved"
-                    n={shownSaved.length}
-                    open={savedOpen}
-                    onToggle={() => onToggleSection?.("saved", savedOpen)}
-                  />
-                  {savedOpen && savedPreview.visible.map((s) => row(s))}
-                  {savedOpen && savedPreview.hidden > 0 && (
-                    <button type="button" class="zl-show-all" onClick={() => setShowAllSaved(true)}>
-                      Show all {shownSaved.length} saved
+                  {shownSessions.map((s) => row(s, true))}
+                  {hiddenSaved > 0 && (
+                    <button
+                      type="button"
+                      class="zl-show-all"
+                      onClick={() => setExpandedProjects((keys) => new Set(keys).add(section.key))}
+                    >
+                      Show all {hiddenSaved} saved
                     </button>
                   )}
                 </>
               )}
-            </>
-          )}
-        </div>
-      )}
+            </div>
+          );
+        }) : (
+          <>
+            {/* OWNERS first, above everything. They are what the sessions
+                below belong TO, and they are two or three rows: a section
+                that never grows can afford the top of the column. */}
+            {onNewOwner && (
+              <>
+                <SectionHead
+                  label="Owners"
+                  n={owners.length}
+                  open={ownersOpen}
+                  dot={ownersDot}
+                  onToggle={() => onToggleSection?.("owners", ownersOpen)}
+                  action={(
+                    <button type="button" class="ow-sec-add" aria-label="New owner" title="New owner" onClick={onNewOwner}>
+                      <PlusIcon />
+                    </button>
+                  )}
+                />
+                {ownersOpen && (
+                  <>
+                    {topOwners.map(renderOwner)}
+                    {dormantOwners.length > 0 && (
+                      <>
+                        <ClosedOwnersHead
+                          closed={dormantOwners}
+                          label="dormant"
+                          faceState="live"
+                          open={dormantShown}
+                          phone={phone}
+                          onToggle={() => setDormantOpen(!dormantOpen)}
+                        />
+                        {dormantShown && <div class="ofl-folded">{dormantOwners.map(renderOwner)}</div>}
+                      </>
+                    )}
+                    {closedOwners.length > 0 && (
+                      <>
+                        <ClosedOwnersHead
+                          closed={closedOwners}
+                          open={closedOpen}
+                          phone={phone}
+                          onToggle={() => setClosedOpen(!closedOpen)}
+                        />
+                        {closedOpen && (
+                          <div class="ofl-folded">
+                            {closedOwners.map((owner) => (
+                              <ClosedOwnerRow
+                                key={`closed:${owner.id}`}
+                                owner={owner}
+                                phone={phone}
+                                active={owner.id === activeOwnerId}
+                                onOpen={onOpenOwner}
+                                onClose={onCloseOwner}
+                                press={ownerPress(owner.id)}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {/* Empty, the section says what an owner IS in one line
+                        and offers the action — inside the section, above a
+                        list of real sessions. It does not take half the
+                        column to explain a feature nobody asked for yet. */}
+                    {owners.length === 0 && (
+                      <p class="ow-sec-empty">
+                        One standing agent per project: it keeps the project's book and reads what its sessions report.
+                      </p>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+            {/* Needs attention comes second, and belongs to this view only:
+                grouped by folder, a session listed here AND inside its folder
+                is the same row printed twice, so there the alarm rides on the
+                folder heading instead. */}
+            {needsAttention.length > 0 && (
+              <>
+                <SectionHead label="Needs attention" n={needsAttention.length} attn />
+                {needsAttention.map((s) => row(s))}
+              </>
+            )}
+            {restActive.length > 0 && (
+              <>
+                <SectionHead
+                  label="Active"
+                  n={restActive.length}
+                  open={activeOpen}
+                  onToggle={() => onToggleSection?.("active", activeOpen)}
+                  action={<OrderSwitch mode={mode} onMode={onMode} />}
+                />
+                {activeOpen && restActive.map((s) => row(s))}
+              </>
+            )}
+            {shownSaved.length > 0 && (
+              <>
+                <SectionHead
+                  label="Saved"
+                  n={shownSaved.length}
+                  open={savedOpen}
+                  onToggle={() => onToggleSection?.("saved", savedOpen)}
+                />
+                {savedOpen && savedPreview.visible.map((s) => row(s))}
+                {savedOpen && savedPreview.hidden > 0 && (
+                  <button type="button" class="zl-show-all" onClick={() => setShowAllSaved(true)}>
+                    Show all {shownSaved.length} saved
+                  </button>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
 
 
-      <SidebarFoot version={version} providerAttention={providerAttention} onSettings={onSettings} />
+      <SidebarFoot version={version} providerAttention={providerAttention} onSettings={onSettings} on={settingsOn} />
 
       {phone && (
         <RowActionsSheet

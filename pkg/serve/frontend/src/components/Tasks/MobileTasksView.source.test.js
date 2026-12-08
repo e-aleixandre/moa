@@ -16,5 +16,6 @@ test("the Tasks screen head is a full-screen head, not a sheet head", () => {
 
 test("the phone head of a full-screen push clears the safe area", () => {
   const css = read("../InboxView/InboxView.css");
-  expect(css).toMatch(/\.zi-inbox\.is-phone \.zi-head \{[^}]*padding-top: calc\(var\(--shell-top\) \+ \d+px\)/);
+  // 52px of head under the inset: the one head height of every place.
+  expect(css).toMatch(/\.zi-inbox\.is-phone \.zi-head:not\(\.is-sheet\) \{[^}]*min-height: calc\(52px \+ var\(--shell-top\)\); padding: var\(--shell-top\)/);
 });

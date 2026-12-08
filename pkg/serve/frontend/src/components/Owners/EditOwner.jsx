@@ -29,8 +29,8 @@ import { OwnerIdentityPicker } from "./OwnerIdentityPicker.jsx";
    becomes a stored one — from creation onwards the name and the face are
    independent, and renaming never moves the face.
 
-   "Can send tasks to" is the owner's one-way permission to send tasks to
-   other owners. It saves with the rest of the form: removing an owner there
+   "Can write to" is the owner's one-way permission to send tasks and direct
+   messages to other owners (owner.json keeps its name, can_send_tasks_to). It saves with the rest of the form: removing an owner there
    is a revocation, and one Save is the moment it is decided. */
 
 // SendTo — the owners this one can send tasks to, as compact chips with × to
@@ -44,12 +44,12 @@ function SendTo({ owner, owners, ids, onChange, phone }) {
   return (
     <div class="ow-card">
       <div class="ow-card-head">
-        <span class="ow-label">Can send tasks to</span>
+        <span class="ow-label">Can write to</span>
         {(targets.length > 0 || candidates.length > 0) && (
           <span class="ow-card-meta">{targets.length} allowed</span>
         )}
       </div>
-      <div class="ow-chips" role="group" aria-label="Can send tasks to">
+      <div class="ow-chips" role="group" aria-label="Can write to">
         {targets.map((o) => (
           <span class="ow-chip" key={o.id}>
             <OwnerAvatarFor owner={o} state={ownerState(o)} size={size} />

@@ -1861,6 +1861,19 @@ func projectLiveCustom(custom map[string]any) map[string]any {
 				projected[key] = value
 			}
 		}
+		// A message from another owner names who wrote it and its thread.
+		if custom["kind"] == "owner_message" {
+			projected["kind"] = "owner_message"
+			for _, key := range []string{"owner_id", "owner_name"} {
+				if value, ok := custom[key].(string); ok {
+					projected[key] = value
+				}
+			}
+			switch value := custom["thread_id"].(type) {
+			case int64, int, float64:
+				projected["thread_id"] = value
+			}
+		}
 	}
 	// An answer to a question names the question and when it was asked and
 	// answered; the answers themselves are the message body.

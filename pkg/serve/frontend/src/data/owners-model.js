@@ -382,7 +382,7 @@ export function ownerOfSession(owners = [], sess) {
   return owners.find((o) => o.id === sess.ownerId) || null;
 }
 
-// ── Can send tasks to ─────────────────────────────────────────────────────
+// ── Can write to (tasks and direct messages) ─────────────────────────────────────────────────────
 // An owner's one-way permission to send tasks to others (owner.json
 // `can_send_tasks_to`, owner ids). An id the roster no longer knows is left
 // out: deleting an owner removes it from every list on the server.

@@ -1519,6 +1519,7 @@ func (m *Manager) SendHuman(sessionID, text string, atts []Attachment, steerID, 
 			said.ref = id
 		}
 		m.tellOwnerUserSaid(sessionID, said)
+		m.resetOwnerBursts(sessionID)
 	}
 	return action, id, descriptors, err
 }
