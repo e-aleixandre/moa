@@ -35,213 +35,6 @@ test("removes existing service worker registrations", async () => {
   expect(unregistered).toBe(2);
 });
 
-function bridgeAt(element, style = { overflowX: "visible", overflowY: "visible" }) {
-  const listeners = {};
-  const documentElement = { style: {} };
-  const document = {
-    currentScript: { getAttribute: () => "https://shell.test" },
-    documentElement,
-    addEventListener() {},
-    removeEventListener() {},
-    elementFromPoint: () => element,
-    createElement: () => ({ style: {}, setAttribute() {} }),
-  };
-  const window = {
-    parent: {},
-    location: { href: "https://app.test/" },
-    addEventListener(type, listener) { listeners[type] = listener; },
-    removeEventListener() {},
-    getComputedStyle: () => style,
-    scrollBy() {},
-  };
-  vm.runInNewContext(source, { window, document, MouseEvent: class {} });
-  return {
-    relay(data) {
-      listeners.message({ source: window.parent, origin: "https://shell.test", data });
-    },
-    window,
-  };
-}
-
-test("moa-scroll bypasses smooth CSS for a nested scroller with instant behavior", () => {
-  const calls = [];
-  const nested = {
-    getAttribute: () => null,
-    parentElement: null,
-    scrollHeight: 500,
-    clientHeight: 100,
-    scrollWidth: 100,
-    clientWidth: 100,
-    scrollBy: (options) => calls.push(options),
-  };
-  const { relay } = bridgeAt(nested, { overflowX: "visible", overflowY: "scroll", scrollBehavior: "smooth" });
-
-  relay({ type: "moa-scroll", x: 20, y: 30, dx: 0, dy: 10 });
-
-  expect(calls).toEqual([{ left: 0, top: 10, behavior: "instant" }]);
-});
-
-test("moa-scroll bypasses smooth CSS for the page root with the same fallbacks", () => {
-  const calls = [];
-  const rootTarget = {
-    getAttribute: () => null,
-    parentElement: null,
-    scrollHeight: 100,
-    clientHeight: 100,
-    scrollWidth: 100,
-    clientWidth: 100,
-  };
-  const { relay, window } = bridgeAt(rootTarget, { overflowX: "visible", overflowY: "visible", scrollBehavior: "smooth" });
-  window.scrollBy = (options) => calls.push(options);
-  relay({ type: "moa-scroll", x: 1, y: 1, dy: 0 });
-
-  expect(calls).toEqual([{ left: 0, top: 0, behavior: "instant" }]);
-});
-
-// The zoomed chain: a tagged packet is answered with how much the chosen
-// scroller ACTUALLY moved, so the shell can pan the frame by the rest.
-function chainBridge(element, style = { overflowX: "visible", overflowY: "visible" }) {
-  const listeners = {};
-  const sent = [];
-  const documentElement = { style: {} };
-  const document = {
-    currentScript: { getAttribute: () => "https://shell.test" },
-    documentElement,
-    addEventListener() {},
-    removeEventListener() {},
-    elementFromPoint: () => element,
-    createElement: () => ({ style: {}, setAttribute() {} }),
-  };
-  const window = {
-    parent: { postMessage: (msg) => sent.push(msg) },
-    location: { href: "https://app.test/" },
-    addEventListener(type, listener) { listeners[type] = listener; },
-    removeEventListener() {},
-    getComputedStyle: () => style,
-    scrollX: 0,
-    scrollY: 0,
-    scrollBy(options) {
-      window.scrollX = Math.max(0, window.scrollX + (options.left || 0));
-      window.scrollY = Math.max(0, window.scrollY + (options.top || 0));
-    },
-  };
-  vm.runInNewContext(source, { window, document, MouseEvent: class {} });
-  return {
-    relay(data) {
-      listeners.message({ source: window.parent, origin: "https://shell.test", data });
-    },
-    sent,
-    window,
-  };
-}
-
-// A bounded scroller: it moves as far as it can and no further, which is what
-// makes partial consumption real rather than assumed.
-function boundedScroller(overrides = {}) {
-  const el = {
-    getAttribute: () => null,
-    parentElement: null,
-    scrollHeight: 500,
-    clientHeight: 100,
-    scrollWidth: 300,
-    clientWidth: 100,
-    scrollTop: 0,
-    scrollLeft: 0,
-    ...overrides,
-  };
-  el.scrollBy = (options) => {
-    const maxTop = el.scrollHeight - el.clientHeight;
-    const maxLeft = el.scrollWidth - el.clientWidth;
-    el.scrollTop = Math.min(maxTop, Math.max(0, el.scrollTop + (options.top || 0)));
-    el.scrollLeft = Math.min(maxLeft, Math.max(0, el.scrollLeft + (options.left || 0)));
-  };
-  return el;
-}
-
-test("the bridge announces that it answers scroll packets", () => {
-  const { sent, relay } = chainBridge(boundedScroller());
-  expect(sent[0]).toEqual({ type: "moa-ready", chain: true });
-  relay({ type: "moa-hello" });
-  expect(sent[1]).toEqual({ type: "moa-ready", chain: true });
-});
-
-test("a nested scroller in mid-range answers with the full consumption it made", () => {
-  const nested = boundedScroller({ scrollTop: 200 });
-  const { relay, sent } = chainBridge(nested, { overflowX: "visible", overflowY: "scroll" });
-
-  relay({ type: "moa-scroll", id: "s1", x: 10, y: 10, dx: 0, dy: 50, reset: true });
-
-  expect(nested.scrollTop).toBe(250);
-  expect(sent.at(-1)).toEqual({ type: "moa-scrolled", id: "s1", dx: 0, dy: 50 });
-});
-
-test("a scroller at its top answers zero for an upward request, with the same id", () => {
-  const nested = boundedScroller({ scrollTop: 0 });
-  const { relay, sent } = chainBridge(nested, { overflowX: "visible", overflowY: "scroll" });
-
-  relay({ type: "moa-scroll", id: "s7", x: 10, y: 10, dx: 0, dy: -150, reset: true });
-
-  expect(sent.at(-1)).toEqual({ type: "moa-scrolled", id: "s7", dx: 0, dy: 0 });
-});
-
-test("a scroller near its edge answers with exactly the part it could take", () => {
-  const nested = boundedScroller({ scrollTop: 30 });
-  const { relay, sent } = chainBridge(nested, { overflowX: "visible", overflowY: "scroll" });
-
-  relay({ type: "moa-scroll", id: "s2", x: 10, y: 10, dx: 0, dy: -100, reset: true });
-
-  expect(nested.scrollTop).toBe(0);
-  expect(sent.at(-1)).toEqual({ type: "moa-scrolled", id: "s2", dx: 0, dy: -30 });
-});
-
-test("the page root answers about the window, per axis", () => {
-  const root = { getAttribute: () => null, parentElement: null, scrollHeight: 100, clientHeight: 100, scrollWidth: 100, clientWidth: 100 };
-  const { relay, sent, window } = chainBridge(root);
-  window.scrollY = 40;
-
-  relay({ type: "moa-scroll", id: "s3", x: 1, y: 1, dx: 25, dy: -70, reset: true });
-
-  expect(sent.at(-1)).toEqual({ type: "moa-scrolled", id: "s3", dx: 25, dy: -40 });
-});
-
-test("a chained gesture keeps its target, root included, once it has been picked", () => {
-  const root = { getAttribute: () => null, parentElement: null, scrollHeight: 100, clientHeight: 100, scrollWidth: 100, clientWidth: 100 };
-  const { relay, sent, window } = chainBridge(root);
-
-  relay({ type: "moa-scroll", id: "s4", x: 1, y: 1, dx: 0, dy: 10, reset: true });
-  // A nested scroller has slid under the finger — the gesture keeps the root.
-  window.getComputedStyle = () => ({ overflowX: "visible", overflowY: "scroll" });
-  relay({ type: "moa-scroll", id: "s5", x: 1, y: 1, dx: 0, dy: 10, reset: false });
-
-  expect(window.scrollY).toBe(20);
-  expect(sent.at(-1)).toEqual({ type: "moa-scrolled", id: "s5", dx: 0, dy: 10 });
-});
-
-test("smooth CSS is still overridden for a chained packet", () => {
-  const calls = [];
-  const nested = boundedScroller({ scrollTop: 100 });
-  const scrollBy = nested.scrollBy;
-  nested.scrollBy = (options) => { calls.push(options); scrollBy(options); };
-  const { relay } = chainBridge(nested, { overflowX: "visible", overflowY: "scroll", scrollBehavior: "smooth" });
-
-  relay({ type: "moa-scroll", id: "s6", x: 10, y: 10, dx: 0, dy: 10, reset: true });
-
-  expect(calls).toEqual([{ left: 0, top: 10, behavior: "instant" }]);
-});
-
-// An untagged packet is the zoom-1 contract: it scrolls and says nothing.
-test("an untagged packet still scrolls and is answered with nothing", () => {
-  const nested = boundedScroller({ scrollTop: 100 });
-  const { relay, sent } = chainBridge(nested, { overflowX: "visible", overflowY: "scroll" });
-  const before = sent.length;
-
-  relay({ type: "moa-scroll", x: 10, y: 10, dx: 0, dy: 10, reset: true });
-
-  expect(nested.scrollTop).toBe(110);
-  expect(sent.length).toBe(before);
-});
-
-// ── Back: the app's OWN Navigation API, and nothing else ────────────────────
 //
 // The bridge is run against the real inspector source with a fake `navigation`
 // on its window, so what is asserted is what the file actually does: it reads
@@ -441,5 +234,108 @@ test("an older shell that never says hello gets no navigation report at all", ()
   nav.listeners.currententrychange();
 
   expect(reports(sent)).toEqual([]);
-  expect(sent.at(-1)).toEqual({ type: "moa-ready", chain: true });
+  expect(sent.filter((msg) => msg.type === "moa-ready")).toEqual([{ type: "moa-ready" }, { type: "moa-ready" }]);
+});
+
+
+// ── Route and reload ────────────────────────────────────────────────────────
+
+function routeBridge(initial = { pathname: "/", search: "" }) {
+  const listeners = {};
+  const sent = [];
+  const timers = [];
+  const location = { ...initial, href: "https://app.test/", reloaded: 0, reload() { location.reloaded += 1; } };
+  const history = {
+    pushState(_s, _t, url) { const u = new URL(url, "https://app.test"); location.pathname = u.pathname; location.search = u.search; },
+    replaceState(_s, _t, url) { const u = new URL(url, "https://app.test"); location.pathname = u.pathname; location.search = u.search; },
+  };
+  const document = {
+    currentScript: { getAttribute: () => "https://shell.test" },
+    documentElement: { style: {} },
+    addEventListener() {},
+    removeEventListener() {},
+    createElement: () => ({ style: {}, setAttribute() {} }),
+  };
+  const window = {
+    parent: { postMessage: (msg) => sent.push(msg) },
+    location,
+    history,
+    addEventListener(type, listener) { listeners[type] = listener; },
+    removeEventListener() {},
+  };
+  vm.runInNewContext(source, { window, document, MouseEvent: class {}, setTimeout: (fn) => timers.push(fn) });
+  return {
+    relay(data) { listeners.message({ source: window.parent, origin: "https://shell.test", data }); },
+    sent, timers, location, history, listeners,
+  };
+}
+const routes = (sent) => sent.filter((msg) => msg.type === "moa-route").map((msg) => msg.path);
+
+test("the bridge announces the current route when it starts", () => {
+  const { sent } = routeBridge({ pathname: "/billing", search: "?plan=pro" });
+  expect(routes(sent)).toEqual(["/billing?plan=pro"]);
+});
+
+test("a single-page navigation reports the new route once", () => {
+  const { sent, history } = routeBridge();
+  history.pushState({}, "", "/subruta?x=1");
+  history.replaceState({}, "", "/subruta?x=1");
+  expect(routes(sent)).toEqual(["/", "/subruta?x=1"]);
+});
+
+test("a popstate reports the route the document went back to", () => {
+  const { sent, location, listeners } = routeBridge();
+  location.pathname = "/back";
+  listeners.popstate();
+  expect(routes(sent).at(-1)).toBe("/back");
+});
+
+test("the hello repeats the route so a shell that arrived late learns it", () => {
+  const { sent, relay } = routeBridge({ pathname: "/a", search: "" });
+  relay({ type: "moa-hello", navigationEpoch: 1 });
+  expect(routes(sent)).toEqual(["/a", "/a"]);
+});
+
+test("reload acknowledges first and then reloads this document, not the app root", () => {
+  const { sent, relay, timers, location } = routeBridge({ pathname: "/subruta", search: "" });
+  relay({ type: "moa-reload" });
+  expect(sent.at(-1)).toEqual({ type: "moa-reloading" });
+  expect(location.reloaded).toBe(0);
+  timers.forEach((fn) => fn());
+  expect(location.reloaded).toBe(1);
+  expect(location.pathname).toBe("/subruta");
+});
+
+test("a reload request from another origin is ignored", () => {
+  const { sent, listeners, timers } = routeBridge();
+  listeners.message({ source: {}, origin: "https://evil.test", data: { type: "moa-reload" } });
+  expect(sent.some((msg) => msg.type === "moa-reloading")).toBe(false);
+  expect(timers.length).toBe(0);
+});
+
+test("inspect listens for click in the capture phase, with nothing laid over the app", () => {
+  const added = [];
+  const document = {
+    currentScript: { getAttribute: () => "https://shell.test" },
+    documentElement: { style: {} },
+    addEventListener(type, _fn, capture) { added.push([type, capture]); },
+    removeEventListener() {},
+    createElement: () => ({ style: {}, setAttribute() {} }),
+  };
+  const listeners = {};
+  const window = {
+    parent: { postMessage() {} },
+    location: { pathname: "/", search: "", href: "https://app.test/" },
+    addEventListener(type, listener) { listeners[type] = listener; },
+    removeEventListener() {},
+  };
+  vm.runInNewContext(source, { window, document, MouseEvent: class {} });
+  listeners.message({ source: window.parent, origin: "https://shell.test", data: { type: "moa-inspect", enabled: true } });
+  expect(added).toContainEqual(["click", true]);
+});
+
+test("the old synthetic relay is gone", () => {
+  for (const gone of ["moa-scroll", "moa-tap", "moa-inspect-tap", "moa-view", "moa-wheel-zoom"]) {
+    expect(source).not.toContain(gone);
+  }
 });

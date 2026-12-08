@@ -17,6 +17,8 @@ import {
 } from "../../components/index.js";
 import { Prose } from "../../components/AssistantDocument/AssistantDocument.jsx";
 import { TurnFoot } from "../../components/AssistantDocument/TurnFoot.jsx";
+import { PreviewLinkPills } from "../../components/LivePreview/PreviewLinkPills.jsx";
+import { openLivePreview } from "../../data/preview-ref.js";
 import { VoiceMinutesForSession } from "../../components/VoiceCallBlock/VoiceMinutesBlock.jsx";
 import { OwnerNote } from "../../components/Owners/OwnerThread.jsx";
 import { openSessionPanel } from "../../data/session-panel.js";
@@ -273,6 +275,9 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
               none: there is no final response yet and no hour to stamp on it.
               It lands under the last line rather than inside it, so nothing
               shifts on the frame it appears. */}
+          {block.kind === "document" && sessionId && (
+            <PreviewLinkPills text={turnFinalResponse(block.blocks)} onOpen={(url) => openLivePreview(sessionId, url)} />
+          )}
           {block.kind === "document" && (
             <TurnFoot
               time={block.time}

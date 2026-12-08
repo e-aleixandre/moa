@@ -28,10 +28,23 @@ function GoButton({ onClick, disabled, children }) {
   );
 }
 
-// PreviewURLSetup — first run (and "Change URL"). `recent` are addresses this
-// browser already previewed in other sessions: on a phone, one tap instead of
-// typing "localhost:5173" on a keyboard without a colon key.
-export function PreviewURLSetup({ value, onInput, onCommit, onCancel, canCancel, recent = [], onPick, inputRef }) {
+// How many detected servers show before "N more": a machine listens on a lot
+// of things that are not web apps.
+const SERVERS_SHOWN = 6;
+
+function ServerChip({ server, onPick }) {
+  return (
+    <button type="button" class="live-preview-recent-item" onClick={() => onPick?.(server.url)}>
+      {displayURL(server.url)}
+      {server.process && <span class="live-preview-recent-proc">{server.process}</span>}
+    </button>
+  );
+}
+
+// PreviewURLSetup — first run (and "Change URL"). `servers` are the ones
+// listening on this machine right now: on a phone, one tap instead of typing
+// "localhost:5173" on a keyboard without a colon key.
+export function PreviewURLSetup({ value, onInput, onCommit, onCancel, canCancel, servers = [], onPick, inputRef }) {
   const empty = !String(value || "").trim();
   return (
     <SetupCard title="Open your app">
@@ -59,13 +72,17 @@ export function PreviewURLSetup({ value, onInput, onCommit, onCancel, canCancel,
         />
         <GoButton onClick={onCommit} disabled={empty}>Open</GoButton>
       </div>
-      {recent.length > 0 && (
-        <div class="live-preview-recent" role="group" aria-label="Open again">
-          {recent.map((url) => (
-            <button key={url} type="button" class="live-preview-recent-item" onClick={() => onPick?.(url)}>
-              {displayURL(url)}
-            </button>
-          ))}
+      {servers.length > 0 && (
+        <div class="live-preview-recent" role="group" aria-label="Running on this machine">
+          {servers.slice(0, SERVERS_SHOWN).map((server) => <ServerChip key={server.url} server={server} onPick={onPick} />)}
+          {servers.length > SERVERS_SHOWN && (
+            <details class="live-preview-more">
+              <summary>{servers.length - SERVERS_SHOWN} more</summary>
+              <div class="live-preview-recent">
+                {servers.slice(SERVERS_SHOWN).map((server) => <ServerChip key={server.url} server={server} onPick={onPick} />)}
+              </div>
+            </details>
+          )}
         </div>
       )}
       {canCancel && (

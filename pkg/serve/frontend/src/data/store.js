@@ -263,6 +263,8 @@ let state = {
   // session resumes it first, and its composer mounts a beat later.
   composerDrops: {},
   quoteDrafts: {},
+  // The element picked in Live Preview, waiting in a session's composer.
+  previewRefs: {},
 };
 
 let listeners = new Set();

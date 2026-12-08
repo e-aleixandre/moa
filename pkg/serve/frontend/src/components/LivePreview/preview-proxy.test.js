@@ -3,7 +3,8 @@ import {
   INSPECTOR_NOTICE,
   activatePreview,
   checkPreviewReachable,
-  deactivatePreview,
+  fetchPreviewServers,
+  sortServers,
   fetchPreviewStatus,
   suggestPublicURL,
 } from "./preview-proxy.js";
@@ -75,16 +76,38 @@ test("an empty error body still yields an actionable message", async () => {
     .rejects.toThrow("The preview proxy could not be started.");
 });
 
-// Turning the preview off must take the port down even as the page unloads.
-test("deactivation is a keepalive request that carries no target", async () => {
+test("the session id travels with the activation so every device shares the address", async () => {
   let seen;
-  await deactivatePreview(async (path, options) => {
-    seen = { path, options };
-    return { ok: true };
+  await activatePreview(async (path, options) => {
+    seen = JSON.parse(options.body);
+    return { ok: true, json: async () => ({}) };
+  }, { url: "http://localhost:5173/billing", sessionId: "abc123" });
+  expect(seen.session_id).toBe("abc123");
+  expect(seen.url).toBe("http://localhost:5173/billing");
+});
+
+test("the status of a session asks for its saved address", async () => {
+  let seen;
+  await fetchPreviewStatus(async (path) => {
+    seen = path;
+    return { ok: true, json: async () => ({ session_url: "http://localhost:5173" }) };
+  }, { sessionId: "abc123", probe: true });
+  expect(seen).toBe("/api/preview/target?probe=1&session_id=abc123");
+});
+
+test("detected servers come back as a list, and a failure is an empty one", async () => {
+  const list = await fetchPreviewServers(async (path) => {
+    expect(path).toBe("/api/preview/servers");
+    return { ok: true, json: async () => ({ supported: true, servers: [{ port: 5173, url: "http://localhost:5173", address: "127.0.0.1:5173" }, null, { port: 1 }] }) };
   });
-  expect(seen.path).toBe("/api/preview/target");
-  expect(seen.options.keepalive).toBe(true);
-  expect(JSON.parse(seen.options.body)).toEqual({ enabled: false });
+  expect(list.map((s) => s.port)).toEqual([5173]);
+  expect(await fetchPreviewServers(async () => { throw new Error("offline"); })).toEqual([]);
+  expect(await fetchPreviewServers(async () => ({ ok: false }))).toEqual([]);
+});
+
+test("the panel has no way to shut the shared listener down", async () => {
+  const mod = await import("./preview-proxy.js");
+  expect(mod.deactivatePreview).toBeUndefined();
 });
 
 test("status is read uncached so a stale listener is never assumed", async () => {
@@ -114,4 +137,15 @@ test("the inspector notice instructs an action, not the internal model", () => {
   expect(INSPECTOR_NOTICE).toContain("Reload the preview");
   expect(INSPECTOR_NOTICE).not.toContain("inspector script");
   expect(INSPECTOR_NOTICE).not.toContain("did not connect");
+});
+
+test("dev-server ports come before everything else the machine listens on", () => {
+  const order = sortServers([
+    { port: 6379, url: "u" },
+    { port: 40131, url: "u", process: "moa" },
+    { port: 5173, url: "u" },
+    { port: 3000, url: "u" },
+    { port: 8090, url: "u" },
+  ]).map((s) => s.port);
+  expect(order).toEqual([3000, 5173, 8090, 40131, 6379]);
 });

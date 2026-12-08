@@ -16,7 +16,6 @@
   max-height: none;
   display: flex;
   flex-direction: column;
-  touch-action: none;
   container-type: inline-size;
 }
 .sheet-overlay:has(.live-preview-sheet) {
@@ -402,7 +401,6 @@
   border-radius: var(--zl-r-md);
   background: var(--zl-canvas);
   overflow: hidden;
-  touch-action: none;
 }
 .live-preview-stage.is-loaded {
   background: #fff;
@@ -457,10 +455,6 @@
   inset: 0;
   overflow: hidden;
   border-radius: inherit;
-  touch-action: none;
-}
-.live-preview-scroller.is-zoomed {
-  overflow: hidden;
 }
 .live-preview-holder {
   position: relative;
@@ -592,7 +586,7 @@
   outline-offset: 2px;
 }
 
-/* Addresses this browser already previewed: one tap on a phone. */
+/* Servers already listening on this machine: one tap on a phone. */
 .live-preview-recent {
   display: flex;
   flex-wrap: wrap;
@@ -1059,29 +1053,6 @@
   pointer-events: none;
 }
 
-/* ── Touch relay ──────────────────────────────────────────────────────────── */
-.live-preview-zoomlayer {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  touch-action: none;
-  cursor: grab;
-  background: transparent;
-}
-.live-preview-stage {
-  touch-action: none;
-}
-/* The desktop pan layer: nothing is over the app on a fine pointer until Space
-   is held over a zoomed preview, and it is gone again on keyup. Grabbing is the
-   only state it has, so it is the only cursor it needs. */
-.live-preview-panlayer {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  cursor: grabbing;
-  background: transparent;
-}
-
 /* the whole message, read properly: the same AssistantDocument the transcript
    renders, plus the way back to the conversation it came from. */
 .lp-msg-sheet .zl-turn {
@@ -1165,45 +1136,6 @@
   text-overflow: ellipsis;
 }
 
-/* Phone: always-visible address pill over the app, top-left. It is a
-   button because tapping it is how the URL changes. */
-.lp-pill {
-  position: absolute;
-  top: max(var(--space-3), env(safe-area-inset-top));
-  left: var(--space-3);
-  z-index: 4;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: calc(100% - var(--space-6));
-  height: 36px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--zl-sheet) 90%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: var(--zl-rim-2);
-  color: var(--zl-t1);
-  font-family: var(--mono);
-  font-size: var(--zl-fs-meta);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.lp-pill-addr {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.lp-pill:focus-visible {
-  outline: 2px solid var(--zl-accent);
-  outline-offset: 2px;
-}
-/* A dock resting at the top owns that edge: the pill steps below it. */
-.live-preview-stage.dock-at-top .lp-pill {
-  top: calc(max(var(--space-3), env(safe-area-inset-top)) + 56px);
-}
-
 /* Dev server stopped: the app stays visible but dimmed, and the card never
    covers the dock (z-index below it), so Back and Inspect still work. */
 .lp-stopped {
@@ -1257,3 +1189,188 @@
   color: var(--zl-red);
   flex: none;
 }
+
+.live-preview-recent-proc {
+  margin-left: 8px;
+  color: var(--zl-t4);
+  font-family: var(--font);
+}
+
+/* ── Phone: the app is native ───────────────────────────────────────────────
+   Nothing of moa's covers the iframe, so the page scrolls, zooms its own
+   inputs and takes the keyboard like any browser tab. The one thing moa keeps
+   at the top is a grabber in its own DOM: touches inside the frame never
+   reach moa, so the drag-down-to-close needs a strip of moa's own to start
+   from. */
+.lp-topstrip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  margin-top: -4px;
+}
+.lp-topstrip span {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--zl-line-2);
+}
+
+/* ── Desktop: a split beside the conversation ───────────────────────────────
+   The container the panel is mounted in gives up --lp-split-w of its width
+   (LivePreview measures it); the panel sits in that room, on the right.
+   Maximize drops the room to 0 and the panel takes the whole container. */
+.has-lp-split {
+  padding-right: var(--lp-split-w, 0px);
+  box-sizing: border-box;
+}
+.live-preview-inline.is-split {
+  inset: 0 0 0 auto;
+  width: var(--lp-split-w, 520px);
+  min-width: 0;
+  padding: 8px 12px 12px;
+  border-left: 1px solid var(--zl-line);
+}
+.live-preview-inline.is-split.is-maximized {
+  inset: 0;
+  width: auto;
+  border-left: 0;
+  padding: 12px 16px 16px;
+}
+.lp-split-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  z-index: 6;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.lp-split-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: transparent;
+  transition: background var(--motion-exit-fast, 120ms) ease;
+}
+@media (hover: hover) {
+  .lp-split-handle:hover::after { background: var(--zl-accent); }
+}
+.lp-split-handle:focus-visible::after,
+body.lp-resizing .lp-split-handle::after { background: var(--zl-accent); }
+/* While the seam is dragged the frame must not eat the pointer. */
+body.lp-resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }
+body.lp-resizing .live-preview-frame { pointer-events: none; }
+
+/* The address zone: server first, then the live route as an editable field. */
+.live-preview-bar.has-app .live-preview-route {
+  flex: 1 1 120px;
+  min-width: 80px;
+}
+.live-preview-route .field-input {
+  text-overflow: ellipsis;
+}
+.live-preview-widths-menu { display: none; flex: none; }
+.live-preview-open-tab { text-decoration: none; }
+/* A narrow panel: the four widths fold into one menu, the status word goes. */
+@container (max-width: 640px) {
+  .live-preview-widths { display: none; }
+  .live-preview-widths-menu { display: block; }
+  .live-preview-bar .lp-pill-status { display: none; }
+  /* The address gets a row of its own: a route is only useful if it can be read. */
+  .live-preview-bar.has-app { flex-wrap: wrap; row-gap: 2px; }
+  .live-preview-bar.has-app .lp-servers { flex: 1 1 0; min-width: 0; }
+  .live-preview-bar.has-app .live-preview-route { order: 9; flex: 1 0 100%; }
+}
+
+.lp-servers { position: relative; flex: 0 1 auto; min-width: 0; }
+.lp-servers .live-preview-address { max-width: 100%; }
+.lp-servers .live-preview-address > svg { flex: none; color: var(--zl-t4); }
+.lp-servers-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 8;
+  min-width: 240px;
+  max-width: min(360px, 90vw);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: var(--zl-r-md);
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim-2), var(--zl-shadow-pop);
+}
+.lp-servers-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--zl-r-sm, 8px);
+  background: transparent;
+  color: var(--zl-t1);
+  font-family: var(--mono);
+  font-size: var(--zl-fs-meta);
+  text-align: left;
+  cursor: pointer;
+}
+.lp-servers-item.is-other { font-family: var(--font); color: var(--zl-t3); }
+.lp-servers-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-servers-proc { flex: none; color: var(--zl-t4); font-family: var(--font); }
+.lp-servers-empty { margin: 0; padding: 8px 10px; color: var(--zl-t3); font-size: var(--zl-fs-meta); }
+@media (hover: hover) {
+  .lp-servers-item:hover { background: var(--zl-hi); }
+}
+.lp-servers-item:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }
+
+/* The chat's way in: a pill under a turn that mentions a local address. */
+.lp-link-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.lp-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--zl-control);
+  color: var(--zl-t2);
+  font-family: var(--font);
+  font-size: var(--zl-fs-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+.lp-link-pill svg { flex: none; color: var(--zl-accent); }
+.lp-link-pill-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--zl-t3);
+  font-family: var(--mono);
+}
+@media (hover: hover) {
+  .lp-link-pill:hover { color: var(--zl-t1); background: color-mix(in srgb, var(--zl-t1) 6%, var(--zl-control)); }
+}
+.lp-link-pill:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
+@media (max-width: 768px) {
+  .lp-link-pill { min-height: 44px; }
+}
+
+.live-preview-more { flex: 1 0 100%; color: var(--zl-t3); font-size: var(--zl-fs-meta); }
+.live-preview-more > summary { cursor: pointer; padding: 6px 2px; width: fit-content; }
+.live-preview-more[open] > summary { margin-bottom: 4px; }
+.lp-servers-list { max-height: min(360px, 60vh); overflow-y: auto; }

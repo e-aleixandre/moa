@@ -47,6 +47,9 @@ import { createPortal } from "preact/compat";
 import { SendLater, SendLaterButton } from "../../components/Tasks/SendLater.jsx";
 import { MobileSheet } from "../mobile/MobileSheet/MobileSheet.jsx";
 import { QuoteTray } from "../../components/Quote/Quote.jsx";
+import { PreviewRefTray } from "../../components/LivePreview/PreviewRefTray.jsx";
+import { clearPreviewRef } from "../../data/preview-ref.js";
+import { feedbackMessage } from "../../data/util/preview-reference.js";
 import { serializeQuotes, clearQuotes, removeQuotes, addQuote, hydrateQuotes } from "../../data/quotes.js";
 import "./Composer.css";
 
@@ -609,7 +612,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     const text = el.value.trim();
     const atts = attachments;
     const hasQuotes = !steer && (store.get().quoteDrafts?.[sessionId] || []).length > 0;
-    if (!text && atts.length === 0 && !hasQuotes) return;
+    const hasPreviewRef = !steer && !!store.get().previewRefs?.[sessionId];
+    if (!text && atts.length === 0 && !hasQuotes && !hasPreviewRef) return;
 
     // This client-only command is deliberately intercepted before generic
     // slash handling. It carries aliases only; values are typed exclusively in
@@ -842,7 +846,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     // with the roster's current title/state. Queue and steer carry the same
     // text. Nothing mentioned, nothing appended: the text is what was typed.
     const quotes = steer ? [] : store.get().quoteDrafts?.[sessionId] || [];
-    const typed = transformMessage ? transformMessage(text) : text;
+    const previewRef = steer ? null : store.get().previewRefs?.[sessionId] || null;
+    const typed = transformMessage ? transformMessage(text) : previewRef ? feedbackMessage(text, previewRef) : text;
     const body = serializeQuotes(quotes, typed);
     const mentions = withLiveMeta(draftMentionsRef.current, {
       owners: store.get().owners?.list,
@@ -867,6 +872,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       if (text) pushHistory(text);
       clearSentComposer();
       if (!steer) removeQuotes(sessionId, quotes.map((x) => x.key));
+      if (previewRef) clearPreviewRef(sessionId);
       onSent?.();
     } catch (e) {
       console.error('Send failed:', e);
@@ -1306,7 +1312,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       decorating an empty box. Attachments count: a photo with no caption is
       as sendable as a sentence. */
   const quoteCount = useStore((s) => (steer ? 0 : s.quoteDrafts?.[sessionId]?.length || 0));
-  const armed = hasText || attachments.length > 0 || quoteCount > 0;
+  const hasPreviewRef = useStore((s) => !steer && !!s.previewRefs?.[sessionId]);
+  const armed = hasText || attachments.length > 0 || quoteCount > 0 || hasPreviewRef;
   const callLive = callHere?.phase === 'listening' || callHere?.phase === 'speaking' || callHere?.phase === 'consulting';
   const voiceLit = auroraActive({ recording, callPhase: callLive ? 'live' : '' });
 
@@ -1355,6 +1362,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       )}
       {!steer && (
         <QuoteTray sessionId={sessionId} disabled={contentSendPending} />
+      )}
+      {!steer && (
+        <PreviewRefTray sessionId={sessionId} disabled={contentSendPending} />
       )}
       {attachments.length > 0 && (
         <div class="attach-preview-strip">

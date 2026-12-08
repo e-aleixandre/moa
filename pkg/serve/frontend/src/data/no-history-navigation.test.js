@@ -44,6 +44,11 @@ const REPLACE_ALLOWED = new Map([
   ['data/stale-build.js', 'drops the cache-busting query after a stale-bundle reload'],
 ]);
 
+// Files allowed to listen for popstate, each with the reason.
+const POPSTATE_ALLOWED = new Map([
+  ['components/LivePreview/inspector.js', 'runs inside the PREVIEWED app\'s own document (never moa\'s) to report its live route'],
+]);
+
 const FILES = sources(SRC);
 
 test('the source walk found the app (guard is not vacuous)', () => {
@@ -61,7 +66,9 @@ test('nothing navigates history (back/forward/go)', () => {
 });
 
 test('nothing listens for popstate', () => {
-  const offenders = FILES.filter((f) => /['"]popstate['"]/.test(code(readFileSync(f, 'utf8'))));
+  const offenders = FILES
+    .filter((f) => !POPSTATE_ALLOWED.has(relative(SRC, f)))
+    .filter((f) => /['"]popstate['"]/.test(code(readFileSync(f, 'utf8'))));
   expect(offenders.map((f) => relative(SRC, f))).toEqual([]);
 });
 

@@ -235,6 +235,8 @@ function normalizeSessionInfo(info, existing, visible) {
     // UI-only, like dockOpen). Preserved across polls or the roster would
     // close the preview under the user every refresh.
     previewOpen: existing ? existing.previewOpen : false,
+    // previewIntent — an address the chat asked Live Preview to open ({ url, at }).
+    previewIntent: existing ? existing.previewIntent : null,
     autoVerifying: existing ? existing.autoVerifying : false,
     verifyDir: existing ? existing.verifyDir : null,
     verifyManual: existing ? existing.verifyManual : false,

@@ -33,22 +33,32 @@ test("the first screen asks for the app URL and cannot be submitted empty", () =
   expect(find(tree, (n) => n.props?.disabled === true)).toBeTruthy();
 });
 
-// On a phone, typing "localhost:5173" is the expensive part: an address this
-// browser already previewed is one tap, and that tap loads it.
-test("an address used before is offered and opens with one tap", () => {
+// On a phone, typing "localhost:5173" is the expensive part: a server that is
+// already listening is one tap, and that tap loads it.
+test("a detected server is offered and opens with one tap", () => {
   const picked = [];
   const tree = PreviewURLSetup({
     value: "",
     onInput: () => {},
     onCommit: () => {},
     onCancel: () => {},
-    recent: ["http://localhost:5173", "http://localhost:3000/"],
+    servers: [
+      { port: 5173, url: "http://localhost:5173", process: "node" },
+      { port: 3000, url: "http://localhost:3000" },
+    ],
     onPick: (url) => picked.push(url),
   });
-  const chip = find(tree, (n) => textOf(n) === "localhost:3000" && n.props?.onClick);
-  expect(chip).toBeTruthy();
+  // Each server is its own element; render it the way Preact would.
+  const chipOf = (port) => {
+    const element = find(tree, (n) => n.props?.server?.port === port);
+    expect(element).toBeTruthy();
+    return element.type(element.props);
+  };
+  const chip = chipOf(5173);
+  expect(textOf(chip)).toBe("localhost:5173node");
   chip.props.onClick();
-  expect(picked).toEqual(["http://localhost:3000/"]);
+  chipOf(3000).props.onClick();
+  expect(picked).toEqual(["http://localhost:5173", "http://localhost:3000"]);
 });
 
 test("the first screen offers nothing when there is nothing to offer", () => {
@@ -95,4 +105,10 @@ test("a stopped dev server names the address and offers Try again first, then Ch
   expect(textOf(change)).toBe("Change URL");
   change.props.onClick();
   expect([retried, changed]).toEqual([1, 1]);
+});
+
+test("a machine with many listeners shows a few servers and folds the rest", () => {
+  const servers = Array.from({ length: 10 }, (_, i) => ({ port: 3000 + i, url: `http://localhost:${3000 + i}` }));
+  const tree = PreviewURLSetup({ value: "", onInput: () => {}, onCommit: () => {}, onCancel: () => {}, servers, onPick: () => {} });
+  expect(textOf(find(tree, (n) => n.type === "summary"))).toBe("4 more");
 });
