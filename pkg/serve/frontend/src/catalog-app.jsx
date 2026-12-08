@@ -21,6 +21,7 @@ import { DesktopLab, PhoneLab } from "./catalog/desktop-lab.jsx";
 import { ZonesLab, ZonesPhone, LIVE_STATES } from "./catalog/zones-lab.jsx";
 import { Scene } from "./catalog/scene.jsx";
 import { SurfacesActual } from "./catalog/surfaces-actual.jsx";
+import { OwnerConversationsLab } from "./catalog/owner-conversations-lab.jsx";
 import { seedCatalogStore } from "./catalog/specimen.js";
 import { installCatalogBackend } from "./catalog/catalog-backend.js";
 import { announceArrivals } from "./data/events.js"; // wake-on-event
@@ -165,6 +166,8 @@ function CatalogApp() {
   let body = null;
   // QA harness: the real screen with a surface opened (?view=surfaces-actual&surface=drawer|artifacts|reader).
   if (view === "surfaces-actual") return <SurfacesActual />;
+  // Owner ↔ owner conversations proposal (#3060): bare, no lab nav over the screens.
+  if (view === "owner-conversations") return <OwnerConversationsLab />;
   if (view === "catalog") body = <Catalog />;
   else if (view === "live") body = <LiveStatesGallery />;
   else if (view === "subagent") body = <SubagentGallery />;
