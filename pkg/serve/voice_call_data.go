@@ -89,6 +89,19 @@ func (c *voiceCall) callData() (string, int) {
 		voiceEscape(strings.Join(parts, ""), "voice_call_data") + "</voice_call_data>\n", upto
 }
 
+// answersUpTo are the session answers not yet sent, up to seq.
+func (c *voiceCall) answersUpTo(seq int) []voiceDatum {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []voiceDatum
+	for _, d := range c.learned {
+		if d.kind == "answer" && d.seq > c.dataSent && d.seq <= seq {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // markDataSent records that the backend got everything up to seq.
 func (c *voiceCall) markDataSent(seq int) {
 	c.mu.Lock()

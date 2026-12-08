@@ -216,6 +216,9 @@ func pcmVoiced(pcm []byte) bool {
 	return false
 }
 
+// errVoiceNoMinutes skips waiting for minutes nobody was asked for.
+var errVoiceNoMinutes = errors.New("no minutes: the user never spoke")
+
 // voiceMinutes is what the model reported through end_call. Its "passed"
 // list is not kept: what was passed is the server's ledger, not a claim.
 type voiceMinutes struct {
@@ -637,7 +640,13 @@ func (c *voiceCall) finishCall(client *voiceClient, events <-chan voice.Event) {
 		ctx, cancel := context.WithDeadline(context.Background(), minutesDeadline)
 		var asked error
 		var backend chan struct{}
-		if _, delegates := c.up.(voice.HandoffResponder); delegates {
+		if _, delegates := c.up.(voice.HandoffResponder); delegates && !c.transcript.Spoke("user") {
+			// The user never spoke: there is nothing to minute, and a backend
+			// holding the Context Pack would only restate it (and wake the
+			// owner for a call that never happened).
+			slog.Info("voice minutes skipped", "call", c.id, "reason", "user_silent")
+			asked = errVoiceNoMinutes
+		} else if delegates {
 			// The ChatGPT voice model never delegates end_call at hangup
 			// (I9): the backend writes the minutes from the observed call.
 			backendInput = c.minutesInput()

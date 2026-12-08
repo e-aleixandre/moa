@@ -140,6 +140,16 @@ func (t *Transcript) Since(from, maxChars int) (text string, next int) {
 	return part.Tail(maxChars), next
 }
 
+// Spoke reports whether role said anything in the call.
+func (t *Transcript) Spoke(role string) bool {
+	for _, e := range t.entries {
+		if e.Role == role && strings.TrimSpace(e.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Markdown renders the record literally, in arrival order, with Live
 // intervals when the provider gave them.
 func (t *Transcript) Markdown() string {

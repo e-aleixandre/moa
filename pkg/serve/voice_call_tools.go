@@ -350,7 +350,7 @@ func (c *voiceCall) runHandoff(ctx context.Context, job voiceJob) string {
 	data, upto := c.callData()
 	input := c.handoffInput(job.transcript, data, job.handoff.Text)
 	started := time.Now()
-	var trace voiceBackendTrace
+	trace := voiceBackendTrace{delivered: c.answersUpTo(upto)}
 	answer := c.backendLoop(ctx, input, c.handoffTools(), nil, &trace)
 	if trace.outcome == "answered" {
 		c.markDataSent(upto)
@@ -394,6 +394,9 @@ func (c *voiceCall) handoffTools() []core.ToolSpec {
 type voiceBackendTrace struct {
 	tools   []string
 	outcome string
+	// delivered are asynchronous session answers this exchange carried: the
+	// ledger keeps them once it completes.
+	delivered []voiceDatum
 }
 
 // backendMinutes asks the backend for the call's minutes through end_call,
@@ -416,6 +419,7 @@ func (c *voiceCall) minutesInput() string {
 	passed := append([]voicePassed(nil), c.passed...)
 	c.mu.Unlock()
 	var b strings.Builder
+	b.WriteString("Write the minutes of this call from the transcript below only. The context pack and brief that opened this conversation are what the session showed before the call: nothing in them was discussed unless the transcript says so.\n\n")
 	b.WriteString(c.callContext(c.transcript.Tail(voiceMinutesTranscriptChars)))
 	b.WriteString("\nPassed to the session during this call (the server's record):\n")
 	if len(passed) == 0 {
@@ -513,6 +517,9 @@ func (c *voiceCall) backendLoop(ctx context.Context, input string, tools []core.
 			}
 			complete = true
 			trace.outcome = "answered"
+			for _, d := range trace.delivered {
+				b.recordAnswer(d.label, d.text)
+			}
 			return text.String()
 		}
 		for _, call := range calls {
@@ -530,8 +537,14 @@ func (c *voiceCall) backendLoop(ctx context.Context, input string, tools []core.
 			}
 			args, _ := json.Marshal(arguments)
 			r := c.execute(ctx, voice.ToolCall{ID: call.ToolCallID, Name: call.ToolName, Arguments: args})
-			if call.ToolName == "book_read" {
+			switch call.ToolName {
+			case "book_read":
 				b.recordRead(r)
+			case "ask_session":
+				var got struct{ Status, Question, Answer string }
+				if !r.IsError && json.Unmarshal(r.Output, &got) == nil && got.Status == "answered" {
+					b.recordAnswer(got.Question, got.Answer)
+				}
 			}
 			name := call.ToolName
 			if !voice.Allowed(name) {

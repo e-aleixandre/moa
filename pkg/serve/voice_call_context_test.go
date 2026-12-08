@@ -80,7 +80,6 @@ func TestVoiceHandoff_SendsOnlyTheDelta(t *testing.T) {
 	}
 }
 
-
 func between(s, open, close string) (string, bool) {
 	i := strings.Index(s, open)
 	if i < 0 {

@@ -13,7 +13,8 @@ import (
 const XAIRealtimeURL = "wss://api.x.ai/v1/realtime?model=grok-voice-latest"
 
 // MinutesRequest asks the voice model for its minutes before teardown.
-const MinutesRequest = "The call is ending now. Call end_call with the topics discussed, what was decided, what was passed to the session, what is still open and the next steps. Do not say anything else."
+const MinutesRequest = "The call is ending now. Call end_call with the topics discussed, what was decided, what was passed to the session, what is still open and the next steps. " +
+	"Take them only from what was said in this call; never from the context you were given before it (the session's reports, files, brief or pending items). If nothing was discussed, leave the lists empty. Do not say anything else."
 
 // RealtimeWSConfig configures the xAI realtime adapter.
 type RealtimeWSConfig struct {

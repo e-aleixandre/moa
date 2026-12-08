@@ -366,6 +366,9 @@ func TestVoiceAbruptAuditAdapters_ChatGPTBackendMinutesIncludesFinalDuringEnding
 			call := persistentCall(t, f, c)
 			p := f.up.peer(t, f.provider)
 			vpAwaitBrief(t, f, p)
+			// The user speaks: a call nobody spoke in gets no minutes (B1).
+			p.user(t, "audit-user", "AUDIT-USER-SPOKE")
+			c.await("user ingested", func(v map[string]any) bool { return v["type"] == "transcript" && strings.Contains(vpJSON(v), "AUDIT-USER-SPOKE") })
 			p.assistant(t, "audit-late", "AUDIT-PARTIAL", false)
 			c.await("partial ingested", func(v map[string]any) bool { return v["type"] == "transcript" && v["text"] == "AUDIT-PARTIAL" })
 			if timing == "before_loss" {

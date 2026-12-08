@@ -42,3 +42,28 @@ func TestChatGPTCaptionStillTranscribed(t *testing.T) {
 		t.Fatalf("events = %+v", evs)
 	}
 }
+
+// A user turn the plan never closes with turn.done must not switch barge-in
+// off for the rest of the call: the assistant's next turn reopens it.
+func TestChatGPTBargeInReopensOnAssistantTurn(t *testing.T) {
+	u := &chatGPTUpstream{}
+	var started int
+	feed := func(raw string) {
+		for _, ev := range parseChatGPT([]byte(raw)) {
+			if u.admitSpeech(ev) && ev.Kind == EventSpeechStarted {
+				started++
+			}
+		}
+	}
+	feed(`{"type":"turn.created","turn":{"id":"u1","role":"user"}}`)
+	feed(`{"type":"turn.created","turn":{"id":"a1","role":"assistant"}}`)
+	feed(`{"type":"input_transcript.added","item":{"text":"espera"}}`)
+	if started != 2 {
+		t.Fatalf("barge-ins = %d, want 2 (the unclosed turn must not block the next)", started)
+	}
+	for _, ev := range parseChatGPT([]byte(`{"type":"turn.created","turn":{"id":"a2","role":"assistant"}}`)) {
+		if u.admitSpeech(ev) {
+			t.Fatalf("the assistant's turn marker was emitted: %+v", ev)
+		}
+	}
+}
