@@ -18,7 +18,7 @@ import { INITIAL_PROBE, POLL_MS, STATUS_TONE, STATUS_WORD, previewStatus, record
 import { anchorForKey, isVertical, loadDockAnchor, nearestAnchor, oppositeAnchor, saveDockAnchor } from "./dock-position.js";
 import { applyReport, backTitle, canGoBack, newEpoch, press, resetBack, shouldAutoReturn, INITIAL_BACK } from "./preview-back.js";
 import { cleanFrameURL, routeOf, routeURL } from "./preview-route.js";
-import { clampSplit, defaultSplit, loadSplit, saveSplit, SPLIT_MIN } from "./split-width.js";
+import { canSplit, clampSplit, defaultSplit, loadSplit, saveSplit } from "./split-width.js";
 import { SurfaceTabs, useSurfaceHidden } from "../Artifacts/SurfaceTabs.jsx";
 import "./LivePreview.css";
 
@@ -88,8 +88,11 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
   const session = useStore((s) => s.sessions[sessionId]);
   const isMobile = useStore((s) => s.isMobile);
   const wide = useWide();
-  // The split exists only where the real conversation can sit beside it.
-  const split = inline && !isMobile && wide;
+  // The split exists only where the real conversation can sit beside it: the
+  // window must be wide AND so must the pane this panel lives in (a grid pane
+  // is far narrower than the window).
+  const [hostWidth, setHostWidth] = useState(0);
+  const split = inline && !isMobile && wide && canSplit(hostWidth);
   const [targetURL, setTargetURL] = useState("");
   const [frameURL, setFrameURL] = useState("");
   // Set when the frame is remounted somewhere other than the configured start
@@ -305,6 +308,18 @@ export function LivePreview({ sessionId, open, onClose, inline = false }) {
       window.removeEventListener("resize", measure);
     };
   }, [open, frameURL]);
+
+  // The room this panel is mounted in. Its width does not change when the split
+  // adds padding to it, so measuring it cannot feed back on itself.
+  useLayoutEffect(() => {
+    const host = sectionRef.current?.parentElement;
+    if (!open || !inline || !host) return undefined;
+    const measure = () => setHostWidth(host.clientWidth);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(host);
+    return () => observer?.disconnect();
+  }, [open, inline]);
 
   // The split: the panel sits beside the conversation by making room in the
   // container it is mounted in. The container owns the room (`--lp-split-w`

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { clampSplit, defaultSplit, loadSplit, saveSplit, SPLIT_MIN } from "./split-width.js";
+import { canSplit, clampSplit, defaultSplit, loadSplit, saveSplit, SPLIT_MIN } from "./split-width.js";
 
 test("the panel never gets narrower than its minimum, nor squeezes the chat out", () => {
   expect(clampSplit(100, 1400)).toBe(SPLIT_MIN);
@@ -26,4 +26,10 @@ test("the width is remembered per device and a bad value is ignored", () => {
   expect(loadSplit(storage)).toBe(612);
   data["moa-preview-split"] = "abc";
   expect(loadSplit(storage)).toBeNull();
+});
+
+test("a narrow pane (a grid tile) never gets the split", () => {
+  expect(canSplit(504)).toBe(false);
+  expect(canSplit(679)).toBe(false);
+  expect(canSplit(680)).toBe(true);
 });

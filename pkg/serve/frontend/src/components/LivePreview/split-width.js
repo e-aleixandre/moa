@@ -6,6 +6,9 @@ const KEY = "moa-preview-split";
 // The conversation keeps at least this much: past it the chat is not usable.
 const CHAT_MIN = 320;
 
+// canSplit — whether a container is wide enough for the panel AND a usable chat.
+export const canSplit = (room) => room >= SPLIT_MIN + CHAT_MIN;
+
 // clampSplit — the panel never goes under SPLIT_MIN, and never leaves the
 // conversation less than CHAT_MIN of the room it shares.
 export function clampSplit(width, room) {
