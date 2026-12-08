@@ -20,16 +20,6 @@ import { SubagentGallery } from "./catalog/subagent-gallery.jsx";
 import { DesktopLab, PhoneLab } from "./catalog/desktop-lab.jsx";
 import { ZonesLab, ZonesPhone, LIVE_STATES } from "./catalog/zones-lab.jsx";
 import { Scene } from "./catalog/scene.jsx";
-import { InboxLab } from "./catalog/zones-inbox.jsx";
-import { OwnersLab } from "./catalog/owners-lab.jsx";
-import { OwnerFacesLab } from "./catalog/owner-faces-lab.jsx";
-import { WorkLab } from "./catalog/zones-work.jsx";
-import { U2Lab } from "./catalog/u2-lab.jsx";
-import { U6Lab } from "./catalog/u6-lab.jsx";
-import { LPLab } from "./catalog/lp-lab.jsx";
-import { LP2Lab } from "./catalog/lp2-lab.jsx";
-import { HomeLab } from "./catalog/home-lab.jsx";
-import { ToolsLab, ToolsPhone, LedgerIcons } from "./catalog/tools-lab.jsx";
 import { SurfacesActual } from "./catalog/surfaces-actual.jsx";
 import { seedCatalogStore } from "./catalog/specimen.js";
 import { installCatalogBackend } from "./catalog/catalog-backend.js";
@@ -53,17 +43,6 @@ const LINKS = [
   { key: "pieces", label: "Mobile pieces", href: "?view=pieces" },
   { key: "zones", label: "Zones", href: "?view=zones" },
   { key: "phone", label: "Phone", href: "?view=phone" },
-  { key: "inbox", label: "Inbox", href: "?view=inbox" },
-  { key: "owners", label: "Owners", href: "?view=owners" },
-  { key: "faces", label: "Owner faces", href: "?view=faces" },
-  { key: "work", label: "Work", href: "?view=work" },
-  { key: "u2", label: "User 2", href: "?view=u2" },
-  { key: "u6", label: "User 6", href: "?view=u6" },
-  { key: "lp", label: "Live Preview", href: "?view=lp" },
-  { key: "lp2", label: "Live Preview 2", href: "?view=lp2" },
-  { key: "home", label: "Home (3 ways)", href: "?view=home" },
-  { key: "tools", label: "Tool calls", href: "?view=tools" },
-  { key: "toolsphone", label: "Tool calls (phone)", href: "?view=toolsphone" },
 ];
 
 // wake-on-event: the two inbox seed sets are a URL away from each other, so
@@ -197,27 +176,6 @@ function CatalogApp() {
   // and land in the phone, not to scroll to it. Same component as the zones
   // page -- the frame is what the wrapper drops, not the screen.
   else if (view === "phone") body = <PhoneAlone />;
-  else if (view === "inbox") body = <InboxLab />;
-  // Owners — the project owner as a surface: its door, its list, its dossier
-  // and the chip a child wears. Catalog-only pieces (src/catalog/owners-*),
-  // mounted around production's ChatHead, Sidebar, MobileChrome and Stream.
-  else if (view === "owners") body = <OwnersLab />;
-  // Owner faces — animated candidates for the owner mark (lab only).
-  else if (view === "faces") body = <OwnerFacesLab />;
-  else if (view === "work") body = <WorkLab />;
-  else if (view === "u2") body = <U2Lab />;
-  else if (view === "u6") body = <U6Lab />;
-  else if (view === "lp") body = <LPLab />;
-  else if (view === "lp2") body = <LP2Lab />;
-  // The phone's first screen, three directions. Catalog-only: production's
-  // MobileConversationScreen, Sidebar and palette are untouched.
-  else if (view === "home") body = <HomeLab />;
-  // Tool calls in their real context: the shipped transcript, fed by the
-  // shipped projectStream. ?view=toolsphone is the same conversations on one
-  // full-window phone with real scroll, which is how the owner reads them.
-  else if (view === "tools") body = <ToolsLab />;
-  else if (view === "toolsphone") body = <ToolsPhone />;
-  else if (view === "ledgericons") body = <LedgerIcons />;
   else if (view === "mobile") {
     body = (
       <PhoneLab>

@@ -639,7 +639,7 @@ func TestAntigravityMCP_SystemAppendAndReloadDigest(t *testing.T) {
 	}
 
 	setup1 := mgr.AntigravitySessionSetup(sess.ID)
-	for _, want := range []string{"AGENTS-SENTINEL-V1", "demo-skill", "run_with_secret", "passwords or secrets", "load_skill", "memory", "history", "verify"} {
+	for _, want := range []string{"AGENTS-SENTINEL-V1", "demo-skill", "run_with_secret", "passwords or secrets", "load_skill", "memory", "history", "verify", "`schedule`", "`ask_question`", "`swarm`", "end your turn", "`tasks` with `when`", "`ask_user`"} {
 		if !strings.Contains(setup1.SystemAppend, want) {
 			t.Errorf("initial SystemAppend missing %q:\n%s", want, setup1.SystemAppend)
 		}

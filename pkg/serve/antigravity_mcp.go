@@ -30,7 +30,10 @@ const (
 	antigravitySystemFraming = "## Integration with moa\n\n" +
 		"You are running inside moa. Keep using your built-in tools for repo files, search, and commands. " +
 		"Use the `moa` MCP server's session-scoped tools (`load_skill`, `memory`, `history`, `verify`, `book`, `tasks`, etc.) instead of internal moa files — " +
-		"and always use `run_with_secret` for commands prompting for passwords or secrets (never ask for or pass secrets in chat, flags, env vars, or files)."
+		"and always use `run_with_secret` for commands prompting for passwords or secrets (never ask for or pass secrets in chat, flags, env vars, or files).\n\n" +
+		"Never use agy's built-in `schedule`, `ask_question` or `swarm` tools: they overlap with moa. " +
+		"To wait for session reports or user replies, just end your turn (moa wakes you automatically); " +
+		"to schedule reminders or recurring work, use `tasks` with `when`; to ask the user, use `ask_user`."
 )
 
 var antigravityAlwaysAllowedTools = []string{
