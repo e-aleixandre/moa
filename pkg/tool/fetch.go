@@ -76,10 +76,11 @@ var fetchClient = &http.Client{
 func NewFetch(cfg ToolConfig) core.Tool {
 	return core.Tool{
 		Name:        "fetch_content",
+		Deferrable:  true,
 		Label:       "Fetch",
 		Description: "Fetch an http(s) URL and extract readable markdown.",
-		Parameters: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","description":"http:// or https:// URL"},"raw":{"type":"boolean","description":"Return raw HTML instead of markdown (default false)"}},"required":["url"]}`),
-		Effect: core.EffectReadOnly,
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","description":"http:// or https:// URL"},"raw":{"type":"boolean","description":"Return raw HTML instead of markdown (default false)"}},"required":["url"]}`),
+		Effect:      core.EffectReadOnly,
 		Execute: func(ctx context.Context, params map[string]any, onUpdate func(core.Result)) (core.Result, error) {
 			rawURL := getString(params, "url", "")
 			if rawURL == "" {

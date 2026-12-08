@@ -49,6 +49,9 @@ var readOnly = map[string]bool{
 	"recall": true,
 	// Ranks tool definitions already in the request; core reserves the name.
 	"tool_search": true,
+	// Appends a size-capped, redacted line to moa's own friction log; unattended
+	// runs must be able to report without a prompt nobody will answer.
+	"report_friction": true,
 	// Mirrors a call Antigravity runs on its own authority; the calls it asks
 	// about come as "antigravity_approval", which is not read-only.
 	"antigravity": true,

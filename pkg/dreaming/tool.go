@@ -18,12 +18,13 @@ const UndoToolName = "dreaming_undo"
 // conversation, and only for an owner that has the dreaming configured.
 func NewUndoTool(codebaseDir string) core.Tool {
 	return core.Tool{
-		Name:  UndoToolName,
-		Label: "Undo dreaming",
+		Name:        UndoToolName,
+		Deferrable:  true,
+		Label:       "Undo dreaming",
 		Description: "Undo one night of book dreaming by the commit from morning news (skips sheets edited since). Use only when the user asks.",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"commit":{"type":"string","description":"Commit hex ID from morning news (7+ chars)"}},"required":["commit"]}`),
-		Effect:     core.EffectWritePath,
-		LockKey:    func(map[string]any) string { return "dreaming:" + codebaseDir },
+		Effect:      core.EffectWritePath,
+		LockKey:     func(map[string]any) string { return "dreaming:" + codebaseDir },
 		Execute: func(_ context.Context, params map[string]any, _ func(core.Result)) (core.Result, error) {
 			commit, _ := params["commit"].(string)
 			commit = strings.TrimSpace(commit)

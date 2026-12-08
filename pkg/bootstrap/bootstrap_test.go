@@ -303,3 +303,23 @@ func TestNewSkillForkDoesNotSuppressParentNotification(t *testing.T) {
 		t.Errorf("async fork should spawn async: %+v", got)
 	}
 }
+
+// Low-frequency tools stay behind tool_search on providers that defer; the
+// everyday ones must keep their schemas in the request.
+func TestBuildSession_DeferredTools(t *testing.T) {
+	sess, err := BuildSession(minimalConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"moa_docs", "fetch_content", "apply_patch", "report_friction"} {
+		tl, ok := sess.ToolReg.Get(name)
+		if !ok || !tl.Deferrable {
+			t.Errorf("%s: registered=%v deferrable=%v, want both true", name, ok, tl.Deferrable)
+		}
+	}
+	for _, name := range []string{"bash", "read", "write", "edit", "multiedit", "grep", "tasks"} {
+		if tl, ok := sess.ToolReg.Get(name); ok && tl.Deferrable {
+			t.Errorf("%s must not be deferred", name)
+		}
+	}
+}

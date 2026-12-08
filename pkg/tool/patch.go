@@ -15,8 +15,9 @@ import (
 // NewApplyPatch creates the apply_patch tool for multi-file patches.
 func NewApplyPatch(cfg ToolConfig) core.Tool {
 	return core.Tool{
-		Name:  "apply_patch",
-		Label: "Apply Patch",
+		Name:       "apply_patch",
+		Deferrable: true,
+		Label:      "Apply Patch",
 		Description: `Apply multi-file patch:
 *** Begin Patch
 *** Add File: path (+lines)
@@ -24,7 +25,7 @@ func NewApplyPatch(cfg ToolConfig) core.Tool {
 *** Update File: path (@@ context, +/-/space lines)
 *** End Patch`,
 		Parameters: json.RawMessage(`{"type":"object","properties":{"patch":{"type":"string","description":"Patch text in *** Begin Patch format"}},"required":["patch"]}`),
-		Effect: core.EffectShell, // multi-file → barrier in scheduler
+		Effect:     core.EffectShell, // multi-file → barrier in scheduler
 		Execute: func(ctx context.Context, params map[string]any, onUpdate func(core.Result)) (core.Result, error) {
 			patchText := getString(params, "patch", "")
 			if patchText == "" {

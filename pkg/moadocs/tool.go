@@ -31,9 +31,10 @@ func Description() string {
 func NewTool() core.Tool {
 	return core.Tool{
 		Name:        "moa_docs",
+		Deferrable:  true,
 		Description: Description(),
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"page":{"type":"string","description":"Page name (e.g. \"configuration\", \"recipes/linear\")"}},"required":["page"]}`),
-		Effect: core.EffectReadOnly,
+		Effect:      core.EffectReadOnly,
 		Execute: func(ctx context.Context, params map[string]any, onUpdate func(core.Result)) (core.Result, error) {
 			page, _ := params["page"].(string)
 			if strings.TrimSpace(page) == "" {

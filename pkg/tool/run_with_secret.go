@@ -60,8 +60,9 @@ func NewRunWithSecret(cfg ToolConfig, broker *secretaction.Broker) core.Tool {
 func NewRunWithSecretMemory(cfg ToolConfig, broker *secretaction.Broker, memory *secretaction.Memory) core.Tool {
 	cfg.Defaults()
 	return core.Tool{
-		Name:  RunWithSecretToolName,
-		Label: "Run with secret",
+		Name:       RunWithSecretToolName,
+		Deferrable: true,
+		Label:      "Run with secret",
 		Description: "Run a PTY command that prompts for secrets (sudo, ssh, keychain, login) so the user approves and types/autofills values without exposing them (redacted as [secret] in output). " +
 			"Never put secrets in command, env, or files. Use `ssh -tt host ...` for remote prompts. " +
 			"Runs with moa's own env (prior bash exports do not apply). Truncated to 50KB; returns output, exit code, and prompts answered.",
