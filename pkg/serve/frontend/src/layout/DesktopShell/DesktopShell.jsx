@@ -1,8 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
+import { SettingsScreen } from "./SettingsScreen.jsx";
+import { EventsScreen } from "../../components/InboxView/EventsScreen.jsx";
 import { RememberedSheet } from "../../components/RememberedSecrets/RememberedSecrets.jsx";
 import { Sidebar } from "../Sidebar/Sidebar.jsx";
 import { DesktopDossier } from "./DesktopDossier.jsx";
-import { GlobalSettings } from "../../components/index.js";
 import { NewOwnerDialog } from "../../components/Owners/NewOwnerDialog.jsx";
 import { useStore } from "../../hooks/useStore.js";
 import { openSession } from "../../data/tile-actions.js";
@@ -11,12 +12,13 @@ import { setDrawerProjectCollapsed, setSectionCollapsed, setSidebarMode } from "
 import { closeOwner, createOwner, openOwnerConversation } from "../../data/owners.js";
 import { callOwner } from "../../data/voice-call-session.js";
 import { closeSession, deleteSession, resumeSession } from "../../data/session-actions.js";
-import { dismissEvent, dismissSource, retryEvents, routeEvent, routeEventToNewSession, routeEventToOwner, toggleInbox } from "../../data/events.js"; // wake-on-event
+import { toggleInbox } from "../../data/events.js"; // wake-on-event
 import { selectDesktopChrome } from "../Sidebar/sessions.js";
 import { tasksSlice } from "../../data/tasks.js";
 import { attentionCount } from "../../data/schedule-model.js";
 import { toggleTasksView } from "../../data/tasks-view.js";
 import { consumeProviderSettings, subscribeProviderSettings } from "../../data/providers.js";
+import { openSettingsView, toggleSettingsView } from "../../data/settings-view.js";
 import "./DesktopShell.css";
 
 // DesktopShell — the desktop chrome, in THREE ZONES: the other sessions on the
@@ -35,14 +37,12 @@ export function DesktopShell({ version, children }) {
   const chrome = useStore(selectDesktopChrome);
   const tasksOpen = useStore((s) => s.view === "tasks");
   const tasksCount = useStore((s) => attentionCount(tasksSlice(s)));
-  const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false);
+  const settingsOpen = useStore((s) => s.view === "settings");
   // A session's provider error asks for Settings → Providers on one provider
   // (data/providers.js). The request carries IDs only.
-  const [providerFocus, setProviderFocus] = useState(null);
   useEffect(() => subscribeProviderSettings((request) => {
     consumeProviderSettings(request.seq);
-    setProviderFocus(request.root ? null : request);
-    setGlobalSettingsOpen(true);
+    openSettingsView(request);
   }), []);
   // New owner is a centred modal here, not a page of the sidebar: the column
   // is where you look for your work, and a form that takes it over hides the
@@ -55,8 +55,6 @@ export function DesktopShell({ version, children }) {
       <Sidebar
         version={version}
         active={chrome.active}
-        inbox={chrome.inbox}
-        inboxHealth={chrome.inboxHealth}
         inboxOpen={chrome.inboxOpen}
         inboxCount={chrome.inboxPending}
         /* wake-on-event: the door appears once anything has ever arrived, and
@@ -67,12 +65,6 @@ export function DesktopShell({ version, children }) {
         tasksOpen={tasksOpen}
         tasksCount={tasksCount}
         onTasks={toggleTasksView}
-        onRetryInbox={() => { retryEvents().catch(() => {}); }}
-        onRouteEvent={(id, sessionId) => { routeEvent(id, sessionId).catch(() => {}); }}
-        onRouteEventOwner={(id, ownerId) => { routeEventToOwner(id, ownerId).catch(() => {}); }}
-        onNewSessionForEvent={(id, spec) => { routeEventToNewSession(id, spec).catch(() => {}); }}
-        onDismissEvent={(id) => { dismissEvent(id).catch(() => {}); }}
-        onDismissEventSource={(source) => { dismissSource(source).catch(() => {}); }}
         saved={chrome.saved}
         activeId={chrome.activeId}
         mode={chrome.sidebarMode}
@@ -92,30 +84,26 @@ export function DesktopShell({ version, children }) {
         onSelectSession={(id) => openSession(id)}
         onNewSession={() => openPalette("create")}
         onSearch={() => openPalette("search")}
-        onSettings={() => setGlobalSettingsOpen(true)}
+        onSettings={toggleSettingsView}
         onCloseSession={(id) => { closeSession(id).catch(() => {}); }}
         onReopenSession={(id) => { resumeSession(id).catch(() => {}); }}
         onDeleteSession={(id) => { deleteSession(id).catch(() => {}); }}
       />
-      {children}
+      {/* Events and Settings are places like For you and Tasks: they take the
+          main area, and choosing a conversation gives it back. */}
+      {chrome.inboxOpen ? (
+        <EventsScreen
+          cards={chrome.inbox}
+          health={chrome.inboxHealth}
+        />
+      ) : settingsOpen ? (
+        <SettingsScreen version={version} soundEnabled={chrome.soundEnabled} />
+      ) : children}
       <DesktopDossier />
       <NewOwnerDialog
         open={newOwnerOpen}
         onClose={() => setNewOwnerOpen(false)}
         onCreate={(spec) => createOwner(spec)}
-      />
-      {/* The settings sheet draws its own surface now: it is the catalogue's
-          centred panel, with its own head, scrim and pushed pages, so wrapping
-          it in the generic Sheet would give it a second head and a second
-          shell. See components/GlobalSettings. */}
-      <GlobalSettings
-        open={globalSettingsOpen}
-        onClose={() => { setGlobalSettingsOpen(false); setProviderFocus(null); }}
-        initialPage={providerFocus ? "providers" : "root"}
-        providerFocus={providerFocus}
-        onReturnToSession={(id) => openSession(id)}
-        soundEnabled={chrome.soundEnabled}
-        version={version}
       />
     </div>
   );

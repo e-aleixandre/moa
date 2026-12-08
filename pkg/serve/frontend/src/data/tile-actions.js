@@ -1,7 +1,8 @@
 // tile-actions.js — tile tree manipulation and visibility management
 
-import { closeTasksView } from './tasks-view.js';
-import { closeForYouView } from './for-you.js';
+import { closeTasksView, forgetTasksOrigin } from './tasks-view.js';
+import { closeForYouView, forgetForYouOrigin } from './for-you.js';
+import { closeSettingsView, forgetSettingsOrigin } from './settings-view.js';
 import { acknowledgeVisibleAttentionThrough, syncConnections } from './api.js';
 import { store, setState, updateSession, visibleSessionIds } from './store.js';
 import { armReadAnchor, __resetReadAnchorsForTests } from './stream-read-anchor.js';
@@ -137,6 +138,21 @@ export function setActiveSession(id) {
   afterVisibilityChange();
 }
 
+// leavePlaces closes the open place (For you, Events, Tasks, Settings) so the
+// conversation under it is what shows.
+// A place left this way lands on the conversation, never on the place it was
+// opened from.
+export function leavePlaces() {
+  const state = store.get();
+  forgetTasksOrigin();
+  forgetForYouOrigin();
+  forgetSettingsOrigin();
+  if (state.view === 'tasks') closeTasksView();
+  if (state.view === 'foryou') closeForYouView();
+  if (state.view === 'settings') closeSettingsView();
+  if (state.inboxOpen) setState({ inboxOpen: false });
+}
+
 // openSession brings a session into view regardless of layout — used by push
 // notification routing (?session= on cold start, postMessage on warm focus).
 // Returns false if the session isn't loaded so the caller can fall back.
@@ -144,10 +160,8 @@ export function openSession(id) {
   const state = store.get();
   if (!state.sessions[id]) return false;
   // A session opened from anywhere (the sidebar, the palette, a toast, a
-  // task's "Asked by") is shown: the Tasks and For you views give the
-  // screen back.
-  if (state.view === 'tasks') closeTasksView();
-  if (state.view === 'foryou') closeForYouView();
+  // task's "Asked by") is shown: whatever place was open gives the screen back.
+  leavePlaces();
   if (state.isMobile) setActiveSession(id);
   else assignToTile(state.focusedTile, id);
   return true;

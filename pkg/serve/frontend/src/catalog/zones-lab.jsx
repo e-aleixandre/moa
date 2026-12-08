@@ -1043,7 +1043,6 @@ function Phone({ label, live: preset, surface }) {
         {settings.open && (
           <GlobalSettings
             phone
-            inline
             open
             onClose={settings.close}
             initialPage={settings.page}
@@ -1094,14 +1093,15 @@ function Desktop({ label, live: preset, surface }) {
       <div class="zl-density-label">{label}</div>
       <div class="zl-desk">
         {settings.open && (
-          <GlobalSettings
-            inline
-            open
-            onClose={settings.close}
-            initialPage={settings.page}
-            soundEnabled
-            version={{ current: "v0.37.2" }}
-          />
+          <div style={{ position: "absolute", inset: 0, zIndex: 40, display: "flex" }}>
+            <GlobalSettings
+              open
+              onClose={settings.close}
+              initialPage={settings.page}
+              soundEnabled
+              version={{ current: "v0.37.2" }}
+            />
+          </div>
         )}
         <div class="zl-desk-side">
           <Sidebar onPick={() => {}} desktop onSettings={settings.show} view={view} onView={setView} />

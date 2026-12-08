@@ -71,7 +71,7 @@ test("the generic Sheet is a draggable bottom sheet on the phone", () => {
 });
 
 test("the surfaces that drew a dead grabber now drag", () => {
-  for (const rel of ["components/CommandPalette/CommandPalette.jsx", "components/InboxView/InboxView.jsx", "components/GlobalSettings/GlobalSettings.jsx"]) {
+  for (const rel of ["components/CommandPalette/CommandPalette.jsx", "components/InboxView/InboxView.jsx"]) {
     const src = fileOf(rel).src;
     expect(src, rel).toContain("useSheetDismiss");
     expect(src, rel).toContain("dragBind");
@@ -91,4 +91,13 @@ test("the artifacts edge swipe leaves zoomed images, players and PDFs to themsel
   const src = fileOf("components/Artifacts/ArtifactsDrawer.jsx").src;
   expect(src).toMatch(/ignore:\s*'[^']*\.af-image-wrap\.is-zoomed[^']*\.mv-stage[^']*\.mv-pdf/);
   expect(fs.readFileSync(new URL("../../hooks/useEdgeSwipeBack.js", import.meta.url), "utf8")).toContain("closest?.(ignore)");
+});
+
+test("Settings is a place, not a sheet: no dialog, no scrim, a page goes back from the edge", () => {
+  const src = fileOf("components/GlobalSettings/GlobalSettings.jsx").src;
+  expect(DIALOG.test(src)).toBe(false);
+  expect(src).not.toContain("useSheetDismiss");
+  expect(src).not.toContain("zl-set-scrim");
+  expect(src).toContain("useEdgeSwipeBack");
+  expect(src).toContain("<PlaceMenu");
 });

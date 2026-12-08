@@ -9,10 +9,10 @@
 // on top: the real event store, routing/create/dismiss, the models /api actually
 // offers, retrying a failed load, and opening the session a settled row went to.
 //
-// Two hosts, one body. On the desktop the inbox swaps the sidebar's list in
-// place (variant="column") and a decision is a page pushed inside that column,
-// so the transcript does not move. On the phone it is a full-screen push
-// (variant="sheet") and a decision rises as a sheet over the list.
+// Two hosts, one body: Events is a PLACE. On the desktop it is the main area
+// (variant="column") and a decision is a page of it; on the phone it is a full
+// screen with ☰ (variant="sheet") and a decision rises as a sheet over the list.
+import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ArrowRight } from "lucide-preact";
 import { registerOverlay } from "../../data/overlays.js";
@@ -107,9 +107,10 @@ function Pill({ n }) {
   return <span class="zi-pill zi-data">{n > 9 ? "9+" : n}</span>;
 }
 
-function Head({ title, onBack, backLabel, onClose, closeLabel = "Close", sheet = false }) {
+function Head({ title, onBack, backLabel, onClose, closeLabel = "Close", sheet = false, menu = false }) {
   return (
     <div class={`zi-head${sheet ? " is-sheet" : ""}`}>
+      {menu && !onBack && <PlaceMenu />}
       {onBack && (
         <button type="button" class="zi-back" onClick={onBack} aria-label={backLabel}>
           <BackIcon />
@@ -418,6 +419,8 @@ export function InboxView({
   onIgnoreSource,
   onOpenSession,
   onBack,
+  // The phone's Events place: ☰ at the root, in place of ‹.
+  menu = false,
   variant = "column",
   defaultSelected = null,
   defaultStep = "route",
@@ -526,7 +529,7 @@ export function InboxView({
 
   return (
     <div class={`zi-inbox${phone ? " is-phone" : ""}${className ? ` ${className}` : ""}`}>
-      <Head title={headTitle} onBack={headBack} backLabel={headBackLabel} />
+      <Head title={headTitle} onBack={headBack} backLabel={headBackLabel} menu={menu} />
       {body}
       {sheetOpen && (
         <>

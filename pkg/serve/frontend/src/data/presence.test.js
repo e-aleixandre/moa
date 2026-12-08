@@ -24,11 +24,17 @@ describe('shownSessionIds', () => {
   test('the tasks screen shows no conversation', () => {
     expect(shownSessionIds(state({ view: 'tasks' }))).toEqual([]);
   });
-  test('mobile Tasks and Inbox cover the conversation; desktop Inbox does not', () => {
+  test('Tasks, Settings and Events cover the conversation on every density', () => {
     const mobile = { isMobile: true, activeSession: 'a' };
     expect(shownSessionIds(state({ ...mobile, view: 'tasks' }))).toEqual([]);
     expect(shownSessionIds(state({ ...mobile, inboxOpen: true }))).toEqual([]);
-    expect(shownSessionIds(state({ inboxOpen: true }))).toEqual(['a']);
+    expect(shownSessionIds(state({ ...mobile, view: 'settings' }))).toEqual([]);
+    expect(shownSessionIds(state({ inboxOpen: true }))).toEqual([]);
+    expect(shownSessionIds(state({ view: 'settings' }))).toEqual([]);
+    // A place over the grid hides its tiles too.
+    for (const over of [{ view: 'settings' }, { view: 'tasks' }, { view: 'grid', inboxOpen: true }]) {
+      expect(shownSessionIds(state({ view: 'grid', ...over }))).toEqual([]);
+    }
   });
   test('a subagent or bash detail replaces the conversation, on desktop and mobile', () => {
     const sessions = (over) => ({ a: { ...session(), ...over }, b: session() });

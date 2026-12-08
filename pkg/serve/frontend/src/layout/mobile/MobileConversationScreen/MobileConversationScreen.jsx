@@ -7,14 +7,14 @@ import { useStore } from "../../../hooks/useStore.js";
 import { projectStream, selectLiveTrayAgents } from "../../../data/stream-model.js";
 import { rosterSessions } from "../../../data/roster.js";
 import { focusedSessionId } from "../../../data/selectors.js";
-import { openSession, setActiveSession } from "../../../data/tile-actions.js";
+import { openSession, setActiveSession, leavePlaces } from "../../../data/tile-actions.js";
 import { openDrawer, closeDrawer, setDrawerProjectCollapsed, setSectionCollapsed, setSidebarMode } from "../../../data/drawer.js";
 import { closeOwner, createOwner, openOwnerConversation } from "../../../data/owners.js";
 import { callOwner } from "../../../data/voice-call-session.js";
 import { openPalette } from "../../../data/palette.js";
 import { openPersistedSubagent, openBashJob, closeSession, deleteSession, resumeSession, rewindToMessage, stopRun } from "../../../data/session-actions.js";
 import { addToast } from "../../../data/notifications.js";
-import { closeInbox, dismissEvent, dismissSource, inboxPendingCount, openInbox, retryEvents, routeEvent, routeEventToNewSession, routeEventToOwner } from "../../../data/events.js";
+import { dismissEvent, dismissSource, inboxPendingCount, openInbox, retryEvents, routeEvent, routeEventToNewSession, routeEventToOwner } from "../../../data/events.js";
 import { pendingPromptsTail } from "../../Stream/pending-prompts.jsx";
 import { PermissionPrompt, McpBanner, GlobalSettings } from "../../../components/index.js";
 import { SessionRow } from "../../../components/SessionRow/SessionRow.jsx";
@@ -29,8 +29,9 @@ import { NewOwnerDialog } from "../../../components/Owners/NewOwnerDialog.jsx";
 import { panelAccessibleName, sessionPanelBack, sessionPanelView, closeSessionPanel, toggleSessionPanel, openSessionPanel, taskPanelPage } from "../../../data/session-panel.js";
 import { tasksSlice } from "../../../data/tasks.js";
 import { attentionCount } from "../../../data/schedule-model.js";
-import { closeTasksView, openTasksView } from "../../../data/tasks-view.js";
-import { closeForYouView, openForYouView } from "../../../data/for-you.js";
+import { openTasksView, closeTasksView } from "../../../data/tasks-view.js";
+import { openForYouView } from "../../../data/for-you.js";
+import { openSettingsView, closeSettingsView } from "../../../data/settings-view.js";
 import { MobileForYouView } from "../../../components/ForYou/ForYou.jsx";
 import { SessionForYouSheet, useSessionForYou } from "../../../components/ForYou/SessionForYou.jsx";
 import { sessionForYouSheetFor, setSessionForYouSheet } from "../../../data/for-you-session.js";
@@ -85,6 +86,13 @@ export function mobileFocusedSession(state, forceMobile = false) {
   return { id, session: id ? state.sessions[id] || null : null };
 }
 
+// A conversation chosen from the drawer replaces whatever place is open under
+// it, in the same movement as the drawer sliding away.
+function leaveAndCloseDrawer() {
+  leavePlaces();
+  closeDrawer();
+}
+
 export function selectMobileDrawerSession(session, { resume, activate, close }) {
   if (!session) return Promise.resolve();
   if (session.state !== "saved") {
@@ -100,10 +108,13 @@ export function selectMobileDrawerSession(session, { resume, activate, close }) 
 export function MobileConversationScreen({ version = null, forceMobile = false }) {
   const drawerOpen = useStore((s) => s.drawerOpen);
   const inboxOpen = useStore((s) => s.inboxOpen);
-  const tasksOpen = useStore((s) => s.view === "tasks");
   const activeSession = useStore((s) => mobileFocusedSession(s, forceMobile).session);
   const panelOpen = useStore((s) => sessionPanelView(s, mobileFocusedSession(s, forceMobile).id).open);
-  const hasPushedView = !!(activeSession?.viewingSubagent || activeSession?.viewingBashJob || inboxOpen || tasksOpen);
+  const placeOpen = useStore((s) => s.view === "tasks" || s.view === "foryou" || s.view === "settings");
+  const placeSub = useStore((s) => s.placeSub);
+  // At the root of a place the edge opens the drawer, as in a conversation; a
+  // page inside a place owns it for going back.
+  const hasPushedView = !!(activeSession?.viewingSubagent || activeSession?.viewingBashJob || ((inboxOpen || placeOpen) && placeSub));
   const drawerGesture = useEdgeSwipeDrawer({
     open: drawerOpen,
     // A pushed view owns this edge for back navigation; modal surfaces own
@@ -186,7 +197,7 @@ function MobileConversationBody({ forceMobile = false }) {
   const onSelectFromDrawer = (id) => selectMobileDrawerSession(store.get().sessions[id], {
     resume: resumeSession,
     activate: setActiveSession,
-    close: closeDrawer,
+    close: leaveAndCloseDrawer,
   });
   // Creating a session is the palette's job on every width now. On a phone the
   // palette IS a bottom sheet, so this is the same gesture it always was --
@@ -451,15 +462,12 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
   // The alarm of the session being read, for its own capsule. Read from the
   // store rather than from `chrome` so it tracks the live cache summary.
   const cacheAlert = useStore((s) => cacheAlertLabel(s.sessions?.[chrome.activeId]));
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const settingsPendingRef = useRef(false);
-  // The drawer hands off to another overlay by CLOSING FIRST (see the HANDOFF
-  // note in SessionDrawer): the pending flag is consumed in onClosed, once the
-  // leave animation has settled, so two overlays are never on screen at once.
-  // Settings and the Inbox both take that route.
-  const inboxPendingRef = useRef(false);
-  // Creating a session takes the same route: the palette is another overlay,
-  // and two sheets on screen at once is exactly what the handoff avoids.
+  // A PLACE (For you, Events, Tasks, Settings) is opened under the drawer in
+  // the same movement as the drawer closes: one motion, no handoff. What goes
+  // ON TOP of the conversation (the palette, New owner) is another overlay,
+  // and two of those on screen at once is what the HANDOFF in SessionDrawer
+  // avoids: the drawer closes first, and its pending flag is consumed in
+  // onClosed once the leave animation has settled.
   const newPendingRef = useRef(false);
   const searchPendingRef = useRef(false);
   // New owner is the same handoff: the drawer closes, then its bottom sheet
@@ -470,7 +478,7 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
   const onSelectFromDrawer = (id) => selectMobileDrawerSession(store.get().sessions[id], {
     resume: resumeSession,
     activate: setActiveSession,
-    close: closeDrawer,
+    close: leaveAndCloseDrawer,
   });
   const onNewFromDrawer = () => {
     newPendingRef.current = true;
@@ -485,37 +493,26 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
     closeDrawer();
   };
   const onSettingsFromDrawer = () => {
-    settingsPendingRef.current = true;
+    openSettingsView();
     closeDrawer();
   };
   // Settings → Providers on one provider, asked for by a session's error
-  // action. With the drawer up it is the same handoff as the gear: close it,
-  // then open Settings — never two sheets at once.
-  const [providerFocus, setProviderFocus] = useState(null);
+  // action. With the drawer up it closes in the same movement.
   useEffect(() => subscribeProviderSettings((request) => {
     consumeProviderSettings(request.seq);
-    setProviderFocus(request.root ? null : request);
-    if (store.get().drawerOpen) {
-      settingsPendingRef.current = true;
-      closeDrawer();
-    } else {
-      setSettingsOpen(true);
-    }
+    openSettingsView(request);
+    if (store.get().drawerOpen) closeDrawer();
   }), []);
   const onInboxFromDrawer = () => {
-    inboxPendingRef.current = true;
+    openInbox();
     closeDrawer();
   };
-  // Tasks is the same handoff as the inbox: the drawer closes, then the Tasks
-  // screen is pushed.
-  const tasksPendingRef = useRef(false);
-  const forYouPendingRef = useRef(false);
   const onForYouFromDrawer = () => {
-    forYouPendingRef.current = true;
+    openForYouView();
     closeDrawer();
   };
   const onTasksFromDrawer = () => {
-    tasksPendingRef.current = true;
+    openTasksView();
     closeDrawer();
   };
   const onNewOwnerFromDrawer = () => {
@@ -533,35 +530,18 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
       openPalette("search");
       return;
     }
-    if (inboxPendingRef.current) {
-      inboxPendingRef.current = false;
-      openInbox();
-      return;
-    }
-    if (forYouPendingRef.current) {
-      forYouPendingRef.current = false;
-      openForYouView();
-      return;
-    }
-    if (tasksPendingRef.current) {
-      tasksPendingRef.current = false;
-      openTasksView();
-      return;
-    }
     if (newOwnerPendingRef.current) {
       newOwnerPendingRef.current = false;
       setNewOwnerOpen(true);
-      return;
     }
-    if (!settingsPendingRef.current) return;
-    settingsPendingRef.current = false;
-    setSettingsOpen(true);
   };
 
   const inboxCount = inboxPendingCount(chrome.inbox);
   const tasksCount = useStore((s) => attentionCount(tasksSlice(s)));
   const tasksOpen = useStore((s) => s.view === "tasks");
   const forYouOpen = useStore((s) => s.view === "foryou");
+  const settingsOpen = useStore((s) => s.view === "settings");
+  const providerFocus = useStore((s) => s.settingsFocus);
   // For you OF THIS conversation, top right; the id (not a flag) so that
   // changing conversation closes its sheet.
   const sessionForYou = useSessionForYou(chrome.activeId);
@@ -575,7 +555,7 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
   return (
     <>
       <RememberedSheet />
-      {chrome.showChip && !chrome.inboxOpen && !tasksOpen && !forYouOpen && (
+      {chrome.showChip && !chrome.inboxOpen && !tasksOpen && !forYouOpen && !settingsOpen && (
         <MobileChrome
           title={chrome.title}
           attention={chrome.attention}
@@ -597,17 +577,16 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
           cards={chrome.inbox}
           health={chrome.inboxHealth}
           onRetry={() => { retryEvents().catch(() => {}); }}
-          onBack={closeInbox}
           onSend={(id, sessionId) => { routeEvent(id, sessionId).catch(() => {}); }}
           onSendOwner={(id, ownerId) => { routeEventToOwner(id, ownerId).catch(() => {}); }}
           onNewSession={(id, spec) => { routeEventToNewSession(id, spec).catch(() => {}); }}
           onIgnore={(id) => { dismissEvent(id).catch(() => {}); }}
           onIgnoreSource={(source) => { dismissSource(source).catch(() => {}); }}
-          onOpenSession={(id) => { if (openSession(id)) closeInbox(); }}
+          onOpenSession={(id) => { openSession(id); }}
         />
       )}
       {tasksOpen && !chrome.inboxOpen && <MobileTasksView onBack={closeTasksView} />}
-      {forYouOpen && !chrome.inboxOpen && <MobileForYouView onBack={closeForYouView} />}
+      {forYouOpen && !chrome.inboxOpen && <MobileForYouView />}
       <SessionForYouSheet
         phone
         open={!!chrome.activeId && forYouSheetId === chrome.activeId}
@@ -666,20 +645,18 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
         onClose={() => setNewOwnerOpen(false)}
         onCreate={(spec) => createOwner(spec)}
       />
-      {/* The settings sheet is its own surface in both densities: `phone`
-          swaps the centred panel for a bottom sheet, which is the one thing
-          that genuinely differs. Wrapping it in MobileSheet would give it a
-          second head and a second shell. */}
-      <GlobalSettings
-        phone
-        open={settingsOpen}
-        onClose={() => { setSettingsOpen(false); setProviderFocus(null); }}
-        initialPage={providerFocus ? "providers" : "root"}
-        providerFocus={providerFocus}
-        onReturnToSession={(id) => openSession(id)}
-        soundEnabled={chrome.soundEnabled}
-        version={version}
-      />
+      {/* Settings is a place like the others, under the drawer. */}
+      {settingsOpen && !chrome.inboxOpen && (
+        <GlobalSettings
+          phone
+          onClose={closeSettingsView}
+          initialPage={providerFocus ? "providers" : "root"}
+          providerFocus={providerFocus}
+          onReturnToSession={(id) => openSession(id)}
+          soundEnabled={chrome.soundEnabled}
+          version={version}
+        />
+      )}
     </>
   );
 }

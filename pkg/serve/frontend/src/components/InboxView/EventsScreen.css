@@ -1,0 +1,13 @@
+/* Events on the desktop: a place in the main area, with the list at a readable
+   measure however wide the area is. The head and the list share its gutters. */
+.ev-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ev-main .ev-col {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 24px;
+  box-sizing: border-box;
+}
+.ev-main .zi-head { min-height: 52px; padding: 0; }

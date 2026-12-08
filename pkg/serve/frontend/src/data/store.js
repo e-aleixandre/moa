@@ -200,6 +200,10 @@ let state = {
   // can open the inbox without knowing which layout it is talking to.
   events: [],
   inboxOpen: false,
+  // A request to open Settings on one provider (data/settings-view.js).
+  settingsFocus: null,
+  // A phone place is showing a page inside itself (data/places.js setPlaceSub).
+  placeSub: false,
   // What the inbox is allowed to CLAIM about itself. Without these three the
   // surface cannot tell "nothing arrived" from "I could not ask": a failed
   // first load left `events` at [] and the view said "Nothing waiting.",

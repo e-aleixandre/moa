@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { createPortal } from "preact/compat";
+import { useEffect, useRef, useState } from "preact/hooks";
 import {
   KeyRound, Laptop, MonitorSmartphone, QrCode, Smartphone, Tablet,
 } from "lucide-preact";
 import { api } from "../../data/api.js";
 import { addToast } from "../../data/notifications.js";
 import { toggleSound } from "../../data/tile-actions.js";
-import { registerOverlay } from "../../data/overlays.js";
+import { hasBlockingOverlay } from "../../data/overlays.js";
 import { openPulsePairing } from "../../data/pulse-pairing-panel.js";
 import { getPushState, subscribePushState, enablePush, disablePush } from "../../data/push-client.js";
 import { loadModelCatalog } from "../../data/model-catalog.js";
@@ -39,16 +38,19 @@ import { voiceValue, planOptions, paidOptions, usageLine, backendModelChoices, b
 import { providersValue } from "./providers-model.js";
 import { useProviderStatus } from "../../data/providers.js";
 import { formatUsd, normalizeKeepAlive } from "./keepalive-model.js";
-import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
+import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
+import { setPlaceSub } from "../../data/places.js";
+import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
 import "./GlobalSettings.css";
 
-// GlobalSettings — the device-wide settings sheet.
+// GlobalSettings — the device-wide settings, a PLACE (data/settings-view.js):
+// the desktop's main area, a full screen on the phone. Not a modal any more.
 //
 // This component is the catalogue's, MOVED (catalog/zones-lab.jsx:246-295, the
 // `SettingsSheet` function), not translated. The markup is the prototype's
 // with its own class names, and production's behaviour is attached to it: the
 // rows read and write the real settings, the switches are operable, Escape and
-// the back gesture close it, and a value that has not arrived yet says so.
+// the back gesture step back one page, and a value that has not arrived yet says so.
 //
 // The shape is the catalogue's and it is the whole point of the piece: a
 // narrow panel of ROWS. A setting is one row — its name, one line of what it
@@ -65,9 +67,9 @@ import "./GlobalSettings.css";
 // options on the page behind it. The allowlist is a whole page because
 // fourteen models with a filter and provider folds is a screen on its own.
 //
-// Parents own the open state and the scrim. Both densities render THIS
-// component: `phone` only swaps the sheet's geometry (centred dialog vs
-// bottom sheet), which is the one thing that genuinely differs.
+// Parents own the open state. Both densities render THIS component: `phone`
+// only swaps the head's lead (☰ on the root, ‹ on a page) and adds the edge
+// swipe back from a page.
 
 function XIcon() {
   return (
@@ -1167,7 +1169,7 @@ function SavedSecretsPage({ state }) {
 // ── The sheet ──────────────────────────────────────────────────────────────
 
 export function GlobalSettings({
-  soundEnabled, version = null, phone = false, open = true, onClose, initialPage = "root", inline = false,
+  soundEnabled, version = null, phone = false, open = true, onClose, initialPage = "root",
   // A request to open on Providers with one provider in focus (see
   // data/providers.js openProviderSettings): { seq, provider, returnSessionId }.
   providerFocus = null, onReturnToSession,
@@ -1186,16 +1188,12 @@ export function GlobalSettings({
     setPage(prev || "root");
   };
   const titleRef = useRef(null);
-  // The dialog box itself: the Tab trap needs its bounds to know what is inside.
-  const sheetRef = useRef(null);
-  // On the phone this is still a bottom sheet (until Settings becomes a place),
-  // so it swipes down to dismiss like every other one.
-  const dismiss = useSheetDismiss({ onClose: () => onClose?.() });
-  const panelRef = useCallback((el) => {
-    sheetRef.current = el;
-    dismiss.sheetRef.current = el;
-  }, [dismiss.sheetRef]);
   const sub = page !== "root";
+  // A page goes back from the left edge on the phone; the root has ☰ and no
+  // edge gesture.
+  const edge = useEdgeSwipeBack({ onBack: goBack });
+  useEffect(() => { if (phone) setPlaceSub(sub); }, [phone, sub]);
+  useEffect(() => () => { if (phone) setPlaceSub(false); }, [phone]);
   // `providerFocus.seq` re-pushes the page even when Settings was left on it.
   // Reopening Settings starts from where it was asked to, not from a stale subpage.
   useEffect(() => { trail.current = []; setPage(initialPage); }, [initialPage, providerFocus?.seq, open]);
@@ -1230,56 +1228,26 @@ export function GlobalSettings({
     busy: "Applying…",
   };
 
+  // Escape steps back one page and, on the root, leaves the place. Anything
+  // layered over Settings (a sheet, the palette) answers its own Escape first.
   useEffect(() => {
     if (!open) return undefined;
-    const unregister = registerOverlay("global-settings");
     const onKey = (event) => {
-      if (event.key === "Escape") {
+      if (event.key !== "Escape" || event.defaultPrevented || hasBlockingOverlay()) return;
+      if (sub) {
+        event.preventDefault();
         event.stopPropagation();
-        if (sub) goBack();
-        else onClose?.();
-        return;
-      }
-      // aria-modal="true" is a promise that the rest of the app is not
-      // reachable. Without a trap it is only a label: Tab walks straight out
-      // of the dialog into the conversation behind it. This came free from
-      // Sheet/MobileSheet before the settings moved out of them.
-      if (event.key !== "Tab") return;
-      const panel = sheetRef.current;
-      if (!panel) return;
-      const focusable = Array.from(
-        panel.querySelectorAll(
-          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey && (active === first || !panel.contains(active))) {
+        goBack();
+      } else if (!phone) {
         event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
+        onClose?.();
       }
     };
     document.addEventListener("keydown", onKey);
-    return () => {
-      unregister();
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open, sub]);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, sub, phone]);
 
-  // Closing returns the keyboard where it came from -- the Settings button --
-  // rather than dropping it at the top of the document.
-  useEffect(() => {
-    if (!open) return undefined;
-    const opener = document.activeElement;
-    return () => opener?.focus?.();
-  }, [open]);
-
-  // Focus moves into the sheet on open and follows a page change, so a
+  // Focus follows a page change, so a
   // keyboard is never left behind on the row that pushed the page. The head's
   // TITLE takes it, not the sheet and not the first control: focusing a button
   // programmatically makes Chromium paint its :focus-visible ring, and a close
@@ -1293,17 +1261,13 @@ export function GlobalSettings({
 
   if (!open) return null;
 
-  const sheet = (
-    <div class={`zl-set-host${inline ? " is-inline" : ""}`}>
-      <div class="zl-set-scrim" ref={dismiss.veilRef} onClick={() => onClose?.()} />
-      <div
-        class={`zl-set${phone ? " is-phone" : ""}`}
-        ref={panelRef}
-        {...(phone ? dismiss.dragBind : {})}
-        role="dialog"
-        aria-label="Settings"
-        aria-modal="true"
-      >
+  return (
+    <section
+      class={`zl-set zl-set-place${phone ? " is-phone" : ""}${phone && edge.dragging ? " is-swiping" : ""}`}
+      aria-label="Settings"
+      ref={phone ? edge.screenRef : undefined}
+      {...(phone && sub ? edge.swipeBind : {})}
+    >
         <div class={`zl-set-head${sub ? " is-sub" : ""}`}>
           {sub ? (
             <>
@@ -1313,11 +1277,11 @@ export function GlobalSettings({
               <span class="zl-set-title" key={page} ref={titleRef} tabIndex={-1}>{SETTINGS_PAGES[page]}</span>
             </>
           ) : (
-            <span class="zl-set-title is-eyebrow" ref={titleRef} tabIndex={-1}>Settings</span>
+            <>
+              {phone && <PlaceMenu />}
+              <span class={`zl-set-title${phone ? "" : " is-eyebrow"}`} ref={titleRef} tabIndex={-1}>Settings</span>
+            </>
           )}
-          <button type="button" class="zl-x" onClick={() => onClose?.()} aria-label="Close">
-            <XIcon />
-          </button>
         </div>
 
         {sub ? (
@@ -1486,20 +1450,8 @@ export function GlobalSettings({
             <AboutVersion version={version} />
           </div>
         )}
-      </div>
-    </div>
+    </section>
   );
-
-  // `inline` renders in place instead of portalling to <body>. The sheet is
-  // `position: absolute`, so it needs a positioned ancestor: in the app that
-  // is the fixed full-viewport host, portalled out of whatever subtree the
-  // trigger happened to live in; in the catalogue's device frame it must stay
-  // INSIDE the frame, which is itself `position: relative; overflow: hidden`,
-  // or a centred dialog would centre on the browser window rather than on the
-  // phone being drawn. One component, two hosts, no second geometry.
-  if (inline) return sheet;
-  if (typeof document === "undefined" || !document.body) return sheet;
-  return createPortal(sheet, document.body);
 }
 
 export const RELEASES_URL = "https://github.com/e-aleixandre/moa/releases/latest";

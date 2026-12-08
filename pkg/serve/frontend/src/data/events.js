@@ -13,6 +13,8 @@ import { api } from './api.js';
 import { store, setState, visibleSessionIds } from './store.js';
 import { loadSessions } from './session-actions.js';
 import { openSession } from './tile-actions.js';
+import { navigate } from './router.js';
+import { isPlaceView } from './places.js';
 import { addToast, removeToast } from './notifications.js';
 import { basename, modelCodename, projectKey, projectLabel, sessionTitle } from './util/format.js';
 import { ordinarySessions, ownerForProject } from './util/project-sessions.js';
@@ -48,12 +50,19 @@ function sameEvents(prev, next) {
 }
 
 // ── the inbox surface's open/closed state ───────────────────────────────────
-// One flag for both layouts: mobile pushes a screen, the desktop swaps the
-// spine's list, and a toast has to be able to open either without knowing
-// which one it is talking to.
-export function openInbox() { setState({ inboxOpen: true }); }
+// One flag for both layouts: Events is a place over whatever view is current
+// (the main area on the desktop, a full screen on the phone), so a toast can
+// open it without knowing which layout it is talking to. Opening it from
+// another place replaces that place.
+export function openInbox() {
+  if (isPlaceView(store.get().view)) navigate(null);
+  setState({ inboxOpen: true });
+}
 export function closeInbox() { setState({ inboxOpen: false }); }
-export function toggleInbox() { setState({ inboxOpen: !store.get().inboxOpen }); }
+export function toggleInbox() {
+  if (store.get().inboxOpen) closeInbox();
+  else openInbox();
+}
 
 // PENDING_REASON_COPY is why a row is still waiting. Tokens match
 // events.PendingReason on the server; unknown values are hidden, not shown raw.

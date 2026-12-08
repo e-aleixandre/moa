@@ -20,14 +20,13 @@ export function shownSessionIds(state) {
   // Nothing is rendered but a placeholder until the session list has loaded.
   if (state.sessionsLoaded === false) return [];
   let ids;
+  // Tasks, Settings and Events are places that replace the conversation (or the
+  // grid) on every density: nothing under them is being read.
+  if (state.view === 'tasks' || state.view === 'settings' || state.inboxOpen) return [];
   if (state.isMobile) {
-    // Tasks and the inbox are full-screen pages over the conversation.
-    if (state.view === 'tasks' || state.inboxOpen) return [];
     ids = state.activeSession ? [state.activeSession] : [];
   } else if (state.view === 'grid') {
     ids = allSessionIds(state.tileTree);
-  } else if (state.view === 'tasks') {
-    return [];
   } else {
     const id = focusedSessionId(state);
     ids = id ? [id] : [];

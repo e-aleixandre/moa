@@ -18,6 +18,8 @@ import { closePalette } from './palette.js';
 import { dismissShare } from './share.js';
 import { closeDrawer } from './drawer.js';
 import { closeInbox } from './events.js';
+import { closeForYouView } from './for-you.js';
+import { closeSettingsView } from './settings-view.js';
 import { closeTasksView } from './tasks-view.js';
 import { focusedSessionId } from './selectors.js';
 
@@ -35,7 +37,7 @@ export function handleBack({
   actions = {},
 } = {}) {
   try {
-    const act = { closePalette, dismissShare, closeDrawer, closeInbox, closeTasksView, updateSession, ...actions };
+    const act = { closePalette, dismissShare, closeDrawer, closeInbox, closeTasksView, closeForYouView, closeSettingsView, updateSession, ...actions };
     const s = getState();
 
     // (a) transient overlays, topmost first
@@ -52,6 +54,12 @@ export function handleBack({
       if (!escape()?.defaultPrevented) act.closeTasksView();
       return true;
     }
+    if (s.view === 'settings') {
+      // Settings walks its own subpages back on Escape, like Tasks.
+      if (!escape()?.defaultPrevented) act.closeSettingsView();
+      return true;
+    }
+    if (s.view === 'foryou') { act.closeForYouView(); return true; }
     const id = focusedSessionId(s);
     const session = id ? s.sessions?.[id] : null;
     if (session?.viewingSubagent) { act.updateSession(id, { viewingSubagent: null }); return true; }
