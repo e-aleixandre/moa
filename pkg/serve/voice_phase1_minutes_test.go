@@ -66,7 +66,8 @@ func vpTranscriptAttachment(t *testing.T, f *vpFixture, m core.AgentMessage) str
 }
 func vpAwaitBrief(t *testing.T, f *vpFixture, p *vpPeer) {
 	t.Helper()
-	p.await(t, "async brief finished before effect baseline", func(v map[string]any) bool { return strings.Contains(vpJSON(v), "BRIEF-READY") })
+	// The call no longer asks the session for a brief (its Context Pack is
+	// built before the audio opens): only a settled session is awaited.
 	ctx, cancel := context.WithTimeout(context.Background(), vpDeadline)
 	defer cancel()
 	if !f.sess.runtime.WaitSettled(ctx) {

@@ -40,6 +40,16 @@ func (m *Manager) newRequestCallTool(sessionID string, bridge *askuser.Bridge, a
 			"properties": {
 				"reason": {"type": "string", "description": "One-line reason shown before answering (e.g. \"OK to deploy 0.47; cuts 6 sessions\")"},
 				"urgency": {"type": "string", "enum": ["normal", "urgent"], "description": "urgent only for broken prod or a real time window"},
+				"brief": {
+					"type": "object",
+					"description": "Optional: what the voice needs to talk with the user from the first second (no preparation wait). Plain text, the user's language.",
+					"properties": {
+						"about": {"type": "string", "description": "What we are talking about"},
+						"facts": {"type": "string", "description": "Facts and proposals from the material just seen"},
+						"decided": {"type": "string", "description": "Decisions already closed"},
+						"open": {"type": "string", "description": "What is still to decide"}
+					}
+				},
 				"written_fallback": {
 					"type": "object",
 					"description": "Question asked in writing if no call happens",
@@ -83,6 +93,7 @@ func (m *Manager) newRequestCallTool(sessionID string, bridge *askuser.Bridge, a
 			}
 			req, state, w := m.callRequests().place(ctx, callPlacement{
 				SessionID: sessionID, Owner: own, Reason: reason, Urgency: urgency, Question: question.Text,
+				Brief: requestCallBrief(params["brief"]),
 			})
 			id := ""
 			if req != nil {
@@ -140,6 +151,22 @@ func (m *Manager) newRequestCallTool(sessionID string, bridge *askuser.Bridge, a
 			return out, nil
 		},
 	}
+}
+
+// requestCallBrief renders request_call's structured brief as the four
+// blocks a prepared brief has; anything else is no brief.
+func requestCallBrief(raw any) string {
+	in, _ := raw.(map[string]any)
+	var b strings.Builder
+	for _, block := range []struct{ key, title string }{
+		{"about", "What we are talking about"}, {"facts", "Facts and proposals from the material just seen"},
+		{"decided", "Decisions already closed"}, {"open", "What is still to decide"},
+	} {
+		if text, _ := in[block.key].(string); strings.TrimSpace(text) != "" {
+			b.WriteString(block.title + ":\n" + strings.TrimSpace(text) + "\n\n")
+		}
+	}
+	return voiceHead(strings.TrimSpace(b.String()), voiceBriefChars, "")
 }
 
 // handleCallRequests is GET /api/voice/requests.

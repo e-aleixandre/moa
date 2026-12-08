@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,12 +122,11 @@ func TestVoiceStartupRetry_SessionWorkRunsOnce(t *testing.T) {
 	c := f.dial(created, f.owner(), true)
 	c.await("one winning controller", func(v map[string]any) bool { return v["type"] == "state" && v["state"] == "listening" })
 	p := f.up.peer(t, f.provider)
-	p.await(t, "one brief injection", func(v map[string]any) bool {
-		return v["type"] == "session.context.append" && bytes.Contains([]byte(vpJSON(v)), []byte("ONE-BRIEF-ONLY"))
-	})
 	settle(t, f)
-	if accepted.Load() != 2 || briefRuns.Load() != 1 || len(f.records("brief")) != 1 {
-		t.Fatalf("accepted=%d brief runs=%d records=%d", accepted.Load(), briefRuns.Load(), len(f.records("brief")))
+	// The context is prepared once, before either attempt, and never by
+	// running the session.
+	if n := strings.Count(f.log.String(), `msg="voice call context"`); accepted.Load() != 2 || briefRuns.Load() != 0 || len(f.records("brief")) != 0 || n != 1 {
+		t.Fatalf("accepted=%d session runs=%d records=%d contexts=%d", accepted.Load(), briefRuns.Load(), len(f.records("brief")), n)
 	}
 	if len(f.voiceText.backendInputs()) != 0 {
 		t.Fatal("discarded transport ran backend work")
@@ -147,8 +147,9 @@ func TestVoiceStartupRetry_SessionWorkRunsOnce(t *testing.T) {
 	f.backendMu.Lock()
 	backends := len(f.backendPlans)
 	f.backendMu.Unlock()
-	if backends != 0 {
-		t.Fatalf("backend factories=%d before any delegation, want 0", backends)
+	// Only the brief prepared before the first attempt, never per attempt.
+	if backends != 1 {
+		t.Fatalf("backend factories=%d before any delegation, want the brief's only", backends)
 	}
 	nudge := 0
 	for _, fr := range p.snapshot() {
@@ -165,8 +166,8 @@ func TestVoiceStartupRetry_SessionWorkRunsOnce(t *testing.T) {
 	f.backendMu.Lock()
 	backends = len(f.backendPlans)
 	f.backendMu.Unlock()
-	if backends != 1 {
-		t.Fatalf("backend factories=%d after winning delegation, want 1", backends)
+	if backends != 2 {
+		t.Fatalf("backend factories=%d after winning delegation, want the brief's and the call's", backends)
 	}
 	c.hangup()
 	vpClosed(t, p)

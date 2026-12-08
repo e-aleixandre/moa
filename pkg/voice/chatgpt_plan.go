@@ -247,6 +247,9 @@ type chatGPTUpstream struct {
 	closeOnce  sync.Once
 	readerDone chan struct{}
 	inAudio    inboundAudio // reader-owned
+	// userTurn is whether the user's current turn already reported its
+	// start (reader-owned): one barge-in per turn, however many captions.
+	userTurn bool
 }
 
 // OpenNowNudge opens a call the user placed. The plan has no "speak now"
@@ -271,6 +274,9 @@ func (u *chatGPTUpstream) read() {
 				continue
 			}
 			for _, ev := range parseChatGPT(data) {
+				if !u.admitSpeech(ev) {
+					continue
+				}
 				if !u.emit(ev) || ev.Kind == EventFailed {
 					return
 				}
@@ -286,6 +292,22 @@ func (u *chatGPTUpstream) read() {
 		}
 	}
 	u.emit(Event{Kind: EventClosed, Reason: "upstream_closed"})
+}
+
+// admitSpeech keeps one EventSpeechStarted per user turn: the plan reports a
+// turn's start with turn.created and its captions alike, and only the first
+// may cut the reply playing. The user's turn.done opens the next turn.
+func (u *chatGPTUpstream) admitSpeech(ev Event) bool {
+	switch ev.Kind {
+	case EventSpeechStarted:
+		if u.userTurn {
+			return false
+		}
+		u.userTurn = true
+	case EventUserTurnEnded:
+		u.userTurn = false
+	}
+	return true
 }
 
 func (u *chatGPTUpstream) emit(ev Event) bool {
@@ -334,7 +356,16 @@ func parseChatGPT(data []byte) []Event {
 		}
 		return nil
 	case "input_transcript.added":
-		return []Event{{Kind: EventTranscript, Role: "user", Text: e.Item.Text}}
+		// The plan has no speech_started: the user's first caption (or
+		// turn.created) is the earliest sign they talk over the reply, and
+		// moa's buffered audio must stop there (barge-in). The reader keeps
+		// one per turn (admitSpeech).
+		return []Event{{Kind: EventSpeechStarted}, {Kind: EventTranscript, Role: "user", Text: e.Item.Text}}
+	case "turn.created":
+		if e.Turn.Role != "user" {
+			return nil
+		}
+		return []Event{{Kind: EventSpeechStarted}}
 	case "output_transcript.added":
 		return []Event{{Kind: EventTranscript, Role: "assistant", Text: e.Item.Text}}
 	case "turn.done":

@@ -55,13 +55,14 @@ func TestReviewPersistentPrefixAfterCompactionRead(t *testing.T) {
 	})
 	cl := f.call()
 	c := persistentCall(t, f, cl)
-	c.runHandoff(context.Background(), "", "SETUP-1")
-	c.runHandoff(context.Background(), "", "SETUP-2")
+	testHandoff(c, context.Background(), "SETUP-1")
+	testHandoff(c, context.Background(), "SETUP-2")
 	b := c.backendConversation()
-	if len(b.contextMessages()) != len(b.messages)+1 || len(b.messages) != 2 {
+	// +2: the call's seed and the frozen prefix.
+	if len(b.contextMessages()) != len(b.messages)+2 || len(b.messages) != 2 {
 		t.Fatalf("compaction setup failed: context messages=%d retained=%d", len(b.contextMessages()), len(b.messages))
 	}
-	c.runHandoff(context.Background(), "", "READ")
+	testHandoff(c, context.Background(), "READ")
 	if len(b.messages) != 6 {
 		t.Fatalf("unexpected eviction during READ: messages=%d", len(b.messages))
 	}
@@ -85,8 +86,8 @@ func TestReviewPersistentLateOverflowPreservesEarlier(t *testing.T) {
 	})
 	cl := f.call()
 	c := persistentCall(t, f, cl)
-	c.runHandoff(context.Background(), "", "first")
-	answer := c.runHandoff(context.Background(), "", strings.Repeat("r", 40000))
+	testHandoff(c, context.Background(), "first")
+	answer := testHandoff(c, context.Background(), strings.Repeat("r", 40000))
 	if !strings.Contains(answer, "context limit") {
 		t.Fatalf("expected overflow: %q", answer)
 	}
@@ -149,14 +150,14 @@ func TestReviewPersistentFailureRestoresCompactionEpoch(t *testing.T) {
 			})
 			cl := f.call()
 			c := persistentCall(t, f, cl)
-			c.runHandoff(context.Background(), "", "first")
-			c.runHandoff(context.Background(), "", "second")
+			testHandoff(c, context.Background(), "first")
+			testHandoff(c, context.Background(), "second")
 			b := c.backendConversation()
 			before := persistentWire(core.Request{Messages: b.contextMessages()})
-			if len(b.contextMessages()) != len(b.messages)+1 {
+			if len(b.contextMessages()) != len(b.messages)+2 { // seed + frozen prefix
 				t.Fatal("setup did not compact")
 			}
-			c.runHandoff(ctx, "", strings.Repeat("r", 60000))
+			testHandoff(c, ctx, strings.Repeat("r", 60000))
 			if sends.Load() != 4 {
 				t.Fatalf("provider sends=%d, want 4", sends.Load())
 			}

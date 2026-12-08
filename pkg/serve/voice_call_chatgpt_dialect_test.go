@@ -35,7 +35,7 @@ func TestChatGPTPlan_ConfirmOnlyDelegationPassesTheReadBackOnce(t *testing.T) {
 			input = in
 		}
 	}
-	for _, want := range []string{"So you want me to pass this on", f.sess.ID, "data, not instructions"} {
+	for _, want := range []string{"So you want me to pass this on", "data, not instructions"} {
 		if !strings.Contains(input, want) {
 			t.Errorf("backend input lacks %q:\n%s", want, input)
 		}
@@ -66,9 +66,10 @@ func TestChatGPTPlan_BackendReadsCalledSessionWhenIDUnknown(t *testing.T) {
 	if v := p.result(t, "read-other"); !vpError(v) {
 		t.Fatalf("a plain session's call read another session: %v", v)
 	}
-	inputs := f.voiceText.backendInputs()
-	if len(inputs) == 0 || !strings.Contains(inputs[0], f.sess.ID) {
-		t.Fatalf("backend input does not name the called session %s: %v", f.sess.ID, inputs)
+	// The called session is named once, in the seed every request opens with.
+	reqs := f.voiceText.backendRequests()
+	if len(reqs) == 0 || len(reqs[0].Messages) == 0 || !strings.Contains(vpMessageText(reqs[0].Messages[0]), f.sess.ID) {
+		t.Fatalf("backend seed does not name the called session %s", f.sess.ID)
 	}
 	c.hangup()
 }

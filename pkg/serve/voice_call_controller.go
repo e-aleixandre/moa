@@ -37,11 +37,14 @@ const voiceWorkQueue = 8
 type voiceJob struct {
 	tools   []voice.ToolCall
 	handoff *voice.Event
-	// transcript is the observed call so far, taken when the handoff arrived:
-	// a client delegation carries only the owner's last words.
-	transcript string
-	// do is session-side work of the call (the brief request, an answer to
-	// inject): it runs on the worker, so it stops with the call.
+	// transcript is what the call said since the backend's previous answer,
+	// taken when the handoff arrived (a client delegation carries only the
+	// owner's last words); transcriptNext is where the following delta
+	// starts once this handoff completes.
+	transcript     string
+	transcriptNext int
+	// do is session-side work of the call: it runs on the worker, so it
+	// stops with the call.
 	do func(context.Context)
 	// handoffKey identifies the delegation; replay marks a repeat of one the
 	// worker already answered (or is about to, as jobs run in order).
@@ -129,6 +132,16 @@ type voiceCall struct {
 	workCtx    context.Context
 	workCancel context.CancelFunc
 	workerDone chan struct{}
+	// handoffCtx scopes handoffs to the backend: hanging up cancels it at
+	// once, so a handoff in flight frees the backend for the minutes.
+	handoffCtx    context.Context
+	handoffCancel context.CancelFunc
+	// deliveries are asynchronous session answers being injected, apart from
+	// the worker so a long handoff never holds them back; serialized by
+	// deliverMu and waited for before the call is recorded.
+	deliveries       sync.WaitGroup
+	deliverMu        sync.Mutex
+	deliveriesClosed bool // under mu
 
 	mu          sync.Mutex
 	results     map[string]voice.ToolResult // by tool call ID
@@ -150,10 +163,13 @@ type voiceCall struct {
 	unsubs     []func()        // bus subscriptions binding asks/brief to their run
 	// backend owns the persistent, serialized ChatGPT-plan conversation.
 	backend *voiceBackend
-	// brief and learned also carry asynchronous session answers and direct
-	// reads to the backend as bounded data (voice_call_data.go).
-	brief   *voiceDatum
-	learned []voiceDatum
+	// learned carries asynchronous session answers and direct reads to the
+	// backend's next handoff (voice_call_data.go); dataSent is the newest it
+	// already got. handoffFrom is where the next transcript delta starts.
+	learned     []voiceDatum
+	learnedSeq  int
+	dataSent    int
+	handoffFrom int
 
 	// journal keeps what the call has accepted on disk until its minutes
 	// are saved; journalErr is why it could not be opened.
@@ -203,15 +219,17 @@ func pcmVoiced(pcm []byte) bool {
 // voiceMinutes is what the model reported through end_call. Its "passed"
 // list is not kept: what was passed is the server's ledger, not a claim.
 type voiceMinutes struct {
-	decided, open []string
+	topics, decided, open, next []string
 }
 
 func newVoiceCall(r *voiceCallRegistry, id, principal, sessionID string, provider voice.ProviderID, billing voice.Billing, up voice.Upstream) *voiceCall {
 	ctx, cancel := context.WithCancel(context.Background())
+	hctx, hcancel := context.WithCancel(ctx)
 	return &voiceCall{reg: r, id: id, principal: principal, sessionID: sessionID, provider: provider, billing: billing, up: up,
 		limits: r.opts.Limits, started: time.Now(), endCh: make(chan struct{}), done: make(chan struct{}),
 		attachCh: make(chan *voiceClient), detachCh: make(chan *voiceClient),
 		work: make(chan voiceJob, voiceWorkQueue), notes: make(chan any, voiceNoteQueue), workCtx: ctx, workCancel: cancel, workerDone: make(chan struct{}),
+		handoffCtx: hctx, handoffCancel: hcancel,
 		results: map[string]voice.ToolResult{}, minutesCh: make(chan struct{})}
 }
 
@@ -265,7 +283,6 @@ func (c *voiceCall) detach(cl *voiceClient) {
 func (c *voiceCall) run() {
 	c.openJournal()
 	go c.worker()
-	c.submit(voiceJob{do: c.requestBrief})
 	maxT := time.NewTimer(c.limits.Maximum)
 	defer maxT.Stop()
 	// A created call with no client also expires: POST alone cannot leave
@@ -468,7 +485,11 @@ func (c *voiceCall) handle(ev voice.Event, client *voiceClient) {
 	case voice.EventSpeechStarted:
 		c.turnEnded = time.Time{}
 		c.speechStopped = time.Time{} // the user kept talking: not a turn end
-		// Every provider's barge-in empties the client's playback the same way.
+		// Every provider's barge-in empties the client's playback the same way:
+		// what is still queued here first, then the client's own buffer.
+		if client != nil {
+			client.dropAudio()
+		}
 		c.toClient(client, map[string]any{"type": "state", "state": "listening", "interrupt": true}, 2)
 	case voice.EventTranscript:
 		if ev.Role == "user" && !ev.Final {
@@ -486,7 +507,11 @@ func (c *voiceCall) handle(ev voice.Event, client *voiceClient) {
 		c.submit(voiceJob{tools: ev.Tools})
 	case voice.EventHandoff:
 		h := ev
-		job := voiceJob{handoff: &h, transcript: c.transcript.Tail(voiceHandoffTranscriptChars)}
+		c.mu.Lock()
+		from := c.handoffFrom
+		c.mu.Unlock()
+		job := voiceJob{handoff: &h}
+		job.transcript, job.transcriptNext = c.transcript.Since(from, voiceHandoffTranscriptChars)
 		job.handoffKey, job.replay = c.claimHandoff(ev.ItemID)
 		c.submit(job)
 	case voice.EventUsage:
@@ -544,18 +569,22 @@ func (c *voiceCall) worker() {
 }
 
 func (c *voiceCall) runJob(job voiceJob) {
-	ctx := c.workCtx
 	if job.do != nil {
-		job.do(ctx)
+		job.do(c.workCtx)
 		return
 	}
+	ctx := c.handoffCtx
 	if job.handoff != nil {
 		var text string
 		if job.replay {
 			text = c.handoffText(job.handoffKey)
 		} else {
-			text = c.runHandoff(ctx, job.transcript, job.handoff.Text)
+			text = c.runHandoff(ctx, job)
 			c.storeHandoff(job.handoffKey, text)
+		}
+		if ctx.Err() != nil {
+			// The call is ending: its answer goes nowhere.
+			return
 		}
 		if r, ok := c.up.(voice.HandoffResponder); ok {
 			if err := r.SendHandoffResult(ctx, job.handoff.ItemID, text); err != nil {
@@ -563,11 +592,13 @@ func (c *voiceCall) runJob(job voiceJob) {
 			}
 		}
 	} else {
+		// A Live model's tool batch is how it writes the minutes once the call
+		// ends (end_call), so it keeps the worker's context.
 		results := make([]voice.ToolResult, 0, len(job.tools))
 		for _, tc := range job.tools {
-			results = append(results, c.execute(ctx, tc))
+			results = append(results, c.execute(c.workCtx, tc))
 		}
-		_ = c.up.SendToolResults(ctx, results)
+		_ = c.up.SendToolResults(c.workCtx, results)
 	}
 	if c.hasMinutes() {
 		c.requestEnd("end_call")
@@ -590,6 +621,9 @@ func (c *voiceCall) finishCall(client *voiceClient, events <-chan voice.Event) {
 	}
 	_ = c.journalLine().append(voiceJournalLine{Kind: "ending", Reason: reason, Diagnostic: c.endDiagnostic()}, true)
 	c.ending.Store(true)
+	// A handoff in flight answers a call that is gone: cancel it now so the
+	// backend's gate is free and the minutes get their whole budget.
+	c.handoffCancel()
 	if c.audioDiagnostics != nil {
 		c.audioDiagnostics.current.Store(nil)
 	}
@@ -668,6 +702,7 @@ drain:
 	c.reg.releasePrincipal(c)
 	c.workCancel()
 	<-c.workerDone
+	c.stopDeliveries()
 	c.mu.Lock()
 	unsubs := c.unsubs
 	c.unsubs = nil

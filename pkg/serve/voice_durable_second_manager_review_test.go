@@ -13,6 +13,7 @@ func TestDurableReviewSecondManagerReapsLiveCall(t *testing.T) {
 	u.onMinutes = func(context.Context) error { u.events <- vaEndEvent([]string{"NORMAL-END-DECISION"}, nil); return nil }
 	c, made := vaControllerCall(t, f, u)
 	cl := f.dial(made, f.owner(), true)
+	cl.await("listening state", func(v map[string]any) bool { return v["type"] == "state" && v["state"] == "listening" })
 	vaWaitBrief(t, f, u)
 	before := f.prov.calls.Load()
 	u.events <- voice.Event{Kind: voice.EventTranscript, Role: "user", Text: "LIVE-BEFORE-SECOND-START", Final: true}

@@ -35,7 +35,7 @@ import { createCallsWriter } from "../../data/owner-calls.js";
 import { openOwnerConversation } from "../../data/owners.js";
 import { openSessionPanel } from "../../data/session-panel.js";
 import { ProvidersPage } from "./ProvidersPage.jsx";
-import { voiceValue, planOptions, paidOptions, usageLine, backendModelChoices, backendModelName } from "./voice-settings-model.js";
+import { voiceValue, planOptions, paidOptions, usageLine, backendModelChoices, backendModelName, chatGPTVoiceChoices } from "./voice-settings-model.js";
 import { providersValue } from "./providers-model.js";
 import { useProviderStatus } from "../../data/providers.js";
 import { formatUsd, normalizeKeepAlive } from "./keepalive-model.js";
@@ -762,6 +762,16 @@ export function VoicePage({ state, onProviders, onModel, onEditOwner }) {
           onOpen={onModel}
           pageLabel="Requests run on"
         />
+      )}
+      {chatGPTVoiceChoices(status).length > 0 && (
+        <>
+          <span class="zl-set-k is-page">ChatGPT voice</span>
+          <div role="radiogroup" aria-label="ChatGPT voice">
+            {chatGPTVoiceChoices(status).map((o) => (
+              <Option key={o.id} label={o.label} on={o.on} disabled={!loaded} onPick={() => save({ voice: o.id })} />
+            ))}
+          </div>
+        </>
       )}
       <OwnerCallsSettings state={state} onEditOwner={onEditOwner} />
       <span class="zl-set-k is-page">Recent calls</span>

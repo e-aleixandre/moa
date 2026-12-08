@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { voiceValue, planOptions, paidOptions, usageLine } from './voice-settings-model.js';
+import { voiceValue, planOptions, paidOptions, usageLine, chatGPTVoiceChoices } from './voice-settings-model.js';
 
 const status = {
   provider: '', paid_provider: 'xai-api', backend_model: 'gpt-6.1-sol', default: 'grok-plan', active_calls: 0,
@@ -36,4 +36,12 @@ test('a call reads as measured facts and a labelled, non-causal spend delta', ()
   expect(line.facts).toBe('ChatGPT plan · 3:48 · 1 request passed · 2 questions · answers in ~18s · 5,120 tokens');
   expect(line.delta).toBe('Session spend while on the call: $0.40 (includes anything else it ran)');
   expect(usageLine({ provider: 'grok-plan', seconds: 5, deliveries: 0, asks: 0, session_cost_delta_usd: 0 }).facts).toBe('Grok plan · 0:05');
+});
+
+test('ChatGPT voices come from the server, default first, the chosen one on', () => {
+  expect(chatGPTVoiceChoices({ voice: 'sol', voices: ['cove', 'sol'] })).toEqual([
+    { id: 'cove', label: 'Cove', on: false },
+    { id: 'sol', label: 'Sol', on: true },
+  ]);
+  expect(chatGPTVoiceChoices({ backend_model: 'x' })).toEqual([]);
 });

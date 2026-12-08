@@ -77,8 +77,10 @@ type voiceJournalLine struct {
 	DeliveryID string `json:"delivery_id,omitempty"`
 	Summary    string `json:"summary,omitempty"`
 
+	Topics  []string `json:"topics,omitempty"`
 	Decided []string `json:"decided,omitempty"`
 	Open    []string `json:"open,omitempty"`
+	Next    []string `json:"next_steps,omitempty"`
 
 	Late bool `json:"late,omitempty"` // a turn of the owner after accepted minutes
 
@@ -388,7 +390,7 @@ func readVoiceJournal(f *os.File) (voiceCallEnd, string, error) {
 		case "passed":
 			end.passed = append(end.passed, voicePassed{DeliveryID: line.DeliveryID, Summary: line.Summary})
 		case "minutes":
-			end.minutes = &voiceMinutes{decided: line.Decided, open: line.Open}
+			end.minutes = &voiceMinutes{topics: line.Topics, decided: line.Decided, open: line.Open, next: line.Next}
 		case "ending":
 			end.endingReason, end.diag = line.Reason, line.Diagnostic
 		}

@@ -358,12 +358,24 @@ func (r *voiceCallRegistry) openCallWith(scope context.Context, principal, provi
 		audioDiagnostics = &audioCallDiagnostics{metrics: audioMetrics, sink: r.audioDiagnostics, id: r.audioDiagnostics.next.Add(1), start: time.Now()}
 		audioMetrics.ControlTrace = func(kind int64) { audioDiagnostics.traceEvent(3, kind, 0, 0, 0, 0) }
 	}
+	// The call's context is ready before any audio opens (the client shows
+	// that it is preparing): nothing it says starts without it.
+	prepared := r.prepareContext(scope, provider, creds, sess.ID, intro, model)
+	if withdrawn() {
+		r.release(principal, slot)
+		return http.StatusConflict, map[string]any{"error": "request_withdrawn"}, 0
+	}
+	instructions := voice.CommonInstructions
+	if provider == voice.ChatGPTPlan {
+		// Live has no tools on the plan: its prompt carries none of their rules.
+		instructions = voice.ChatGPTLiveInstructions
+	}
 	ctx, cancel := context.WithTimeout(scope, voiceOpenTimeout)
 	up, err := adapter.Open(ctx, voice.CallSpec{
 		AudioDiagnostics: audioMetrics,
-		CallID:           id, SessionID: sess.ID, Voice: voiceProviders[provider].voice,
-		Instructions: voice.CommonInstructions, BackendModel: model, Tools: voice.ToolSpecs(), Opening: intro.opening(),
-		InitialContext: intro.context(provider == voice.ChatGPTPlan) + r.mgr.voiceFallbackContext(sess.ID, r.opts.Limits.BriefChars),
+		CallID:           id, SessionID: sess.ID, Voice: providerVoice(provider),
+		Instructions: instructions, BackendModel: model, Tools: voice.ToolSpecs(), Opening: intro.opening(),
+		InitialContext: intro.context(provider == voice.ChatGPTPlan) + prepared.live,
 	})
 	cancel()
 	if err == nil && scope.Err() != nil && r.ctx.Err() == nil {
@@ -390,6 +402,7 @@ func (r *voiceCallRegistry) openCallWith(scope context.Context, principal, provi
 		return http.StatusServiceUnavailable, r.planUnavailable(provider, oe.Class), 0
 	}
 	c := newVoiceCall(r, id, principal, sess.ID, provider, adapter.Billing(), up)
+	c.backendConversation().setSeed(prepared.seed)
 	c.audioDiagnostics = audioDiagnostics
 	c.costStart = sessionCostUSD(sess)
 	c.slot = slot
@@ -743,6 +756,29 @@ func (cl *voiceClient) enqueue(f voiceFrame) bool {
 	default:
 	}
 	return true
+}
+
+// dropAudio discards the provider audio still queued towards the client (not
+// the frame being written): on a barge-in the reply the user talks over must
+// stop now, not after up to a minute of buffered playback.
+func (cl *voiceClient) dropAudio() int {
+	cl.mu.Lock()
+	defer cl.mu.Unlock()
+	kept, dropped := cl.queue[:0], 0
+	for _, f := range cl.queue {
+		if f.kind == websocket.MessageBinary && !f.last {
+			dropped += len(f.data)
+			continue
+		}
+		kept = append(kept, f)
+	}
+	for i := len(kept); i < len(cl.queue); i++ {
+		cl.queue[i] = voiceFrame{}
+	}
+	cl.queue = kept
+	cl.audio -= int64(dropped)
+	cl.playedBy = time.Now()
+	return dropped
 }
 
 func (cl *voiceClient) sendAudio(pcm []byte) bool {

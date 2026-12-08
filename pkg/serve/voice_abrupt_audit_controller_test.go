@@ -101,13 +101,30 @@ func vaWaitDone(t *testing.T, c *voiceCall) {
 }
 func vaWaitBrief(t *testing.T, f *vpFixture, u *vaControllerUpstream) {
 	t.Helper()
+	// The call no longer asks the session for a brief: nothing may be
+	// injected at start, and the session only has to be settled.
+	// The call no longer injects a brief once started: what it waited for
+	// is the call running, its journal open.
+	pollUntil(t, vpDeadline, "call journal opened", func() bool {
+		f.mgr.voiceCallsMu.Lock()
+		regs := append([]*voiceCallRegistry(nil), f.mgr.voiceCalls...)
+		f.mgr.voiceCallsMu.Unlock()
+		for _, r := range regs {
+			r.mu.Lock()
+			for _, c := range r.calls {
+				if c.journalLine() != nil {
+					r.mu.Unlock()
+					return true
+				}
+			}
+			r.mu.Unlock()
+		}
+		return false
+	})
 	select {
 	case text := <-u.injected:
-		if !strings.Contains(text, "BRIEF-READY") {
-			t.Fatalf("control: unexpected brief %q", text)
-		}
-	case <-time.After(vpDeadline):
-		t.Fatal("control: brief was not injected")
+		t.Fatalf("control: unexpected injection at call start %q", text)
+	default:
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), vpDeadline)
 	defer cancel()

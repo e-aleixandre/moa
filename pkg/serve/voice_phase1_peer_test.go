@@ -43,7 +43,25 @@ type vpVoiceText struct {
 	inputs   []string       // last user message of every backend request
 	models   []string       // actual model of every backend request
 	minutes  map[string]any // end_call arguments for a backend minutes request
+	// distill answers the out-of-band brief before the audio opens; nil fails
+	// it at once (the call then starts with the Context Pack itself).
+	distill  func(core.Request) (string, error)
+	packs    []string       // the Context Pack every distill request got
+	requests []core.Request // every backend request, as sent
 }
+
+func (p *vpVoiceText) backendRequests() []core.Request {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]core.Request(nil), p.requests...)
+}
+
+func (p *vpVoiceText) distillInputs() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.packs...)
+}
+
 type vpVoiceTool struct {
 	id, name, marker string
 	args             map[string]any
@@ -90,6 +108,20 @@ func vpBackendRequest(r core.Request) (backend, minutesOnly bool) {
 }
 
 func (p *vpVoiceText) Stream(ctx context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+	if r.System == voiceBriefDistillPrompt {
+		p.mu.Lock()
+		p.packs = append(p.packs, vpLastUser(r))
+		distill := p.distill
+		p.mu.Unlock()
+		if distill == nil {
+			return nil, errors.New("no distiller in this test")
+		}
+		brief, err := distill(r)
+		if err != nil {
+			return nil, err
+		}
+		return simpleResponse(brief), nil
+	}
 	backend, minutesOnly := vpBackendRequest(r)
 	if !backend {
 		return p.fallback.Stream(ctx, r)
@@ -98,6 +130,7 @@ func (p *vpVoiceText) Stream(ctx context.Context, r core.Request) (<-chan core.A
 	p.mu.Lock()
 	p.inputs = append(p.inputs, last)
 	p.models = append(p.models, r.Model.ID)
+	p.requests = append(p.requests, r)
 	var script vpVoiceTool
 	if minutesOnly {
 		if p.minutes != nil {
@@ -904,4 +937,12 @@ func TestChatGPTPlan_OwnPeerAnswerIsBoundToItsCall(t *testing.T) {
 	start = time.Now()
 	f.mustRequest(http.MethodPost, "/api/voice/calls/"+second.c.ID+"/hangup", map[string]any{}, h, http.StatusNoContent)
 	vpClosedBy(t, two, start, f.limits.minutes+f.limits.teardown+200*time.Millisecond)
+}
+
+func vpMessageText(m core.Message) string {
+	var b strings.Builder
+	for _, c := range m.Content {
+		b.WriteString(c.Text)
+	}
+	return b.String()
 }

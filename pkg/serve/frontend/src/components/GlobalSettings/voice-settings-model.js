@@ -98,3 +98,11 @@ export function backendModelName(models, id) {
   const hit = (models || []).find((m) => m.catalogId === id);
   return hit?.name || id;
 }
+
+// chatGPTVoiceChoices are the ChatGPT-plan voices Settings offer, in the
+// server's order (its default first). Older servers send none.
+const VOICE_NAMES = { cove: 'Cove', sol: 'Sol' };
+export function chatGPTVoiceChoices(status) {
+  const voices = Array.isArray(status?.voices) ? status.voices : [];
+  return voices.map((id) => ({ id, label: VOICE_NAMES[id] || id, on: status.voice === id }));
+}
