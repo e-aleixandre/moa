@@ -41,7 +41,12 @@ var moaRestartPatterns = []*regexp.Regexp{
 
 // moaUpdateWord is moa-update as a word of its own (also by path or quoted),
 // not part of another name such as .moa-update.lock or moa-update-notes.
-var moaUpdateWord = regexp.MustCompile(`(?:^|[\s/'"=])moa-update(?:$|[\s'"])`)
+var moaUpdateWord = regexp.MustCompile(`(?:^|[\s/'"=])moa-update(?:$|[\s'"<>])`)
+
+// moaUpdateSubstitution matches a command substitution naming moa-update. Its
+// output may become a command ("$(which moa-update)"), so even a reader inside
+// one needs a tap.
+var moaUpdateSubstitution = regexp.MustCompile("(?:\\$\\(|`)[^)`]*moa-update")
 
 // shellSegmentSep splits a command line into simple commands: lists, pipes,
 // subshells, groups and command substitutions.
@@ -62,6 +67,9 @@ var readOnlyCommands = map[string]bool{
 // any command that names moa-update counts unless it is a known reader
 // (grep, cat, which, command -v, bash -n …). A false positive costs a prompt.
 func runsMoaUpdate(cmd string) bool {
+	if moaUpdateSubstitution.MatchString(cmd) {
+		return true
+	}
 	for _, seg := range shellSegmentSep.Split(cmd, -1) {
 		if !moaUpdateWord.MatchString(seg) {
 			continue

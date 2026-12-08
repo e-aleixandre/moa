@@ -98,6 +98,10 @@ func TestIsDangerousCommand_MoaRestart(t *testing.T) {
 		{"(moa-update)", true},
 		{"grep x f && moa-update", true},
 		{"systemctl disable --now moa", true},
+		{"moa-update>/tmp/u.log 2>&1", true},
+		{"moa-update</dev/null", true},
+		{"$(which moa-update)", true},
+		{"`command -v moa-update`", true},
 		{"systemctl --user mask --now moa.service", true},
 		{"systemctl --user disable moa.service", true},
 
