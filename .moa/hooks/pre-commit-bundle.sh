@@ -13,7 +13,9 @@ if [ -n "$dir" ]; then cd "$dir" 2>/dev/null || exit 0; fi
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 
 fe=pkg/serve/frontend
-changed=$(git diff --cached --name-only -- "$fe/src" "$fe/esbuild.mjs" "$fe/package.json" "$fe/package-lock.json")
+# Tests never reach the bundle, and a dependency bump often leaves it as is:
+# frontend-sync in verify rebuilds to tell.
+changed=$(git diff --cached --name-only -- "$fe/src" "$fe/esbuild.mjs" ':(exclude)*.test.*')
 [ -n "$changed" ] || exit 0
 git diff --cached --quiet -- pkg/serve/static || exit 0
 echo "This commit changes the frontend sources but not pkg/serve/static. Rebuild (cd $fe && npm run build), then 'git add -A pkg/serve/static' and commit both together." >&2

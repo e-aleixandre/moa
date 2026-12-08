@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"path"
 	"regexp"
 	"strings"
 )
@@ -24,26 +25,92 @@ var dangerousPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?:bash|dash|zsh|ash|sh)\b[^;&|]*?-c\b[^;&|]*(?:\$\(|` + "`" + `)\s*(?:curl|wget)\b`),
 }
 
-// moaRestartPatterns matches commands that redeploy or restart the moa
-// service. moa serves the sessions of whoever runs it, so a restart cuts every
+// moaRestartPatterns matches commands that stop or restart the moa service.
+// moa serves the sessions of whoever runs it, so a restart cuts every
 // conversation in flight; that is a call only a person present can make, in
 // yolo and auto modes as well. Same heuristic caveat as dangerousPatterns.
+// moa-update itself is matched by runsMoaUpdate.
 var moaRestartPatterns = []*regexp.Regexp{
-	// (a) moa-update run as a command, by path, or through a wrapper (sudo,
-	//     env, nohup, bash -c "...", ssh host ...), but not merely mentioned
-	//     as an argument (grep moa-update notes.md).
-	regexp.MustCompile(`(?:^|[;&|(\x60\n]|\$\()\s*(?:(?:\S*/)?(?:sudo|env|command|exec|nohup|time|bash|sh|zsh|dash)(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:\w+=\S*\s+)*['"]?|ssh(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+\S+\s+['"]?)*(?:\S*/)?moa-update(?:$|[\s;&|)'"\x60])`),
-	// (b) systemctl stopping or restarting the moa unit (moa, moa.service,
-	//     moa@x), system or --user. Other units whose name starts with moa
-	//     (moa-companion) do not match.
-	regexp.MustCompile(`\bsystemctl\b[^;&|\n]*\b(?:restart|stop|reload|kill|try-restart|reload-or-restart|try-reload-or-restart)\b[^;&|\n]*?(?:\s|['"])moa(?:@[\w.-]*)?(?:\.service)?(?:$|[\s;&|'"])`),
-	// (c) the SysV wrapper: service moa restart.
+	// (a) systemctl stopping, restarting or disabling the moa unit (moa,
+	//     moa.service, moa@x), system or --user. Other units whose name
+	//     starts with moa (moa-companion) do not match.
+	regexp.MustCompile(`\bsystemctl\b[^;&|\n]*\b(?:restart|stop|reload|kill|try-restart|reload-or-restart|try-reload-or-restart|disable|mask)\b[^;&|\n]*?(?:\s|['"])moa(?:@[\w.-]*)?(?:\.service)?(?:$|[\s;&|'"])`),
+	// (b) the SysV wrapper: service moa restart.
 	regexp.MustCompile(`\bservice\s+moa\s+(?:restart|stop|reload|force-reload)\b`),
 }
 
+// moaUpdateWord is moa-update as a word of its own (also by path or quoted),
+// not part of another name such as .moa-update.lock or moa-update-notes.
+var moaUpdateWord = regexp.MustCompile(`(?:^|[\s/'"=])moa-update(?:$|[\s'"])`)
+
+// shellSegmentSep splits a command line into simple commands: lists, pipes,
+// subshells, groups and command substitutions.
+var shellSegmentSep = regexp.MustCompile("[;&|\n(){}`]|\\$\\(")
+
+// readOnlyCommands only read or locate what they are given, so naming
+// moa-update to them does not run it.
+var readOnlyCommands = map[string]bool{
+	"grep": true, "egrep": true, "fgrep": true, "rg": true, "cat": true,
+	"less": true, "more": true, "head": true, "tail": true, "which": true,
+	"type": true, "whereis": true, "ls": true, "stat": true, "file": true,
+	"wc": true, "readlink": true, "realpath": true, "sha256sum": true,
+}
+
+// runsMoaUpdate reports whether any simple command in cmd may run moa-update.
+// It is inverted on purpose: rather than listing every way to launch a
+// program (timeout, nice, setsid, xargs, systemd-run, VAR=x, if … then …),
+// any command that names moa-update counts unless it is a known reader
+// (grep, cat, which, command -v, bash -n …). A false positive costs a prompt.
+func runsMoaUpdate(cmd string) bool {
+	for _, seg := range shellSegmentSep.Split(cmd, -1) {
+		if !moaUpdateWord.MatchString(seg) {
+			continue
+		}
+		if !onlyReads(strings.Fields(seg)) {
+			return true
+		}
+	}
+	return false
+}
+
+// shellPrefixWords may precede the command name of a simple command.
+var shellPrefixWords = map[string]bool{
+	"!": true, "if": true, "then": true, "do": true, "else": true,
+	"elif": true, "while": true, "until": true,
+}
+
+// assignment matches a leading VAR=value word.
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// onlyReads reports whether the simple command made of words only reads.
+func onlyReads(words []string) bool {
+	i := 0
+	for i < len(words) && (shellPrefixWords[words[i]] || assignment.MatchString(words[i])) {
+		i++
+	}
+	if i == len(words) {
+		// Only assignments: X=moa-update stores a string, it runs nothing.
+		return true
+	}
+	name := path.Base(words[i])
+	if readOnlyCommands[name] {
+		return true
+	}
+	if i+1 < len(words) {
+		switch name {
+		case "command":
+			return words[i+1] == "-v" || words[i+1] == "-V"
+		case "bash", "sh", "zsh", "dash":
+			return words[i+1] == "-n"
+		}
+	}
+	return false
+}
+
 // IsDangerousCommand reports whether cmd downloads and executes remote code
-// or restarts the moa service. See dangerousPatterns and moaRestartPatterns
-// for the exact shapes and the heuristic-not-sandbox caveat.
+// or redeploys or restarts the moa service. See dangerousPatterns,
+// moaRestartPatterns and runsMoaUpdate for the exact shapes and the
+// heuristic-not-sandbox caveat.
 func IsDangerousCommand(cmd string) bool {
 	for _, re := range dangerousPatterns {
 		if re.MatchString(cmd) {
@@ -55,7 +122,7 @@ func IsDangerousCommand(cmd string) bool {
 			return true
 		}
 	}
-	return false
+	return runsMoaUpdate(cmd)
 }
 
 // isShellTool reports whether name is a shell tool whose primary argument is

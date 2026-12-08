@@ -97,7 +97,10 @@ function targetsEditable(selectorList) {
     const parts = sel.trim().split(/\s*[>+~]\s*|\s+/);
     const subject = parts[parts.length - 1];
     if (subject.includes("::") || NON_TEXT.test(subject)) return false;
-    return /(^|[^\w-])(input|textarea|select)(?![\w-])|field-input/.test(subject);
+    if (/(^|[^\w-])(input|textarea|select)(?![\w-])|field-input/.test(subject)) return true;
+    // Classes named for their field (.zl-input, .pal-input), unless marked
+    // as the read-only rendering of one.
+    return /\w-(input|textarea)(?![\w-])/.test(subject) && !subject.includes(".is-static");
   });
 }
 

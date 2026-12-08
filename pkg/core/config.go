@@ -83,8 +83,9 @@ func worktreeRepoPaths(dir string) []string {
 	}
 	// The worktree's admin dir records where its .git file lives; it must be
 	// this one, not a copy elsewhere pointing at a trusted repository.
-	back, err := os.ReadFile(filepath.Join(gitDir, "gitdir"))
-	if err != nil || canonicalOrRaw(strings.TrimSpace(string(back))) != dotGit {
+	// Relative under worktree.useRelativePaths, so read against gitDir.
+	back, ok := readGitPointer(filepath.Join(gitDir, "gitdir"), "", gitDir)
+	if !ok || back != dotGit {
 		return nil
 	}
 	paths := []string{common}

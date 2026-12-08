@@ -6,5 +6,5 @@ payload=$(cat)
 [ "$(jq -r '.session_role // ""' <<<"$payload")" = session ] || exit 0
 [ "$(jq -r '.has_project_owner // false' <<<"$payload")" = true ] || exit 0
 jq -r '.last_assistant_text // ""' <<<"$payload" | grep -q '^## Book delta' && exit 0
-echo "End your final message with a '## Book delta' section: one bullet per changed book file, or '- none'." >&2
+echo "Your final message is the report the owner receives, and it only reads the last one. Rewrite your complete final message (keep the summary and results you just gave) and end it with a '## Book delta' section: one bullet per changed book file, or '- none'." >&2
 exit 2

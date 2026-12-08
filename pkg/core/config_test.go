@@ -472,6 +472,22 @@ func TestIsProjectPathTrusted_WorktreeOfTrustedBare(t *testing.T) {
 	}
 }
 
+// worktree.useRelativePaths (git 2.48+) writes both links relative; the
+// layout is rewritten by hand so the test does not depend on the git version.
+func TestIsProjectPathTrusted_RelativeWorktreeLinks(t *testing.T) {
+	root, wt := bareWithWorktree(t)
+	admin := filepath.Join(root, ".bare", "worktrees", filepath.Base(wt))
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: ../.bare/worktrees/"+filepath.Base(wt)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(admin, "gitdir"), []byte("../../../"+filepath.Base(wt)+"/.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !IsProjectPathTrusted(MoaConfig{TrustedProjectPaths: []string{root}}, wt) {
+		t.Error("a worktree with relative links should be trusted via its bare repository")
+	}
+}
+
 func TestIsProjectPathTrusted_WorktreeOfUntrustedRepo(t *testing.T) {
 	_, wt := bareWithWorktree(t)
 	other := t.TempDir()
