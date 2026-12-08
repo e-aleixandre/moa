@@ -6,7 +6,7 @@ import { useStore } from "../../hooks/useStore.js";
 import { usePresence } from "../../hooks/usePresence.js";
 import { MOTION } from "../../hooks/motion.js";
 import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
-import { viewerGrabStarts } from "../../data/dismiss-gesture.js";
+import { viewerGrabAllowed } from "../../data/dismiss-gesture.js";
 import "./Sheet.css";
 
 // px from the top of a full-screen surface (safe area, head, toolbar) where a
@@ -32,10 +32,11 @@ const FOCUSABLE_SELECTOR =
 // On the phone the chassis is the bottom sheet every other mobile sheet has
 // (MobileSheet): anchored at the bottom with a grabber, and a swipe down from
 // anywhere on it dismisses (hooks/useSheetDismiss.js), leaving the scrolling
-// body its own gestures. `viewer` marks a full-screen surface (file viewer,
-// image lightbox) and `page` the live preview: they keep their own full-bleed
-// layout and close by dragging down from the top band only, because the rest
-// of the surface belongs to the content (a pinch-zoomed image, an iframe).
+// body its own gestures. `viewer` marks a full-screen surface (the file
+// viewer) and `page` the live preview: they keep their own full-bleed layout
+// and close by dragging down from the top band only, because the rest of the
+// surface belongs to the content (a pinch-zoomed image, an iframe). The image
+// lightbox is an ordinary bottom sheet.
 // The desktop keeps the centred modal.
 //
 // The overlay is PORTALLED to <body>. `.sheet-overlay` is position:fixed with
@@ -91,7 +92,13 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
         ...dragBind,
         onTouchStart: (e) => {
           const t = e.touches[0];
-          if (t && !viewerGrabStarts(t.clientY, e.currentTarget.getBoundingClientRect().top, VIEWER_GRAB_BAND)) return;
+          if (t && !viewerGrabAllowed({
+            clientY: t.clientY,
+            top: e.currentTarget.getBoundingClientRect().top,
+            band: VIEWER_GRAB_BAND,
+            defaultPrevented: e.defaultPrevented,
+            target: e.target,
+          })) return;
           dragBind.onTouchStart(e);
         },
       };
@@ -136,8 +143,10 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
     previousFocusRef.current = document.activeElement;
     const panel = panelRef.current;
     if (panel) {
-      const firstFocusable = panel.querySelector(FOCUSABLE_SELECTOR);
-      (firstFocusable || panel).focus();
+      // A bottom sheet focuses the panel, like MobileSheet: its first control
+      // would be the grabber, which would announce "Close" and wear a ring.
+      const firstFocusable = bottom ? null : panel.querySelector(FOCUSABLE_SELECTOR);
+      (firstFocusable || panel).focus({ preventScroll: true });
     }
     return () => {
       const toRestore = previousFocusRef.current;
@@ -145,7 +154,7 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
         toRestore.focus();
       }
     };
-  }, [open, focusReady]);
+  }, [open, focusReady, bottom]);
 
   if (!presence.mounted) return null;
 

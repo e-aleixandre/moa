@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import fs, { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 // Guardian for the mobile modal chassis (decisions/nav-sheets-settings.md):
@@ -15,7 +15,7 @@ const SRC = new URL("../..", import.meta.url).pathname;
 
 const GESTURE = /useSheetDismiss|<MobileSheet\b|<PickerSheet\b|<Sheet\b|useEdgeSwipeBack|useEdgeSwipeDrawer/;
 const EXEMPT = {
-  "layout/mobile/SessionDrawer/SessionDrawer.jsx": "side drawer: closes with its own drag (useSheetDismiss is wired in the screen)",
+  "layout/mobile/SessionDrawer/SessionDrawer.jsx": "side drawer: opens and closes with useEdgeSwipeDrawer, wired in the screen",
   "components/VoiceCall/VoiceCall.jsx": "a call takes the screen on purpose",
   "components/SessionPanel/SessionPanel.jsx": "the phone shows it inside MobileSheet (MobileConversationScreen); this is the desktop dialog",
   "components/Tasks/TasksScreen.jsx": "desktop-only dialog, no phone surface",
@@ -85,4 +85,10 @@ test("viewers close by dragging down; artifacts go back from the edge", () => {
   const artifacts = fileOf("components/Artifacts/ArtifactsDrawer.jsx").src;
   expect(artifacts).toContain("useEdgeSwipeBack");
   expect(artifacts).toContain("swipeBind");
+});
+
+test("the artifacts edge swipe leaves zoomed images, players and PDFs to themselves", () => {
+  const src = fileOf("components/Artifacts/ArtifactsDrawer.jsx").src;
+  expect(src).toMatch(/ignore:\s*'[^']*\.af-image-wrap\.is-zoomed[^']*\.mv-stage[^']*\.mv-pdf/);
+  expect(fs.readFileSync(new URL("../../hooks/useEdgeSwipeBack.js", import.meta.url), "utf8")).toContain("closest?.(ignore)");
 });

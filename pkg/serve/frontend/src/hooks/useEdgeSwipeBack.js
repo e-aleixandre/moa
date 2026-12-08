@@ -26,7 +26,7 @@ const FLICK_VELOCITY = 0.4; // px/ms rightward flick that goes back regardless
 const SETTLE_MS = MOTION.exitBase;
 const SETTLE_EASE = MOTION.ease;
 
-export function useEdgeSwipeBack({ onBack }) {
+export function useEdgeSwipeBack({ onBack, ignore = "" }) {
   const screenRef = useRef(null);
   const [dragging, setDragging] = useState(false);
 
@@ -86,6 +86,9 @@ export function useEdgeSwipeBack({ onBack }) {
     // this departing surface.
     if (settlingRef.current) return;
     if (e.touches.length !== 1) return;
+    // Content that owns its own touches (a zoomed image, a player) keeps them
+    // even when they start at the edge.
+    if (ignore && e.target?.closest?.(ignore)) return;
     const t = e.touches[0];
     // Measure the edge against the screen itself, not the viewport: the screen
     // is what the gesture drags.
@@ -95,7 +98,7 @@ export function useEdgeSwipeBack({ onBack }) {
     startRef.current = { x: t.clientX, y: t.clientY };
     activeRef.current = false;
     samplesRef.current = [{ t: performance.now(), x: t.clientX }];
-  }, []);
+  }, [ignore]);
 
   const onTouchMove = useCallback(
     (e) => {

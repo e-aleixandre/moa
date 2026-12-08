@@ -827,7 +827,7 @@
    600px form makes every label a long way from the control it names. The body
    scrolls so the sticky foot keeps Create owner on screen. */
 .sheet.ow-dialog { max-width: 420px; }
-.sheet.ow-dialog .sheet-body { padding: 0; max-height: min(74vh, 720px); overflow-y: auto; }
+.sheet.ow-dialog .sheet-body { padding: 0 0 var(--shell-bottom, 0px); max-height: min(74vh, 720px); overflow-y: auto; }
 .sheet.ow-dialog .ow-form { padding: 12px 16px 20px; }
 
 /* Phone: the bottom sheet's body already scrolls, so the form only has to sit

@@ -79,3 +79,13 @@ function isEditable(el) {
 export function viewerGrabStarts(touchY, top, band) {
   return touchY - top <= band;
 }
+
+// viewerGrabAllowed — the top band is only the viewer's own chrome: a touch the
+// content already claimed (its layer called preventDefault, which does not stop
+// the event bubbling here) or one that lands on the embedded stage (live
+// preview) is the content's, even when it falls inside the band.
+export function viewerGrabAllowed({ clientY, top, band, defaultPrevented = false, target = null }) {
+  if (defaultPrevented) return false;
+  if (target && typeof target.closest === 'function' && target.closest('.live-preview-stage')) return false;
+  return viewerGrabStarts(clientY, top, band);
+}

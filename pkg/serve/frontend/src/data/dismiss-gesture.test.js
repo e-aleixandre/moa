@@ -66,6 +66,16 @@ test('only the field being edited keeps the drag; an unfocused field does not', 
   expect(sheetDragBlocked(node({ tagName: 'BUTTON' }, sheet), sheet, auto, input)).toBe(false);
 });
 
+test('a viewer leaves the touches its content claimed', async () => {
+  const { viewerGrabAllowed } = await import('./dismiss-gesture.js');
+  const base = { clientY: 60, top: 0, band: 120 };
+  expect(viewerGrabAllowed(base)).toBe(true);
+  expect(viewerGrabAllowed({ ...base, defaultPrevented: true })).toBe(false);
+  expect(viewerGrabAllowed({ ...base, target: { closest: (s) => (s === '.live-preview-stage' ? {} : null) } })).toBe(false);
+  expect(viewerGrabAllowed({ ...base, target: { closest: () => null } })).toBe(true);
+  expect(viewerGrabAllowed({ ...base, clientY: 200 })).toBe(false);
+});
+
 test('a viewer only starts a dismiss drag from its top band', async () => {
   const { viewerGrabStarts } = await import('./dismiss-gesture.js');
   expect(viewerGrabStarts(60, 0, 120)).toBe(true);

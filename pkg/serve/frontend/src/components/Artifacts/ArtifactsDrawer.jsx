@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, Fi
 import { useStore } from '../../hooks/useStore.js';
 import { usePresence } from '../../hooks/usePresence.js';
 import { MOTION } from '../../hooks/motion.js';
+import { useEdgeSwipeBack, EDGE_ZONE } from '../../hooks/useEdgeSwipeBack.js';
 import { isTopLayer, pushLayer } from '../../data/overlay-layers.js';
 import { registerOverlay } from '../../data/overlays.js';
 import {
@@ -68,8 +69,6 @@ function OriginName({ origin }) {
 // the palette. The conversation it shows is the one whose entry was clicked
 // (slice.ownerSessionId); changing focus never switches it. Expanding is modal,
 // and mobile is a full-screen modal.
-import { useEdgeSwipeBack, EDGE_ZONE } from '../../hooks/useEdgeSwipeBack.js';
-
 export function ArtifactsDrawer() {
   const slice = useStore(artifactsSlice);
   const isMobile = useStore((s) => s.isMobile);
@@ -101,10 +100,17 @@ export function ArtifactsDrawer() {
   const swipedOut = useRef(false);
   const edgeBack = useEdgeSwipeBack({
     onBack: () => {
-      swipedOut.current = true;
-      if (fromList) backToArtifactsList();
-      else closeArtifacts();
+      if (fromList) {
+        backToArtifactsList();
+      } else {
+        // Only a close skips the leave animation: the drawer is already off
+        // the edge. Going back to the list keeps it on screen.
+        swipedOut.current = true;
+        closeArtifacts();
+      }
     },
+    // What the content owns: a zoomed image being moved, a player, a PDF.
+    ignore: '.af-image-wrap.is-zoomed, .mv-stage, .mv-pdf',
   });
   const panelRef = useCallback((el) => {
     panel.current = el;

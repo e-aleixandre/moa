@@ -83,9 +83,6 @@
 .sheet.is-draggable.is-leaving {
   animation: sheet-slide-out var(--motion-exit-base) var(--motion-ease-exit) forwards;
 }
-.sheet.is-drag {
-  animation: none;
-}
 @keyframes sheet-slide-in {
   from { transform: translateY(100%); }
 }
