@@ -767,9 +767,13 @@ func (p *PreviewProxy) serve(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Header.Set("X-Forwarded-Proto", "http")
 		}
 		pr.Out.Header.Set("X-Forwarded-Host", r.Host)
-		// HMR sockets (Vite, Next) refuse foreign origins: the upgrade comes
-		// from the proxy's origin, so present the app's own.
-		if pr.In.Header.Get("Upgrade") != "" && pr.Out.Header.Get("Origin") != "" {
+		// Dev servers refuse foreign origins (Vite/Next HMR sockets, CSRF
+		// checks on POST in SvelteKit, Astro, Django). A request made by the
+		// previewed page itself comes from the proxy's origin: present the
+		// app's own. Any other origin passes unchanged so the app can still
+		// refuse it — rewriting it would let another site on this host open
+		// the HMR socket (CVE-2025-24010).
+		if origin := pr.In.Header.Get("Origin"); origin != "" && strings.EqualFold(origin, public) {
 			pr.Out.Header.Set("Origin", target.origin())
 		}
 	}
@@ -1067,7 +1071,11 @@ func isOriginContinuation(c byte) bool {
 // filterResponseCookies passes the app's cookies under their own names, so
 // document.cookie and CSRF double-submit see exactly what the app set. Only
 // Moa's reserved names are dropped, and Domain goes because the proxy host is
-// not the app's.
+// not the app's. Every cookie is pinned to Path=/: the browser never says
+// which path a cookie has, so only a cookie at / can be expired when the
+// preview switches to another app (clearPreviousApp). Cookies a page writes
+// itself through document.cookie with a narrower path escape this; the
+// Clear-Site-Data storage wipe does not cover cookies either.
 func filterResponseCookies(h http.Header, secure bool) {
 	out := []string{}
 	for _, v := range h.Values("Set-Cookie") {
@@ -1079,11 +1087,13 @@ func filterResponseCookies(h http.Header, secure bool) {
 		kept := []string{strings.TrimSpace(parts[0])}
 		for _, part := range parts[1:] {
 			t := strings.TrimSpace(part)
-			if t == "" || strings.HasPrefix(strings.ToLower(t), "domain=") {
+			lower := strings.ToLower(t)
+			if t == "" || strings.HasPrefix(lower, "domain=") || strings.HasPrefix(lower, "path=") {
 				continue
 			}
 			kept = append(kept, t)
 		}
+		kept = append(kept, "Path=/")
 		if secure && !containsAttr(kept, "secure") {
 			kept = append(kept, "Secure")
 		}

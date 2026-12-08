@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -278,7 +279,9 @@ func TestPreviewServersListsLocalListeners(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 127.0.0.1:5173, 0.0.0.0:3000, 8.8.8.8:4000 (not previewable), :22
-	// (privileged), 127.0.0.1:8090 (moa), one ESTABLISHED, and [::1]:4321.
+	// (privileged), 127.0.0.1:8090 (moa), one ESTABLISHED, [::1]:4321 (moa's
+	// own pid), tailscale serve on 100.106.132.1:8443 (tailscaled), another
+	// process bound only to 100.106.132.1:8470, and tailscaled on *:8008.
 	tcp := `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 0100007F:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 111 1
    1: 00000000:0BB8 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 222 1
@@ -286,6 +289,9 @@ func TestPreviewServersListsLocalListeners(t *testing.T) {
    3: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 444 1
    4: 0100007F:1F9A 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 555 1
    5: 0100007F:2328 0100007F:1435 01 00000000:00000000 00:00000000 00000000  1000        0 666 1
+   6: 0184A86A:20FB 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 999 1
+   7: 0184A86A:2116 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1010 1
+   8: 00000000:1F48 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1111 1
 `
 	tcp6 := `  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 00000000000000000000000001000000:10E1 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 777 1
@@ -301,7 +307,7 @@ func TestPreviewServersListsLocalListeners(t *testing.T) {
 	for pid, proc := range map[string]struct {
 		name  string
 		inode string
-	}{"100": {"node", "111"}, "200": {"next-server", "222"}, "300": {"moa", "777"}} {
+	}{"100": {"node", "111"}, "200": {"next-server", "222"}, "300": {"moa", "777"}, "400": {"tailscaled", "999"}, "500": {"python3", "1010"}, "600": {"tailscaled", "1111"}} {
 		if err := os.MkdirAll(filepath.Join(root, pid, "fd"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -347,6 +353,25 @@ func TestPreviewServersListsLocalListeners(t *testing.T) {
 	}
 }
 
+// Moa's public port is the one the browser asked on; behind tailscale serve
+// it is not Moa's own listener, so it must be excluded by the request.
+func TestPreviewServersExcludeTheRequestPort(t *testing.T) {
+	c := NewPreviewController(8090, nil, &memoryPreviewStore{})
+	t.Cleanup(c.Close)
+	r := httptest.NewRequest("GET", "https://dev.example.ts.net:8443/api/preview/servers", nil)
+	got := previewServersExcluded(r, c)
+	for _, port := range []int{8443, 8090, 8091} {
+		if !got[port] {
+			t.Errorf("port %d not excluded: %v", port, got)
+		}
+	}
+	noPort := httptest.NewRequest("GET", "/api/preview/servers", nil)
+	noPort.Host = "dev.example.ts.net"
+	if got := previewServersExcluded(noPort, nil); len(got) != 0 {
+		t.Fatalf("a Host without port excluded %v", got)
+	}
+}
+
 func containsPort(servers []previewServer, port int) bool {
 	for _, s := range servers {
 		if s.Port == port {
@@ -354,4 +379,141 @@ func containsPort(servers []previewServer, port int) bool {
 		}
 	}
 	return false
+}
+
+// Only the previewed page's own requests get the app's Origin. Another site
+// on this host keeps its Origin, so the dev server can still refuse it
+// (CVE-2025-24010: any page could otherwise open Vite's HMR socket).
+func TestPreviewRewritesOnlyTheProxysOwnOrigin(t *testing.T) {
+	var seen []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "" {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			_ = conn.CloseNow()
+			return
+		}
+		seen = append(seen, r.Header.Get("Origin"))
+	}))
+	defer upstream.Close()
+	_, base, cookies := livePreview(t, upstream.URL)
+
+	for _, origin := range []string{base, "http://evil.test:5173", "null"} {
+		req, _ := http.NewRequest("POST", base+"/form", strings.NewReader("x=1"))
+		req.Header = cookieHeader(cookies)
+		req.Header.Set("Origin", origin)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	want := []string{upstream.URL, "http://evil.test:5173", "null"}
+	if fmt.Sprint(seen) != fmt.Sprint(want) {
+		t.Fatalf("Origin upstream = %v, want %v", seen, want)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	header := cookieHeader(cookies)
+	header.Set("Origin", "http://evil.test:5173")
+	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(base, "http")+"/hmr", &websocket.DialOptions{HTTPHeader: header})
+	if err == nil {
+		_ = conn.CloseNow()
+		t.Fatal("a foreign origin opened the HMR socket through the proxy")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign-origin upgrade: resp=%v err=%v", resp, err)
+	}
+}
+
+// App A's cookies must not reach app B, whatever path A set them on. A real
+// cookie jar applies path matching, which a map by name would hide.
+func TestPreviewCookiesOnSubpathsDoNotReachTheNextApp(t *testing.T) {
+	appA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/login":
+			// No Path: the browser defaults it to /app.
+			w.Header().Add("Set-Cookie", "session=a-secret; HttpOnly")
+		case "/api/token":
+			w.Header().Add("Set-Cookie", "csrftoken=a-csrf; Path=/api")
+		}
+	}))
+	defer appA.Close()
+	var receivedByB []string
+	appB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedByB = append(receivedByB, r.URL.Path+" "+r.Header.Get("Cookie"))
+	}))
+	defer appB.Close()
+
+	port := freePort(t)
+	base := "http://127.0.0.1:" + strconv.Itoa(port)
+	c := NewPreviewController(7401, nil, &memoryPreviewStore{})
+	t.Cleanup(c.Close)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	baseURL := mustURL(t, base)
+	handler := handlePreviewTarget(c)
+	open := func(app string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"url":%q,"public_url":%q,"parent_origin":"http://moa.test"}`, app, base)
+		req := httptest.NewRequest("PUT", "/api/preview/target", strings.NewReader(body))
+		for _, ck := range jar.Cookies(baseURL) {
+			req.AddCookie(ck)
+		}
+		w := httptest.NewRecorder()
+		handler(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("activate = %d %s", w.Code, w.Body)
+		}
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		get(t, browser, out["preview_url"].(string))
+	}
+
+	open(appA.URL)
+	get(t, browser, base+"/app/login")
+	get(t, browser, base+"/api/token")
+	if app, api := cookieNames(jar.Cookies(mustURL(t, base+"/app/x"))), cookieNames(jar.Cookies(mustURL(t, base+"/api/x"))); !strings.Contains(app, "session") || !strings.Contains(api, "csrftoken") {
+		t.Fatalf("app A's cookies were not stored: /app=%s /api=%s", app, api)
+	}
+
+	open(appB.URL)
+	for _, path := range []string{"/", "/app/home", "/api/data"} {
+		get(t, browser, base+path)
+	}
+	for _, got := range receivedByB {
+		if strings.Contains(got, "a-secret") || strings.Contains(got, "a-csrf") {
+			t.Fatalf("app B received app A's cookie: %q", got)
+		}
+	}
+	if len(receivedByB) != 3 {
+		t.Fatalf("app B saw %d requests: %v", len(receivedByB), receivedByB)
+	}
+}
+
+func get(t *testing.T, client *http.Client, rawURL string) {
+	t.Helper()
+	resp, err := client.Get(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		t.Fatalf("GET %s = %d", rawURL, resp.StatusCode)
+	}
+}
+
+func cookieNames(cookies []*http.Cookie) string {
+	names := make([]string, 0, len(cookies))
+	for _, c := range cookies {
+		names = append(names, c.Name)
+	}
+	return strings.Join(names, ",")
 }

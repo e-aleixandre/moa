@@ -22,24 +22,38 @@ type previewServer struct {
 	Process string `json:"process,omitempty"`
 }
 
-// handlePreviewServers lists listening ports from /proc, without probing them
-// or starting a process. Moa's own listeners and privileged ports are left
-// out; telling an HTTP server from a database is the panel's job.
+// handlePreviewServers lists loopback and wildcard listening ports from
+// /proc, without probing them or starting a process. Moa's own listeners
+// (including the port the request came in on), tailscaled and privileged
+// ports are left out; telling an HTTP server from a database is the panel's
+// job.
 func handlePreviewServers(c *PreviewController) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if runtime.GOOS != "linux" {
 			writeJSON(w, http.StatusOK, map[string]any{"supported": false, "servers": []previewServer{}})
 			return
 		}
-		exclude := map[int]bool{}
-		if c != nil {
-			status := c.Status()
-			exclude[c.moaPort] = true
-			exclude[status.Port] = true
-		}
-		servers := listPreviewServers("/proc", os.Getpid(), exclude)
+		servers := listPreviewServers("/proc", os.Getpid(), previewServersExcluded(r, c))
 		writeJSON(w, http.StatusOK, map[string]any{"supported": true, "servers": servers})
 	}
+}
+
+// previewServersExcluded are Moa's own ports: where it serves, the preview
+// listener, and the port this request arrived on — Moa's public face behind
+// a tailscale serve front such as :8443.
+func previewServersExcluded(r *http.Request, c *PreviewController) map[int]bool {
+	exclude := map[int]bool{}
+	if _, port, err := net.SplitHostPort(r.Host); err == nil {
+		if n, err := strconv.Atoi(port); err == nil {
+			exclude[n] = true
+		}
+	}
+	if c != nil {
+		status := c.Status()
+		exclude[c.moaPort] = true
+		exclude[status.Port] = true
+	}
+	return exclude
 }
 
 type procListener struct {
@@ -66,9 +80,13 @@ func listPreviewServers(procRoot string, ownPID int, exclude map[int]bool) []pre
 			continue
 		}
 		owner := owners[l.inode]
-		if owner.pid == ownPID {
+		if owner.pid == ownPID || owner.name == "tailscaled" {
 			continue
 		}
+		// Only loopback and wildcard listeners: a dev server binds one of
+		// those. A listener on one specific address is something else — the
+		// 100.x ports of tailscale serve speak only HTTPS and answer http://
+		// with 400.
 		var u string
 		var r int
 		switch {
@@ -78,8 +96,6 @@ func listPreviewServers(procRoot string, ownPID int, exclude map[int]bool) []pre
 			// An IPv6-only loopback listener (Vite on Node 18+): localhost
 			// resolves to ::1 as well, 127.0.0.1 would be refused.
 			u, r = "http://localhost:"+strconv.Itoa(l.port), 1
-		case allowedPreviewIP(l.ip):
-			u, r = "http://"+net.JoinHostPort(l.ip.String(), strconv.Itoa(l.port)), 2
 		default:
 			continue
 		}
