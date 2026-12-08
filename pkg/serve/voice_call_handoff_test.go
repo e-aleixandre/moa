@@ -33,8 +33,9 @@ func TestChatGPTPlan_HandoffRoundTripThroughBackendLoop(t *testing.T) {
 		}
 		names = append(names, spec.Name)
 	}
-	if len(names) != len(voice.ToolSpecs()) {
-		t.Fatalf("backend tools = %v, want the voice allowlist", names)
+	// With nothing pending, answer_question and request_tap stay out.
+	if len(names) != len(voice.ToolSpecs())-2 || strings.Contains(strings.Join(names, ","), "answer_question") || strings.Contains(strings.Join(names, ","), "request_tap") {
+		t.Fatalf("backend tools = %v, want the voice allowlist without the pending-only tools", names)
 	}
 	if f.voiceText.systemPrompt() != voice.HandoffInstructions {
 		t.Fatal("backend did not receive the handoff instructions")

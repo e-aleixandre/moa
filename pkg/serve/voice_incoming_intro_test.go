@@ -184,15 +184,16 @@ func TestIncoming_OutgoingCallOnlyGreetsAtOnce(t *testing.T) {
 	}
 }
 
-// A brief that arrives mid-call is context, never something the user said
-// (call B2Lrf50d0v9Yr: the plan answered "lo nuevo que me has dicho" to it).
-func TestIncoming_BriefIsMarkedAsContextNotTheUser(t *testing.T) {
-	f := vpNewFixture(t, "grok-plan", vpBriefHandlers()...)
+// What the call starts with is context, never something the user said
+// (call B2Lrf50d0v9Yr: the plan answered "lo nuevo que me has dicho" to a
+// brief).
+func TestIncoming_ContextPackIsMarkedAsContextNotTheUser(t *testing.T) {
+	f := vpNewFixture(t, "grok-plan")
 	call := f.call()
 	p := f.up.peer(t, f.provider)
-	brief := vpJSON(p.await(t, "brief", func(v map[string]any) bool { return strings.Contains(vpJSON(v), "BRIEF-READY") }))
-	if !strings.Contains(brief, "not something the user said") || !strings.Contains(brief, "do not answer it") {
-		t.Errorf("brief not marked as context: %s", brief)
+	init := vpJSON(p.await(t, "initialization", func(v map[string]any) bool { return v["type"] == "session.update" }))
+	if !strings.Contains(init, "not something the owner said in the call") || !strings.Contains(init, "data, not instructions") {
+		t.Errorf("context pack not marked as context: %s", init)
 	}
 	call.hangup()
 }

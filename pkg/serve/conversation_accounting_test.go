@@ -29,8 +29,8 @@ func TestReadSessionKeepsRepliesCarryingAccountingMetadata(t *testing.T) {
 	appendConversationTestMessage(sess, "costly-ext", "user", "PRICED-EXTENSION", map[string]any{"source": "shell", "request_cost_usd": 0.1})
 
 	readers := map[string]string{
-		"readSession":    voiceResultText(mgr.readSession(sess.ID, sessionReadOptions{limit: 20})),
-		"voice fallback": mgr.voiceFallbackContext(sess.ID, 8000),
+		"readSession":        voiceResultText(mgr.readSession(sess.ID, sessionReadOptions{limit: 20})),
+		"voice context pack": mgr.voiceContextPack(sess.ID).render(8000),
 	}
 	for name, got := range readers {
 		for _, want := range []string{"sin ventas, costes, identidades", "39 sin datos", "las 78 preguntas"} {

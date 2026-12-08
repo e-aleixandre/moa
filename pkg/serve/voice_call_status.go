@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,13 +25,17 @@ type voiceProviderStatus struct {
 }
 
 type voiceStatus struct {
-	Provider     string                `json:"provider"`
-	PaidProvider string                `json:"paid_provider"`
-	BackendModel string                `json:"backend_model"`
-	Default      voice.ProviderID      `json:"default"` // plan an unnamed call uses now; "" when none is signed in
-	Providers    []voiceProviderStatus `json:"providers"`
-	ActiveCalls  int                   `json:"active_calls"`
-	Recent       []voiceUsage          `json:"recent"` // newest first
+	Provider     string `json:"provider"`
+	PaidProvider string `json:"paid_provider"`
+	BackendModel string `json:"backend_model"`
+	// Voice is the ChatGPT-plan voice calls open with; Voices what may be
+	// chosen, default first. Additive.
+	Voice       string                `json:"voice"`
+	Voices      []string              `json:"voices"`
+	Default     voice.ProviderID      `json:"default"` // plan an unnamed call uses now; "" when none is signed in
+	Providers   []voiceProviderStatus `json:"providers"`
+	ActiveCalls int                   `json:"active_calls"`
+	Recent      []voiceUsage          `json:"recent"` // newest first
 	// Calls are the owner-call settings; OwnerCallsPaidProvider is the paid
 	// provider whose cost activating an owner needs accepted when no plan is
 	// signed in ("" with a plan, or with no paid key at all).
@@ -165,6 +170,7 @@ func (m *Manager) ActiveVoiceCalls() int {
 func (r *voiceCallRegistry) status() voiceStatus {
 	cfg := voiceSettings()
 	out := voiceStatus{Provider: cfg.Provider, PaidProvider: cfg.PaidProvider, BackendModel: cfg.BackendModel,
+		Voice: providerVoice(voice.ChatGPTPlan), Voices: append([]string(nil), chatGPTVoices...),
 		Providers: []voiceProviderStatus{}, ActiveCalls: r.mgr.ActiveVoiceCalls(), Recent: r.recentUsage(), Calls: cfg.Calls}
 	if !r.mgr.voicePlanSignedIn() {
 		out.OwnerCallsPaidProvider = r.mgr.ownerCallsPaidProvider()
@@ -196,6 +202,7 @@ func (r *voiceCallRegistry) handleSettings(w http.ResponseWriter, req *http.Requ
 		Provider     *string `json:"provider"`
 		PaidProvider *string `json:"paid_provider"`
 		BackendModel *string `json:"backend_model"`
+		Voice        *string `json:"voice"`
 		// Calls replaces the owner-call settings whole.
 		Calls *core.VoiceCallsConfig `json:"calls"`
 	}
@@ -210,7 +217,11 @@ func (r *voiceCallRegistry) handleSettings(w http.ResponseWriter, req *http.Requ
 		v := strings.TrimSpace(*p)
 		return &v
 	}
-	provider, paid, model := trim(in.Provider), trim(in.PaidProvider), trim(in.BackendModel)
+	provider, paid, model, chosenVoice := trim(in.Provider), trim(in.PaidProvider), trim(in.BackendModel), trim(in.Voice)
+	if chosenVoice != nil && *chosenVoice != "" && !slices.Contains(chatGPTVoices, *chosenVoice) {
+		voiceError(w, http.StatusBadRequest, map[string]any{"error": "invalid_voice"})
+		return
+	}
 	if provider != nil && *provider != "" && *provider != string(voice.ChatGPTPlan) && *provider != string(voice.GrokPlan) {
 		voiceError(w, http.StatusBadRequest, map[string]any{"error": "invalid_provider"})
 		return
@@ -254,10 +265,13 @@ func (r *voiceCallRegistry) handleSettings(w http.ResponseWriter, req *http.Requ
 		if model != nil {
 			v.BackendModel = *model
 		}
+		if chosenVoice != nil {
+			v.Voice = *chosenVoice
+		}
 		if in.Calls != nil {
 			v.Calls = *in.Calls
 		}
-		if v.Provider == "" && v.PaidProvider == "" && v.BackendModel == "" && v.Calls.RingSeconds == 0 && v.Calls.PausedUntil == "" && v.Calls.Hours == nil && v.Calls.QuestionCallMinutes == 0 {
+		if v.Provider == "" && v.PaidProvider == "" && v.BackendModel == "" && v.Voice == "" && v.Calls.RingSeconds == 0 && v.Calls.PausedUntil == "" && v.Calls.Hours == nil && v.Calls.QuestionCallMinutes == 0 {
 			cfg.Voice = nil
 		} else {
 			cfg.Voice = &v

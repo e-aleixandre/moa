@@ -61,8 +61,9 @@ func TestChatGPTPlan_BackendModelIsFixedAtOpen(t *testing.T) {
 	f.backendMu.Lock()
 	models := append([]string(nil), f.backendModels...)
 	f.backendMu.Unlock()
-	if len(models) != 1 {
-		t.Fatalf("call backends built = %v, want exactly 1", models)
+	// One for the brief prepared before the audio opens, one for the call.
+	if len(models) != 2 {
+		t.Fatalf("call backends built = %v, want the brief's and the call's", models)
 	}
 	f.voiceText.mu.Lock()
 	requests := append([]string(nil), f.voiceText.models...)

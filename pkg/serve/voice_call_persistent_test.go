@@ -162,8 +162,9 @@ func TestVoicePersistentBackend_FollowupCorrectionSwitchReturn(t *testing.T) {
 	}
 	f.backendMu.Lock()
 	defer f.backendMu.Unlock()
-	if n := len(f.backendPlans); n != 1 {
-		t.Errorf("provider rebuilt %d times, want one per call", n)
+	// One for the brief prepared before the audio opens, one for the call.
+	if n := len(f.backendPlans); n != 2 {
+		t.Errorf("provider rebuilt %d times, want the brief's and one per call", n)
 	}
 	t.Log("four turns, two book reads, zero rereads")
 }
@@ -197,7 +198,7 @@ func TestVoicePersistentBackend_ContextBound(t *testing.T) {
 	cl := f.call()
 	c := persistentCall(t, f, cl)
 	for i := range 80 {
-		c.runHandoff(context.Background(), "", fmt.Sprintf("bounded-%d", i))
+		testHandoff(c, context.Background(), fmt.Sprintf("bounded-%d", i))
 		b := c.backendConversation()
 		if n := len(persistentWire(core.Request{Messages: b.contextMessages()})); n > voiceBackendHistoryBytes {
 			t.Fatalf("retained history exceeds bound: %d bytes", n)
@@ -230,12 +231,12 @@ func TestVoicePersistentBackend_OversizedExchangePreservesEarlierState(t *testin
 	})
 	cl := f.call()
 	c := persistentCall(t, f, cl)
-	c.runHandoff(context.Background(), "", "first")
-	answer := c.runHandoff(context.Background(), "", strings.Repeat("X", voiceBackendHistoryBytes+1))
+	testHandoff(c, context.Background(), "first")
+	answer := testHandoff(c, context.Background(), strings.Repeat("X", voiceBackendHistoryBytes+1))
 	if !strings.Contains(answer, "context limit") {
 		t.Errorf("oversized exchange not refused: %q", answer)
 	}
-	c.runHandoff(context.Background(), "", "after overflow")
+	testHandoff(c, context.Background(), "after overflow")
 	if sends.Load() != 2 {
 		t.Errorf("provider sends=%d, want 2", sends.Load())
 	}
@@ -383,7 +384,12 @@ func TestVoicePersistentBackend_FailedExchangeIsNotReplayed(t *testing.T) {
 	cl := f.call()
 	c := persistentCall(t, f, cl)
 	for _, req := range []string{"first", "FAILED-REQUEST", "third"} {
-		c.runHandoff(context.Background(), "", req)
+		testHandoff(c, context.Background(), req)
 	}
 	cl.hangup()
+}
+
+// testHandoff runs one handoff whose transcript delta is empty.
+func testHandoff(c *voiceCall, ctx context.Context, request string) string {
+	return c.runHandoff(ctx, voiceJob{handoff: &voice.Event{Kind: voice.EventHandoff, Text: request}})
 }

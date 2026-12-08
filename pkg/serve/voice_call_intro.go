@@ -15,6 +15,9 @@ type callIntro struct {
 	Urgency  string // "urgent" or "normal"
 	Question string // what the user is asked to decide, if anything
 	Test     bool   // a test call: there is nothing to decide
+	// Brief is the caller's own brief (request_call's brief): the call
+	// starts with it at once instead of preparing one.
+	Brief string
 }
 
 // callIntroMax bounds each field that reaches the voice model.
@@ -39,7 +42,7 @@ func incomingIntro(in *callIntro) *callIntro {
 }
 
 func (r *callRequest) intro() *callIntro {
-	return &callIntro{Reason: r.Reason, Urgency: r.Urgency, Question: r.question}
+	return &callIntro{Reason: r.Reason, Urgency: r.Urgency, Question: r.question, Brief: r.brief}
 }
 
 // context is the part of the voice model's initial context that says how

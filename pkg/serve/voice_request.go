@@ -81,6 +81,7 @@ type callRequest struct {
 	QuestionID string           `json:"question_id,omitempty"`
 	provider   voice.ProviderID // fixed when asked: answering never picks another
 	question   string           // the written fallback, what the call is about
+	brief      string           // the caller's brief, if it gave one
 	invite     string           // the iPhones' ringing invitation (Ring), if any
 	why        string
 	call       *voiceCall // the call that answered it, once answered
@@ -141,6 +142,8 @@ type callPlacement struct {
 	// or the escalated question itself.
 	Question   string
 	QuestionID string
+	// Brief is the caller's brief for the voice (request_call), if any.
+	Brief string
 	// Now is the time the policy is read at (allowed hours, pause).
 	Now time.Time
 	// Opened runs while the request holds the line but before anyone can
@@ -268,7 +271,7 @@ func (r *callRequestRegistry) openFor(p callPlacement) (*callRequest, string) {
 	req := &callRequest{
 		ID: id, SessionID: sessionID, OwnerID: own.ID, OwnerName: own.Name,
 		Reason: reason, Urgency: urgency, Level: level, State: crRinging, Created: now,
-		QuestionID: p.QuestionID, provider: provider, question: question, done: make(chan struct{}),
+		QuestionID: p.QuestionID, provider: provider, question: question, brief: p.Brief, done: make(chan struct{}),
 	}
 	req.withdrawCtx, req.withdraw = context.WithCancelCause(context.Background())
 	r.live[req.ID] = req

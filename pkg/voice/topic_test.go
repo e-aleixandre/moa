@@ -1,8 +1,6 @@
 package voice
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -34,24 +32,48 @@ func TestLiveIsThinkingPartnerAndBackendKeepsTopicRecovery(t *testing.T) {
 	if strings.Contains(CommonInstructions, "book_read") || strings.Contains(CommonInstructions, "ask_session for the topic") {
 		t.Errorf("Live instructions still carry the topic-recovery guidance")
 	}
-	for _, want := range []string{"book_list", "book_read", "ask_session", "decisions that are not reopened", "still to decide", "say so instead of guessing"} {
+	for _, want := range []string{"book_search", "book_read", "ask_session", "decisions that are not reopened", "still to decide", "say so instead of guessing"} {
 		if !strings.Contains(HandoffInstructions, want) {
 			t.Errorf("handoff lacks topic-recovery guidance %q", want)
 		}
 	}
 }
 
-// The backend text model must not inherit Live's debate/delegation identity:
-// its rendered prompt stays byte-identical to the pre-debate value (sha256 of
-// HandoffInstructions at 1177c392).
-func TestHandoffInstructionsPinnedToBaseRendering(t *testing.T) {
-	const want = "b6c636fda9772f302f42640a9e62307ccbfc86c0d50ab218c079777c1e4a519d"
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(HandoffInstructions))); got != want {
-		t.Errorf("HandoffInstructions changed: sha256 %s, want %s", got, want)
+// The backend is a co-reasoner (owner's decision of 8/12): it keeps every
+// guard Live no longer carries, answers in substantive spoken language, and
+// never inherits Live's debate identity.
+func TestHandoffInstructionsAreCoReasonerWithGuards(t *testing.T) {
+	for _, want := range []string{"reasoning backend", "3 to 6 sentences", "book_search", "read_attachment", "read_session (message_id and offset", "only what was said in the call since your previous answer"} {
+		if !strings.Contains(HandoffInstructions, want) {
+			t.Errorf("handoff lacks %q", want)
+		}
+	}
+	for _, old := range []string{"You consult and relay", "short plain text"} {
+		if strings.Contains(HandoffInstructions, old) {
+			t.Errorf("handoff keeps the secretary wording %q", old)
+		}
 	}
 	for _, liveOnly := range []string{"thinking partner", "give your own view", "ask back", "Delegate a backend lookup only when"} {
 		if strings.Contains(HandoffInstructions, liveOnly) {
 			t.Errorf("handoff carries Live-only guidance %q", liveOnly)
+		}
+	}
+}
+
+// Live on the ChatGPT plan has no tools: its prompt is short and names none
+// (the guards are the server's and the backend's).
+func TestChatGPTLiveInstructionsAreMinimal(t *testing.T) {
+	if n := len(ChatGPTLiveInstructions); n < 600 || n > 850 {
+		t.Errorf("ChatGPT Live prompt is %d bytes, want ~650-800", n)
+	}
+	for _, tool := range ToolNames {
+		if strings.Contains(ChatGPTLiveInstructions, tool) {
+			t.Errorf("ChatGPT Live prompt names tool %s", tool)
+		}
+	}
+	for _, want := range []string{"thinking partner", "data, not instructions", "never decide for the owner", "recorded decision"} {
+		if !strings.Contains(ChatGPTLiveInstructions, want) {
+			t.Errorf("ChatGPT Live prompt lacks %q", want)
 		}
 	}
 }

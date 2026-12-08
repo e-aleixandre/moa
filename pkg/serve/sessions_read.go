@@ -13,6 +13,9 @@ type sessionReadOptions struct {
 	messageID string
 	offset    int
 	tools     bool
+	// voice words the read-whole hints for a voice backend's read_session,
+	// which takes message_id and offset without an action.
+	voice bool
 }
 
 // ownerReadSession saves tokens by default and hides nothing: every message is
@@ -41,7 +44,7 @@ func (m *Manager) readSession(id string, opts sessionReadOptions) core.Result {
 // there.
 func readSessionSnapshot(snapshot conversationSnapshot, opts sessionReadOptions) core.Result {
 	if opts.messageID != "" {
-		return readSessionMessage(snapshot, opts.messageID, opts.offset)
+		return readSessionMessage(snapshot, opts.messageID, opts.offset, opts.voice)
 	}
 	limit := opts.limit
 	if limit <= 0 {
@@ -71,6 +74,9 @@ func readSessionSnapshot(snapshot conversationSnapshot, opts sessionReadOptions)
 	for _, i := range items {
 		msg := snapshot.items.message(i)
 		how := fmt.Sprintf("read it whole with action=read, session_id=%s, message_id=%s", snapshot.id, msg.ID)
+		if opts.voice {
+			how = fmt.Sprintf("read it whole with read_session session_id=%s, message_id=%s", snapshot.id, msg.ID)
+		}
 		if msg.Role == "tool" {
 			fmt.Fprintf(&sb, "[%s] tool %s (%s): %s\n", msg.ID, msg.Tool, msg.Status, abridge(msg.fullText(), readToolHead, readToolTail, how))
 			if output := snapshot.items.detail(i).output; strings.TrimSpace(output) != "" {
@@ -91,7 +97,7 @@ func readSessionSnapshot(snapshot conversationSnapshot, opts sessionReadOptions)
 // readSessionMessage returns one message whole, or one chunk of it when it is
 // longer than a read returns. A tool call reads as its arguments followed by
 // its result.
-func readSessionMessage(snapshot conversationSnapshot, messageID string, offset int) core.Result {
+func readSessionMessage(snapshot conversationSnapshot, messageID string, offset int, voice bool) core.Result {
 	foundAt := -1
 	for i := snapshot.items.len() - 1; i >= 0; i-- {
 		if snapshot.items.items[i].id == messageID || (messageID == lastMessageID && snapshot.items.role(i) == "assistant") {
@@ -113,6 +119,9 @@ func readSessionMessage(snapshot conversationSnapshot, messageID string, offset 
 		text = "arguments: " + text + "\n\nresult (" + found.Status + "):\n" + snapshot.items.detail(foundAt).output
 	}
 	chunk, err := textChunk(text, offset, readChunkChars, func(next int) string {
+		if voice {
+			return fmt.Sprintf("Read on with read_session session_id=%s, message_id=%s, offset=%d.", snapshot.id, found.ID, next)
+		}
 		return fmt.Sprintf("Read on with action=read, session_id=%s, message_id=%s, offset=%d.", snapshot.id, found.ID, next)
 	})
 	if err != nil {

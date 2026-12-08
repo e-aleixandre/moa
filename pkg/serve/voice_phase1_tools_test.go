@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -67,7 +66,18 @@ func TestVoiceTools_Allowlist(t *testing.T) {
 				v := p.await(t, "provider initialization", func(v map[string]any) bool { return v["type"] == "session.update" || v["type"] == "session.start" })
 				body = vpJSON(v)
 			}
-			for _, name := range []string{"book_list", "book_read", "read_session", "ask_session", "pass_to_session", "answer_question", "request_tap", "end_call"} {
+			want := []string{"book_search", "book_list", "book_read", "read_session", "read_attachment", "ask_session", "pass_to_session", "answer_question", "request_tap", "end_call"}
+			if provider == "chatgpt-plan" {
+				// The backend gets answer_question and request_tap only
+				// while the session waits for something (nothing here).
+				want = []string{"book_search", "book_list", "book_read", "read_session", "read_attachment", "ask_session", "pass_to_session", "end_call"}
+				for _, name := range []string{"answer_question", "request_tap"} {
+					if strings.Contains(body, `"name":"`+name+`"`) {
+						t.Errorf("pending-only tool %s offered with nothing pending", name)
+					}
+				}
+			}
+			for _, name := range want {
 				if !strings.Contains(body, `"name":"`+name+`"`) {
 					t.Errorf("missing tool %s", name)
 				}
@@ -91,11 +101,15 @@ func TestVoiceTools_CommonInstructionsTreatReadsAsDataAndAskAloud(t *testing.T) 
 			p := f.up.peer(t, provider)
 			observed := map[string]string{}
 			if provider == "chatgpt-plan" {
-				observed["voice initial POST"] = ""
+				// Live has no tools on the plan (owner's decision of 8/12):
+				// its prompt is the minimal one and the guards live in the
+				// backend's, checked below as the backend actually got it.
 				requests, _, _ := f.up.snapshot()
 				for _, request := range requests {
 					if request.origin == "chatgpt.com" && request.path == "/backend-api/wham/realtime/calls" {
-						observed["voice initial POST"] = string(request.body)
+						if body := string(request.body); strings.Contains(body, "pass_to_session") || !strings.Contains(body, "thinking partner on a one-to-one voice call") {
+							t.Errorf("ChatGPT Live prompt is not the minimal one")
+						}
 					}
 				}
 				vpReadControl(t, f, p)
@@ -563,45 +577,26 @@ func TestVoiceTools_NoPermissionOrSecretSurface(t *testing.T) {
 		})
 	}
 }
-func TestVoiceCall_BriefAsyncFallbackFirstAndCharacterBudget(t *testing.T) {
-	gate := make(chan struct{})
-	var release sync.Once
-	defer release.Do(func() { close(gate) })
-	started := make(chan struct{}, 1)
-	brief := strings.Repeat("á😀", 1500)
-	h := func(ctx context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
-		select {
-		case started <- struct{}{}:
-		default:
-		}
-		select {
-		case <-gate:
-			return simpleResponse(brief), nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	f := vpNewFixture(t, "grok-plan", h)
+
+// Without a brief Live starts with the Context Pack itself, cut by priority
+// within its character budget, and the session is never asked for anything.
+func TestVoiceCall_PackFallbackFirstAndCharacterBudget(t *testing.T) {
+	f := vpNewFixture(t, "grok-plan")
 	f.appendUser("FALLBACK-CONTEXT")
+	appendConversationTestMessage(f.sess, "a-long", "assistant", "REPORT-START "+strings.Repeat("á😀", 3000), nil)
+	before := f.prov.calls.Load()
 	c := f.call()
 	p := f.up.peer(t, f.provider)
-	select {
-	case <-started:
-	case <-time.After(vpDeadline):
-		t.Fatal("session never received async brief request")
+	init := vpJSON(p.await(t, "initialization", func(v map[string]any) bool { return v["type"] == "session.update" }))
+	if !strings.Contains(init, "REPORT-START") || !strings.Contains(init, "voice_context_pack") {
+		t.Fatal("voice did not start with the Context Pack")
 	}
-	init := p.await(t, "fallback initialization", func(v map[string]any) bool { return v["type"] == "session.update" })
-	if !strings.Contains(vpJSON(init), "FALLBACK-CONTEXT") {
-		t.Fatal("voice did not start with fallback before brief")
-	}
-	release.Do(func() { close(gate) })
-	injected := p.await(t, "hot brief injection", func(v map[string]any) bool {
-		return strings.Contains(vpJSON(v), "á😀")
-	})
-	raw := vpJSON(injected)
-	chars := strings.Count(raw, "á") + strings.Count(raw, "😀")
-	if !json.Valid([]byte(raw)) || strings.Contains(raw, "�") || chars > f.limits.briefChars || chars < 800 {
-		t.Fatal("brief not bounded by configured character budget")
+	pack, _ := between(init, "voice_context_pack", "/voice_context_pack")
+	if chars := len([]rune(pack)); chars > f.limits.briefChars+40 || strings.Contains(pack, "�") {
+		t.Fatalf("pack not bounded by the configured budget: %d chars", chars)
 	}
 	c.hangup()
+	if f.prov.calls.Load() != before {
+		t.Fatal("the session was asked for something at call start")
+	}
 }

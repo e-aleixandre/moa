@@ -208,7 +208,7 @@ func TestVoiceHandoff_AppendFailureLoggedWithoutReplay(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			defer slog.SetDefault(old)
 			up := &failingHandoffReturn{}
-			c := &voiceCall{id: "local-call", provider: voice.ChatGPTPlan, up: up, workCtx: context.Background(), work: make(chan voiceJob, 1), limits: VoiceCallLimits{Teardown: time.Second}, handoffs: map[string]*string{}}
+			c := &voiceCall{id: "local-call", provider: voice.ChatGPTPlan, up: up, workCtx: context.Background(), handoffCtx: context.Background(), work: make(chan voiceJob, 1), limits: VoiceCallLimits{Teardown: time.Second}, handoffs: map[string]*string{}}
 			key, _ := c.claimHandoff("PRIVATE-DELEGATION")
 			c.storeHandoff(key, "PRIVATE-ANSWER")
 			job := voiceJob{handoff: &voice.Event{ItemID: "PRIVATE-DELEGATION"}, handoffKey: key, replay: true}

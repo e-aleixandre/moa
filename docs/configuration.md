@@ -62,6 +62,7 @@ Global config only; also set from **Settings › Voice** in `moa serve`.
 | `voice.provider` | string | Plan a call uses: `chatgpt-plan` or `grok-plan` (default: ChatGPT, then Grok). Never a paid provider |
 | `voice.paid_provider` | string | Paid provider offered, on a tap, when the plan fails: `openai-live-api` or `xai-api` (default: the plan's own) |
 | `voice.backend_model` | string | Model that works for the call (default `gpt-6-sol`) |
+| `voice.voice` | string | Voice of ChatGPT-plan calls: `cove` or `sol` (default `cove`) |
 
 ### Paths & sandbox
 

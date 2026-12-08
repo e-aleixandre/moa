@@ -211,6 +211,7 @@ type VoiceConfig struct {
 	Provider     string           `json:"provider,omitempty"`      // plan used by default: "chatgpt-plan" or "grok-plan". Empty = ChatGPT, then Grok.
 	PaidProvider string           `json:"paid_provider,omitempty"` // paid alternative offered when the plan fails: "xai-api" or "openai-live-api". Empty = the plan's own provider.
 	BackendModel string           `json:"backend_model,omitempty"` // model behind ChatGPT-plan handoffs and Live delegation. Empty = DefaultVoiceBackendModel.
+	Voice        string           `json:"voice,omitempty"`         // ChatGPT-plan voice ("cove" or "sol"). Empty = cove.
 	Calls        VoiceCallsConfig `json:"calls,omitzero"`          // calls owners start (request_call): ring time, pause and allowed hours.
 }
 

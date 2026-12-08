@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,13 +27,14 @@ type VoiceCallLimits struct {
 	Teardown time.Duration
 	// BufferedBytes bounds the audio queued towards the client.
 	BufferedBytes int
-	// BriefChars bounds, in Unicode characters, the fallback context a call
-	// starts with and the brief injected later.
+	// BriefChars bounds, in Unicode characters, the context Live starts
+	// with when no brief could be prepared (the Context Pack, cut by
+	// priority).
 	BriefChars int
 }
 
 func (l VoiceCallLimits) withDefaults() VoiceCallLimits {
-	d := VoiceCallLimits{Grace: 10 * time.Second, Maximum: 60 * time.Minute, Minutes: 8 * time.Second, Teardown: 2 * time.Second, BufferedBytes: voice.MaxPendingOutputAudio, BriefChars: 8000}
+	d := VoiceCallLimits{Grace: 10 * time.Second, Maximum: 60 * time.Minute, Minutes: 15 * time.Second, Teardown: 2 * time.Second, BufferedBytes: voice.MaxPendingOutputAudio, BriefChars: 12000}
 	if l.Grace > 0 {
 		d.Grace = l.Grace
 	}
@@ -90,6 +92,19 @@ var voiceProviders = map[voice.ProviderID]struct {
 	voice.XAIAPI:        {"xai", "eve", voice.Billing{Kind: "per_minute", USDPerMinute: 0.08}},
 	voice.ChatGPTPlan:   {"openai", "cove", voice.Billing{Kind: "plan_unverified"}},
 	voice.OpenAILiveAPI: {"openai", "marin", voice.Billing{Kind: "per_minute", USDPerMinute: 0.05}},
+}
+
+// chatGPTVoices are the ChatGPT-plan voices Settings offer, default first:
+// Cove is the one measured working on the plan, Sol the ChatGPT app's voice.
+var chatGPTVoices = []string{"cove", "sol"}
+
+// providerVoice is the voice a call of p opens with: the ChatGPT-plan voice
+// chosen in Settings when it is one offered, else the provider's own.
+func providerVoice(p voice.ProviderID) string {
+	if p == voice.ChatGPTPlan && slices.Contains(chatGPTVoices, voiceSettings().Voice) {
+		return voiceSettings().Voice
+	}
+	return voiceProviders[p].voice
 }
 
 // pairedPaid is the explicit paid choice offered when a plan fails.

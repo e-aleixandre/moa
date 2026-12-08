@@ -123,6 +123,33 @@ func (t *Transcript) Tail(maxChars int) string {
 	return strings.Join(lines, "\n")
 }
 
+// Since renders the record from entry from on, like Tail (oldest first,
+// newest kept within maxChars). next is where the following delta starts: the
+// first entry still unfinished, so a caption that grows after this read is
+// given again whole, or the end of the record.
+func (t *Transcript) Since(from, maxChars int) (text string, next int) {
+	from = min(max(from, 0), len(t.entries))
+	next = len(t.entries)
+	for i := from; i < len(t.entries); i++ {
+		if !t.entries[i].Final && t.entries[i].StartMS == nil {
+			next = i
+			break
+		}
+	}
+	part := Transcript{entries: t.entries[from:]}
+	return part.Tail(maxChars), next
+}
+
+// Spoke reports whether role said anything in the call.
+func (t *Transcript) Spoke(role string) bool {
+	for _, e := range t.entries {
+		if e.Role == role && strings.TrimSpace(e.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Markdown renders the record literally, in arrival order, with Live
 // intervals when the provider gave them.
 func (t *Transcript) Markdown() string {

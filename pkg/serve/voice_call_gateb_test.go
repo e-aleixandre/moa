@@ -117,7 +117,7 @@ func TestVoiceCall_NoEffectAfterHangup(t *testing.T) {
 	}()
 	c.await("ended", func(v map[string]any) bool { return v["type"] == "ended" })
 	p.await(t, "minutes request", func(v map[string]any) bool {
-		return v["type"] == "conversation.item.create" && strings.Contains(vpJSON(v), "Call end_call with what was decided")
+		return v["type"] == "conversation.item.create" && strings.Contains(vpJSON(v), "Call end_call with the topics discussed")
 	})
 	late := map[string]map[string]any{
 		"late-pass":     {"name": "pass_to_session", "args": map[string]any{"summary": "WORK-AFTER-USER-HUNG-UP"}},

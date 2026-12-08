@@ -2,16 +2,13 @@ package serve
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/e-aleixandre/moa/pkg/core"
 )
 
 func reviewVoiceInstructions(t *testing.T, f *vpFixture) string {
@@ -46,77 +43,6 @@ func TestReviewVoice_ChatGPTIncomingInstructionsWaitWithoutSilenceRule(t *testin
 	call.hangup()
 	if strings.Contains(instructions, "If they say nothing for about two seconds, speak anyway") {
 		t.Fatal("RED: final ChatGPT incoming instructions tell it to speak after two seconds of silence, contrary to 17/10 wait-for-hello exception")
-	}
-}
-
-func TestReviewVoice_LateBriefWireRetainsContext(t *testing.T) {
-	for _, provider := range vpAllProviders {
-		t.Run(provider, func(t *testing.T) {
-			gate := make(chan struct{})
-			started := make(chan struct{}, 1)
-			var once sync.Once
-			release := func() { once.Do(func() { close(gate) }) }
-			defer release()
-			brief := "LATE-BRIEF-START: " + strings.Repeat("dato ", 120) + " LATE-BRIEF-END"
-			h := func(ctx context.Context, _ core.Request) (<-chan core.AssistantEvent, error) {
-				select {
-				case started <- struct{}{}:
-				default:
-				}
-				select {
-				case <-gate:
-					return simpleResponse(brief), nil
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-			}
-			limits := vpDefaultLimits()
-			limits.grace = 3 * time.Second
-			f := vpNewFixtureWithLimits(t, provider, limits, append([]mockHandler{h}, vpBriefHandlers()...)...)
-			f.appendUser("CONTEXTO-ES: Seguimos esta conversación en español.")
-			call := f.call()
-			p := f.up.peer(t, provider)
-			select {
-			case <-started:
-			case <-time.After(vpDeadline):
-				t.Fatal("brief never started")
-			}
-			if provider == "chatgpt-plan" {
-				initial := reviewVoiceInstructions(t, f)
-				for _, want := range []string{"CONTEXTO-ES", "in the language of the recent conversation", "in that language", "No summary"} {
-					if !strings.Contains(initial, want) {
-						t.Fatalf("initial instructions lack %q", want)
-					}
-				}
-			}
-			// This is a scripted provider transcript, not semantic audio QA.
-			p.assistant(t, "greeting", "Hola, soy moa, dime.", true)
-			call.await("greeting ingested before late brief", func(v map[string]any) bool {
-				return v["type"] == "transcript" && v["role"] == "assistant" && strings.Contains(vpJSON(v), "Hola, soy moa")
-			})
-			release()
-			last := p.await(t, "last chunk of late brief", func(v map[string]any) bool { return strings.Contains(vpJSON(v), "LATE-BRIEF-END") })
-			all := vpJSON(p.snapshot())
-			for _, want := range []string{"LATE-BRIEF-START", "LATE-BRIEF-END", "not something the user said", "do not answer it"} {
-				if !strings.Contains(all, want) {
-					t.Errorf("late context missing %q", want)
-				}
-			}
-			switch provider {
-			case "chatgpt-plan":
-				t.Logf("late brief envelope=%s; type=%v role=%v channel=%v (no provider semantics emulated)", vpJSON(last), last["type"], last["role"], last["channel"])
-			case "openai-live-api":
-				if last["type"] != "session.thinking.append" {
-					t.Errorf("late Live context = %s", vpJSON(last))
-				}
-			default:
-				item, _ := last["item"].(map[string]any)
-				if item["role"] != "system" {
-					t.Errorf("late realtime context = %s", vpJSON(last))
-				}
-			}
-			call.hangup()
-		})
 	}
 }
 
