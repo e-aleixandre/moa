@@ -16,7 +16,7 @@ import { MOTION, prefersReducedMotion } from "./motion.js";
 // Only touches starting at the edge qualify: anywhere else the horizontal axis
 // belongs to the content (code blocks, tables, the sibling rail).
 
-const EDGE_ZONE = 24; // px from the left edge where a back gesture may start
+export const EDGE_ZONE = 24; // px from the left edge where a back gesture may start
 const BEGIN_THRESHOLD = 12; // px of rightward travel before the drag begins
 const VERTICAL_SLOP = 12; // px of vertical travel that abandons the gesture
 const BACK_FRACTION = 0.35; // fraction of the width past which release goes back

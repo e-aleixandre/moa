@@ -1,5 +1,5 @@
 import { createPortal } from 'preact/compat';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, FileImage, FileText, Info, Loader2, Maximize2, Minimize2, MoreHorizontal, PencilLine, RotateCw, Search, Send, Share2, X } from 'lucide-preact';
 import { useStore } from '../../hooks/useStore.js';
 import { usePresence } from '../../hooks/usePresence.js';
@@ -68,6 +68,8 @@ function OriginName({ origin }) {
 // the palette. The conversation it shows is the one whose entry was clicked
 // (slice.ownerSessionId); changing focus never switches it. Expanding is modal,
 // and mobile is a full-screen modal.
+import { useEdgeSwipeBack, EDGE_ZONE } from '../../hooks/useEdgeSwipeBack.js';
+
 export function ArtifactsDrawer() {
   const slice = useStore(artifactsSlice);
   const isMobile = useStore((s) => s.isMobile);
@@ -93,6 +95,22 @@ export function ArtifactsDrawer() {
   const artifact = currentArtifact(slice);
   const position = artifactPosition(slice.items, slice.fileId);
   const swipeStart = useRef(null);
+  // Swipe from the left edge to go back, like every pushed screen on the phone:
+  // to the list from a reader opened from it, otherwise out of the drawer. The
+  // header's own back stays the accessible path.
+  const swipedOut = useRef(false);
+  const edgeBack = useEdgeSwipeBack({
+    onBack: () => {
+      swipedOut.current = true;
+      if (fromList) backToArtifactsList();
+      else closeArtifacts();
+    },
+  });
+  const panelRef = useCallback((el) => {
+    panel.current = el;
+    edgeBack.screenRef.current = el;
+  }, [edgeBack.screenRef]);
+  useEffect(() => { if (open) swipedOut.current = false; }, [open]);
   const activeTouchPointers = useRef(new Set());
   // Notes on the document being read go to the conversation that delivered it:
   // the session in the artifact's own URL (a subagent's file lives in its parent).
@@ -248,6 +266,9 @@ export function ArtifactsDrawer() {
   const onPointerDown = (event) => {
     // A drag on a player's scrubber or volume is the player's, not navigation.
     if (event.pointerType !== 'touch' || dn.areaMode || event.target.closest('.af-image-wrap.is-zoomed, .mv-stage, .mv-pdf')) return;
+    // The left edge is the back gesture's (useEdgeSwipeBack), not a swipe to
+    // the neighbouring artifact.
+    if (event.clientX - panel.current.getBoundingClientRect().left <= EDGE_ZONE) return;
     activeTouchPointers.current.add(event.pointerId);
     // A pinch belongs to the image zoomer, never to collection navigation.
     if (activeTouchPointers.current.size !== 1) {
@@ -297,9 +318,10 @@ export function ArtifactsDrawer() {
 
   const panelNode = (
     <aside
-      ref={panel}
+      ref={panelRef}
+      {...(isMobile ? edgeBack.swipeBind : {})}
       tabIndex={modal ? -1 : undefined}
-      class={`af-drawer af-drawer-${slice.view}${surfaceHidden ? ' is-surface-hidden' : ''}${isMobile ? ' is-mobile' : ''}${slice.expanded ? ' is-expanded' : ''}${presence.leaving ? ' is-leaving' : ''}`}
+      class={`af-drawer af-drawer-${slice.view}${surfaceHidden ? ' is-surface-hidden' : ''}${isMobile ? ' is-mobile' : ''}${slice.expanded ? ' is-expanded' : ''}${presence.leaving ? ' is-leaving' : ''}${swipedOut.current && presence.leaving ? ' is-swiped' : ''}`}
       role={modal ? 'dialog' : 'region'}
       aria-modal={modal || undefined}
       aria-label={originLabel(origin, list ? 'Artifacts' : artifact?.title || 'Artifact')}

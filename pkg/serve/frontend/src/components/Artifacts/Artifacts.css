@@ -164,6 +164,7 @@
   animation: af-push var(--motion-base) var(--motion-ease);
 }
 .af-drawer.is-leaving { animation: af-exit var(--motion-exit-fast) var(--motion-ease-exit) forwards; pointer-events: none; }
+.af-drawer.is-mobile.is-leaving.is-swiped { animation: none; opacity: 0; }
 .af-drawer.is-mobile.is-leaving { animation-name: af-push-out; animation-duration: var(--motion-exit-base); }
 
 @media (min-width: 1280px) {

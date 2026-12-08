@@ -65,3 +65,13 @@ test('only the field being edited keeps the drag; an unfocused field does not', 
   expect(sheetDragBlocked(node({}, editor), sheet, auto, editor)).toBe(true);
   expect(sheetDragBlocked(node({ tagName: 'BUTTON' }, sheet), sheet, auto, input)).toBe(false);
 });
+
+test('a viewer only starts a dismiss drag from its top band', async () => {
+  const { viewerGrabStarts } = await import('./dismiss-gesture.js');
+  expect(viewerGrabStarts(60, 0, 120)).toBe(true);
+  expect(viewerGrabStarts(120, 0, 120)).toBe(true);
+  expect(viewerGrabStarts(121, 0, 120)).toBe(false);
+  // The band is measured from the surface, not from the screen.
+  expect(viewerGrabStarts(300, 200, 120)).toBe(true);
+  expect(viewerGrabStarts(400, 200, 120)).toBe(false);
+});

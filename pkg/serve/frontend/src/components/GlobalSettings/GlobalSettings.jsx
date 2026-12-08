@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import {
   KeyRound, Laptop, MonitorSmartphone, QrCode, Smartphone, Tablet,
@@ -39,6 +39,7 @@ import { voiceValue, planOptions, paidOptions, usageLine, backendModelChoices, b
 import { providersValue } from "./providers-model.js";
 import { useProviderStatus } from "../../data/providers.js";
 import { formatUsd, normalizeKeepAlive } from "./keepalive-model.js";
+import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
 import "./GlobalSettings.css";
 
 // GlobalSettings — the device-wide settings sheet.
@@ -1187,6 +1188,13 @@ export function GlobalSettings({
   const titleRef = useRef(null);
   // The dialog box itself: the Tab trap needs its bounds to know what is inside.
   const sheetRef = useRef(null);
+  // On the phone this is still a bottom sheet (until Settings becomes a place),
+  // so it swipes down to dismiss like every other one.
+  const dismiss = useSheetDismiss({ onClose: () => onClose?.() });
+  const panelRef = useCallback((el) => {
+    sheetRef.current = el;
+    dismiss.sheetRef.current = el;
+  }, [dismiss.sheetRef]);
   const sub = page !== "root";
   // `providerFocus.seq` re-pushes the page even when Settings was left on it.
   // Reopening Settings starts from where it was asked to, not from a stale subpage.
@@ -1287,10 +1295,11 @@ export function GlobalSettings({
 
   const sheet = (
     <div class={`zl-set-host${inline ? " is-inline" : ""}`}>
-      <div class="zl-set-scrim" onClick={() => onClose?.()} />
+      <div class="zl-set-scrim" ref={dismiss.veilRef} onClick={() => onClose?.()} />
       <div
         class={`zl-set${phone ? " is-phone" : ""}`}
-        ref={sheetRef}
+        ref={panelRef}
+        {...(phone ? dismiss.dragBind : {})}
         role="dialog"
         aria-label="Settings"
         aria-modal="true"

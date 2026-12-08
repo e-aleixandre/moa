@@ -71,3 +71,11 @@ export function sheetDragBlocked(target, root, styleOf, focused = null) {
 function isEditable(el) {
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || !!el.isContentEditable;
 }
+
+// viewerGrabStarts — a full-screen viewer (file, live preview) closes by a drag
+// down from its top band only: below it the surface belongs to the content (a
+// zoomed image, an iframe). `top` is the surface's top edge in the same
+// coordinates as `touchY`.
+export function viewerGrabStarts(touchY, top, band) {
+  return touchY - top <= band;
+}

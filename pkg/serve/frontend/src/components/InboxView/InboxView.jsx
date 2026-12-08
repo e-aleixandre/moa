@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ArrowRight } from "lucide-preact";
 import { registerOverlay } from "../../data/overlays.js";
+import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
 import { api } from "../../data/api.js";
 import { deriveModelSpecs } from "../../data/selectors.js";
 import { defaultModelSpec } from "../CommandPalette/command-palette-model.js";
@@ -437,6 +438,8 @@ export function InboxView({
     setStep("route");
     setOverride(null);
   };
+  // The decision sheet swipes down to dismiss from anywhere on it.
+  const dismiss = useSheetDismiss({ onClose: close });
 
   const open = (c) => {
     if (!c.pending && c.event.state === "routed" && c.routedToAvailable) {
@@ -527,8 +530,14 @@ export function InboxView({
       {body}
       {sheetOpen && (
         <>
-          <div class="zi-scrim" onClick={close} />
-          <div class="zi-sheet" role="dialog" aria-label={decideTitle(card, step)}>
+          <div class="zi-scrim" ref={dismiss.veilRef} onClick={close} />
+          <div
+            class={`zi-sheet${dismiss.dragging ? " is-drag" : ""}`}
+            role="dialog"
+            aria-label={decideTitle(card, step)}
+            ref={dismiss.sheetRef}
+            {...dismiss.dragBind}
+          >
             <span class="zi-grab" aria-hidden="true" />
             <Head
               title={decideTitle(card, step)}

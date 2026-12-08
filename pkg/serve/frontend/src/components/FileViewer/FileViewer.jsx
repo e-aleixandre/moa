@@ -115,6 +115,7 @@ export function FileViewer({ open = true, name, mime, url, size, onClose }) {
       onClose={onClose}
       title={name}
       ariaLabel={`Preview ${name}`}
+      viewer
       class={`file-viewer-sheet${expanded ? ' is-expanded' : ''}`}
     >
       <div class="file-viewer-toolbar">

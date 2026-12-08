@@ -804,18 +804,7 @@ button.zl-group.is-proj:focus-visible {
   .zl-order-item:hover { background: var(--zl-hi); }
 }
 
-/* ── The phone's row actions: a bottom sheet from a long press ────────────
-   The generic Sheet is a centred modal; this one sits on the bottom edge,
-   where the thumb is, and clears the home indicator. */
-.sheet-overlay:has(.rs-sheet) {
-  align-items: flex-end;
-  padding: 0;
-}
-.sheet.rs-sheet {
-  max-width: none;
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  padding-bottom: env(safe-area-inset-bottom);
-}
+/* ── The phone's row actions (a long press) ──────────────────────────────── */
 .rs-actions { display: flex; flex-direction: column; padding: 4px 8px 8px; }
 .rs-action {
   display: flex;

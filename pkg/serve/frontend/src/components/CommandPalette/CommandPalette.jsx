@@ -8,6 +8,7 @@ import {
 import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
 import { usePresence } from "../../hooks/usePresence.js";
+import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
 import { MOTION } from "../../hooks/motion.js";
 import { api } from "../../data/api.js";
 import { closePalette } from "../../data/palette.js";
@@ -223,6 +224,9 @@ export function CommandPalette({
   const isMobile = context === "mobile";
   const presence = usePresence(open, isMobile ? MOTION.exitBase : MOTION.exitFast);
   const leaving = presence.leaving ? " is-leaving" : "";
+  // The phone sheet swipes down to dismiss from anywhere on it; a focused field
+  // keeps its own touches (caret, selection).
+  const dismiss = useSheetDismiss({ onClose });
   // Subscribed while MOUNTED, not while open: the rows must stay on the sheet
   // as it leaves, or the list empties one frame before the surface goes.
   const live = useStore((s) => (presence.mounted ? s : null));
@@ -1324,9 +1328,11 @@ export function CommandPalette({
   // the "create" step before closing (see onKeyDown above).
   if (isMobile) {
     return (
-      <div class={`pal-veil pal-veil-mobile${leaving}`} onClick={onVeil}>
+      <div class={`pal-veil pal-veil-mobile${leaving}`} onClick={onVeil} ref={dismiss.veilRef}>
         <div
-          class={`m-sheet${leaving}`}
+          class={`m-sheet${leaving}${dismiss.dragging ? " is-drag" : ""}`}
+          ref={dismiss.sheetRef}
+          {...dismiss.dragBind}
           role="dialog"
           aria-modal="true"
           aria-label={sharing ? "Put the shared item in a conversation" : "Command palette"}

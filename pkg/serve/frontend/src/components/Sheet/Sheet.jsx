@@ -1,11 +1,17 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useCallback, useEffect, useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { X } from "lucide-preact";
 import { useSheetLayer } from "../../hooks/useSheetLayer.js";
 import { useStore } from "../../hooks/useStore.js";
 import { usePresence } from "../../hooks/usePresence.js";
 import { MOTION } from "../../hooks/motion.js";
+import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
+import { viewerGrabStarts } from "../../data/dismiss-gesture.js";
 import "./Sheet.css";
+
+// px from the top of a full-screen surface (safe area, head, toolbar) where a
+// swipe down starts the dismiss.
+const VIEWER_GRAB_BAND = 120;
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -23,6 +29,15 @@ const FOCUSABLE_SELECTOR =
 // the installed app, and every Sheet already closes through Escape, its X or
 // the backdrop.
 //
+// On the phone the chassis is the bottom sheet every other mobile sheet has
+// (MobileSheet): anchored at the bottom with a grabber, and a swipe down from
+// anywhere on it dismisses (hooks/useSheetDismiss.js), leaving the scrolling
+// body its own gestures. `viewer` marks a full-screen surface (file viewer,
+// image lightbox) and `page` the live preview: they keep their own full-bleed
+// layout and close by dragging down from the top band only, because the rest
+// of the surface belongs to the content (a pinch-zoomed image, an iframe).
+// The desktop keeps the centred modal.
+//
 // The overlay is PORTALLED to <body>. `.sheet-overlay` is position:fixed with
 // --z-sheet (200), above the composer/dock's --z-overlay (100), but z-index is
 // only comparable inside the same stacking context: rendered in place, a Sheet
@@ -31,7 +46,7 @@ const FOCUSABLE_SELECTOR =
 // so the browser painted those on top of it regardless of z-index. Escaping to
 // <body> puts the overlay in the root stacking context, where --z-sheet
 // actually wins.
-export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabelAttr, children, class: className, page = false, ...rest }) {
+export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabelAttr, children, class: className, page = false, viewer = false, ...rest }) {
   const panelRef = useRef(null);
   const previousFocusRef = useRef(null);
   const label = ariaLabel ?? ariaLabelAttr ?? title;
@@ -44,6 +59,8 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
   const isMobile = useStore((s) => s.isMobile);
   const oneSheet = isMobile && !page;
   const layer = useSheetLayer({ open, present: open || presence.mounted, sheet: oneSheet });
+  const bottom = isMobile && !page && !viewer;
+  const draggable = isMobile;
   // The panel is only in the DOM from the commit after `open` (usePresence),
   // so on `open` alone there is nothing to focus. Under the one-sheet rule the
   // focus would stay behind on the sheet this one covers, now hidden — so on
@@ -57,6 +74,27 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
     layer.close();
     onClose?.();
   };
+
+  const { sheetRef, veilRef, dragging, dragBind } = useSheetDismiss({ onClose: requestClose });
+  const overlayRef = useCallback((el) => {
+    veilRef.current = el;
+    layer.rootRef(el);
+  }, [veilRef, layer.rootRef]);
+  const panelCallbackRef = useCallback((el) => {
+    panelRef.current = el;
+    sheetRef.current = el;
+  }, [sheetRef]);
+  // A full-screen surface only grabs a drag that starts in its top band.
+  const surfaceBind = bottom
+    ? dragBind
+    : {
+        ...dragBind,
+        onTouchStart: (e) => {
+          const t = e.touches[0];
+          if (t && !viewerGrabStarts(t.clientY, e.currentTarget.getBoundingClientRect().top, VIEWER_GRAB_BAND)) return;
+          dragBind.onTouchStart(e);
+        },
+      };
 
   useEffect(() => {
     if (!open) return;
@@ -116,16 +154,26 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
   };
 
   const overlay = (
-    <div class={`sheet-overlay${presence.leaving ? " is-leaving" : ""}`} onClick={onOverlayClick} ref={layer.rootRef}>
+    <div
+      class={`sheet-overlay${bottom ? " is-bottom" : ""}${presence.leaving ? " is-leaving" : ""}`}
+      onClick={onOverlayClick}
+      ref={overlayRef}
+    >
       <div
-        class={`sheet${className ? ` ${className}` : ""}${presence.leaving ? " is-leaving" : ""}`}
+        class={`sheet${bottom ? " is-bottom" : ""}${draggable ? " is-draggable" : ""}${dragging ? " is-drag" : ""}${className ? ` ${className}` : ""}${presence.leaving ? " is-leaving" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        ref={panelRef}
+        ref={panelCallbackRef}
+        {...(draggable ? surfaceBind : {})}
         {...rest}
       >
+        {bottom && (
+          <button type="button" class="sheet-grab" aria-label="Close" onClick={requestClose}>
+            <span class="sheet-grab-bar" aria-hidden="true" />
+          </button>
+        )}
         {title && (
           <div class="sheet-head">
             <h3>{title}</h3>

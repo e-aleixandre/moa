@@ -71,3 +71,85 @@
 .sheet .sheet-body {
   padding: var(--space-5) var(--space-6) var(--space-6);
 }
+
+/* ── Phone chassis ───────────────────────────────────────────────────────────
+   On the phone every Sheet is a surface that swipes down to dismiss
+   (hooks/useSheetDismiss.js). The generic ones are bottom sheets with the
+   grabber MobileSheet draws; the full-screen viewers (`viewer`, `page`) keep
+   their own layout and only share the slide and the drag. */
+.sheet.is-draggable {
+  animation: sheet-slide-in var(--motion-base) var(--motion-ease);
+}
+.sheet.is-draggable.is-leaving {
+  animation: sheet-slide-out var(--motion-exit-base) var(--motion-ease-exit) forwards;
+}
+.sheet.is-drag {
+  animation: none;
+}
+@keyframes sheet-slide-in {
+  from { transform: translateY(100%); }
+}
+@keyframes sheet-slide-out {
+  to { transform: translateY(100%); }
+}
+
+.sheet-overlay.is-bottom {
+  align-items: flex-end;
+  padding: 0;
+}
+.sheet.is-bottom {
+  width: 100%;
+  max-width: none;
+  max-height: min(88dvh, calc(100dvh - var(--shell-top, 0px) - 24px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--zl-r-xl) var(--zl-r-xl) 0 0;
+  box-shadow: inset 0 1px 0 var(--zl-line-2), 0 -16px 48px rgba(0, 0, 0, 0.45);
+}
+.sheet.is-bottom .sheet-head {
+  flex: none;
+  padding: var(--space-1) var(--space-5) 0;
+  touch-action: none;
+}
+.sheet.is-bottom .sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: var(--space-4) var(--space-5) calc(var(--space-5) + var(--shell-bottom, 0px));
+}
+.sheet-grab {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 10px 0 2px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+.sheet-grab::after {
+  content: "";
+  position: absolute;
+  inset: -12px 0;
+}
+.sheet-grab:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.sheet-grab-bar {
+  width: 36px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--zl-line-2);
+}
+/* The panel takes focus on open for the keyboard trap, not as a target: a ring
+   along the top edge of a bottom sheet reads as a stray border. */
+.sheet.is-bottom:focus-visible { outline: none; }
