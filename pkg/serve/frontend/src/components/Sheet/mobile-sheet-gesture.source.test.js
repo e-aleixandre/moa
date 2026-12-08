@@ -67,7 +67,7 @@ test("the generic Sheet is a draggable bottom sheet on the phone", () => {
   expect(src).toContain("useSheetDismiss");
   expect(src).toContain('class="sheet-grab"');
   expect(src).toContain("dragBind");
-  expect(src).toContain("viewerGrabStarts");
+  expect(src).toContain("viewerGrabAllowed");
 });
 
 test("the surfaces that drew a dead grabber now drag", () => {
