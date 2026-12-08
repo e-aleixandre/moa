@@ -21,6 +21,7 @@ import { DesktopLab, PhoneLab } from "./catalog/desktop-lab.jsx";
 import { ZonesLab, ZonesPhone, LIVE_STATES } from "./catalog/zones-lab.jsx";
 import { Scene } from "./catalog/scene.jsx";
 import { SurfacesActual } from "./catalog/surfaces-actual.jsx";
+import { NavSettingsLab } from "./catalog/nav-settings-lab.jsx";
 import { seedCatalogStore } from "./catalog/specimen.js";
 import { installCatalogBackend } from "./catalog/catalog-backend.js";
 import { announceArrivals } from "./data/events.js"; // wake-on-event
@@ -43,6 +44,7 @@ const LINKS = [
   { key: "pieces", label: "Mobile pieces", href: "?view=pieces" },
   { key: "zones", label: "Zones", href: "?view=zones" },
   { key: "phone", label: "Phone", href: "?view=phone" },
+  { key: "nav-and-settings", label: "Nav & Settings", href: "?view=nav-and-settings" },
 ];
 
 // wake-on-event: the two inbox seed sets are a URL away from each other, so
@@ -218,6 +220,10 @@ function CatalogApp() {
 const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
 if (params.get("view") === "scene") {
   render(<Scene />, document.getElementById("root"));
+} else if (params.get("view") === "nav-and-settings") {
+  // A self-contained proposal (task #3061): its own simulators and fixtures,
+  // none of the real screens, so none of the chrome mounted around `body`.
+  render(<NavSettingsLab />, document.getElementById("root"));
 } else {
   render(<CatalogApp />, document.getElementById("root"));
 }
