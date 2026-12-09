@@ -235,6 +235,9 @@ func RegisterConfigured(agents map[string]core.ACPAgentConfig, version string) {
 		}
 	}
 	for id, c := range agents {
+		if old, ok := Lookup(id); ok {
+			old.Close()
+		}
 		p := New(FromConfig(id, c), version)
 		p.configured = true
 		Register(p)

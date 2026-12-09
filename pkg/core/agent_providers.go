@@ -99,19 +99,33 @@ func AgentProviderLabel(provider string) string {
 	return provider
 }
 
-// agentModel resolves "<agent>/<model value>" to the agent's model: the one
-// it advertised when its catalog is known, else a model with the canonical
-// id, so an explicit model works before the agent was first asked.
+// agentModel resolves "<agent>/<value>" to the agent's model: the one it
+// advertised when its catalog is known, else a model with the canonical id,
+// so an explicit model works before the agent was first asked. value may
+// also be a model's full id, as moa saves models ("<provider>/<id>").
 func agentModel(provider, value string) (Model, bool) {
 	p, ok := LookupAgentProvider(provider)
 	if !ok || value == "" {
 		return Model{}, false
 	}
-	id := p.ModelPrefix + value
-	if m, ok := providerModel(strings.ToLower(id)); ok && m.Provider == p.Name {
-		return m, true
+	for _, id := range []string{p.ModelPrefix + value, value} {
+		if m, ok := providerModel(strings.ToLower(id)); ok && m.Provider == p.Name {
+			return m, true
+		}
 	}
-	return Model{ID: id, Provider: p.Name, Name: value, Pricing: &Pricing{}}, true
+	if strings.EqualFold(value, p.Name) {
+		if m, ok := knownModels[strings.ToLower(value)]; ok {
+			return m, true
+		}
+		return Model{ID: p.Name, Provider: p.Name, Name: value, Pricing: &Pricing{}}, true
+	}
+	id := p.ModelPrefix + value
+	// A prefix that cannot begin a "/"-separated value ("agy.") marks a
+	// full id already; "<agent>/" may begin a value, so it is added.
+	if !strings.HasSuffix(p.ModelPrefix, "/") && strings.HasPrefix(value, p.ModelPrefix) {
+		id = value
+	}
+	return Model{ID: id, Provider: p.Name, Name: strings.TrimPrefix(id, p.ModelPrefix), Pricing: &Pricing{}}, true
 }
 
 // ACPAgentConfig configures an agent moa drives over ACP on stdio (see

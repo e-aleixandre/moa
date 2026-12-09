@@ -41,6 +41,20 @@ func TestAgentModelSpecSplitsAtFirstSlash(t *testing.T) {
 		t.Fatalf("fakeagent/gpt-5.5 = %+v, %v", m, ok)
 	}
 
+	// moa saves a model as "<provider>/<id>": that resolves to the same model,
+	// before and after the catalog is known.
+	for _, m := range []Model{
+		{ID: spec, Provider: "fakeagent"},
+		{ID: "fakeagent", Provider: "fakeagent"},
+		{ID: "agy.gemini-4-neon", Provider: "antigravity"},
+		{ID: "antigravity", Provider: "antigravity"},
+	} {
+		got, ok := ResolveModel(m.Provider + "/" + m.ID)
+		if !ok || got.ID != m.ID || got.Provider != m.Provider {
+			t.Errorf("saved %s/%s resolves to %+v, %v", m.Provider, m.ID, got, ok)
+		}
+	}
+
 	// The same model through Antigravity stays Antigravity's.
 	m, ok = ResolveModel("antigravity/gemini-4-neon")
 	if !ok || m.Provider != "antigravity" || m.ID != "agy.gemini-4-neon" {

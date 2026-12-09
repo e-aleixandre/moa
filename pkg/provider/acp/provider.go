@@ -706,6 +706,12 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, force
 		if err == nil {
 			res.SessionID = prev
 			resumed = true
+			if method == "session/load" {
+				// Calls the replay recreated are over; their ids may come again.
+				s.mu.Lock()
+				s.tools = map[string]*toolState{}
+				s.mu.Unlock()
+			}
 		} else if saved.Mark != "" {
 			// A new conversation would not know what moa's transcript shows.
 			slog.Warn("acp: resume failed", "agent", a.Name, "session", sessionID, "error", err)
