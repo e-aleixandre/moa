@@ -218,8 +218,8 @@ func insertOwnerMessage(ctx context.Context, tx *sql.Tx, m OwnerMessage) (int64,
 
 // deliverOwnerMessage takes the thread's next turn for m and queues its
 // notice for the recipient's session. The turn that reaches the limit is
-// still delivered, and pauses the thread. A closing message never wakes nor
-// starts a turn: it waits for the recipient's conversation and is appended.
+// still delivered, and pauses the thread. A closing message wakes the recipient
+// like any other, so it acts on what it says, but takes no turn from the limit.
 // t is updated in memory; the caller writes it.
 func (r *Repo) deliverOwnerMessage(ctx context.Context, tx *sql.Tx, t *OwnerThread, m *OwnerMessage, recipient string, now int64) error {
 	if !m.Final {
@@ -230,9 +230,6 @@ func (r *Repo) deliverOwnerMessage(ctx context.Context, tx *sql.Tx, t *OwnerThre
 	}
 	m.Turn, m.Held = t.Burst, false
 	deliver, method := DeliverWake, MethodRun
-	if m.Final {
-		deliver, method = DeliverHold, MethodAppend
-	}
 	m.noticeID = newNoticeID()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO task_notifications(id, task_id, kind, recipient_session_id, deliver, method,
 		title, body, state, reason, created_at, updated_at) VALUES (?,0,?,?,?,?,?,?,?,'',?,?)`,
@@ -262,7 +259,8 @@ func ownerMessageText(m OwnerMessage, paused bool) string {
 	case paused && !m.Final:
 		b.WriteString("This turn reached the limit: the conversation is paused until the user lets you continue. Do not reply to it now.")
 	case m.Final:
-		b.WriteString("It closes the exchange: no reply is expected.")
+		b.WriteString("This is a closing message: process what it says and act on it if needed (update your notes, close your tasks). " +
+			"Do not send a closing or courtesy reply back (thanks, acknowledgement); write again only if you have a new question.")
 	default:
 		fmt.Fprintf(&b, "Reply with the converse tool (to %q) only if it needs an answer; mark a closing message (thanks, acknowledgement) with final: true.", m.FromOwnerID)
 	}

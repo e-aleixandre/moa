@@ -37,7 +37,11 @@ func (p *converseProvider) Stream(ctx context.Context, req core.Request) (<-chan
 	if role == "user" {
 		if i := strings.Index(text, "CONVERSE "); i >= 0 {
 			to, body, _ := strings.Cut(strings.TrimSpace(text[i+len("CONVERSE "):]), "|")
-			return toolCallHandlerFor(id, converseToolName, map[string]any{"to": to, "text": body})(ctx, req)
+			args := map[string]any{"to": to, "text": body}
+			if rest, ok := strings.CutPrefix(to, "FINAL "); ok {
+				args["to"], args["final"] = rest, true
+			}
+			return toolCallHandlerFor(id, converseToolName, args)(ctx, req)
 		}
 		if m := wroteToYou.FindStringSubmatch(text); m != nil {
 			p.mu.Lock()
@@ -152,6 +156,36 @@ func TestConverseDeliversToTheOtherOwner(t *testing.T) {
 	d := converseDetail(t, base, infra, moa)
 	if d.Thread == nil || len(d.Messages) != 2 || d.Messages[0].FromOwnerID != moa.ID || d.Messages[1].FromOwnerID != infra.ID {
 		t.Fatalf("detail = %+v", d)
+	}
+}
+
+// A closing message wakes the recipient (its turn runs and it reads the
+// closing instructions) without taking a turn from the thread.
+func TestConverseFinalWakesRecipientWithoutTurn(t *testing.T) {
+	prov := &converseProvider{}
+	srv, mgr := newNoticeTestServer(t, prov)
+	moa, err := mgr.CreateOwner(CreateOwnerOpts{Root: t.TempDir(), Name: "moa"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	infra, err := mgr.CreateOwner(CreateOwnerOpts{Root: t.TempDir(), Name: "Infra"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moa = setCanSend(t, srv.URL, moa, infra.ID)
+	ownerSays(t, mgr, moa, "CONVERSE FINAL Infra|Here is the answer: 2 GB.")
+	infraSess, _ := mgr.Get(infra.SessionID)
+	pollUntil(t, 10*time.Second, "closing message in Infra's conversation", func() bool { return len(ownerMessagesIn(infraSess)) == 1 })
+	pollUntil(t, 10*time.Second, "Infra woke on it", func() bool {
+		prov.mu.Lock()
+		defer prov.mu.Unlock()
+		return len(prov.got) == 1
+	})
+	if !strings.Contains(prov.got[0], "closing message") || !strings.Contains(prov.got[0], "Do not send a closing or courtesy reply") {
+		t.Fatalf("delivered text = %q", prov.got[0])
+	}
+	if list := converseThreads(t, srv.URL, moa); len(list) != 1 || list[0].Burst != 0 {
+		t.Fatalf("closing message took a turn: %+v", list)
 	}
 }
 

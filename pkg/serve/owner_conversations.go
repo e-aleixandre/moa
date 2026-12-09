@@ -30,14 +30,14 @@ const ownerThreadLiveFor = 10 * time.Minute
 const converseDescription = "Write directly to another project owner, for questions and quick coordination " +
 	"(a formal request with a result is a task: tasks send). The user reads every conversation between owners. " +
 	"The other owner answers in its own turn and you hear it as a message: end your turn if nothing else is pending. " +
-	"An exchange pauses after 12 turns until the user lets you continue. Mark a closing message (thanks, acknowledgement) with final: true."
+	"An exchange pauses after 12 turns until the user lets you continue. Mark a closing message (thanks, acknowledgement, a final answer) with final: true: it takes no turn."
 
 const converseSchema = `{
 	"type": "object",
 	"properties": {
 		"to": {"type": "string", "description": "The other owner's name or ID"},
 		"text": {"type": "string", "description": "Your message to that owner"},
-		"final": {"type": "boolean", "description": "true for a closing message: it reaches them without asking for an answer"},
+		"final": {"type": "boolean", "description": "true for a closing message: it wakes them to act on it, asks for no reply and takes no turn from the 12-turn limit"},
 		"task_id": {"type": "integer", "description": "Optional: the task between you two this message is about"}
 	},
 	"required": ["to", "text"]
@@ -134,7 +134,7 @@ func (m *Manager) converse(ctx context.Context, sessionID string, params map[str
 	case th.State == tasks.ThreadPausedLimit:
 		out = fmt.Sprintf("Sent to %s. That was turn %d of %d: the conversation is now paused until the user lets you continue.", to.Name, msg.Turn, tasks.OwnerTurnLimit)
 	case msg.Final:
-		out = fmt.Sprintf("Sent to %s as a closing message; no answer is expected.", to.Name)
+		out = fmt.Sprintf("Sent to %s as a closing message: they will act on it and are asked not to reply.", to.Name)
 	default:
 		out = fmt.Sprintf("Sent to %s (turn %d of %d). Their answer arrives as a message.", to.Name, msg.Turn, tasks.OwnerTurnLimit)
 	}

@@ -283,7 +283,7 @@ func TestOwnerThreadUserMessageResetsOpenBursts(t *testing.T) {
 	}
 }
 
-// A final message reaches the other owner without starting a turn there; a
+// A final message wakes the other owner without taking a turn; a
 // linked task must be one between the two owners.
 func TestOwnerMessageFinalAndTaskLink(t *testing.T) {
 	r := newRepo(t)
@@ -292,8 +292,11 @@ func TestOwnerMessageFinalAndTaskLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := ownerNotices(t, r)[0]
-	if n.Deliver != DeliverHold || n.Method != MethodAppend || !res.Message.Final {
-		t.Fatalf("final notice = %+v", n)
+	if n.Deliver != DeliverWake || n.Method != MethodRun || !res.Message.Final || res.Thread.Burst != 0 {
+		t.Fatalf("final notice = %+v thread = %+v", n, res.Thread)
+	}
+	if !strings.Contains(n.Text, "closing message") || !strings.Contains(n.Text, "Do not send a closing or courtesy reply") {
+		t.Fatalf("final text = %q", n.Text)
 	}
 	if _, err := r.SendOwnerMessage(bg, ownerMoa, ownerInfra, OwnerMessageInput{Body: "see task", TaskID: 999}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unrelated task linked: %v", err)
@@ -420,5 +423,21 @@ func TestOwnerThreadFinalTakesNoTurn(t *testing.T) {
 	}
 	if fin.Thread.State != ThreadOpen || fin.Thread.Burst != last.Thread.Burst || fin.Message.Held {
 		t.Fatalf("final took a turn: %+v / %+v", fin.Thread, fin.Message)
+	}
+}
+
+// A closing message to a stopped or paused thread is held like any other.
+func TestOwnerThreadFinalHeldWhenStoppedOrPaused(t *testing.T) {
+	r := newRepo(t)
+	for i := 0; i < OwnerTurnLimit; i++ {
+		sendOwner(t, r, ownerMoa, ownerInfra, fmt.Sprintf("turn %d", i))
+	}
+	before := len(ownerNotices(t, r))
+	fin, err := r.SendOwnerMessage(bg, ownerInfra, ownerMoa, OwnerMessageInput{Body: "Thanks!", Final: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fin.Message.Held || fin.Thread.State != ThreadPausedLimit || len(ownerNotices(t, r)) != before {
+		t.Fatalf("final on a paused thread: %+v / %+v", fin.Thread, fin.Message)
 	}
 }
