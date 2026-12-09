@@ -11,7 +11,7 @@ function usageDescription(key) {
 
 test("iOS declares microphone use when the frontend records audio", () => {
   expect(voiceCapture).toContain("getUserMedia({ audio: true })");
-  expect(usageDescription("NSMicrophoneUsageDescription")).toBe("Record a voice message for moa.");
+  expect(usageDescription("NSMicrophoneUsageDescription")).toBe("Record voice messages and talk on voice calls with your coding sessions and project owners in moa.");
 });
 
 test("iOS declares camera use when the pairing scanner requests it", () => {
