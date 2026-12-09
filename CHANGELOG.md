@@ -5,6 +5,121 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.50.0] - 2026-12-09
+
+### Added
+
+- **Gemini through Antigravity.** Sessions can run Gemini models through the
+  Antigravity CLI (`agy acp`) signed in with your Google plan. Switch between
+  Gemini and the other providers in both directions mid-session; the session
+  follows its permission mode, shows the plan quota on **Usage**, and offers
+  Compact and **Start fresh** from Antigravity's own context. moa's tools
+  reach Antigravity over a loopback MCP server and render as the native tool
+  cards. Short aliases `neon`, `carbon` and `hydrogen` select the Gemini 4
+  models. See [Models](docs/cli.md#model-aliases).
+- **Owners can talk to each other.** An owner with **Can write to** set for
+  another owner can send it a direct message with the new `converse` tool,
+  for quick questions that are not a task. You read every exchange as a
+  read-only thread between the two, with **Stop** and **Let them continue**;
+  an exchange pauses after 12 turns until you let it go on.
+- **A redesigned 1-on-1 call with an owner.** The call starts with a context
+  pack built before any audio opens (the owner's book, recent messages with
+  the latest report whole, recently sent files and pending questions), so it
+  no longer starts cold. The backend reasons with you instead of answering in
+  three sentences, can search the book and read attachments and other
+  sessions, and `ask_session` waits for a free session's answer within the
+  same turn. On the ChatGPT plan you can talk over the reply, and the voice
+  is selectable (`cove` or `sol`).
+- **Live Preview v2.** One stable port serves every device you use: each
+  browser has its own preview target, tied to the device that opened it and
+  dropped when that device is revoked. Dev servers work as they do in a normal
+  browser (HMR WebSockets, streamed and server-sent responses, your app's own
+  cookies), and a failing preview explains why instead of showing a bare
+  error. On the phone the preview opens in a native frame without the zoom
+  overlay; on the desktop it splits the screen when the pane is wide enough,
+  follows the page's real route and reloads for real. A one-tap chip in the
+  chat opens it. See
+  [The Live Preview proxy](docs/serve.md#the-live-preview-proxy).
+- **Project hooks.** `.moa/hooks.json` declares `PreToolUse`, `PostToolUse`
+  and `Stop` hooks per repository. A repository's hooks run only once you
+  trust it, trust follows its worktrees, hook payloads carry more context,
+  and a `Stop` hook can block the agent from finishing and say why, up to a
+  fixed number of retries per run. See
+  [Configuration](docs/configuration.md).
+- **Places.** **Settings** and **Events** are places like the others: one
+  movement from the drawer on the phone, one head for every place. Settings
+  is reorganized into four groups and uses a column on the desktop.
+- **For you triage.** Filter by owner, move with `j`/`k`/Enter/`e` on the
+  desktop, swipe to mark read on the phone. A running session that asks
+  nothing and shows no progress for 30 minutes is flagged as quiet, with
+  **Open** and **Stop**, and owners untouched for over a week fold into a
+  **Dormant** row that reopens when anything needs them. News renders as
+  Markdown when open.
+- **Quote in the chat.** Quote a message or a selection into your next
+  message.
+- **Sessions the restart cut are woken.** After `moa serve` restarts, each
+  session cut mid-turn receives a note of what was cut and continues; a
+  session working for an owner is reported to its owner instead. A woken turn
+  is never paid with the backup API key. See `resume_after_restart` in
+  [Configuration](docs/configuration.md).
+- **Agents can search past conversations** of the project with the `recall`
+  tool, and can prune their own context before it fills up.
+- **The agent knows its limits.** Runs get a reminder as active time nears
+  its cap (75 % and 90 %) and as turns and spend near theirs (80 %), and a
+  subagent is told its budget up front. The reminders appear as a thin system
+  line and never touch the cached prompt. `/goal`'s default verifier is now
+  Claude Sonnet 5.5.
+- **`report_friction`** lets an unattended agent leave a redacted note about
+  what blocked it in `friction.jsonl` in the config directory.
+
+### Changed
+
+- **Mobile sheets all behave the same:** every modal surface drags down to
+  dismiss, and headed sheets carry a ✕ with a 44 px target.
+- **Mobile and desktop navigation.** The composer's **+** opens a sheet,
+  Artifacts has one icon, the drawer groups its doors with inline counts, the
+  owner chip reads *‹ Name* on a child session, and the desktop right panel
+  keeps Artifacts and Live Preview mounted when you switch tabs.
+- **Owner sheet, overview and command palette** are redesigned; the palette
+  adapts to where you are and orders **Recent** by real recency.
+- **Image and artifact previews are lighter:** images open straight from their
+  URL and are cached by version, and JPEG orientation is applied.
+- **Leaner prompts.** Six rarely used tools (`run_with_secret`, `moa_docs`,
+  `send_file`, `dreaming_undo`, `fetch_content`, `apply_patch`) load on demand
+  through `tool_search` on providers that support it, and system prompts and
+  tool schemas are shorter, saving tokens on every request.
+- **Faster and lighter.** Streaming messages render incrementally, live
+  WebSocket updates are coalesced, session listing and saving are
+  incremental, and polled endpoints answer `304` when nothing changed. Your
+  message is written to disk before the provider reads it, so a crash cannot
+  lose it.
+- **Book:** the title falls back to the first heading, and a Git freshness
+  check puts a notice on a book page that Git shows is out of date.
+
+### Fixed
+
+- **Remote MCP tools** no longer fail after 15 seconds while the server is
+  still working on a slow call.
+- **Book editor:** Save sent no content and could truncate `PROJECT.md`; it
+  now asks before discarding edits and no longer reopens stale files.
+- Large images open instead of failing on the 2 MB text-read limit, and a
+  republished file is decoded again.
+- `apply_patch` handles anchors and blank lines correctly, and `find` accepts
+  patterns with a slash.
+- Transient provider errors in a stream are repaired instead of ending the
+  run, and ambiguous permission verdicts fail closed.
+- The native apps no longer leak lifecycle resources or race on audio, late
+  WebView messages and cookies.
+
+### Security
+
+- Live Preview: a paired device's preview targets are dropped and its open
+  sockets severed when the device is revoked or expires; the app's own
+  cookies keep their names and only moa's reserved ones are protected.
+- Transcript search redacts tool-call arguments, including escaped quotes,
+  so passwords never appear in results.
+- `dompurify` updated to 3.5.1 (GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j).
+
 ## [0.49.0] - 2026-11-24
 
 ### Added
