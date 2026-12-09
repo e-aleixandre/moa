@@ -1,18 +1,82 @@
 <p align="center">
-  <img src="logo.png" width="180" alt="Moa logo" />
+  <img src="logo.png" width="140" alt="Moa logo: a moa bird, the mascot of the Moa self-hosted coding agent" />
 </p>
 
-<h1 align="center">Moa</h1>
+<h1 align="center">Moa — Self-Hosted Coding Agent for Desktop &amp; Mobile</h1>
 
 <p align="center">
-  <strong>A self-hosted coding agent for the machine where your code lives — usable from desktop or phone.</strong>
+  <strong>Your coding agent runs on your machine. Steer it from anywhere.</strong><br/>
+  Sessions live on the server where your code is; open them from a browser, your phone, or the native app.
 </p>
 
 <p align="center">
+  <a href="https://github.com/e-aleixandre/moa/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/e-aleixandre/moa?color=fab387&label=release" /></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/e-aleixandre/moa?color=cba6f7" /></a>
+  <a href="go.mod"><img alt="Built with Go" src="https://img.shields.io/github/go-mod/go-version/e-aleixandre/moa?color=89b4fa" /></a>
+  <a href="https://letmoa.run"><img alt="Website: letmoa.run" src="https://img.shields.io/badge/web-letmoa.run-a6e3a1" /></a>
+</p>
+
+<p align="center">
+  <a href="https://letmoa.run">Website</a> ·
+  <a href="https://github.com/e-aleixandre/moa/releases/latest">Download</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#why-moa-instead-of-a-terminal-coding-agent">Why Moa</a> ·
   <a href="#security">Security</a> ·
   <a href="#documentation">Documentation</a>
 </p>
+
+Moa is an open-source, self-hosted AI coding agent with a web and mobile interface. It
+works on the machine that already has your repositories, shell and toolchain, and keeps
+running when you walk away — so you can follow, answer and redirect it from a desktop
+browser or a phone.
+
+```bash
+curl -fsSL https://letmoa.run/install.sh | sh   # or: go install github.com/e-aleixandre/moa/cmd/moa@latest
+moa --login anthropic && moa serve               # → http://127.0.0.1:8080
+```
+
+Prefer a binary? Grab one from [GitHub Releases](https://github.com/e-aleixandre/moa/releases/latest).
+Full steps are in [Quick start](#quick-start).
+
+<p align="center">
+  <img
+    src="docs/assets/readme-desktop-live-preview.png"
+    alt="Moa desktop web UI: project owners in the sidebar, a coding-agent conversation, and Live Preview of a local dev server with Inspect"
+    width="1050"
+  />
+  <br/>
+  <em>Moa on desktop: project owners, the session, and the app being built in Live Preview — side by side.</em>
+</p>
+
+## Why Moa instead of a terminal coding agent?
+
+Terminal agents such as Claude Code or OpenCode are great at the keyboard. Moa is for when
+real work has to continue while you are not at it:
+
+- **Sessions that outlive your terminal.** The agent runs as a server on your machine;
+  close the laptop, open the same session from your phone.
+- **Project Owners.** A standing agent per codebase with its own memory (a book of
+  decisions and notes) that directs sessions — and can talk to other owners
+  ([docs](docs/owners.md)).
+- **Desktop and mobile, same workspace.** A browser UI with a multi-pane grid, plus a
+  native iOS and Android app ([docs](docs/mobile.md)).
+- **Live Preview with Inspect.** Look at the dev server the agent is running, tap an
+  element, and tell it what to change.
+- **Voice calls.** Talk 1-to-1 with your owners when typing is not an option.
+- **Your provider, your keys.** Anthropic, OpenAI, Gemini (via Antigravity), xAI, Meta and
+  any MCP server — with your subscription or API keys.
+
+<p align="center">
+  <img
+    src="docs/assets/readme-owners-talking.png"
+    alt="Two Moa project owners, Acme and Billing, coordinating an API change between themselves in the web UI"
+    width="1050"
+  />
+  <br/>
+  <em>Owners ask each other before changing a contract — and you can read the whole exchange.</em>
+</p>
+
+## Where it comes from
 
 > **“I did not build Moa to replace my computer. I built it because I could not always be at one.”**
 
@@ -26,16 +90,6 @@ The point is not to turn a phone into a tiny laptop. It is to stay in the loop w
 
 Moa separates **where the agent works** from **where you steer it**. Run it on a workstation or development server that already has your repositories and toolchain, then open the same workspace in a browser. Start a task at your desk, check its progress from your phone, answer a permission request, or redirect the session without moving the project to another machine.
 
-<p align="center">
-  <img
-    src="docs/assets/readme-desktop-session.png"
-    alt="Moa desktop UI showing an active coding session with streamed tool activity and output"
-    width="1050"
-  />
-  <br/>
-  <em>An active coding session on desktop: conversation, tool work, and results stay together.</em>
-</p>
-
 ## The development machine stays put. You do not have to.
 
 A phone is not the best place to edit a codebase line by line. It is a very good place to
@@ -48,12 +102,17 @@ machine.
 
 <p align="center">
   <img
-    src="docs/assets/readme-mobile-session.png"
-    alt="Moa showing a running coding-agent session on an iPhone"
-    width="320"
+    src="docs/assets/readme-mobile-for-you.png"
+    alt="Moa mobile app on iPhone: a For you inbox with a question and a command waiting for approval"
+    width="260"
+  />
+  <img
+    src="docs/assets/readme-mobile-owner-thread.png"
+    alt="Moa mobile app on iPhone showing a conversation between two project owners"
+    width="260"
   />
   <br/>
-  <em>The same running session on an iPhone — progress and decisions without reopening the laptop.</em>
+  <em>The same server-side sessions on an iPhone — answer a question or approve a command without reopening the laptop.</em>
 </p>
 
 ## See the work, not just a chat transcript
@@ -67,12 +126,12 @@ finished, and what needs you.
 
 <p align="center">
   <img
-    src="docs/assets/readme-grid-live-dock.png"
-    alt="Moa multi-session grid with telemetry and a live bar showing delegated agents"
+    src="docs/assets/readme-session-grid.png"
+    alt="Moa multi-session grid showing several coding-agent sessions in panes, each with its own model and attention state"
     width="1050"
   />
   <br/>
-  <em>Parallel sessions with live telemetry and delegated work visible in the live bar.</em>
+  <em>Parallel sessions in a pane grid: what is running, what finished, and what needs you.</em>
 </p>
 
 ## Look at the app, not only at the diff
@@ -89,9 +148,9 @@ handle on the element you meant, page and selector included.
 
 <p align="center">
   <img
-    src="docs/assets/serve-live-preview-inspect.png"
-    alt="Live Preview on a phone: a button in the previewed app is highlighted and the composer opens with it as the reference"
-    width="320"
+    src="docs/assets/readme-mobile-live-preview.png"
+    alt="Moa Live Preview on a phone: a local dev server's invoice page opened in the app, with the Inspect toolbar"
+    width="260"
   />
   <br/>
   <em>Point at the button, say what is wrong with it. The agent gets the element, not a description of it.</em>
@@ -152,7 +211,7 @@ For the complete capability reference, see the
 
 ## Use the provider you already have
 
-Moa supports Anthropic, OpenAI, xAI and Meta.
+Moa supports Anthropic, OpenAI, Gemini (through Antigravity), xAI and Meta.
 
 You can authenticate with a **Claude Pro or Max**, **ChatGPT Plus/Pro**, **SuperGrok/X**
 or **Muse** subscription through OAuth, without configuring a separate API key for the
