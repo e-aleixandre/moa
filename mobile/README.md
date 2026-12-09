@@ -259,8 +259,7 @@ is ready; do not create codes speculatively.
    remain in the App Group across pairing and reach the destination picker once
    the authenticated frontend loads.
 
-There has not yet been a distributed iOS build, so no migration of an existing
-release is required.
+The iOS app is on the [App Store](https://apps.apple.com/app/id6811558229).
 
 ## Native notifications
 

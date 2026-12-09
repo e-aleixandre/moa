@@ -9,11 +9,15 @@ end to end, a share sheet, a camera scanner for pairing and, on iOS, passwords k
 behind Face ID. It is not [Pulse](./pulse.md), the voice companion, which is a
 separate app.
 
+## Get the app
+
+- **iOS:** [Moa on the App Store](https://apps.apple.com/app/id6811558229) (iOS 15.5 or later).
+- **Android:** download the APK from the
+  [latest GitHub release](https://github.com/e-aleixandre/moa/releases/latest)
+  (Android 8, API 26, or later). It is not on Google Play and does not update
+  itself: install each new APK over the previous one.
+
 How to build and sign the apps is in [`mobile/README.md`](../mobile/README.md).
-Requirements: iOS 15.5 or later; Android 8 (API 26) or later. The Android app is
-built from source for now (see `mobile/README.md`); it is not on Google Play
-and does not update itself. An APK is available only when a release includes
-one.
 
 ## Pairing
 

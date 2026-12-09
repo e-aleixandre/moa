@@ -19,6 +19,7 @@
 <p align="center">
   <a href="https://letmoa.run">Website</a> ·
   <a href="https://github.com/e-aleixandre/moa/releases/latest">Download</a> ·
+  <a href="https://apps.apple.com/app/id6811558229">iOS app</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#why-moa-instead-of-a-terminal-coding-agent">Why Moa</a> ·
   <a href="#security">Security</a> ·
@@ -59,7 +60,7 @@ real work has to continue while you are not at it:
   decisions and notes) that directs sessions — and can talk to other owners
   ([docs](docs/owners.md)).
 - **Desktop and mobile, same workspace.** A browser UI with a multi-pane grid, plus a
-  native iOS and Android app ([docs](docs/mobile.md)).
+  native app: [iOS on the App Store](https://apps.apple.com/app/id6811558229) and [Android APK](https://github.com/e-aleixandre/moa/releases/latest) ([docs](docs/mobile.md)).
 - **Live Preview with Inspect.** Look at the dev server the agent is running, tap an
   element, and tell it what to change.
 - **Voice calls.** Talk 1-to-1 with your owners when typing is not an option.
@@ -231,7 +232,7 @@ brew install e-aleixandre/tap/moa
 Prebuilt binaries are also available from
 [GitHub Releases](https://github.com/e-aleixandre/moa/releases/latest), and `moa update`
 replaces an installed binary with the latest release. To build from source,
-you need Go 1.25+ and Node.js/npm for the embedded web frontends:
+you need Go 1.26+ and Node.js/npm for the embedded web frontends:
 
 ```bash
 git clone https://github.com/e-aleixandre/moa.git
@@ -326,7 +327,7 @@ the same markdown that lives in `docs/` here, so either place works:
 | [Tools](docs/tools.md) | Built-in tools, custom tools, subagents, and verification |
 | [Automation](docs/automation.md) | Inbound HTTP API for webhooks, cron and CI, with callbacks |
 | [Project owners](docs/owners.md) | A standing agent per codebase that keeps its book and directs its sessions |
-| [Native app](docs/mobile.md) | The iOS and Android app: pairing, notifications, sharing and, on iOS, saved passwords |
+| [Native app](docs/mobile.md) | The iOS ([App Store](https://apps.apple.com/app/id6811558229)) and Android app: pairing, notifications, sharing and, on iOS, saved passwords |
 | [Pulse](docs/pulse.md) | The iOS voice companion and the Serve contract behind it |
 | [Recipe: Linear](docs/recipes/linear.md) | Assign a Linear issue to Moa and get the result back as a comment |
 | [Architecture](docs/architecture.md) | Package map, event bus, and runtime design |
