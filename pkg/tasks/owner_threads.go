@@ -75,8 +75,8 @@ type OwnerMessageInput struct {
 	// TaskID links the message to a task between the two owners (a query
 	// that became a formal request).
 	TaskID int64
-	// Final marks a closing message (thanks, acknowledgement): it reaches the
-	// other owner without waking it and takes no turn of the burst.
+	// Final marks a closing message (thanks, acknowledgement, a final answer):
+	// it wakes the other owner to act on it, asks for no reply and takes no turn.
 	Final bool
 }
 
