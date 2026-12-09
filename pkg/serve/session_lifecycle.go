@@ -20,7 +20,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/mcp"
 	"github.com/e-aleixandre/moa/pkg/permission"
-	"github.com/e-aleixandre/moa/pkg/provider/antigravity"
+	"github.com/e-aleixandre/moa/pkg/provider/acp"
 	"github.com/e-aleixandre/moa/pkg/recall"
 	"github.com/e-aleixandre/moa/pkg/secretaction"
 	"github.com/e-aleixandre/moa/pkg/session"
@@ -893,10 +893,10 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	// Project owners: children report their outcomes here, and the owner's own
 	// outcomes are what release a batch that was waiting for it to be free.
 	m.subscribeOwnerReports(sess, opts != nil && opts.ownerSession)
-	// Leaving Antigravity closes its idle agy process instead of leaking it until reap.
+	// Leaving an ACP agent closes its idle process instead of leaking it until reap.
 	sess.runtime.Bus.Subscribe(func(e bus.ConfigChanged) {
-		if e.Provider != "" && e.Provider != antigravity.ProviderName {
-			antigravity.CloseSession(sess.ID)
+		if e.Provider != "" {
+			acp.CloseSession(sess.ID, e.Provider)
 		}
 	})
 	// Invalidate file scanner cache once per session on successful file edits
@@ -1082,8 +1082,8 @@ func (m *Manager) deleteSession(id string) (err error) {
 		}
 		m.forgetUnseen(id)
 		m.forgetSecretBatches(id)
-		m.antigravityMCP.revoke(id)
-		antigravity.CloseSession(id)
+		m.acpMCP.revoke(id)
+		acp.CloseSession(id, "")
 		_ = removeSessionAttachDir(id)
 		if m.attachStore != nil {
 			if err := m.attachStore.ReleaseSession(id); err != nil {
@@ -1114,7 +1114,7 @@ func (m *Manager) deleteSession(id string) (err error) {
 	sess.closing.Store(true)
 	// Revoke MCP token before draining lifecycle users so any blocked MCP tool
 	// call holding sess.lifecycle.RLock unwinds without cancelling sessionCtx early.
-	m.antigravityMCP.revoke(id)
+	m.acpMCP.revoke(id)
 	sess.drainLifecycleUsers()
 	// A post that committed its question before seeing sess.deleted is
 	// settled now; one after it refuses to commit (questionService.deleted).
@@ -1161,8 +1161,8 @@ func (m *Manager) deleteSession(id string) (err error) {
 	sess.mcpLifecycleMu.Lock()
 	sess.closeMCP()
 	sess.mcpLifecycleMu.Unlock()
-	m.antigravityMCP.revoke(id)
-	antigravity.CloseSession(id)
+	m.acpMCP.revoke(id)
+	acp.CloseSession(id, "")
 
 	// Cancel session context — stops bridges, subagent jobs, and in-flight runs.
 	// closeMCP already cancelled it; this is idempotent.
@@ -1379,8 +1379,8 @@ func (m *Manager) CloseSession(id string) error {
 	sess.mcpLifecycleMu.Lock()
 	sess.closeMCP()
 	sess.mcpLifecycleMu.Unlock()
-	m.antigravityMCP.revoke(id)
-	antigravity.CloseSession(id)
+	m.acpMCP.revoke(id)
+	acp.CloseSession(id, "")
 	sess.infra.sessionCancel()
 	// Close drains the bus's async persistence reactor, so no delayed save can
 	// still be writing when the deferred unreserve lets a resume rebuild this
@@ -1711,8 +1711,8 @@ func (m *Manager) Shutdown() {
 	if m.attention != nil {
 		m.attention.Close()
 	}
-	antigravity.CloseAll()
-	m.antigravityMCP.close()
+	acp.CloseAll()
+	m.acpMCP.close()
 }
 
 // flushOwnerReports hands this session's completed but unreported turns to the

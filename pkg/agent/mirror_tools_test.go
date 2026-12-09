@@ -14,6 +14,12 @@ import (
 	"github.com/e-aleixandre/moa/pkg/provider/anthropic"
 )
 
+// Antigravity's mirror tool names, the ones its history records.
+const (
+	mirrorToolName   = "antigravity"
+	approvalToolName = "antigravity_approval"
+)
+
 func TestWithoutForeignMirrorTools_FastPathNoAlloc(t *testing.T) {
 	msgs := []core.Message{
 		core.NewUserMessage("read main.go"),

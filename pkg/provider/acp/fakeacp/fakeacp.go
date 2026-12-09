@@ -1,6 +1,13 @@
-// Package fakeagy is a stand-in for `agy acp` in tests. A test binary runs it
-// from TestMain when FAKE_AGY=1 and points MOA_AGY_BIN at itself.
-package fakeagy
+// Package fakeacp is a stand-in for an ACP agent in tests, by default one
+// like `agy acp`. A test binary runs it from TestMain when FAKE_AGY=1 and
+// points the agent's command at itself.
+//
+// FAKE_ACP_GENERIC=1 makes it an agent without Antigravity's extensions:
+// HTTP MCP always, models and efforts as configOptions whose values contain
+// "/", conversations reopened with session/load (which replays the history
+// first), a "compact" command advertised, and FAKE_ACP_NO_PERMISSION=1 runs
+// the tool call without asking.
+package fakeacp
 
 import (
 	"bufio"
@@ -8,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -25,8 +33,12 @@ type message struct {
 	} `json:"params,omitempty"`
 }
 
+// generic: an agent without Antigravity's extensions (FAKE_ACP_GENERIC).
+var generic bool
+
 // Like agy, each model offers its own thought levels, and an orchestrator
-// none; setting a level the current model doesn't offer is an error.
+// none; setting a level the current model doesn't offer is an error. The
+// generic agent's model values carry the vendor ("vendor/neon").
 var modelLevels = map[string][]string{
 	"neon":         {"low", "medium", "high", "xhigh"},
 	"carbon":       {"low", "medium", "high"},
@@ -36,17 +48,21 @@ var modelLevels = map[string][]string{
 var levelNames = map[string]string{"low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra"}
 
 func configOptions(model, level string) []any {
-	opts := []any{map[string]any{"id": "model", "category": "model", "currentValue": model, "options": []any{
-		map[string]any{"value": "neon", "name": "Gemini 4 Neon"},
-		map[string]any{"value": "carbon", "name": "Gemini 4 Carbon"},
-		map[string]any{"value": "orchestrator", "name": "Orchestrator"},
+	prefix, thought := "", "thought"
+	if generic {
+		prefix, thought = "vendor/", "effort"
+	}
+	opts := []any{map[string]any{"id": "model", "category": "model", "currentValue": prefix + model, "options": []any{
+		map[string]any{"value": prefix + "neon", "name": "Gemini 4 Neon"},
+		map[string]any{"value": prefix + "carbon", "name": "Gemini 4 Carbon"},
+		map[string]any{"value": prefix + "orchestrator", "name": "Orchestrator"},
 	}}}
 	if levels := modelLevels[model]; len(levels) > 0 {
 		var choices []any
 		for _, l := range levels {
 			choices = append(choices, map[string]any{"value": l, "name": levelNames[l]})
 		}
-		opts = append(opts, map[string]any{"id": "thought", "category": "thought_level", "currentValue": level, "options": choices})
+		opts = append(opts, map[string]any{"id": thought, "category": "thought_level", "currentValue": level, "options": choices})
 	}
 	return opts
 }
@@ -83,6 +99,7 @@ func Serve() {
 		_, _ = fmt.Fprintf(log, "{\"argv\":%s}\n", b)
 	}
 	mode := os.Getenv("FAKE_AGY_MODE")
+	generic = os.Getenv("FAKE_ACP_GENERIC") == "1"
 	prompts := 0
 	for in.Scan() {
 		var m message
@@ -178,11 +195,13 @@ func Serve() {
 		}
 		switch m.Method {
 		case "initialize":
-			caps := map[string]any{}
+			caps := map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}}}
 			if slices.Contains(os.Args, "--process-per-session") {
 				caps["mcpCapabilities"] = map[string]any{"http": true}
 			}
-			if os.Getenv("FAKE_AGY_NO_APPEND") != "1" {
+			if generic {
+				caps = map[string]any{"loadSession": true, "mcpCapabilities": map[string]any{"http": true}, "promptCapabilities": map[string]any{"image": true}}
+			} else if os.Getenv("FAKE_AGY_NO_APPEND") != "1" {
 				caps["_meta"] = map[string]any{
 					"antigravity": map[string]any{
 						"systemPrompt": map[string]any{"append": true},
@@ -197,6 +216,13 @@ func Serve() {
 					"agentCapabilities": caps,
 				},
 			})
+		case "session/load":
+			// The history comes back as updates before the answer.
+			update(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "old question"}})
+			update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "replayed"}})
+			update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "old1", "title": "Run old", "kind": "execute", "status": "completed"})
+			send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"configOptions": configOptions(model, level)}})
+			update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{map[string]any{"name": "compact", "description": "compact the session"}}})
 		case "session/resume", "session/new":
 			if len(m.Params.Meta) > 0 && os.Getenv("FAKE_AGY_REJECT_META") == "1" {
 				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32602, "message": "unsupported _meta"}})
@@ -207,17 +233,20 @@ func Serve() {
 				continue
 			}
 			send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"sessionId": "s1", "configOptions": configOptions(model, level)}})
+			if generic {
+				update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{map[string]any{"name": "compact", "description": "compact the session"}}})
+			}
 			// Since agy 1.5.8: context usage at start, after each model call
 			// and after a model or thinking change.
 			update(map[string]any{"sessionUpdate": "usage_update", "used": 25000, "size": 100000})
 		case "session/set_config_option":
 			switch m.Params.ConfigID {
 			case "model":
-				model = m.Params.Value
+				model = strings.TrimPrefix(m.Params.Value, "vendor/")
 				if !slices.Contains(modelLevels[model], level) {
 					level = "high"
 				}
-			case "thought":
+			case "thought", "effort":
 				if !slices.Contains(modelLevels[model], m.Params.Value) {
 					send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32602, "message": fmt.Sprintf("Thinking level %q is not offered for model %q", m.Params.Value, model)}})
 					continue
@@ -229,6 +258,13 @@ func Serve() {
 			promptID = m.ID
 			update(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "thinking"}})
 			update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "hello"}})
+			if os.Getenv("FAKE_ACP_NO_PERMISSION") == "1" {
+				update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run ls", "kind": "execute", "status": "in_progress", "rawInput": map[string]any{"command": "ls"}})
+				update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "file.txt"}}}})
+				update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "done"}})
+				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"stopReason": "end_turn"}})
+				continue
+			}
 			update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run ls", "kind": "execute", "status": "pending", "rawInput": map[string]any{"command": "ls"}})
 			send(map[string]any{"jsonrpc": "2.0", "id": 100, "method": "session/request_permission", "params": map[string]any{
 				"sessionId": "s1", "toolCall": map[string]any{"toolCallId": "t1"},

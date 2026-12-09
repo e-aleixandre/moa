@@ -15,6 +15,7 @@ import (
 
 	"github.com/e-aleixandre/moa/pkg/auth"
 	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/provider/acp"
 	"github.com/e-aleixandre/moa/pkg/provider/antigravity"
 	"github.com/e-aleixandre/moa/pkg/provider/openai"
 	"github.com/e-aleixandre/moa/pkg/push"
@@ -160,15 +161,22 @@ func runServe(args []string) {
 		UpdateCheckEnabled: core.IsUpdateCheckEnabled(moaCfg),
 		Recall:             recallSvc,
 	})
-	agy := antigravity.Default(version)
-	agy.CWD = func(sessionID string) string {
-		if sess, ok := mgr.Get(sessionID); ok {
-			return sess.CWD
+	// Every ACP agent (Antigravity and the ones in acp_agents) runs in the
+	// session's directory, follows its permission mode and gets moa's tools.
+	antigravity.Default(version)
+	for _, p := range acp.Providers() {
+		p.CWD = func(sessionID string) string {
+			if sess, ok := mgr.Get(sessionID); ok {
+				return sess.CWD
+			}
+			return ""
 		}
-		return ""
+		p.FullAccess = mgr.FullAccess
+		p.SessionSetup = mgr.ACPSessionSetup
 	}
-	agy.FullAccess = mgr.FullAccess
-	agy.SessionSetup = mgr.AntigravitySessionSetup
+	// Agents configured since the last run list their models in the
+	// selector without waiting for a first session on them.
+	go acp.Discover(ctx)
 
 	// Settings → Providers administers the same live store every provider
 	// request resolves from, so a saved login applies on the next request.

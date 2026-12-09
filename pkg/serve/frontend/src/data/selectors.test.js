@@ -155,6 +155,18 @@ test('thinkingOptionsFor: each Antigravity model shows its own levels, from low'
   expect(thinkingOptionsFor(orchestrator)).toEqual([]);
 });
 
+test('thinkingOptionsFor: a configured ACP agent shows its models\' own levels too', () => {
+  const [hydrogen, plain] = deriveModelSpecs([
+    { id: 'myagent/vendor/hydrogen', name: 'Hydrogen (My Agent)', provider: 'myagent', agent: true, reasoning_efforts: ['Low', 'Medium', 'High', 'Xhigh', 'Default'] },
+    { id: 'myagent/vendor/plain', name: 'Plain (My Agent)', provider: 'myagent', agent: true, no_thinking: true },
+  ]);
+  expect(thinkingOptionsFor(hydrogen).map(({ value, label }) => [value, label])).toEqual([
+    ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Xhigh'],
+  ]);
+  expect(thinkingPositionFor('off', hydrogen)).toBe('low');
+  expect(thinkingOptionsFor(plain)).toEqual([]);
+});
+
 test('deriveModelSpecs: Antigravity models strip redundant provider/family text from codename and sub', () => {
   const specs = deriveModelSpecs([
     { id: 'agy.gemini-4-neon', name: 'Gemini 4 Neon (Antigravity)', provider: 'antigravity', max_input: 1_000_000 },

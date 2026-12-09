@@ -1702,15 +1702,16 @@ func (a *Agent) compactNative(ctx context.Context, nc core.NativeContext, msgs [
 		return nil, err
 	}
 	after, _, _ := nc.ContextUsage(key)
+	note := core.AgentProviderLabel(a.Model().Provider) + " compacted its own context (/compact)."
 	summary := core.AgentMessage{Message: core.Message{
 		Role:      "compaction_summary",
-		Content:   []core.Content{core.TextContent("Gemini compacted its own context (/compact).")},
+		Content:   []core.Content{core.TextContent(note)},
 		Timestamp: time.Now().Unix(),
 	}}
 	summary.EnsureMsgID()
 	compacted := append([]core.AgentMessage{summary}, msgs...)
 	payload := &core.CompactionPayload{
-		Summary:        "Gemini compacted its own context (/compact).",
+		Summary:        note,
 		TokensBefore:   before,
 		TokensAfter:    after,
 		SummaryMsgID:   summary.MsgID,

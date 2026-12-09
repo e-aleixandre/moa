@@ -266,6 +266,41 @@ its MCP servers to finish starting, so their tools are there from the first
 turn. A server that fails, or is still starting after that, does not hold the
 turn: its tools join once it is ready.
 
+### ACP agents
+
+Any coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com)
+over stdio can run moa sessions, as Antigravity does: the agent keeps its own
+loop, tools and history, and moa shows what it does. Each entry becomes a
+provider with its own group in the model selector, for sessions and owners.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `acp_agents` | map | Agents by id. **Global-only.** The id names the provider; it may not be a built-in provider, model or alias |
+| `acp_agents.<id>.command` | string | Executable that speaks ACP on stdin/stdout (required) |
+| `acp_agents.<id>.args` | []string | Its arguments |
+| `acp_agents.<id>.env` | map | Environment variables added to moa's |
+| `acp_agents.<id>.label` | string | Name shown in the UI (default: the id) |
+| `acp_agents.<id>.default_model` | string | Model the agent uses when a session picks the agent itself (model `<id>`); default: the agent's own |
+
+```json
+{
+  "acp_agents": {
+    "myagent": { "command": "/usr/local/bin/my-agent", "args": ["acp"], "label": "My Agent" }
+  }
+}
+```
+
+The agent's models are the ones it advertises (`configOptions`, category
+`model`), read once in the background when moa serve starts with an agent it
+has not seen, and refreshed whenever a session opens. Name one as
+`<id>/<model id>`, split at the first `/`: `myagent/vendor/model-x` is model
+`vendor/model-x` of `myagent`, even before its list is known. Each session runs
+one agent process in the session's directory, reopens its conversation after a
+restart (`session/resume` or `session/load`), gets moa's session tools as an
+HTTP MCP server and moa's context as the first prompt's assistant-audience
+block. The calls the agent asks permission for follow the session's permission
+mode.
+
 ## Project directory: `.moa/`
 
 Project-specific files live in `<cwd>/.moa/`:

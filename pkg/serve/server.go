@@ -481,6 +481,9 @@ func handleListModels(mgr *Manager) http.HandlerFunc {
 		// NoThinking marks a model that offers no thinking levels at all, so
 		// the selector offers none.
 		NoThinking bool `json:"no_thinking,omitempty"`
+		// Agent marks a model an ACP agent runs (Antigravity, acp_agents):
+		// its thinking positions are the agent's own levels, from low up.
+		Agent bool `json:"agent,omitempty"`
 		// DaybreakSupported is set only when the account's catalog is known
 		// to offer Daybreak on this model over the selected transport.
 		DaybreakSupported bool `json:"daybreak_supported,omitempty"`
@@ -507,6 +510,7 @@ func handleListModels(mgr *Manager) http.HandlerFunc {
 				MaxInput:          e.Model.MaxInput,
 				ReasoningEfforts:  efforts,
 				NoThinking:        efforts != nil && len(efforts) == 0,
+				Agent:             core.IsAgentProvider(e.Model.Provider),
 				DaybreakSupported: availability.Known && availability.Sendable(e.Model),
 				DaybreakPending:   !availability.Known && availability.Sendable(e.Model),
 			}

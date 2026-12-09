@@ -1,57 +1,27 @@
-// Package antigravity runs a Google Antigravity session (the user's own,
-// unmodified `agy acp`, signed in with their personal plan) behind a moa
-// session.
+// Package antigravity is the ACP profile of Google Antigravity: the user's
+// own, unmodified `agy acp`, signed in with their personal plan, behind a moa
+// session (see pkg/provider/acp for how any ACP agent runs).
 //
-// Antigravity remains the coding agent: its system prompt, tools and history
-// stay inside agy, which also loads the project's AGENTS.md by itself. This
-// provider never forwards moa's system prompt or coding tool definitions; it
-// sends agy the new user messages of the session and mirrors what agy does back
-// into moa's transcript: text, thinking, and each agy tool call as a card the
-// provider itself resolves (ProviderTool). Permission requests from agy go
-// through moa's permission gate as an approval card.
-//
-// When configured via Provider.SessionSetup, moa attaches a loopback HTTP MCP
-// server (--process-per-session + ACP mcpServers) exposing moa's domain tools
-// (book, sessions, tasks, etc.) and additive owner/book context via ACP's
-// official _meta.antigravity.systemPrompt.append extension. It identifies
-// honestly (clientInfo "moa") and never touches agy's credentials or ~/.gemini.
+// What is Antigravity's own: the agy binary and its flags (one process per
+// session so it accepts HTTP MCP servers, and its documented
+// --dangerously-skip-permissions when the session approves everything
+// itself), its official _meta.antigravity extension (systemPrompt.append and
+// eagerMcpServers), its model ids ("agy.<value>") and its plan quota
+// (ReadUsage). It identifies honestly (clientInfo "moa") and never touches
+// agy's credentials or ~/.gemini.
 package antigravity
 
 import (
 	"encoding/json"
-	"strings"
+	"os"
+	"os/exec"
+	"sync"
 
-	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/provider/acp"
 )
 
 // ProviderName is the moa provider id of Antigravity models.
 const ProviderName = "antigravity"
-
-// MCPHeader is one HTTP header attached to an ACP HTTP MCP server entry.
-type MCPHeader struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
-// MCPServer describes an HTTP MCP server passed via ACP session/new and
-// session/resume.
-type MCPServer struct {
-	Type    string      `json:"type"`
-	Name    string      `json:"name"`
-	URL     string      `json:"url"`
-	Headers []MCPHeader `json:"headers"`
-}
-
-// SessionConfig configures optional official ACP extensions for one moa
-// session: loopback domain MCP servers and additive systemPrompt.append text.
-// ConfigDigest identifies this configuration so an idle agy process restarts
-// cleanly when it changes.
-type SessionConfig struct {
-	MCPServers      []MCPServer
-	EagerMCPServers []string
-	SystemAppend    string
-	ConfigDigest    string
-}
 
 // Tool names of the mirrored agy tool calls. MirrorTool is a call agy runs on
 // its own authority (moa only watches it); ApprovalTool is a call agy asks
@@ -61,53 +31,98 @@ const (
 	ApprovalTool = "antigravity_approval"
 )
 
-// modelPrefix namespaces agy's model values among moa's model ids: agy also
-// offers models (Claude) whose ids moa already knows from other providers.
-const modelPrefix = "agy."
+// systemNote keeps agy off its built-in tools that overlap with moa's.
+const systemNote = "Never use agy's built-in `schedule`, `ask_question` or `swarm` tools: they overlap with moa's `tasks` and `ask_user`."
 
-func sessionIDFromKey(key string) string {
-	id, ok := strings.CutPrefix(key, "moa:session:")
-	if !ok || strings.Contains(id, ":") {
-		return "" // a subagent's key extends its parent's
-	}
-	return id
-}
-
-// promptBlocks converts a user message into ACP content blocks. Only what
-// someone wrote reaches agy: moa's own user-role notes (the For you snapshot,
-// the stream-repair and doom-loop hints, which the loop does not send for
-// this provider anyway) are left out.
-func promptBlocks(m core.Message) []any {
-	if m.Role != "user" || isCompactionSummaryMessage(m) {
-		return nil
-	}
-	var out []any
-	for _, c := range m.Content {
-		switch c.Type {
-		case "text":
-			if c.Text != "" && !moaNote(c.Text) {
-				out = append(out, map[string]any{"type": "text", "text": c.Text})
+// Agent is Antigravity's ACP profile.
+func Agent() acp.Agent {
+	return acp.Agent{
+		Name:         ProviderName,
+		Label:        "Antigravity",
+		ModelLabel:   "Gemini",
+		ModelPrefix:  "agy.",
+		MirrorTool:   MirrorTool,
+		ApprovalTool: ApprovalTool,
+		StateName:    "antigravity",
+		Command: func(fullAccess, withMCP bool) (string, []string) {
+			args := []string{"acp"}
+			if withMCP {
+				// agy only exposes mcpCapabilities.http when running one
+				// worker per session.
+				args = append(args, "--process-per-session")
 			}
-		case "image":
-			out = append(out, map[string]any{"type": "image", "mimeType": c.MimeType, "data": c.Data})
-		}
+			if fullAccess {
+				args = append(args, "--dangerously-skip-permissions")
+			}
+			return agyBinary(), args
+		},
+		SessionMeta:    sessionMeta,
+		SystemNote:     systemNote,
+		CompactCommand: "/compact",
+		QuestionTitle:  "Run ask_question",
+		StartHint:      "install Antigravity CLI and run `agy acp --login`",
+		SignInHint:     "the Antigravity CLI is not signed in: run `agy acp --login` on the server",
 	}
-	return out
 }
 
-func moaNote(text string) bool {
-	for _, prefix := range []string{"<foryou_snapshot>", "<system-reminder>", "[internal]"} {
-		if strings.HasPrefix(text, prefix) {
-			return true
-		}
+// sessionMeta passes moa's context through agy's systemPrompt.append when agy
+// advertises it, and has agy load moa's MCP servers eagerly.
+func sessionMeta(caps acp.Capabilities, setup acp.SessionConfig) (map[string]any, bool) {
+	var advertised struct {
+		Antigravity struct {
+			SystemPrompt struct {
+				Append bool `json:"append"`
+			} `json:"systemPrompt"`
+		} `json:"antigravity"`
 	}
-	return false
+	_ = json.Unmarshal(caps.Meta, &advertised)
+	meta := map[string]any{}
+	if caps.HTTPMCP && len(setup.MCPServers) > 0 {
+		names := make([]string, len(setup.MCPServers))
+		for i, s := range setup.MCPServers {
+			names[i] = s.Name
+		}
+		meta["eagerMcpServers"] = names
+	}
+	carried := false
+	if setup.SystemPrompt != "" && advertised.Antigravity.SystemPrompt.Append {
+		meta["systemPrompt"] = map[string]any{"append": setup.SystemPrompt}
+		carried = true
+	}
+	if len(meta) == 0 {
+		return nil, false
+	}
+	return map[string]any{"antigravity": meta}, carried
 }
 
-func rawString(v json.RawMessage) string {
-	var s string
-	if json.Unmarshal(v, &s) == nil {
-		return s
+var (
+	defaultOnce sync.Once
+	defaultP    *acp.Provider
+)
+
+// Default returns the shared Antigravity provider, registered among moa's
+// ACP providers.
+func Default(version string) *acp.Provider {
+	defaultOnce.Do(func() {
+		defaultP = acp.New(Agent(), version)
+		acp.Register(defaultP)
+	})
+	return defaultP
+}
+
+// LoadCachedModels registers the models agy advertised in an earlier run.
+func LoadCachedModels() {
+	a := Agent()
+	acp.LoadCachedModels(&a)
+}
+
+func agyBinary() string {
+	if p := os.Getenv("MOA_AGY_BIN"); p != "" {
+		return p
 	}
-	return string(v)
+	if p, err := exec.LookPath("agy"); err == nil {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	return home + "/.local/bin/agy"
 }

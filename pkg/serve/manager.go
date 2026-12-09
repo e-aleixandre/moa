@@ -1054,9 +1054,9 @@ type Manager struct {
 	automation   *automationIndex
 	automationMu sync.Mutex
 
-	// antigravityMCP serves moa's session-scoped domain tools over loopback HTTP
-	// to Antigravity ACP workers when sessions run on Gemini.
-	antigravityMCP antigravityMCPHost
+	// acpMCP serves moa's session-scoped domain tools over loopback HTTP
+	// to the ACP agents sessions run on.
+	acpMCP acpMCPHost
 
 	// Test hooks coordinate deterministic attention tracker and cursor races.
 	beforeAttentionMark               func()

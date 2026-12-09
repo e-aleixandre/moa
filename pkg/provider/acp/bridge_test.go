@@ -1,4 +1,4 @@
-package antigravity
+package acp
 
 import (
 	"context"
@@ -261,9 +261,8 @@ func TestSessionSetup_MCPAndSystemPromptAppendWire(t *testing.T) {
 					{Name: "Authorization", Value: "Bearer tok-123"},
 				},
 			}},
-			EagerMCPServers: []string{"moa"},
-			SystemAppend:    "Owner rules for project X.",
-			ConfigDigest:    "digest-v1",
+			SystemPrompt: "Owner rules for project X.",
+			ConfigDigest: "digest-v1",
 		}
 	}
 
@@ -319,7 +318,7 @@ func TestSessionSetup_MCPAndSystemPromptAppendWire(t *testing.T) {
 	// Second turn with updated ConfigDigest restarts ACP and resumes with updated _meta.
 	p.SessionSetup = func(id string) SessionConfig {
 		return SessionConfig{
-			SystemAppend: "Owner rules v2.",
+			SystemPrompt: "Owner rules v2.",
 			ConfigDigest: "digest-v2",
 		}
 	}
@@ -350,7 +349,7 @@ func TestSessionSetup_FallbackWhenAppendUnsupportedOrRejected(t *testing.T) {
 			t.Setenv(env.key, env.val)
 			p.SessionSetup = func(string) SessionConfig {
 				return SessionConfig{
-					SystemAppend: "Fallback role context.",
+					SystemPrompt: "Fallback role context.",
 					ConfigDigest: "d1",
 				}
 			}
@@ -476,7 +475,7 @@ func TestProvider_CloseSessionAndCloseTerminateProcesses(t *testing.T) {
 	}
 	drain(t, ch)
 	if p.existing("close-s1") == nil {
-		t.Fatal("expected active agySession for close-s1")
+		t.Fatal("expected active agentSession for close-s1")
 	}
 
 	p.CloseSession("close-s1")
@@ -490,7 +489,7 @@ func TestProvider_CloseSessionAndCloseTerminateProcesses(t *testing.T) {
 	}
 	drain(t, ch2)
 	if p.existing("close-s2") == nil {
-		t.Fatal("expected active agySession for close-s2")
+		t.Fatal("expected active agentSession for close-s2")
 	}
 
 	p.Close()

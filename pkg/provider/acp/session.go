@@ -1,27 +1,28 @@
-package antigravity
+package acp
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
 )
 
-// agySession is one `agy acp` process serving one moa session.
-type agySession struct {
-	key  string
-	cwd  string
-	cmd  *exec.Cmd
-	conn *rpcConn
-	id   string // ACP session id
-	// fullAccess: started with --dangerously-skip-permissions.
-	fullAccess bool
-	// onUsage receives agy's context usage reports (usage_update).
+// agentSession is one agent process serving one moa session.
+type agentSession struct {
+	agent *Agent
+	key   string
+	cwd   string
+	cmd   *exec.Cmd
+	conn  *rpcConn
+	id    string // ACP session id
+	// argv is the command line the process runs: a change (permission
+	// mode, MCP) reopens it at the next prompt.
+	argv []string
+	// onUsage receives the agent's context usage reports (usage_update).
 	onUsage func(used, size int)
 
 	mu     sync.Mutex
@@ -36,7 +37,7 @@ type agySession struct {
 	dropGen int
 	// waiting is the prompt that arrived during a turn, sent when it ends.
 	waiting *prompt
-	// mark is the last user message agy received (see messageKey).
+	// mark is the last user message the agent received (see messageKey).
 	mark                 string
 	options              []configOption
 	lastUsed             time.Time
@@ -44,6 +45,10 @@ type agySession struct {
 	runSeq               int // numbers the requests; the last one owns the open turn
 	configDigest         string
 	fallbackSystemPrefix string
+	// systemDigest identifies fallbackSystemPrefix, saved once it is sent.
+	systemDigest string
+	// commands are the slash commands the agent advertised.
+	commands map[string]bool
 }
 
 type prompt struct {
@@ -70,7 +75,7 @@ type toolState struct {
 	perm     *permRequest
 	emitted  bool // mirrored as a card
 	gen      int  // the turn the call belongs to
-	// orphaned: agy ended the call's turn with the call still open (its
+	// orphaned: the agent ended the call's turn with the call still open (its
 	// ask_question does); it will never finish.
 	orphaned bool
 	changed  chan struct{}
@@ -100,15 +105,15 @@ type configOption struct {
 	} `json:"options"`
 }
 
-// quiet reports whether agy has no turn in flight and nothing left unread.
-func (s *agySession) quiet() bool {
+// quiet reports whether the agent has no turn in flight and nothing left unread.
+func (s *agentSession) quiet() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return !s.turn && len(s.queue) == 0
 }
 
-// push queues agy's output for the relay, dropping a stopped turn's.
-func (s *agySession) push(ev turnEvent) {
+// push queues the agent's output for the relay, dropping a stopped turn's.
+func (s *agentSession) push(ev turnEvent) {
 	s.mu.Lock()
 	if s.gen <= s.dropGen && ev.kind != "done" {
 		s.mu.Unlock()
@@ -123,7 +128,7 @@ func (s *agySession) push(ev turnEvent) {
 }
 
 // next blocks until an event is queued or ctx ends.
-func (s *agySession) next(ctx context.Context) (turnEvent, error) {
+func (s *agentSession) next(ctx context.Context) (turnEvent, error) {
 	for {
 		s.mu.Lock()
 		if len(s.queue) > 0 {
@@ -147,7 +152,7 @@ func (s *agySession) next(ctx context.Context) (turnEvent, error) {
 	}
 }
 
-func (s *agySession) tool(id string) *toolState {
+func (s *agentSession) tool(id string) *toolState {
 	t := s.tools[id]
 	if t == nil {
 		t = &toolState{id: id, gen: s.gen, changed: make(chan struct{})}
@@ -173,7 +178,7 @@ type toolUpdate struct {
 	Content       []json.RawMessage `json:"content"`
 }
 
-func (s *agySession) mergeTool(u toolUpdate) *toolState {
+func (s *agentSession) mergeTool(u toolUpdate) *toolState {
 	t := s.tool(u.ToolCallID)
 	if u.Title != nil {
 		t.title = *u.Title
@@ -197,9 +202,9 @@ func (s *agySession) mergeTool(u toolUpdate) *toolState {
 	return t
 }
 
-// onMessage handles what agy sends: session/update notifications and its
+// onMessage handles what the agent sends: session/update notifications and its
 // requests to the client.
-func (s *agySession) onMessage(m rpcMessage) {
+func (s *agentSession) onMessage(m rpcMessage) {
 	switch m.Method {
 	case "session/update":
 		var p struct {
@@ -225,6 +230,22 @@ func (s *agySession) onMessage(m rpcMessage) {
 			if head.Content.Type == "text" && head.Content.Text != "" {
 				s.push(turnEvent{kind: "thought", text: head.Content.Text})
 			}
+		case "available_commands_update":
+			var u struct {
+				Commands []struct {
+					Name string `json:"name"`
+				} `json:"availableCommands"`
+			}
+			if json.Unmarshal(p.Update, &u) == nil {
+				s.mu.Lock()
+				if s.commands == nil {
+					s.commands = map[string]bool{}
+				}
+				for _, c := range u.Commands {
+					s.commands[strings.TrimPrefix(c.Name, "/")] = true
+				}
+				s.mu.Unlock()
+			}
 		case "usage_update":
 			var u struct {
 				Used int `json:"used"`
@@ -246,7 +267,7 @@ func (s *agySession) onMessage(m rpcMessage) {
 				s.push(turnEvent{kind: "tool", toolID: u.ToolCallID})
 			}
 		default:
-			slog.Debug("antigravity: update ignored", "type", head.SessionUpdate)
+			slog.Debug("acp: update ignored", "type", head.SessionUpdate)
 		}
 	case "session/request_permission":
 		var p struct {
@@ -272,7 +293,7 @@ func (s *agySession) onMessage(m rpcMessage) {
 
 // answer resolves a pending permission request with the first option of the
 // wanted kind ("allow" or "reject"), once.
-func (s *agySession) answer(t *toolState, allow bool) {
+func (s *agentSession) answer(t *toolState, allow bool) {
 	s.mu.Lock()
 	perm := t.perm
 	if perm == nil || perm.answered {
@@ -296,17 +317,17 @@ func (s *agySession) answer(t *toolState, allow bool) {
 	_ = s.conn.reply(perm.rpcID, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
 }
 
-// startPrompt sends one prompt and owns its turn: when agy answers, it ends
+// startPrompt sends one prompt and owns its turn: when the agent answers, it ends
 // the turn, sends the prompt that waited for it, or reports the end to the
 // relay. Caller holds s.mu.
-func (s *agySession) startPrompt(p prompt) {
+func (s *agentSession) startPrompt(p prompt) {
 	s.turn = true
 	s.gen++
 	gen := s.gen
 	s.mark = p.mark
 	key, acpID, mark, done := s.key, s.id, s.mark, s.conn.done
 	go func() {
-		saveMarkForSession(key, acpID, mark, done)
+		s.agent.saveMarkForSession(key, acpID, mark, done)
 		var res struct {
 			StopReason string `json:"stopReason"`
 		}
@@ -337,9 +358,9 @@ func (s *agySession) startPrompt(p prompt) {
 	}()
 }
 
-// orphanOpenCalls releases whoever watches a call of turn gen that agy left
+// orphanOpenCalls releases whoever watches a call of turn gen that the agent left
 // open. Caller holds s.mu.
-func (s *agySession) orphanOpenCalls(gen int) {
+func (s *agentSession) orphanOpenCalls(gen int) {
 	for _, t := range s.tools {
 		if t.gen == gen && t.status != "completed" && t.status != "failed" && !t.orphaned {
 			t.orphaned = true
@@ -348,10 +369,10 @@ func (s *agySession) orphanOpenCalls(gen int) {
 	}
 }
 
-// stop ends what moa waits on (Stop): it cancels agy's turn, answers its
+// stop ends what moa waits on (Stop): it cancels the agent's turn, answers its
 // pending permission requests "cancelled" as ACP asks, and drops the prompt
 // that waited and the stopped turn's remaining output.
-func (s *agySession) stop() {
+func (s *agentSession) stop() {
 	s.mu.Lock()
 	turn := s.turn
 	s.dropGen = s.gen
@@ -375,7 +396,7 @@ func (s *agySession) stop() {
 
 // setOption applies a session config option (model, thought level) by its
 // category when value is one of its choices and not already current.
-func (s *agySession) setOption(ctx context.Context, category, value string) error {
+func (s *agentSession) setOption(ctx context.Context, category, value string) error {
 	for i, o := range s.options {
 		if o.Category != category || o.CurrentValue == value {
 			continue
@@ -391,9 +412,9 @@ func (s *agySession) setOption(ctx context.Context, category, value string) erro
 			ConfigOptions []configOption `json:"configOptions"`
 		}
 		if err := s.conn.call(ctx, "session/set_config_option", map[string]any{"sessionId": s.id, "configId": o.ID, "value": value}, &res); err != nil {
-			return fmt.Errorf("antigravity: set %s: %w", category, err)
+			return fmt.Errorf("set %s: %w", category, err)
 		}
-		// agy answers with every option as it now stands: a model brings its
+		// the agent answers with every option as it now stands: a model brings its
 		// own thought levels.
 		if len(res.ConfigOptions) > 0 {
 			s.options = res.ConfigOptions
@@ -404,8 +425,23 @@ func (s *agySession) setOption(ctx context.Context, category, value string) erro
 	return nil
 }
 
-// setModel sets agy's model and returns the options that come with it.
-func (s *agySession) setModel(ctx context.Context, configID, value string) ([]configOption, error) {
+// offers reports whether the option of category offers value, true when the
+// agent has no such option (nothing to check against).
+func (s *agentSession) offers(category, value string) bool {
+	o := findOption(s.options, category)
+	if o == nil {
+		return true
+	}
+	for _, c := range o.Options {
+		if c.Value == value {
+			return true
+		}
+	}
+	return false
+}
+
+// setModel sets the agent's model and returns the options that come with it.
+func (s *agentSession) setModel(ctx context.Context, configID, value string) ([]configOption, error) {
 	var res struct {
 		ConfigOptions []configOption `json:"configOptions"`
 	}
@@ -413,7 +449,7 @@ func (s *agySession) setModel(ctx context.Context, configID, value string) ([]co
 	return res.ConfigOptions, err
 }
 
-func (s *agySession) close() {
+func (s *agentSession) close() {
 	s.closeOnce.Do(func() {
 		if s.cmd != nil && s.cmd.Process != nil {
 			killProcessGroup(s.cmd)
@@ -422,7 +458,7 @@ func (s *agySession) close() {
 	})
 }
 
-// resultText renders an agy tool call's outcome for its card. Caller holds
+// resultText renders an the agent tool call's outcome for its card. Caller holds
 // the session's mu.
 func (t *toolState) resultText() string {
 	var b strings.Builder
@@ -465,15 +501,4 @@ func (t *toolState) resultText() string {
 		b.WriteString(t.status)
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-func agyBinary() string {
-	if p := os.Getenv("MOA_AGY_BIN"); p != "" {
-		return p
-	}
-	if p, err := exec.LookPath("agy"); err == nil {
-		return p
-	}
-	home, _ := os.UserHomeDir()
-	return home + "/.local/bin/agy"
 }

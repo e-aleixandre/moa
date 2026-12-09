@@ -124,10 +124,13 @@ export function PermissionPrompt({ session }) {
   };
 
   const bash = !perm.tool_name || perm.tool_name === "bash";
-  // Antigravity asks about its own calls: name the agent and its action.
+  // An ACP agent asks about its own calls: name the agent and its action.
   const gemini = perm.tool_name === 'antigravity_approval';
+  const agent = perm.tool_name === 'acp_approval';
+  const action = perm.args?.title || perm.args?.kind || 'run a tool';
   const title = bash ? undefined
-    : gemini ? `Gemini wants to: ${perm.args?.title || perm.args?.kind || 'run a tool'}`
+    : gemini ? `Gemini wants to: ${action}`
+    : agent ? `${perm.args?.agent || 'The agent'} wants to: ${action}`
     : `moa wants to run ${perm.tool_name}`;
 
   return (

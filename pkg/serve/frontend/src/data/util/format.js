@@ -38,6 +38,8 @@ export function toolVerb(name) {
   if (n === 'subagent')                      return { verb: '⚡ subagent', cls: 'subagent' };
   // Calls Antigravity runs itself; the approval variant is one it asked about.
   if (n === 'antigravity' || n === 'antigravity_approval') return { verb: 'Gemini', cls: '' };
+  // Calls an ACP agent from acp_agents runs itself, or asked about.
+  if (n === 'acp' || n === 'acp_approval') return { verb: 'Agent', cls: '' };
   return { verb: name, cls: '' };
 }
 
@@ -56,7 +58,7 @@ export function toolPath(name, args) {
     return a.action === 'search' ? (a.query || '') : (a.path || '');
   if (n === 'history')
     return a.action === 'search' ? (a.query || a.role || '') : (a.id || '');
-  if (n === 'antigravity' || n === 'antigravity_approval')
+  if (n === 'antigravity' || n === 'antigravity_approval' || n === 'acp' || n === 'acp_approval')
     return a.title || a.kind || '';
   if (n === 'send_file') {
     const p = a.path || '';
@@ -110,6 +112,7 @@ export function secretToolLabel(name) {
   if (n === 'run_with_secret') return 'Password used';
   if (n === 'browser_fill_secret') return 'Signed in';
   if (n === 'antigravity' || n === 'antigravity_approval') return 'Gemini';
+  if (n === 'acp' || n === 'acp_approval') return 'Agent';
   return '';
 }
 

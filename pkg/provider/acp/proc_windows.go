@@ -1,6 +1,6 @@
 //go:build !unix
 
-package antigravity
+package acp
 
 import "os/exec"
 

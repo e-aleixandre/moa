@@ -104,7 +104,7 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 				"cwd": {"type": "string", "description": "new: working directory inside this project"},
 				"title": {"type": "string", "description": "new: explicit title"},
 				"task": {"type": ["integer", "string"], "description": "new (required) / send (optional): checklist task ID to link (create first), or \"none\" for new if not a commitment"},
-				"model": {"type": "string", "description": "new: model spec (\"daybreak\" = GPT-6 Sol Daybreak if on user's OpenAI plan)"},
+				"model": {"type": "string", "description": "new: model spec (\"daybreak\" = GPT-6 Sol Daybreak if on user's OpenAI plan; an ACP agent's model is \"<agent>/<model-id>\", split at the first /)"},
 				"thinking": {"type": "string", "description": "new: thinking level"},
 				"ask_id": {"type": "string", "description": "answer: reported question ID"},
 				"answers": {"type": "array", "items": {"type": "string"}, "description": "answer: one per question in order (join multi-select with '; ')"}

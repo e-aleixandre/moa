@@ -22,21 +22,20 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/e-aleixandre/moa/pkg/core"
-	"github.com/e-aleixandre/moa/pkg/provider/antigravity"
+	"github.com/e-aleixandre/moa/pkg/provider/acp"
 )
 
 const (
-	antigravityMCPServerName = "moa"
-	antigravitySystemFraming = "## Integration with moa\n\n" +
+	acpMCPServerName = "moa"
+	acpSystemFraming = "## Integration with moa\n\n" +
 		"You are running inside moa. Keep using your built-in tools for repo files, search, and commands. " +
 		"Use the `moa` MCP server's session-scoped tools (`load_skill`, `memory`, `history`, `verify`, `book`, `tasks`, etc.) instead of internal moa files — " +
 		"and always use `run_with_secret` for commands prompting for passwords or secrets (never ask for or pass secrets in chat, flags, env vars, or files).\n\n" +
-		"Never use agy's built-in `schedule`, `ask_question` or `swarm` tools: they overlap with moa. " +
 		"To wait for session reports or user replies, just end your turn (moa wakes you automatically); " +
 		"to schedule reminders or recurring work, use `tasks` with `when`; to ask the user, use `ask_user`."
 )
 
-var antigravityAlwaysAllowedTools = []string{
+var acpAlwaysAllowedTools = []string{
 	"book",
 	"converse",
 	"dreaming_undo",
@@ -54,42 +53,42 @@ var antigravityAlwaysAllowedTools = []string{
 	"verify",
 }
 
-var antigravityAsyncOnlyTools = []string{
+var acpAsyncOnlyTools = []string{
 	"ask_user",
 	"request_call",
 }
 
-type antigravityMCPSession struct {
+type acpMCPSession struct {
 	token  string
 	ctx    context.Context
 	cancel context.CancelFunc
 }
 
-// antigravityMCPHost manages the loopback-only HTTP MCP listener and per-session
-// bearer tokens for sessions running on Antigravity. Zero-value safe.
-type antigravityMCPHost struct {
+// acpMCPHost manages the loopback-only HTTP MCP listener and per-session
+// bearer tokens for sessions running on an ACP agent. Zero-value safe.
+type acpMCPHost struct {
 	mu       sync.Mutex
 	srv      *http.Server
 	baseURL  string
-	sessions map[string]*antigravityMCPSession
+	sessions map[string]*acpMCPSession
 	closed   bool
 }
 
-func (h *antigravityMCPHost) ensureStarted(m *Manager) (string, error) {
+func (h *acpMCPHost) ensureStarted(m *Manager) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
-		return "", errors.New("antigravity mcp host is shut down")
+		return "", errors.New("acp mcp host is shut down")
 	}
 	if h.srv != nil {
 		return h.baseURL, nil
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return "", fmt.Errorf("listen antigravity mcp: %w", err)
+		return "", fmt.Errorf("listen acp mcp: %w", err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp/{id}", m.antigravityMCPHandler())
+	mux.Handle("/mcp/{id}", m.acpMCPHandler())
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -98,35 +97,35 @@ func (h *antigravityMCPHost) ensureStarted(m *Manager) (string, error) {
 	h.baseURL = "http://" + ln.Addr().String()
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Warn("antigravity mcp server stopped unexpectedly", "error", err)
+			slog.Warn("acp mcp server stopped unexpectedly", "error", err)
 		}
 	}()
 	return h.baseURL, nil
 }
 
-func (h *antigravityMCPHost) tokenFor(sessionID string) (string, error) {
+func (h *acpMCPHost) tokenFor(sessionID string) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
-		return "", errors.New("antigravity mcp host is shut down")
+		return "", errors.New("acp mcp host is shut down")
 	}
 	if entry := h.sessions[sessionID]; entry != nil && entry.token != "" {
 		return entry.token, nil
 	}
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("generate antigravity mcp token: %w", err)
+		return "", fmt.Errorf("generate acp mcp token: %w", err)
 	}
 	tok := hex.EncodeToString(raw[:])
 	if h.sessions == nil {
-		h.sessions = make(map[string]*antigravityMCPSession)
+		h.sessions = make(map[string]*acpMCPSession)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h.sessions[sessionID] = &antigravityMCPSession{token: tok, ctx: ctx, cancel: cancel}
+	h.sessions[sessionID] = &acpMCPSession{token: tok, ctx: ctx, cancel: cancel}
 	return tok, nil
 }
 
-func (h *antigravityMCPHost) verifyToken(sessionID, got string) (context.Context, bool) {
+func (h *acpMCPHost) verifyToken(sessionID, got string) (context.Context, bool) {
 	h.mu.Lock()
 	entry := h.sessions[sessionID]
 	h.mu.Unlock()
@@ -139,7 +138,7 @@ func (h *antigravityMCPHost) verifyToken(sessionID, got string) (context.Context
 	return entry.ctx, true
 }
 
-func (h *antigravityMCPHost) revoke(sessionID string) {
+func (h *acpMCPHost) revoke(sessionID string) {
 	h.mu.Lock()
 	entry := h.sessions[sessionID]
 	delete(h.sessions, sessionID)
@@ -149,7 +148,7 @@ func (h *antigravityMCPHost) revoke(sessionID string) {
 	}
 }
 
-func (h *antigravityMCPHost) close() {
+func (h *acpMCPHost) close() {
 	h.mu.Lock()
 	h.closed = true
 	cancels := make([]context.CancelFunc, 0, len(h.sessions))
@@ -174,43 +173,42 @@ func (h *antigravityMCPHost) close() {
 	}
 }
 
-// AntigravitySessionSetup returns the official ACP extensions (loopback HTTP
+// ACPSessionSetup returns the official ACP extensions (loopback HTTP
 // domain MCP server + additive _meta.antigravity.systemPrompt.append context)
 // for sessionID.
-func (m *Manager) AntigravitySessionSetup(sessionID string) antigravity.SessionConfig {
+func (m *Manager) ACPSessionSetup(sessionID string) acp.SessionConfig {
 	sess, ok := m.Get(sessionID)
 	if !ok || sess == nil || sess.closing.Load() || sess.deleted.Load() {
-		return antigravity.SessionConfig{}
+		return acp.SessionConfig{}
 	}
-	tools := antigravityAllowlistedTools(sess)
-	sysAppend := buildAntigravitySystemAppend(sess, len(tools) > 0)
+	tools := acpAllowlistedTools(sess)
+	sysAppend := buildACPSystemPrompt(sess, len(tools) > 0)
 	if len(tools) == 0 && sysAppend == "" {
-		return antigravity.SessionConfig{}
+		return acp.SessionConfig{}
 	}
 
-	cfg := antigravity.SessionConfig{
-		SystemAppend: sysAppend,
+	cfg := acp.SessionConfig{
+		SystemPrompt: sysAppend,
 	}
 	var mcpURL, mcpTok string
 	if len(tools) > 0 {
-		baseURL, err := m.antigravityMCP.ensureStarted(m)
+		baseURL, err := m.acpMCP.ensureStarted(m)
 		if err != nil {
-			slog.Warn("antigravity mcp startup failed", "session", sessionID, "error", err)
-		} else if tok, err := m.antigravityMCP.tokenFor(sessionID); err != nil {
-			slog.Warn("antigravity mcp token generation failed", "session", sessionID, "error", err)
+			slog.Warn("acp mcp startup failed", "session", sessionID, "error", err)
+		} else if tok, err := m.acpMCP.tokenFor(sessionID); err != nil {
+			slog.Warn("acp mcp token generation failed", "session", sessionID, "error", err)
 		} else {
 			mcpURL = baseURL + "/mcp/" + sessionID
 			mcpTok = tok
-			cfg.MCPServers = []antigravity.MCPServer{{
+			cfg.MCPServers = []acp.MCPServer{{
 				Type: "http",
-				Name: antigravityMCPServerName,
+				Name: acpMCPServerName,
 				URL:  mcpURL,
-				Headers: []antigravity.MCPHeader{{
+				Headers: []acp.MCPHeader{{
 					Name:  "Authorization",
 					Value: "Bearer " + tok,
 				}},
 			}}
-			cfg.EagerMCPServers = []string{antigravityMCPServerName}
 		}
 	}
 
@@ -223,12 +221,12 @@ func (m *Manager) AntigravitySessionSetup(sessionID string) antigravity.SessionC
 	return cfg
 }
 
-func antigravityAllowlistedTools(sess *ManagedSession) []core.Tool {
+func acpAllowlistedTools(sess *ManagedSession) []core.Tool {
 	if sess == nil || sess.infra.toolReg == nil {
 		return nil
 	}
 	var out []core.Tool
-	for _, name := range antigravityAlwaysAllowedTools {
+	for _, name := range acpAlwaysAllowedTools {
 		if t, ok := sess.infra.toolReg.Get(name); ok {
 			out = append(out, t)
 		}
@@ -236,7 +234,7 @@ func antigravityAllowlistedTools(sess *ManagedSession) []core.Tool {
 	if sess.askAsync {
 		// Synchronous ask_user/request_call can block past ACP's fixed 3-minute
 		// MCP tool call timeout; expose them only when asynchronous questions are active.
-		for _, name := range antigravityAsyncOnlyTools {
+		for _, name := range acpAsyncOnlyTools {
 			if t, ok := sess.infra.toolReg.Get(name); ok {
 				out = append(out, t)
 			}
@@ -246,7 +244,7 @@ func antigravityAllowlistedTools(sess *ManagedSession) []core.Tool {
 	return out
 }
 
-func buildAntigravitySystemAppend(sess *ManagedSession, hasTools bool) string {
+func buildACPSystemPrompt(sess *ManagedSession, hasTools bool) string {
 	if sess == nil {
 		return ""
 	}
@@ -262,7 +260,7 @@ func buildAntigravitySystemAppend(sess *ManagedSession, hasTools bool) string {
 	if !hasTools && agentsMD == "" && skillsIndex == "" && memoryIndex == "" && role == "" && book == "" {
 		return ""
 	}
-	parts := []string{antigravitySystemFraming}
+	parts := []string{acpSystemFraming}
 	if agentsMD != "" {
 		parts = append(parts, "# Project Context\n\nProject-specific instructions and guidelines:\n\n"+agentsMD)
 	}
@@ -281,14 +279,14 @@ func buildAntigravitySystemAppend(sess *ManagedSession, hasTools bool) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func (m *Manager) antigravityMCPHandler() http.Handler {
+func (m *Manager) acpMCPHandler() http.Handler {
 	mcpHandler := sdkmcp.NewStreamableHTTPHandler(func(r *http.Request) *sdkmcp.Server {
 		id := r.PathValue("id")
 		sess, ok := m.Get(id)
 		if !ok || sess == nil || sess.closing.Load() || sess.deleted.Load() {
 			return nil
 		}
-		return buildAntigravityMCPServer(sess, r.Context())
+		return buildACPMCPServer(sess, r.Context())
 	}, &sdkmcp.StreamableHTTPOptions{
 		Stateless:    true,
 		JSONResponse: true,
@@ -301,7 +299,7 @@ func (m *Manager) antigravityMCPHandler() http.Handler {
 			return
 		}
 		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		mcpCtx, valid := m.antigravityMCP.verifyToken(id, tok)
+		mcpCtx, valid := m.acpMCP.verifyToken(id, tok)
 		if !ok || !valid {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -329,9 +327,9 @@ func (m *Manager) antigravityMCPHandler() http.Handler {
 	})
 }
 
-func buildAntigravityMCPServer(sess *ManagedSession, reqCtx context.Context) *sdkmcp.Server {
-	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: antigravityMCPServerName, Version: "1"}, nil)
-	for _, tool := range antigravityAllowlistedTools(sess) {
+func buildACPMCPServer(sess *ManagedSession, reqCtx context.Context) *sdkmcp.Server {
+	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: acpMCPServerName, Version: "1"}, nil)
+	for _, tool := range acpAllowlistedTools(sess) {
 		t := tool
 		spec := t.Spec()
 		schema := json.RawMessage(bytes.TrimSpace(spec.Parameters))

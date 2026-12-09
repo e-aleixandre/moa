@@ -202,6 +202,10 @@ type MoaConfig struct {
 	Preview                *PreviewConfig        `json:"preview,omitempty"`                       // Live Preview proxy address, remembered so the web UI does not ask again (global-only).
 	Voice                  *VoiceConfig          `json:"voice,omitempty"`                         // Voice calls: plan provider, paid alternative and backend model (global-only; see VoiceConfig).
 	ResumeAfterRestart     *bool                 `json:"resume_after_restart,omitempty"`          // After a moa restart, wake the sessions it cut (owners get one notice for theirs). nil = true; false keeps sessions stopped (global-only).
+
+	// Coding agents moa drives over ACP on stdio, each a provider of its own
+	// (global-only: they are commands moa runs). See ACPAgentConfig.
+	ACPAgents map[string]ACPAgentConfig `json:"acp_agents,omitempty"`
 }
 
 // VoiceConfig chooses how voice calls are made. Every field is optional and

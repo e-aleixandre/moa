@@ -575,6 +575,18 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 		// unknown one can still be passed through to its provider verbatim.
 		lowerID := strings.ToLower(modelID)
 
+		// An agent provider names its own models: after the first "/" comes
+		// one of its model values, which may contain "/" itself
+		// ("<agent>/<vendor>/<model>") and never means another provider's model.
+		if IsAgentProvider(provider) {
+			if m, ok := aliasTarget(lowerID); ok && m.Provider == provider {
+				return m, true, false
+			}
+			if m, ok := agentModel(provider, modelID); ok {
+				return m, true, false
+			}
+		}
+
 		// Alias after stripping provider.
 		if _, isAlias := modelAliases[lowerID]; isAlias {
 			if m, ok2 := aliasTarget(lowerID); ok2 {

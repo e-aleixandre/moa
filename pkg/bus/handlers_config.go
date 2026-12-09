@@ -49,12 +49,18 @@ func registerConfigHandlers(sctx *SessionContext) {
 		if daybreak && availability.Rejects(newModel) {
 			return fmt.Errorf("%s doesn't support Daybreak. Turn off Daybreak or choose GPT-6 Sol", modelLabel(newModel))
 		}
-		// Switching across Antigravity changes the execution backend (ACP vs API
-		// loop); allow it when idle (including sessions with history), and refuse
-		// only while a turn or approval is in flight.
-		if (newModel.Provider == "antigravity") != (sctx.Agent.Model().Provider == "antigravity") && sctx.State != nil {
-			if st := sctx.State.Current(); st != StateIdle && st != StateError {
-				return fmt.Errorf("cannot switch between Gemini and another model while the session is busy (%s)", st)
+		// Switching to or from an ACP agent changes the execution backend (an
+		// agent process vs moa's loop); allow it when idle (including sessions
+		// with history), and refuse only while a turn or approval is in flight.
+		if oldProvider := sctx.Agent.Model().Provider; newModel.Provider != oldProvider && sctx.State != nil {
+			agent := ""
+			if core.IsAgentProvider(newModel.Provider) {
+				agent = newModel.Provider
+			} else if core.IsAgentProvider(oldProvider) {
+				agent = oldProvider
+			}
+			if st := sctx.State.Current(); agent != "" && st != StateIdle && st != StateError {
+				return fmt.Errorf("cannot switch between %s and another model while the session is busy (%s)", core.AgentProviderLabel(agent), st)
 			}
 		}
 		newProvider, err := sctx.ProviderFactory(newModel)

@@ -41,9 +41,11 @@ var doomLoopExemptTools = map[string]bool{
 	"subagent_status": true,
 	"bash_wait":       true,
 	"subagent_wait":   true,
-	// Mirrors of Antigravity's own calls: moa does not steer that agent.
+	// Mirrors of an ACP agent's own calls: moa does not steer that agent.
 	"antigravity":          true,
 	"antigravity_approval": true,
+	core.ACPMirrorTool:     true,
+	core.ACPApprovalTool:   true,
 }
 
 var steerInterruptibleWaitTools = map[string]bool{
@@ -1073,7 +1075,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			// only tree keeps it. Only the request drops it; history keeps it.
 			cfg.requestProgram = cfg.accessProgram()
 			reqMessages = withoutForeignThinking(reqMessages, cfg.model, cfg.requestProgram)
-			if _, ok := core.ProviderTool(cfg.provider, mirrorToolName); !ok {
+			if !handlesMirrorTools(cfg.provider) {
 				reqMessages = withoutForeignMirrorTools(reqMessages)
 			}
 			// Whatever got this request here (an unstable-source fallback, a

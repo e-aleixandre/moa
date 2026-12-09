@@ -1,4 +1,4 @@
-package antigravity
+package acp
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 )
 
 func TestAgySessionNext_ResetsQueueWhenEmpty(t *testing.T) {
-	s := &agySession{
+	s := &agentSession{
 		gen:    1,
 		signal: make(chan struct{}, 1),
 		conn:   &rpcConn{done: make(chan struct{})},
@@ -31,12 +31,8 @@ func TestAgySessionNext_ResetsQueueWhenEmpty(t *testing.T) {
 }
 
 func TestProviderCloseSession_PurgesCallsAndUsage(t *testing.T) {
-	p := &Provider{
-		sessions: map[string]*agySession{},
-		calls:    map[string]call{},
-		usage:    map[string][2]int{},
-	}
-	s := &agySession{key: "sess-a"}
+	p := newTestProvider()
+	s := &agentSession{agent: &testAgent, key: "sess-a"}
 	p.sessions["sess-a"] = s
 	p.calls["c1"] = call{session: "sess-a", s: s, toolID: "t1"}
 	p.calls["c2"] = call{session: "sess-b", toolID: "t2"}
@@ -92,14 +88,10 @@ func TestSaveMarkForSession_SkipsSupersededOrClosedSession(t *testing.T) {
 }
 
 func TestExisting_PurgesCallsOnDeadConn(t *testing.T) {
-	p := &Provider{
-		sessions: map[string]*agySession{},
-		calls:    map[string]call{},
-		usage:    map[string][2]int{},
-	}
+	p := newTestProvider()
 	done := make(chan struct{})
 	close(done)
-	s := &agySession{key: "sess-dead", conn: &rpcConn{done: done}}
+	s := &agentSession{agent: &testAgent, key: "sess-dead", conn: &rpcConn{done: done}}
 	p.sessions["sess-dead"] = s
 	p.calls["c-dead"] = call{session: "sess-dead", s: s, toolID: "t1"}
 

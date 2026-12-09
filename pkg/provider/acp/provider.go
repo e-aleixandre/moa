@@ -1,4 +1,4 @@
-package antigravity
+package acp
 
 import (
 	"context"
@@ -7,10 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,79 +18,58 @@ import (
 	"github.com/e-aleixandre/moa/pkg/core"
 )
 
-// idleTimeout closes an agy process nobody has used for this long; the next
-// message resumes its conversation (session/resume) in a new process.
+// idleTimeout closes an agent process nobody has used for this long; the
+// next message resumes its conversation in a new process.
 const idleTimeout = 15 * time.Minute
 
-// Provider is the process-wide Antigravity provider. It keeps one agy process
-// per moa session.
+// Provider runs one agent: one process per moa session.
 type Provider struct {
 	Version string // moa's version, sent as clientInfo
-	// CWD returns a moa session's working directory, where agy runs (and
-	// finds the project's AGENTS.md). Set by the server.
+	// CWD returns a moa session's working directory, where the agent runs
+	// (and finds the project's AGENTS.md). Set by the server.
 	CWD func(sessionID string) string
 	// FullAccess reports whether a moa session approves every tool call
-	// itself (permission mode yolo). agy then runs with its documented
-	// --dangerously-skip-permissions instead of asking. Set by the server.
+	// itself (permission mode yolo). Set by the server.
 	FullAccess func(sessionID string) bool
-	// SessionSetup returns optional official ACP extensions (loopback domain
-	// MCP servers and additive systemPrompt.append context) for a session.
-	// Set by the server.
+	// SessionSetup returns what moa adds to a session's agent (MCP servers,
+	// context). Set by the server.
 	SessionSetup func(sessionID string) SessionConfig
 
+	agent      Agent
+	configured bool // from "acp_agents"
+
 	mu       sync.Mutex
-	sessions map[string]*agySession
-	calls    map[string]call   // moa tool call id → agy call, for the mirror tools
-	usage    map[string][2]int // moa session → agy's last context usage (used, size)
+	sessions map[string]*agentSession
+	calls    map[string]call   // moa tool call id → agent call, for the mirror tools
+	usage    map[string][2]int // moa session → the agent's last context usage (used, size)
 	reaper   sync.Once
 	reapStop chan struct{}
 	closed   bool
 }
 
-var (
-	defaultOnce sync.Once
-	defaultP    *Provider
-)
-
-// Default returns the shared provider.
-func Default(version string) *Provider {
-	defaultOnce.Do(func() {
-		defaultP = &Provider{Version: version, sessions: map[string]*agySession{}, calls: map[string]call{}, usage: map[string][2]int{}}
-	})
-	return defaultP
+// New returns a provider for agent.
+func New(agent Agent, version string) *Provider {
+	return &Provider{Version: version, agent: agent, sessions: map[string]*agentSession{}, calls: map[string]call{}, usage: map[string][2]int{}}
 }
 
-// Current returns the shared provider if it has already been initialized, or nil.
-func Current() *Provider {
-	return defaultP
-}
+// Name is the provider id of the agent's models.
+func (p *Provider) Name() string { return p.agent.Name }
 
-// CloseSession terminates any running agy process for sessionID on the shared
-// provider, if initialized.
-func CloseSession(sessionID string) {
-	if p := Current(); p != nil {
-		p.CloseSession(sessionID)
-	}
-}
+// Label names the agent in the UI.
+func (p *Provider) Label() string { return p.agent.Label }
 
-// CloseAll terminates all running agy processes on the shared provider, if initialized.
-func CloseAll() {
-	if p := Current(); p != nil {
-		p.Close()
-	}
-}
-
-// Stream sends agy the user messages that came after the last one it
-// received (the mark), as one prompt, or continues the agy turn whose tool
-// call moa just mirrored; it streams agy's output until its next tool call or
+// Stream sends the agent the user messages that came after the last one it
+// received (the mark), as one prompt, or continues the the agent turn whose tool
+// call moa just mirrored; it streams the agent's output until its next tool call or
 // the end of its turn.
 func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
 	sessionID := sessionIDFromKey(req.Options.PromptCacheKey)
 	if sessionID == "" {
-		return nil, core.NoAutoRetry(fmt.Errorf("a Gemini (Antigravity) model runs as a session of its own, not as a subagent or helper model"))
+		return nil, core.NoAutoRetry(fmt.Errorf("a %s model runs as a session of its own, not as a subagent or helper model", p.agent.Label))
 	}
+	a := &p.agent
 	s := p.existing(sessionID)
-	saved := loadEntry(sessionID)
+	saved := a.loadEntry(sessionID)
 	mark := saved.Mark
 	freshCut := s == nil && saved.ACP == "" && saved.Mark != ""
 	if s != nil {
@@ -100,27 +77,28 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 		mark = s.mark
 		s.mu.Unlock()
 	}
-	next, needFreshACP, err := planPrompt(req.Messages, mark, freshCut)
+	next, needFreshACP, err := a.planPrompt(req.Messages, mark, freshCut)
 	if err != nil {
-		return nil, core.NoAutoRetry(err)
+		return nil, core.NoAutoRetry(p.labeled(err))
 	}
 	p.rejectDenied(sessionID, req.Messages)
 
-	// A changed permission mode, bridged switch back to Antigravity, or updated
-	// MCP/prompt setup takes effect at the next prompt, reopening agy cleanly.
+	// A changed command line (permission mode), a bridged switch back to
+	// this agent, or updated MCP/prompt setup takes effect at the next
+	// prompt, reopening the agent cleanly.
 	fullAccess := p.FullAccess != nil && p.FullAccess(sessionID)
 	var setup SessionConfig
 	if p.SessionSetup != nil {
 		setup = p.SessionSetup(sessionID)
 	}
-	if s != nil && next != nil && s.quiet() && (s.fullAccess != fullAccess || needFreshACP || s.configDigest != setup.ConfigDigest) {
+	if s != nil && next != nil && s.quiet() && (!slices.Equal(s.argv, p.argv(fullAccess, setup)) || needFreshACP || s.configDigest != setup.ConfigDigest) {
 		p.drop(sessionID, s)
 		s = nil
 	}
 	opened := false
 	if s == nil {
 		if next == nil {
-			return nil, core.NoAutoRetry(ErrNothingToSend)
+			return nil, core.NoAutoRetry(p.labeled(ErrNothingToSend))
 		}
 		var err error
 		if s, err = p.open(ctx, sessionID, fullAccess, needFreshACP, setup); err != nil {
@@ -135,15 +113,20 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 	idle := !s.turn && len(s.queue) == 0
 	s.mu.Unlock()
 	if idle && next == nil {
-		return nil, core.NoAutoRetry(ErrNothingToSend)
+		return nil, core.NoAutoRetry(p.labeled(ErrNothingToSend))
 	}
 	if !s.turnRunning() && next != nil {
-		if err := s.setOption(ctx, "model", strings.TrimPrefix(req.Model.ID, modelPrefix)); err != nil {
-			return nil, core.NoAutoRetry(err)
+		// A model picked by name runs on that model or not at all: running
+		// the agent's current one instead could spend another plan's quota.
+		if value := a.modelValue(req.Model.ID); value != "" && !s.offers("model", value) {
+			return nil, core.NoAutoRetry(fmt.Errorf("%s doesn't offer the model %q right now: pick one of its models", a.Label, value))
+		}
+		if err := s.setOption(ctx, "model", a.modelValue(req.Model.ID)); err != nil {
+			return nil, core.NoAutoRetry(p.labeled(err))
 		}
 		if lvl := thoughtLevel(s, req.Options.ThinkingLevel); lvl != "" {
 			if err := s.setOption(ctx, "thought_level", lvl); err != nil {
-				return nil, core.NoAutoRetry(err)
+				return nil, core.NoAutoRetry(p.labeled(err))
 			}
 		}
 	}
@@ -153,34 +136,28 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 			// Recomputed under the lock that decides: the turn may have ended
 			// meanwhile and sent the earlier waiting prompt, moving the mark.
 			// Avoid overwriting a freshly bridged prompt whose open cleared mark.
-			next, _, err = planPrompt(req.Messages, s.mark)
+			next, _, err = a.planPrompt(req.Messages, s.mark)
 			if err != nil {
 				s.mu.Unlock()
-				return nil, core.NoAutoRetry(err)
+				return nil, core.NoAutoRetry(p.labeled(err))
 			}
 		}
 		switch {
 		case next == nil:
 		case s.turn:
-			if s.fallbackSystemPrefix != "" {
-				next = prependFallbackSystemPrefix(next, s.fallbackSystemPrefix)
-				s.fallbackSystemPrefix = ""
-			}
+			next = s.withFallbackSystem(next)
 			// A message that arrives during a turn waits for it to end: a
 			// session/prompt sent mid-turn can kill the session
 			// (antigravity-cli #1448). It replaces an earlier waiting one,
 			// since it carries every message after the mark.
 			s.waiting = next
 		default:
-			if s.fallbackSystemPrefix != "" {
-				next = prependFallbackSystemPrefix(next, s.fallbackSystemPrefix)
-				s.fallbackSystemPrefix = ""
-			}
+			next = s.withFallbackSystem(next)
 			s.startPrompt(*next)
 		}
 		s.mu.Unlock()
 	}
-	// The run's context ends with the run. If agy's turn is still open then
+	// The run's context ends with the run. If the agent's turn is still open then
 	// (Stop, even on an approval card, an error, a deleted session), cancel
 	// it; after a normal end there is no turn and this does nothing.
 	context.AfterFunc(ctx, func() {
@@ -197,20 +174,68 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 	return ch, nil
 }
 
+// agentError is an error whose message names the agent (%s): the provider
+// returns it labeled (labeled), and errors.Is still finds it.
+type agentError struct {
+	format string
+	model  bool // named by its models' label, not the agent's
+}
+
+func (e *agentError) Error() string { return fmt.Sprintf(e.format, "the agent") }
+
+type labeledError struct {
+	err   *agentError
+	label string
+}
+
+func (e *labeledError) Error() string { return fmt.Sprintf(e.err.format, e.label) }
+func (e *labeledError) Unwrap() error { return e.err }
+
+// labeled names the agent in err when err is one of the agentErrors.
+func (p *Provider) labeled(err error) error {
+	ae, ok := err.(*agentError)
+	if !ok {
+		return err
+	}
+	label := p.agent.Label
+	if ae.model {
+		label = p.agent.modelLabel()
+	}
+	return &labeledError{err: ae, label: label}
+}
+
 // ErrNothingToSend is returned when a request carries no new user message
-// and agy has no turn in flight: there is nothing to ask it, and moa never
-// repeats an earlier prompt on its own.
-var ErrNothingToSend = errors.New("nothing new to send to Antigravity: write a message")
+// and the agent has no turn in flight: there is nothing to ask it, and moa
+// never repeats an earlier prompt on its own.
+var ErrNothingToSend error = &agentError{format: "nothing new to send to %s: write a message"}
 
-// ErrResumeFailed is returned when agy can't reopen the conversation of a
-// session that already has one.
-var ErrResumeFailed = errors.New("this conversation couldn't be reopened in Gemini: start a new session to continue")
+// ErrResumeFailed is returned when the agent can't reopen the conversation
+// of a session that already has one.
+var ErrResumeFailed error = &agentError{format: "this conversation couldn't be reopened in %s: start a new session to continue", model: true}
 
-// ErrHistoryDiverged is returned when the last message agy received is no
-// longer in the session's history (it was rewound or edited elsewhere).
-var ErrHistoryDiverged = errors.New("this conversation no longer matches Gemini's own history. Start a new session to continue")
+// ErrHistoryDiverged is returned when the last message the agent received is
+// no longer in the session's history (it was rewound or edited elsewhere).
+var ErrHistoryDiverged error = &agentError{format: "this conversation no longer matches %s's own history. Start a new session to continue", model: true}
 
-func (s *agySession) turnRunning() bool {
+// withFallbackSystem prepends the session's context the agent did not take
+// at session open to the first prompt that goes, once, and records that the
+// conversation has it. Caller holds s.mu.
+func (s *agentSession) withFallbackSystem(next *prompt) *prompt {
+	if s.fallbackSystemPrefix == "" {
+		return next
+	}
+	next = prependFallbackSystemPrefix(next, s.fallbackSystemPrefix)
+	s.fallbackSystemPrefix = ""
+	a, key, acpID, digest := s.agent, s.key, s.id, s.systemDigest
+	a.updateEntry(key, func(e *entry) {
+		if e.ACP == acpID {
+			e.System = digest
+		}
+	})
+	return next
+}
+
+func (s *agentSession) turnRunning() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.turn
@@ -265,7 +290,7 @@ func messageKey(m core.Message) string {
 func (p *Provider) rejectDenied(sessionID string, msgs []core.Message) {
 	for i := len(msgs) - 1; i >= 0 && msgs[i].Role != "assistant"; i-- {
 		m := msgs[i]
-		if m.Role != "tool_result" || m.ToolName != ApprovalTool || !m.IsError {
+		if m.Role != "tool_result" || m.ToolName != p.agent.ApprovalTool || !m.IsError {
 			continue
 		}
 		if c, ok := p.takeCall(sessionID, m.ToolCallID); ok {
@@ -279,15 +304,15 @@ func (p *Provider) rejectDenied(sessionID string, msgs []core.Message) {
 	}
 }
 
-// call is a mirrored agy tool call, by its moa tool call id.
+// call is a mirrored the agent tool call, by its moa tool call id.
 type call struct {
 	session string
-	s       *agySession
+	s       *agentSession
 	toolID  string
 	approve bool
 }
 
-// callID names agy's call toolID in moa: unique per moa session (agy's ids
+// callID names the agent's call toolID in moa: unique per moa session (the agent's ids
 // are only unique within its own process) and in the charset every
 // provider accepts for tool call ids.
 func callID(sessionID, toolID string, approval bool) string {
@@ -314,8 +339,8 @@ func (p *Provider) takeCall(sessionID, id string) (call, bool) {
 	return call{}, false
 }
 
-// relay turns agy's events into one assistant message.
-func (p *Provider) relay(ctx context.Context, s *agySession, model core.Model, ch chan<- core.AssistantEvent) {
+// relay turns the agent's events into one assistant message.
+func (p *Provider) relay(ctx context.Context, s *agentSession, model core.Model, ch chan<- core.AssistantEvent) {
 	defer close(ch)
 	emit := func(ev core.AssistantEvent) bool {
 		select {
@@ -326,7 +351,7 @@ func (p *Provider) relay(ctx context.Context, s *agySession, model core.Model, c
 			return false
 		}
 	}
-	msg := core.Message{Role: "assistant", Provider: ProviderName, Model: model.ID, Timestamp: time.Now().Unix()}
+	msg := core.Message{Role: "assistant", Provider: p.agent.Name, Model: model.ID, Timestamp: time.Now().Unix()}
 	start := msg
 	if !emit(core.AssistantEvent{Type: core.ProviderEventStart, Partial: &start}) {
 		return
@@ -355,19 +380,19 @@ func (p *Provider) relay(ctx context.Context, s *agySession, model core.Model, c
 		msg.Content[i].Thinking += delta
 		return emit(core.AssistantEvent{Type: core.ProviderEventThinkingDelta, ContentIndex: i, Delta: delta})
 	}
-	// finishCall ends the message with agy's call as a tool call moa runs.
+	// finishCall ends the message with the agent's call as a tool call moa runs.
 	finishCall := func(toolID string, approval bool) {
 		s.mu.Lock()
 		t := s.tools[toolID]
-		args := map[string]any{"title": t.title, "kind": t.kind}
+		args := map[string]any{"title": t.title, "kind": t.kind, "agent": p.agent.Label}
 		var in any
 		if len(t.rawInput) > 0 && json.Unmarshal(t.rawInput, &in) == nil {
 			args["input"] = in
 		}
 		s.mu.Unlock()
-		name := MirrorTool
+		name := p.agent.MirrorTool
 		if approval {
-			name = ApprovalTool
+			name = p.agent.ApprovalTool
 		}
 		id := callID(s.key, toolID, approval)
 		p.mu.Lock()
@@ -393,7 +418,7 @@ func (p *Provider) relay(ctx context.Context, s *agySession, model core.Model, c
 				s.stop()
 				return
 			}
-			emit(core.AssistantEvent{Type: core.ProviderEventError, Error: core.NoAutoRetry(fmt.Errorf("antigravity: %w", err))})
+			emit(core.AssistantEvent{Type: core.ProviderEventError, Error: core.NoAutoRetry(fmt.Errorf("%s: %w", p.agent.Name, err))})
 			return
 		}
 		switch ev.kind {
@@ -423,7 +448,7 @@ func (p *Provider) relay(ctx context.Context, s *agySession, model core.Model, c
 			}
 		case "done":
 			if ev.err != nil {
-				emit(core.AssistantEvent{Type: core.ProviderEventError, Error: core.NoAutoRetry(fmt.Errorf("antigravity: %w", ev.err))})
+				emit(core.AssistantEvent{Type: core.ProviderEventError, Error: core.NoAutoRetry(fmt.Errorf("%s: %w", p.agent.Name, ev.err))})
 				return
 			}
 			msg.StopReason = "stop"
@@ -439,17 +464,15 @@ func (p *Provider) relay(ctx context.Context, s *agySession, model core.Model, c
 	}
 }
 
-// ProviderTool resolves the mirror tools of agy's tool calls.
+// ProviderTool resolves the mirror tools of the agent's tool calls.
 func (p *Provider) ProviderTool(name string) (core.Tool, bool) {
-	switch name {
-	case MirrorTool, ApprovalTool:
-	default:
+	if name != p.agent.MirrorTool && name != p.agent.ApprovalTool {
 		return core.Tool{}, false
 	}
 	return core.Tool{
 		Name:        name,
-		Label:       "Antigravity",
-		Description: "A tool call Antigravity runs itself; moa shows it.",
+		Label:       p.agent.Label,
+		Description: "A tool call " + p.agent.Label + " runs itself; moa shows it.",
 		Parameters:  json.RawMessage(`{"type":"object"}`),
 		Execute: func(ctx context.Context, _ map[string]any, _ func(core.Result)) (core.Result, error) {
 			return p.watch(ctx, core.ToolCallIDFromContext(ctx))
@@ -457,7 +480,7 @@ func (p *Provider) ProviderTool(name string) (core.Tool, bool) {
 	}, true
 }
 
-// watch waits for agy's tool call to finish, approving it first when the
+// watch waits for the agent's tool call to finish, approving it first when the
 // user allowed its approval card.
 func (p *Provider) watch(ctx context.Context, id string) (core.Result, error) {
 	p.mu.Lock()
@@ -465,14 +488,14 @@ func (p *Provider) watch(ctx context.Context, id string) (core.Result, error) {
 	delete(p.calls, id)
 	p.mu.Unlock()
 	if !ok {
-		return core.ErrorResult("Antigravity no longer runs this call (moa restarted or the session closed)."), nil
+		return core.ErrorResult(p.agent.Label + " no longer runs this call (moa restarted or the session closed)."), nil
 	}
 	s := c.s
 	s.mu.Lock()
 	t := s.tools[c.toolID]
 	s.mu.Unlock()
 	if t == nil {
-		return core.ErrorResult("unknown Antigravity call"), nil
+		return core.ErrorResult("unknown " + p.agent.Label + " call"), nil
 	}
 	if c.approve {
 		s.answer(t, true)
@@ -481,11 +504,11 @@ func (p *Provider) watch(ctx context.Context, id string) (core.Result, error) {
 		s.mu.Lock()
 		status, changed := t.status, t.changed
 		asking := t.perm != nil && !t.perm.answered
-		orphaned, question := t.orphaned, t.title == "Run ask_question"
+		orphaned, question := t.orphaned, p.agent.QuestionTitle != "" && t.title == p.agent.QuestionTitle
 		var text string
 		if status == "completed" || status == "failed" {
 			text = t.resultText()
-			// The card keeps the result; agy's copy is no longer needed.
+			// The card keeps the result; the agent's copy is no longer needed.
 			t.content, t.rawOut, t.rawInput = nil, nil, nil
 		}
 		s.mu.Unlock()
@@ -495,18 +518,18 @@ func (p *Provider) watch(ctx context.Context, id string) (core.Result, error) {
 		case status == "failed":
 			return core.ErrorResult(text), nil
 		case asking:
-			// agy now asks about this call: the approval card comes next.
-			return core.TextResult("Antigravity asks for your approval."), nil
+			// The agent now asks about this call: the approval card comes next.
+			return core.TextResult(p.agent.Label + " asks for your approval."), nil
 		case orphaned && question:
 			// The card shows the question; the answer is the next message.
-			return core.TextResult("Gemini is waiting for your answer: reply in a message."), nil
+			return core.TextResult(p.agent.modelLabel() + " is waiting for your answer: reply in a message."), nil
 		case orphaned:
-			return core.TextResult("Antigravity ended its turn before this call finished."), nil
+			return core.TextResult(p.agent.Label + " ended its turn before this call finished."), nil
 		}
 		select {
 		case <-changed:
 		case <-s.conn.done:
-			return core.ErrorResult("Antigravity stopped."), nil
+			return core.ErrorResult(p.agent.Label + " stopped."), nil
 		case <-ctx.Done():
 			s.stop()
 			return core.Result{}, ctx.Err()
@@ -514,7 +537,7 @@ func (p *Provider) watch(ctx context.Context, id string) (core.Result, error) {
 	}
 }
 
-func (p *Provider) existing(sessionID string) *agySession {
+func (p *Provider) existing(sessionID string) *agentSession {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.sessions[sessionID]
@@ -523,7 +546,7 @@ func (p *Provider) existing(sessionID string) *agySession {
 		case <-s.conn.done:
 			delete(p.sessions, sessionID)
 			p.purgeCallsLocked("", s)
-			go s.close() // agy exited on its own: reap it
+			go s.close() // the agent exited on its own: reap it
 			return nil
 		default:
 		}
@@ -531,10 +554,43 @@ func (p *Provider) existing(sessionID string) *agySession {
 	return s
 }
 
-// open starts agy for a moa session and resumes its previous Antigravity
-// conversation when there is one, unless forceNew starts a fresh ACP
-// conversation (e.g. after switching back from another model).
-func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, forceNew bool, setup SessionConfig) (*agySession, error) {
+// argv is the command line of a process for a session.
+func (p *Provider) argv(fullAccess bool, setup SessionConfig) []string {
+	path, args := p.agent.Command(fullAccess, len(setup.MCPServers) > 0)
+	return append([]string{path}, args...)
+}
+
+// initialize opens the protocol and returns what the agent advertised.
+func (p *Provider) initialize(ctx context.Context, s *agentSession) (Capabilities, error) {
+	type caps struct {
+		LoadSession     bool `json:"loadSession"`
+		MCPCapabilities struct {
+			HTTP bool `json:"http"`
+		} `json:"mcpCapabilities"`
+		SessionCapabilities struct {
+			Resume json.RawMessage `json:"resume"`
+		} `json:"sessionCapabilities"`
+		Meta json.RawMessage `json:"_meta"`
+	}
+	var res struct {
+		AgentCapabilities caps `json:"agentCapabilities"`
+	}
+	if err := s.conn.call(ctx, "initialize", map[string]any{
+		"protocolVersion":    1,
+		"clientCapabilities": map[string]any{},
+		"clientInfo":         map[string]any{"name": "moa", "version": p.Version},
+	}, &res); err != nil {
+		return Capabilities{}, fmt.Errorf("%s: initialize: %w", p.agent.Name, err)
+	}
+	c := res.AgentCapabilities
+	resume := len(c.SessionCapabilities.Resume) > 0 && string(c.SessionCapabilities.Resume) != "null"
+	return Capabilities{HTTPMCP: c.MCPCapabilities.HTTP, LoadSession: c.LoadSession, Resume: resume, Meta: c.Meta}, nil
+}
+
+// open starts the agent for a moa session and reopens its previous
+// conversation when there is one, unless forceNew starts a fresh one (e.g.
+// after switching back from another model).
+func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, forceNew bool, setup SessionConfig) (*agentSession, error) {
 	p.reaper.Do(func() {
 		p.mu.Lock()
 		if p.closed {
@@ -546,6 +602,7 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, force
 		p.mu.Unlock()
 		go p.reap(stop)
 	})
+	a := &p.agent
 	var cwd string
 	if p.CWD != nil {
 		cwd = p.CWD(sessionID)
@@ -553,80 +610,35 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, force
 	if cwd == "" {
 		cwd, _ = os.UserHomeDir()
 	}
-	args := []string{"acp"}
-	if len(setup.MCPServers) > 0 {
-		// agy only exposes mcpCapabilities.http when running one worker per session.
-		args = append(args, "--process-per-session")
-	}
-	if fullAccess {
-		args = append(args, "--dangerously-skip-permissions")
-	}
-	cmd := exec.Command(agyBinary(), args...)
-	cmd.Dir = cwd
-	setProcessGroup(cmd)
-	stdin, err := cmd.StdinPipe()
+	s, err := p.start(cwd, fullAccess, len(setup.MCPServers) > 0)
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("antigravity: start agy: %w (install Antigravity CLI and run `agy acp --login`)", err)
-	}
-	saved := loadEntry(sessionID)
-	s := &agySession{
-		key:          sessionID,
-		cwd:          cwd,
-		cmd:          cmd,
-		fullAccess:   fullAccess,
-		signal:       make(chan struct{}, 1),
-		tools:        map[string]*toolState{},
-		lastUsed:     time.Now(),
-		mark:         saved.Mark,
-		configDigest: setup.ConfigDigest,
-	}
+	saved := a.loadEntry(sessionID)
+	s.key = sessionID
+	s.mark = saved.Mark
+	s.configDigest = setup.ConfigDigest
 	s.onUsage = func(used, size int) {
 		p.mu.Lock()
 		p.usage[sessionID] = [2]int{used, size}
 		p.mu.Unlock()
 	}
-	s.conn = newRPCConn(stdout, stdin, s.onMessage)
-	fail := func(err error) (*agySession, error) {
+	fail := func(err error) (*agentSession, error) {
 		s.close()
-		return nil, err
+		return nil, p.labeled(err)
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	var initRes struct {
-		AgentCapabilities struct {
-			MCPCapabilities struct {
-				HTTP bool `json:"http"`
-			} `json:"mcpCapabilities"`
-			MCPCapabilitiesSnake struct {
-				HTTP bool `json:"http"`
-			} `json:"mcp_capabilities"`
-			Meta struct {
-				Antigravity struct {
-					SystemPrompt struct {
-						Append bool `json:"append"`
-					} `json:"systemPrompt"`
-				} `json:"antigravity"`
-			} `json:"_meta"`
-		} `json:"agentCapabilities"`
+	caps, err := p.initialize(initCtx, s)
+	if err != nil {
+		return fail(err)
 	}
-	if err := s.conn.call(initCtx, "initialize", map[string]any{
-		"protocolVersion":    1,
-		"clientCapabilities": map[string]any{},
-		"clientInfo":         map[string]any{"name": "moa", "version": p.Version},
-	}, &initRes); err != nil {
-		return fail(fmt.Errorf("antigravity: initialize: %w", err))
-	}
-	supportsHTTPMCP := initRes.AgentCapabilities.MCPCapabilities.HTTP || initRes.AgentCapabilities.MCPCapabilitiesSnake.HTTP
-	supportsSystemAppend := initRes.AgentCapabilities.Meta.Antigravity.SystemPrompt.Append
 
+	system := setup.SystemPrompt
+	if system != "" && a.SystemNote != "" {
+		system += "\n\n" + a.SystemNote
+	}
+	setup.SystemPrompt = system
 	type openRes struct {
 		SessionID     string         `json:"sessionId"`
 		ConfigOptions []configOption `json:"configOptions"`
@@ -634,7 +646,7 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, force
 	var res openRes
 	params := map[string]any{"cwd": cwd, "mcpServers": []any{}}
 	if len(setup.MCPServers) > 0 {
-		if supportsHTTPMCP {
+		if caps.HTTPMCP {
 			servers := make([]MCPServer, len(setup.MCPServers))
 			for i, srv := range setup.MCPServers {
 				if srv.Headers == nil {
@@ -644,33 +656,30 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, force
 			}
 			params["mcpServers"] = servers
 		} else {
-			slog.Warn("antigravity: agent did not advertise mcpCapabilities.http; omitting mcpServers", "session", sessionID)
+			slog.Warn("acp: agent did not advertise mcpCapabilities.http; omitting mcpServers", "agent", a.Name, "session", sessionID)
 		}
 	}
-	agyMeta := map[string]any{}
-	if supportsHTTPMCP && len(setup.EagerMCPServers) > 0 {
-		agyMeta["eagerMcpServers"] = setup.EagerMCPServers
-	}
-	if setup.SystemAppend != "" {
-		if supportsSystemAppend {
-			agyMeta["systemPrompt"] = map[string]any{"append": setup.SystemAppend}
-		} else {
-			s.fallbackSystemPrefix = setup.SystemAppend
+	carried := false
+	if a.SessionMeta != nil {
+		var meta map[string]any
+		if meta, carried = a.SessionMeta(caps, setup); len(meta) > 0 {
+			params["_meta"] = meta
 		}
 	}
-	if len(agyMeta) > 0 {
-		params["_meta"] = map[string]any{"antigravity": agyMeta}
+	fallback := func() {
+		if system != "" && !carried {
+			s.fallbackSystemPrefix = system
+			s.systemDigest = digest(system)
+		}
 	}
 
 	callSessionOpen := func(method string) error {
 		err := s.conn.call(initCtx, method, params, &res)
 		var re *rpcError
 		if err != nil && errors.As(err, &re) && re.Code == -32602 && params["_meta"] != nil {
-			slog.Warn("antigravity: session open rejected _meta; retrying without _meta", "method", method, "session", sessionID, "error", err)
+			slog.Warn("acp: session open rejected _meta; retrying without _meta", "agent", a.Name, "method", method, "session", sessionID, "error", err)
 			delete(params, "_meta")
-			if setup.SystemAppend != "" {
-				s.fallbackSystemPrefix = setup.SystemAppend
-			}
+			carried = false
 			res = openRes{}
 			err = s.conn.call(initCtx, method, params, &res)
 		}
@@ -678,34 +687,57 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, force
 	}
 
 	resumed := false
-	if !forceNew {
-		if prev := saved.ACP; prev != "" {
+	if prev := saved.ACP; prev != "" && !forceNew {
+		// session/resume reopens the conversation as it is; session/load
+		// replays it first, which push drops: no prompt has been sent yet.
+		method := ""
+		switch {
+		case caps.Resume:
+			method = "session/resume"
+		case caps.LoadSession:
+			method = "session/load"
+		}
+		err := errors.New("the agent can't reopen a conversation")
+		if method != "" {
 			params["sessionId"] = prev
-			if err := callSessionOpen("session/resume"); err == nil {
-				res.SessionID = prev
-				resumed = true
-			} else if saved.Mark != "" {
-				// A new conversation would not know what moa's transcript shows.
-				slog.Warn("antigravity: resume failed", "session", sessionID, "error", err)
-				return fail(ErrResumeFailed)
-			}
+			err = callSessionOpen(method)
 			delete(params, "sessionId")
+		}
+		if err == nil {
+			res.SessionID = prev
+			resumed = true
+		} else if saved.Mark != "" {
+			// A new conversation would not know what moa's transcript shows.
+			slog.Warn("acp: resume failed", "agent", a.Name, "session", sessionID, "error", err)
+			return fail(ErrResumeFailed)
 		}
 	}
 	if !resumed {
 		if err := callSessionOpen("session/new"); err != nil {
 			var re *rpcError
 			if errors.As(err, &re) && re.Code == -32000 {
-				return fail(fmt.Errorf("the Antigravity CLI is not signed in: run `agy acp --login` on the server"))
+				// ACP's auth_required.
+				if a.SignInHint != "" {
+					return fail(errors.New(a.SignInHint))
+				}
+				return fail(fmt.Errorf("%s is not signed in: sign in to it on the server (%w)", a.Label, err))
 			}
-			return fail(fmt.Errorf("antigravity: session/new: %w", err))
+			return fail(fmt.Errorf("%s: session/new: %w", a.Name, err))
 		}
 		if forceNew {
-			updateEntry(sessionID, func(e *entry) { e.ACP, e.Mark = res.SessionID, "" })
 			s.mark = ""
-		} else {
-			saveACP(sessionID, res.SessionID)
 		}
+		a.updateEntry(sessionID, func(e *entry) {
+			e.ACP, e.System = res.SessionID, ""
+			if forceNew {
+				e.Mark = ""
+			}
+		})
+	}
+	// A reopened conversation already has the context it was given, unless
+	// it changed since.
+	if !resumed || saved.System != digest(system) {
+		fallback()
 	}
 	s.id = res.SessionID
 	s.options = res.ConfigOptions
@@ -723,9 +755,17 @@ func (p *Provider) open(ctx context.Context, sessionID string, fullAccess, force
 	return s, nil
 }
 
+func digest(text string) string {
+	if text == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(h[:12])
+}
+
 // purgeCallsLocked removes pending mirror/approval call entries belonging to
 // sessionID or s. Caller holds p.mu.
-func (p *Provider) purgeCallsLocked(sessionID string, s *agySession) {
+func (p *Provider) purgeCallsLocked(sessionID string, s *agentSession) {
 	for id, c := range p.calls {
 		if (sessionID != "" && c.session == sessionID) || (s != nil && c.s == s) {
 			delete(p.calls, id)
@@ -733,7 +773,7 @@ func (p *Provider) purgeCallsLocked(sessionID string, s *agySession) {
 	}
 }
 
-// CloseSession terminates any running agy process for sessionID.
+// CloseSession terminates any running the agent process for sessionID.
 func (p *Provider) CloseSession(sessionID string) {
 	if p == nil || sessionID == "" {
 		return
@@ -751,7 +791,7 @@ func (p *Provider) CloseSession(sessionID string) {
 	p.mu.Unlock()
 }
 
-// Close terminates all running agy processes owned by this provider.
+// Close terminates all running the agent processes owned by this provider.
 func (p *Provider) Close() {
 	if p == nil {
 		return
@@ -762,7 +802,7 @@ func (p *Provider) Close() {
 		close(p.reapStop)
 		p.reapStop = nil
 	}
-	all := make([]*agySession, 0, len(p.sessions))
+	all := make([]*agentSession, 0, len(p.sessions))
 	for id, s := range p.sessions {
 		delete(p.sessions, id)
 		if s != nil {
@@ -777,8 +817,8 @@ func (p *Provider) Close() {
 	}
 }
 
-// drop closes s, the agy process of sessionID.
-func (p *Provider) drop(sessionID string, s *agySession) {
+// drop closes s, the the agent process of sessionID.
+func (p *Provider) drop(sessionID string, s *agentSession) {
 	p.mu.Lock()
 	if p.sessions[sessionID] == s {
 		delete(p.sessions, sessionID)
@@ -812,11 +852,11 @@ func (p *Provider) reap(stop <-chan struct{}) {
 	}
 }
 
-// thoughtLevel is agy's value for moa's thinking level among the levels the
+// thoughtLevel is the agent's value for moa's thinking level among the levels the
 // session's current model offers: the same level by name (moa's xhigh is
-// agy's xhigh), else the highest one below it; off, which agy doesn't have,
+// the agent's xhigh), else the highest one below it; off, which the agent doesn't have,
 // is the lowest. "" when the model offers no levels (an orchestrator).
-func thoughtLevel(s *agySession, level string) string {
+func thoughtLevel(s *agentSession, level string) string {
 	o := findOption(s.options, "thought_level")
 	if level == "" || o == nil || len(o.Options) == 0 {
 		return ""
@@ -837,58 +877,62 @@ func thoughtLevel(s *agySession, level string) string {
 	return best
 }
 
-// The Antigravity conversation of each moa session and the last user message
-// agy received in it, so a restart resumes both.
+// The conversation of each moa session in the agent, the last user message
+// it received there, and the context it was given, so a restart reopens all
+// three. One file per agent.
 var storeMu sync.Mutex
 
 type entry struct {
 	ACP  string `json:"acp_session"`
 	Mark string `json:"mark,omitempty"`
+	// System identifies the context the conversation was given in a prompt.
+	System string `json:"system,omitempty"`
 }
 
-func storePath() string { return filepath.Join(core.ConfigDir(), "antigravity-sessions.json") }
+func (a *Agent) storePath() string { return a.statePath("sessions") }
 
-func loadStore() map[string]entry {
+func (a *Agent) loadStore() map[string]entry {
 	m := map[string]entry{}
-	if b, err := os.ReadFile(storePath()); err == nil {
+	if b, err := os.ReadFile(a.storePath()); err == nil {
 		_ = json.Unmarshal(b, &m)
 	}
 	return m
 }
 
-func loadEntry(sessionID string) entry {
+func (a *Agent) loadEntry(sessionID string) entry {
 	storeMu.Lock()
 	defer storeMu.Unlock()
-	return loadStore()[sessionID]
+	return a.loadStore()[sessionID]
 }
 
-func updateEntry(sessionID string, f func(*entry)) {
+func (a *Agent) updateEntry(sessionID string, f func(*entry)) {
 	storeMu.Lock()
 	defer storeMu.Unlock()
-	m := loadStore()
+	m := a.loadStore()
 	e := m[sessionID]
 	f(&e)
 	m[sessionID] = e
 	b, _ := json.MarshalIndent(m, "", "  ")
-	_ = os.MkdirAll(filepath.Dir(storePath()), 0o700)
-	tmp := storePath() + ".tmp"
+	path := a.storePath()
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	tmp := path + ".tmp"
 	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, storePath())
+		_ = os.Rename(tmp, path)
 	}
 }
 
-func saveACP(sessionID, acpID string) {
-	updateEntry(sessionID, func(e *entry) { e.ACP = acpID })
+func (a *Agent) saveACP(sessionID, acpID string) {
+	a.updateEntry(sessionID, func(e *entry) { e.ACP = acpID })
 }
 
-func saveMark(sessionID, mark string) {
-	updateEntry(sessionID, func(e *entry) { e.Mark = mark })
+func (a *Agent) saveMark(sessionID, mark string) {
+	a.updateEntry(sessionID, func(e *entry) { e.Mark = mark })
 }
 
 // saveMarkForSession persists mark only if the owning ACP session is still
 // alive and has not been superseded on disk (e.g. by forceNew / StartFresh).
-func saveMarkForSession(sessionID, acpID, mark string, done <-chan struct{}) {
-	updateEntry(sessionID, func(e *entry) {
+func (a *Agent) saveMarkForSession(sessionID, acpID, mark string, done <-chan struct{}) {
+	a.updateEntry(sessionID, func(e *entry) {
 		if done != nil {
 			select {
 			case <-done:
@@ -903,7 +947,7 @@ func saveMarkForSession(sessionID, acpID, mark string, done <-chan struct{}) {
 	})
 }
 
-// ContextUsage is the last context usage agy reported for the session.
+// ContextUsage is the last context usage the agent reported for the session.
 func (p *Provider) ContextUsage(key string) (used, window int, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -911,15 +955,38 @@ func (p *Provider) ContextUsage(key string) (used, window int, ok bool) {
 	return u[0], u[1], ok
 }
 
-// CompactContext sends agy its own /compact command, which is not a user
-// message: the mark stays where it is. Its output is not part of moa's
-// transcript; the usage agy reports afterwards is.
+// compactCommand is the prompt that has the agent compact its context: its
+// profile's, or "/compact" once the agent advertised that command (which it
+// does shortly after a conversation opens). Empty when it has none.
+func (s *agentSession) compactCommand(ctx context.Context) string {
+	if s.agent.CompactCommand != "" {
+		return s.agent.CompactCommand
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		s.mu.Lock()
+		ok := s.commands["compact"]
+		s.mu.Unlock()
+		if ok {
+			return "/compact"
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return ""
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// CompactContext sends the agent its own compact command, which is not a
+// user message: the mark stays where it is. Its output is not part of moa's
+// transcript; the usage the agent reports afterwards is.
 func (p *Provider) CompactContext(ctx context.Context, key string) error {
 	sessionID := sessionIDFromKey(key)
+	label := p.agent.modelLabel()
 	s := p.existing(sessionID)
 	if s == nil {
-		if loadEntry(sessionID).Mark == "" {
-			return errors.New("nothing to compact: Gemini has not received a message yet")
+		if p.agent.loadEntry(sessionID).Mark == "" {
+			return fmt.Errorf("nothing to compact: %s has not received a message yet", label)
 		}
 		var setup SessionConfig
 		if p.SessionSetup != nil {
@@ -930,17 +997,21 @@ func (p *Provider) CompactContext(ctx context.Context, key string) error {
 			return core.NoAutoRetry(err)
 		}
 	}
+	command := s.compactCommand(ctx)
+	if command == "" {
+		return core.NoAutoRetry(fmt.Errorf("%s has no command to compact its context: start fresh instead", p.agent.Label))
+	}
 	s.mu.Lock()
 	if s.turn || len(s.queue) > 0 {
 		s.mu.Unlock()
-		return errors.New("the Gemini session is still working: compact when it is done")
+		return fmt.Errorf("the %s session is still working: compact when it is done", label)
 	}
 	if s.mark == "" {
 		s.mu.Unlock()
-		return errors.New("nothing to compact: Gemini has not received a message yet")
+		return fmt.Errorf("nothing to compact: %s has not received a message yet", label)
 	}
 	s.lastUsed = time.Now()
-	s.startPrompt(prompt{blocks: []any{map[string]any{"type": "text", "text": "/compact"}}, mark: s.mark})
+	s.startPrompt(prompt{blocks: []any{map[string]any{"type": "text", "text": command}}, mark: s.mark})
 	s.mu.Unlock()
 	for {
 		ev, err := s.next(ctx)
@@ -960,16 +1031,16 @@ func (p *Provider) CompactContext(ctx context.Context, key string) error {
 			}
 		case "done":
 			if ev.err != nil {
-				return core.NoAutoRetry(fmt.Errorf("antigravity: %w", ev.err))
+				return core.NoAutoRetry(fmt.Errorf("%s: %w", p.agent.Name, ev.err))
 			}
 			return nil
 		}
 	}
 }
 
-// StartFreshContext makes the next turn open a new agy conversation that
-// starts after msgs: the mark moves to their last user message, so only
-// what is written next reaches agy.
+// StartFreshContext makes the next turn open a new conversation in the agent
+// that starts after msgs: the mark moves to their last user message, so only
+// what is written next reaches the agent.
 func (p *Provider) StartFreshContext(key string, msgs []core.Message) (bool, error) {
 	sessionID := sessionIDFromKey(key)
 	mark := ""
@@ -983,11 +1054,11 @@ func (p *Provider) StartFreshContext(key string, msgs []core.Message) (bool, err
 	}
 	if s := p.existing(sessionID); s != nil {
 		if !s.quiet() {
-			return false, errors.New("the Gemini session is still working: start fresh when it is done")
+			return false, fmt.Errorf("the %s session is still working: start fresh when it is done", p.agent.modelLabel())
 		}
 		p.drop(sessionID, s)
 	}
-	updateEntry(sessionID, func(e *entry) { e.ACP, e.Mark = "", mark })
+	p.agent.updateEntry(sessionID, func(e *entry) { e.ACP, e.Mark, e.System = "", mark, "" })
 	p.mu.Lock()
 	if u, ok := p.usage[sessionID]; ok {
 		p.usage[sessionID] = [2]int{0, u[1]}

@@ -71,6 +71,7 @@ export function deriveModelSpecs(models) {
       alias: m.alias || '',
       reasoningEfforts: m.reasoning_efforts || [],
       noThinking: !!m.no_thinking,
+      agent: !!m.agent,
       daybreakSupported: !!m.daybreak_supported,
       daybreakPending: !!m.daybreak_pending,
     };
@@ -139,7 +140,7 @@ export function thinkingPositionFor(level, spec, sessionProvider) {
   const options = thinkingOptionsFor(spec, sessionProvider);
   // agy has no off: the backend sends the model's first level (thoughtLevel).
   const provider = spec?.provider || sessionProvider;
-  if (provider === "antigravity" && level === "off" && options.length) return options[0].value;
+  if ((provider === "antigravity" || spec?.agent) && level === "off" && options.length) return options[0].value;
   return options.find((option) => option.label === level)?.value
     || clampThinkingLevel(level, options.map((option) => option.value));
 }
@@ -165,10 +166,12 @@ export function thinkingLevelsFor(spec, sessionProvider) {
   const provider = spec?.provider || sessionProvider;
   if (provider === "xai") return ["low", "medium", "high"];
   if (provider === "meta") return ["low", "medium", "high", "xhigh"];
-  // Antigravity names each model's own levels (reasoningEfforts), from low
-  // up: one position each. agy has no "off", and some models no levels.
-  if (provider === "antigravity" && spec?.noThinking) return [];
-  if (provider === "antigravity" && spec?.reasoningEfforts?.length) {
+  // An ACP agent (Antigravity, acp_agents) names each model's own levels
+  // (reasoningEfforts), from low up: one position each. It has no "off",
+  // and some models no levels.
+  const agent = provider === "antigravity" || spec?.agent;
+  if (agent && spec?.noThinking) return [];
+  if (agent && spec?.reasoningEfforts?.length) {
     return THINKING_CYCLE.slice(1, 1 + spec.reasoningEfforts.length);
   }
   const id = String(spec?.catalogId || spec?.id || "").toLowerCase();

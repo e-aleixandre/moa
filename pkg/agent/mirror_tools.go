@@ -10,19 +10,38 @@ import (
 )
 
 const (
-	mirrorToolName       = "antigravity"
-	approvalToolName     = "antigravity_approval"
 	maxMirrorArgsBytes   = 240
 	maxMirrorResultBytes = 8192
 )
 
-func isMirrorToolName(name string) bool {
-	return name == mirrorToolName || name == approvalToolName
+func isMirrorToolName(name string) bool { return core.IsAgentMirrorTool(name) }
+
+// handlesMirrorTools reports whether p is an ACP agent provider, which reads
+// its own history (mirror tool calls included) itself.
+func handlesMirrorTools(p core.Provider) bool {
+	for _, name := range []string{"antigravity", core.ACPMirrorTool} {
+		if _, ok := core.ProviderTool(p, name); ok {
+			return true
+		}
+	}
+	return false
 }
 
-// withoutForeignMirrorTools rewrites Antigravity's mirror tool calls and
+// mirrorAgentLabel names the agent of a mirror call: the agent the call
+// recorded, else the one its tool name implies.
+func mirrorAgentLabel(toolName string, args map[string]any) string {
+	if label, _ := args["agent"].(string); strings.TrimSpace(label) != "" {
+		return strings.TrimSpace(label)
+	}
+	if strings.HasPrefix(toolName, "antigravity") {
+		return "Antigravity"
+	}
+	return "The agent"
+}
+
+// withoutForeignMirrorTools rewrites an ACP agent's mirror tool calls and
 // results into plain assistant text when sending conversation history to a
-// non-Antigravity provider. Non-Antigravity providers do not declare mirror
+// provider that is not an agent. Those providers do not declare mirror
 // tools and reject unrecognised tool calls or orphaned tool results. Copy-on-
 // write: neither msgs nor its elements' Content slices are mutated, and when
 // msgs has no mirror tools it is returned unchanged with zero allocations.
@@ -134,7 +153,7 @@ func rewriteMirrorAssistantCalls(content []core.Content, callTitles map[string]s
 		cleaned = append(cleaned, c)
 	}
 	if len(cleaned) == 0 {
-		cleaned = append(cleaned, core.TextContent("[Antigravity turn]"))
+		cleaned = append(cleaned, core.TextContent("[Agent turn]"))
 	}
 	return cleaned, true
 }
@@ -175,9 +194,10 @@ func appendMirrorTextBlock(dst *[]core.Content, sep, text string) {
 }
 
 func formatMirrorToolCall(c core.Content) string {
-	prefix := "Antigravity ran"
-	if c.ToolName == approvalToolName {
-		prefix = "Antigravity requested approval"
+	agent := mirrorAgentLabel(c.ToolName, c.Arguments)
+	prefix := agent + " ran"
+	if core.IsAgentApprovalTool(c.ToolName) {
+		prefix = agent + " requested approval"
 	}
 	title, _ := c.Arguments["title"].(string)
 	title = strings.TrimSpace(title)
@@ -210,11 +230,12 @@ func formatMirrorToolResult(m core.Message, title string) string {
 		label = m.ToolName
 	}
 	if label == "" {
-		label = mirrorToolName
+		label = "tool"
 	}
-	tag := "Antigravity result"
+	agent := mirrorAgentLabel(m.ToolName, nil)
+	tag := agent + " result"
 	if m.IsError {
-		tag = "Antigravity error"
+		tag = agent + " error"
 	}
 
 	var parts []string

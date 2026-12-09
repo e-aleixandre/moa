@@ -10,6 +10,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/auth"
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/provider"
+	"github.com/e-aleixandre/moa/pkg/provider/acp"
 	"github.com/e-aleixandre/moa/pkg/provider/antigravity"
 )
 
@@ -39,6 +40,10 @@ func buildProviderWithClient(model core.Model, authStore *auth.Store, httpClient
 	if m.Provider == antigravity.ProviderName {
 		// Antigravity signs in inside agy itself: moa holds no credential.
 		return ProviderBuildResult{Provider: antigravity.Default(version)}, nil
+	}
+	if p, ok := acp.Lookup(m.Provider); ok {
+		// An ACP agent from acp_agents signs in by itself, like Antigravity.
+		return ProviderBuildResult{Provider: p}, nil
 	}
 	p := &snapshotProvider{model: m, authStore: authStore, httpClient: httpClient}
 
@@ -174,4 +179,19 @@ func providerNameForModel(model core.Model) string {
 		return "anthropic"
 	}
 	return model.Provider
+}
+
+// registerACPAgents makes each agent in the global config's acp_agents a
+// provider. An invalid entry is skipped with a warning; the rest still load.
+func registerACPAgents() {
+	agents := core.LoadGlobalConfig().ACPAgents
+	valid := map[string]core.ACPAgentConfig{}
+	for id, c := range agents {
+		if err := core.ValidateACPAgents(map[string]core.ACPAgentConfig{id: c}); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: config: %v (agent skipped)\n", err)
+			continue
+		}
+		valid[id] = c
+	}
+	acp.RegisterConfigured(valid, version)
 }

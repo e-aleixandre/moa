@@ -52,9 +52,11 @@ var readOnly = map[string]bool{
 	// Appends a size-capped, redacted line to moa's own friction log; unattended
 	// runs must be able to report without a prompt nobody will answer.
 	"report_friction": true,
-	// Mirrors a call Antigravity runs on its own authority; the calls it asks
-	// about come as "antigravity_approval", which is not read-only.
-	"antigravity": true,
+	// Mirrors a call an ACP agent runs on its own authority; the calls it
+	// asks about come as "antigravity_approval" or "acp_approval", which are
+	// not read-only.
+	"antigravity":      true,
+	core.ACPMirrorTool: true,
 }
 
 // selfApproving tools always show the user a card for the exact action and

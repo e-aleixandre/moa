@@ -560,8 +560,8 @@ func registerTreeHandlers(sctx *SessionContext) {
 		if sctx.Tree == nil {
 			return fmt.Errorf("branching not available (no session tree)")
 		}
-		if sctx.Agent.Model().Provider == "antigravity" {
-			return fmt.Errorf("rewinding isn't available with Gemini, which keeps its own history: start a new session instead")
+		if p := sctx.Agent.Model().Provider; core.IsAgentProvider(p) {
+			return fmt.Errorf("rewinding isn't available with %s, which keeps its own history: start a new session instead", core.AgentProviderLabel(p))
 		}
 		// Branching mutates the tree's leaf and then rehydrates the agent via
 		// LoadState, which fails while a run is in flight (StateRunning) or a

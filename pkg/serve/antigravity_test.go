@@ -12,6 +12,7 @@ import (
 
 	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/provider/acp"
 	"github.com/e-aleixandre/moa/pkg/provider/antigravity"
 )
 
@@ -108,7 +109,7 @@ func newAntigravityRoutingManager(t *testing.T, ctx context.Context, factory fun
 	return mgr, wire
 }
 
-func saveAntigravityHooks(t *testing.T, p *antigravity.Provider, mgr *Manager) {
+func saveAntigravityHooks(t *testing.T, p *acp.Provider, mgr *Manager) {
 	t.Helper()
 	prevCWD, prevFullAccess, prevSetup := p.CWD, p.FullAccess, p.SessionSetup
 	t.Cleanup(func() {
@@ -121,7 +122,7 @@ func saveAntigravityHooks(t *testing.T, p *antigravity.Provider, mgr *Manager) {
 		return ""
 	}
 	p.FullAccess = mgr.FullAccess
-	p.SessionSetup = mgr.AntigravitySessionSetup
+	p.SessionSetup = mgr.ACPSessionSetup
 }
 
 func TestSwitchBetweenGeminiAndOtherModelRequiresIdle(t *testing.T) {

@@ -1,4 +1,4 @@
-package antigravity
+package acp
 
 // REVIEW5 (worktree only): every moa level on every model reaches agy as a
 // level that model offers, or none for an orchestrator; never an error.
@@ -68,7 +68,7 @@ func TestReview5OldAndCorruptCache(t *testing.T) {
 			if err := os.WriteFile(modelsPath(), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			LoadCachedModels()
+			testAgent.loadCachedModels()
 			t.Logf("before open: carbon efforts=%q", core.ReasoningEffortsForModel(core.Model{ID: "agy.carbon", Provider: ProviderName}))
 			req := request("c-"+name, core.NewUserMessage("A"))
 			req.Options.ThinkingLevel = "xhigh"

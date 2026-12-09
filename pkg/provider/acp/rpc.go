@@ -1,4 +1,4 @@
-package antigravity
+package acp
 
 import (
 	"bufio"
@@ -13,7 +13,7 @@ import (
 )
 
 // rpcConn is a JSON-RPC 2.0 connection over newline-delimited stdio, the ACP
-// transport. Both sides send requests: moa calls initialize/session/*, agy
+// transport. Both sides send requests: moa calls initialize/session/*, the agent
 // calls session/request_permission. Notifications (session/update) and
 // incoming requests are handed to onMessage in arrival order.
 type rpcConn struct {
@@ -56,7 +56,7 @@ type rpcResponse struct {
 	err    error
 }
 
-var errConnClosed = errors.New("antigravity: agy acp exited")
+var errConnClosed = errors.New("the agent process exited")
 
 func newRPCConn(r io.Reader, w io.Writer, onMessage func(rpcMessage)) *rpcConn {
 	c := &rpcConn{w: w, pending: map[int64]chan rpcResponse{}, onMessage: onMessage, done: make(chan struct{})}
@@ -70,7 +70,7 @@ func (c *rpcConn) readLoop(r io.Reader) {
 	for sc.Scan() {
 		var m rpcMessage
 		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
-			slog.Warn("antigravity: malformed ACP line", "error", err)
+			slog.Warn("acp: malformed line", "error", err)
 			continue
 		}
 		if m.Method == "" && len(m.ID) > 0 {

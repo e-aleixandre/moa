@@ -18,6 +18,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/dreaming"
+	"github.com/e-aleixandre/moa/pkg/provider/acp"
 	"github.com/e-aleixandre/moa/pkg/provider/antigravity"
 	"github.com/e-aleixandre/moa/pkg/recall"
 )
@@ -39,7 +40,7 @@ func (b bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return rt.RoundTrip(clone)
 }
 
-func antigravityBearerToken(setup antigravity.SessionConfig) string {
+func antigravityBearerToken(setup acp.SessionConfig) string {
 	if len(setup.MCPServers) == 0 {
 		return ""
 	}
@@ -52,7 +53,7 @@ func antigravityBearerToken(setup antigravity.SessionConfig) string {
 	return ""
 }
 
-func connectTestAntigravityMCP(t *testing.T, ctx context.Context, setup antigravity.SessionConfig) *sdkmcp.ClientSession {
+func connectTestAntigravityMCP(t *testing.T, ctx context.Context, setup acp.SessionConfig) *sdkmcp.ClientSession {
 	t.Helper()
 	if len(setup.MCPServers) == 0 {
 		t.Fatal("expected at least one MCP server in SessionConfig")
@@ -150,7 +151,7 @@ func TestAntigravityMCP_AuthAndAllowlist(t *testing.T) {
 		t.Fatal("expected askAsync = true when MOA_CONFIG_DIR and AskUserAsync=true are set")
 	}
 
-	setup := mgrAsync.AntigravitySessionSetup(childAsync.ID)
+	setup := mgrAsync.ACPSessionSetup(childAsync.ID)
 	if len(setup.MCPServers) != 1 || setup.MCPServers[0].Name != "moa" {
 		t.Fatalf("unexpected child MCP setup: %+v", setup)
 	}
@@ -181,8 +182,8 @@ func TestAntigravityMCP_AuthAndAllowlist(t *testing.T) {
 		}
 	}
 	for _, wantText := range []string{"run_with_secret", "passwords or secrets", "load_skill", "memory", "history", "verify"} {
-		if !strings.Contains(setup.SystemAppend, wantText) {
-			t.Errorf("child SystemAppend missing %q:\n%s", wantText, setup.SystemAppend)
+		if !strings.Contains(setup.SystemPrompt, wantText) {
+			t.Errorf("child SystemAppend missing %q:\n%s", wantText, setup.SystemPrompt)
 		}
 	}
 
@@ -209,7 +210,7 @@ func TestAntigravityMCP_AuthAndAllowlist(t *testing.T) {
 	if childSync.askAsync {
 		t.Fatal("expected askAsync = false when AskUserAsync=false")
 	}
-	csSync := connectTestAntigravityMCP(t, ctx, mgrSync.AntigravitySessionSetup(childSync.ID))
+	csSync := connectTestAntigravityMCP(t, ctx, mgrSync.ACPSessionSetup(childSync.ID))
 	syncTools := mcpToolSet(t, ctx, csSync)
 	if syncTools["ask_user"] || syncTools["request_call"] {
 		t.Fatalf("blocking ask_user/request_call exposed when askAsync=false: %v", syncTools)
@@ -240,15 +241,15 @@ func TestAntigravityMCP_OwnerToolsRevocationAndSwitch(t *testing.T) {
 		t.Fatalf("CreateOwner: %v", err)
 	}
 
-	setup := mgr.AntigravitySessionSetup(own.SessionID)
+	setup := mgr.ACPSessionSetup(own.SessionID)
 	if len(setup.MCPServers) != 1 || setup.MCPServers[0].Name != "moa" {
 		t.Fatalf("owner MCPServers = %+v", setup.MCPServers)
 	}
-	if len(setup.EagerMCPServers) != 1 || setup.EagerMCPServers[0] != "moa" {
-		t.Fatalf("owner EagerMCPServers = %v", setup.EagerMCPServers)
+	if len(setup.MCPServers) != 1 || setup.MCPServers[0].Name != "moa" {
+		t.Fatalf("owner MCPServers = %v", setup.MCPServers)
 	}
-	if !strings.Contains(setup.SystemAppend, "You are the owner of this project") || !strings.Contains(setup.SystemAppend, "ProjectOwner") {
-		t.Fatalf("owner SystemAppend missing expected role content:\n%s", setup.SystemAppend)
+	if !strings.Contains(setup.SystemPrompt, "You are the owner of this project") || !strings.Contains(setup.SystemPrompt, "ProjectOwner") {
+		t.Fatalf("owner SystemAppend missing expected role content:\n%s", setup.SystemPrompt)
 	}
 
 	cs := connectTestAntigravityMCP(t, ctx, setup)
@@ -327,7 +328,7 @@ func TestAntigravityMCP_OwnerToolsRevocationAndSwitch(t *testing.T) {
 		switch rpc.Method {
 		case "session/new":
 			var np struct {
-				MCPServers []antigravity.MCPServer `json:"mcpServers"`
+				MCPServers []acp.MCPServer `json:"mcpServers"`
 				Meta       struct {
 					Antigravity struct {
 						EagerMCPServers []string `json:"eagerMcpServers"`
@@ -415,7 +416,7 @@ func TestAntigravityMCP_ShutdownClosesServer(t *testing.T) {
 		mgr.Shutdown()
 		t.Fatal(err)
 	}
-	setup := mgr.AntigravitySessionSetup(sess.ID)
+	setup := mgr.ACPSessionSetup(sess.ID)
 	if len(setup.MCPServers) == 0 {
 		mgr.Shutdown()
 		t.Fatal("expected MCP server in setup")
@@ -586,7 +587,7 @@ func TestAntigravityMCP_AllExposedSchemasValidForGemini(t *testing.T) {
 
 	got := make(map[string]*sdkmcp.Tool)
 	for _, sid := range []string{own.SessionID, childSess.ID} {
-		setup := mgr.AntigravitySessionSetup(sid)
+		setup := mgr.ACPSessionSetup(sid)
 		cs := connectTestAntigravityMCP(t, ctx, setup)
 		res, err := cs.ListTools(ctx, nil)
 		if err != nil {
@@ -603,7 +604,7 @@ func TestAntigravityMCP_AllExposedSchemasValidForGemini(t *testing.T) {
 	}
 
 	// Verify we actually checked every tool in both allowlists.
-	allExpected := append(append([]string{}, antigravityAlwaysAllowedTools...), antigravityAsyncOnlyTools...)
+	allExpected := append(append([]string{}, acpAlwaysAllowedTools...), acpAsyncOnlyTools...)
 	for _, name := range allExpected {
 		if _, ok := got[name]; !ok {
 			t.Errorf("expected allowlisted tool %q to be exposed and validated (got %d tools)", name, len(got))
@@ -638,11 +639,16 @@ func TestAntigravityMCP_SystemAppendAndReloadDigest(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	setup1 := mgr.AntigravitySessionSetup(sess.ID)
-	for _, want := range []string{"AGENTS-SENTINEL-V1", "demo-skill", "run_with_secret", "passwords or secrets", "load_skill", "memory", "history", "verify", "`schedule`", "`ask_question`", "`swarm`", "end your turn", "`tasks` with `when`", "`ask_user`"} {
-		if !strings.Contains(setup1.SystemAppend, want) {
-			t.Errorf("initial SystemAppend missing %q:\n%s", want, setup1.SystemAppend)
+	setup1 := mgr.ACPSessionSetup(sess.ID)
+	for _, want := range []string{"AGENTS-SENTINEL-V1", "demo-skill", "run_with_secret", "passwords or secrets", "load_skill", "memory", "history", "verify", "end your turn", "`tasks` with `when`", "`ask_user`"} {
+		if !strings.Contains(setup1.SystemPrompt, want) {
+			t.Errorf("initial SystemPrompt missing %q:\n%s", want, setup1.SystemPrompt)
 		}
+	}
+	// The setup is the same for every ACP agent: what concerns one agent's
+	// built-in tools is its profile's (pkg/provider/antigravity).
+	if strings.Contains(setup1.SystemPrompt, "agy") {
+		t.Errorf("generic SystemPrompt mentions agy:\n%s", setup1.SystemPrompt)
 	}
 	if setup1.ConfigDigest == "" {
 		t.Fatal("expected non-empty ConfigDigest")
@@ -652,7 +658,7 @@ func TestAntigravityMCP_SystemAppendAndReloadDigest(t *testing.T) {
 	if changed := sess.reloadSession(); len(changed) != 0 {
 		t.Fatalf("unexpected changed on no-op reload: %v", changed)
 	}
-	setupNoop := mgr.AntigravitySessionSetup(sess.ID)
+	setupNoop := mgr.ACPSessionSetup(sess.ID)
 	if setupNoop.ConfigDigest != setup1.ConfigDigest {
 		t.Fatalf("no-op reload changed ConfigDigest: %s != %s", setupNoop.ConfigDigest, setup1.ConfigDigest)
 	}
@@ -664,9 +670,9 @@ func TestAntigravityMCP_SystemAppendAndReloadDigest(t *testing.T) {
 	if changed := sess.reloadSession(); len(changed) == 0 {
 		t.Fatal("expected AGENTS.md change on reload")
 	}
-	setup2 := mgr.AntigravitySessionSetup(sess.ID)
-	if !strings.Contains(setup2.SystemAppend, "AGENTS-SENTINEL-V2") || strings.Contains(setup2.SystemAppend, "AGENTS-SENTINEL-V1") {
-		t.Fatalf("reloaded SystemAppend did not reflect updated AGENTS.md:\n%s", setup2.SystemAppend)
+	setup2 := mgr.ACPSessionSetup(sess.ID)
+	if !strings.Contains(setup2.SystemPrompt, "AGENTS-SENTINEL-V2") || strings.Contains(setup2.SystemPrompt, "AGENTS-SENTINEL-V1") {
+		t.Fatalf("reloaded SystemAppend did not reflect updated AGENTS.md:\n%s", setup2.SystemPrompt)
 	}
 	if setup2.ConfigDigest == setup1.ConfigDigest {
 		t.Fatal("ConfigDigest did not change after AGENTS.md reload")
@@ -683,9 +689,9 @@ func TestAntigravityMCP_SystemAppendAndReloadDigest(t *testing.T) {
 	if changed := sess.reloadSession(); len(changed) == 0 {
 		t.Fatal("expected Skills change on reload")
 	}
-	setup3 := mgr.AntigravitySessionSetup(sess.ID)
-	if !strings.Contains(setup3.SystemAppend, "second-skill") {
-		t.Fatalf("reloaded SystemAppend missing second-skill:\n%s", setup3.SystemAppend)
+	setup3 := mgr.ACPSessionSetup(sess.ID)
+	if !strings.Contains(setup3.SystemPrompt, "second-skill") {
+		t.Fatalf("reloaded SystemAppend missing second-skill:\n%s", setup3.SystemPrompt)
 	}
 	if setup3.ConfigDigest == setup2.ConfigDigest {
 		t.Fatal("ConfigDigest did not change after Skills reload")
@@ -710,9 +716,9 @@ func TestAntigravityMCP_SystemAppendAndReloadDigest(t *testing.T) {
 	if changed := sess.reloadSession(); len(changed) == 0 {
 		t.Fatal("expected Memory index change on reload")
 	}
-	setup4 := mgr.AntigravitySessionSetup(sess.ID)
-	if !strings.Contains(setup4.SystemAppend, "MEMORY-SENTINEL-HOOK") {
-		t.Fatalf("reloaded SystemAppend missing memory index:\n%s", setup4.SystemAppend)
+	setup4 := mgr.ACPSessionSetup(sess.ID)
+	if !strings.Contains(setup4.SystemPrompt, "MEMORY-SENTINEL-HOOK") {
+		t.Fatalf("reloaded SystemAppend missing memory index:\n%s", setup4.SystemPrompt)
 	}
 	if setup4.ConfigDigest == setup3.ConfigDigest {
 		t.Fatal("ConfigDigest did not change after Memory index reload")
@@ -746,7 +752,7 @@ func TestAntigravityMCP_RunWithSecretApprovalRedactionAndCancel(t *testing.T) {
 	unsubRes := sess.runtime.Bus.Subscribe(func(e bus.SecretResolved) { resolved <- e })
 	defer unsubRes()
 
-	setup := mgr.AntigravitySessionSetup(sess.ID)
+	setup := mgr.ACPSessionSetup(sess.ID)
 	cs := connectTestAntigravityMCP(t, ctx, setup)
 
 	// 1. Approval arrives on the session bus and the secret is never leaked in MCP output.
@@ -943,7 +949,7 @@ func TestAntigravityMCP_LoadSkillInlineAndFork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	setup := mgr.AntigravitySessionSetup(sess.ID)
+	setup := mgr.ACPSessionSetup(sess.ID)
 	cs := connectTestAntigravityMCP(t, ctx, setup)
 
 	// Inline skill loads cleanly over MCP.
@@ -1015,7 +1021,7 @@ func TestAntigravityMCP_MemoryHistoryAndVerify(t *testing.T) {
 	reviewSend(t, mgr, sess.ID, "remember canary-history-token for later")
 	reviewWaitIdle(t, mgr, sess.ID, 10*time.Second)
 
-	setup := mgr.AntigravitySessionSetup(sess.ID)
+	setup := mgr.ACPSessionSetup(sess.ID)
 	cs := connectTestAntigravityMCP(t, ctx, setup)
 
 	// 1. memory: write -> search -> read -> delete.
@@ -1112,7 +1118,7 @@ func TestAntigravityMCP_CloseAndResumeRotatesTokenAndDigest(t *testing.T) {
 	reviewSend(t, mgr, sess.ID, "hello before close")
 	reviewWaitIdle(t, mgr, sess.ID, 10*time.Second)
 
-	setup1 := mgr.AntigravitySessionSetup(sess.ID)
+	setup1 := mgr.ACPSessionSetup(sess.ID)
 	tok1 := antigravityBearerToken(setup1)
 	if tok1 == "" || setup1.ConfigDigest == "" {
 		t.Fatalf("unexpected initial setup: %+v", setup1)
@@ -1134,7 +1140,7 @@ func TestAntigravityMCP_CloseAndResumeRotatesTokenAndDigest(t *testing.T) {
 	if _, err := mgr.ResumeSession(sess.ID); err != nil {
 		t.Fatalf("ResumeSession: %v", err)
 	}
-	setup2 := mgr.AntigravitySessionSetup(sess.ID)
+	setup2 := mgr.ACPSessionSetup(sess.ID)
 	tok2 := antigravityBearerToken(setup2)
 	if tok2 == "" || tok2 == tok1 {
 		t.Fatalf("expected rotated MCP token after resume: tok1=%q tok2=%q", tok1, tok2)
@@ -1198,7 +1204,7 @@ func TestAntigravityMCP_StopCancelsSecretAndTimeoutRestoresRunning(t *testing.T)
 	unsubRes := sess.runtime.Bus.Subscribe(func(e bus.SecretResolved) { resolved <- e })
 	defer unsubRes()
 
-	setup := mgr.AntigravitySessionSetup(sess.ID)
+	setup := mgr.ACPSessionSetup(sess.ID)
 	cs := connectTestAntigravityMCP(t, ctx, setup)
 
 	// Start an active turn.
@@ -1305,7 +1311,7 @@ func TestAntigravityMCP_DenyPolicyAndOnToolCallHooks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	cs := connectTestAntigravityMCP(t, ctx, mgr.AntigravitySessionSetup(sess.ID))
+	cs := connectTestAntigravityMCP(t, ctx, mgr.ACPSessionSetup(sess.ID))
 	res, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
 		Name:      "verify",
 		Arguments: map[string]any{"checks": []any{"ok"}},

@@ -41,9 +41,11 @@ func printUsage() {
 }
 
 func main() {
-	// Models agy advertises are not built in: they must be registered before
-	// any model spec (flags, config) is validated.
+	// Models agy and the configured ACP agents advertise are not built in:
+	// they must be registered before any model spec (flags, config) is
+	// validated.
 	antigravity.LoadCachedModels()
+	registerACPAgents()
 
 	// Dispatch subcommands before flag.Parse() (which owns the default flagset).
 	if len(os.Args) > 1 {

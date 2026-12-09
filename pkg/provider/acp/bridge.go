@@ -1,4 +1,4 @@
-package antigravity
+package acp
 
 import (
 	"encoding/json"
@@ -13,9 +13,10 @@ const (
 	maxBridgeChars           = 120_000
 	maxBridgeToolResultChars = 2_500
 	maxBridgeToolArgsChars   = 240
-	// nativeCompactionPlaceholder is recorded by pkg/agent.compactNative when
-	// Antigravity compacts its own context. It is not a foreign compaction.
-	nativeCompactionPlaceholder = "Gemini compacted its own context (/compact)."
+	// nativeCompactionSuffix ends the note pkg/agent.compactNative records
+	// when the agent compacts its own context ("<label> compacted its own
+	// context (/compact)."). It is not a foreign compaction.
+	nativeCompactionSuffix = " compacted its own context (/compact)."
 	// compactionSummaryPrefix/Suffix match pkg/agent.defaultConvertToLLM's wrapper
 	// around compaction_summary messages (which arrive as Role "user" in Stream).
 	compactionSummaryPrefix = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n"
@@ -29,7 +30,7 @@ const (
 // or bridge prior conversation history into a fresh ACP session.
 // freshCut is true when StartFreshContext cleared the ACP session ID while
 // keeping mark at the last user message before /start-fresh.
-func planPrompt(msgs []core.Message, mark string, freshCut ...bool) (p *prompt, needFreshACP bool, err error) {
+func (a *Agent) planPrompt(msgs []core.Message, mark string, freshCut ...bool) (p *prompt, needFreshACP bool, err error) {
 	isFreshCut := len(freshCut) > 0 && freshCut[0]
 	if mark != "" {
 		markIdx := -1
@@ -50,7 +51,7 @@ func planPrompt(msgs []core.Message, mark string, freshCut ...bool) (p *prompt, 
 				}
 			}
 			for _, m := range msgs[scanFrom:] {
-				if isForeignAssistant(m) || isRealCompactionSummary(m) {
+				if a.isForeignAssistant(m) || isRealCompactionSummary(m) {
 					if isFreshCut {
 						return buildBridgedPrompt(msgs[scanFrom:])
 					}
@@ -60,7 +61,7 @@ func planPrompt(msgs []core.Message, mark string, freshCut ...bool) (p *prompt, 
 			next, _ := newPrompt(msgs, mark)
 			return next, false, nil
 		}
-		if !hasForeignContext(msgs) {
+		if !a.hasForeignContext(msgs) {
 			return nil, false, ErrHistoryDiverged
 		}
 		return buildBridgedPrompt(msgs)
@@ -95,28 +96,36 @@ func isCompactionSummaryMessage(m core.Message) bool {
 
 func isRealCompactionSummary(m core.Message) bool {
 	text, ok := extractCompactionSummary(m)
-	return ok && text != "" && text != nativeCompactionPlaceholder
+	return ok && text != "" && !isNativeCompaction(text)
 }
 
-func isForeignAssistant(m core.Message) bool {
-	if m.Role != "assistant" || m.Provider == ProviderName {
+// isNativeCompaction reports whether a compaction summary is the note of an
+// agent compacting its own context.
+func isNativeCompaction(text string) bool {
+	return strings.HasSuffix(text, nativeCompactionSuffix) && !strings.Contains(text, "\n")
+}
+
+// isForeignAssistant reports whether m was written by another model than
+// this agent's: what that model said is not in the agent's own history.
+func (a *Agent) isForeignAssistant(m core.Message) bool {
+	if m.Role != "assistant" || m.Provider == a.Name {
 		return false
 	}
 	if m.Provider != "" {
 		return true
 	}
-	if m.RequestedModel != "" && !strings.HasPrefix(m.RequestedModel, modelPrefix) && m.RequestedModel != ProviderName {
+	if m.RequestedModel != "" && !strings.HasPrefix(m.RequestedModel, a.ModelPrefix) && m.RequestedModel != a.Name {
 		return true
 	}
-	if m.Model != "" && !strings.HasPrefix(m.Model, modelPrefix) && m.Model != ProviderName {
+	if m.Model != "" && !strings.HasPrefix(m.Model, a.ModelPrefix) && m.Model != a.Name {
 		return true
 	}
 	return false
 }
 
-func hasForeignContext(msgs []core.Message) bool {
+func (a *Agent) hasForeignContext(msgs []core.Message) bool {
 	for _, m := range msgs {
-		if isForeignAssistant(m) || isRealCompactionSummary(m) {
+		if a.isForeignAssistant(m) || isRealCompactionSummary(m) {
 			return true
 		}
 	}
@@ -236,7 +245,7 @@ func renderBridgedTranscript(prior []core.Message) string {
 
 func renderBridgeMessage(m core.Message, toolBudget *int) string {
 	if text, ok := extractCompactionSummary(m); ok {
-		if text == "" || text == nativeCompactionPlaceholder {
+		if text == "" || isNativeCompaction(text) {
 			return ""
 		}
 		return "[Summary of earlier conversation]: " + text + "\n"
@@ -340,7 +349,7 @@ func renderBridgeMessage(m core.Message, toolBudget *int) string {
 }
 
 func formatBridgeToolCall(c core.Content) string {
-	if c.ToolName == MirrorTool || c.ToolName == ApprovalTool {
+	if core.IsAgentMirrorTool(c.ToolName) {
 		title, _ := c.Arguments["title"].(string)
 		title = strings.TrimSpace(title)
 		var args string
@@ -434,9 +443,12 @@ func prependFallbackSystemPrefix(p *prompt, sys string) *prompt {
 	if p == nil || strings.TrimSpace(sys) == "" {
 		return p
 	}
+	// For the agent, not the user (ACP content annotations): moa's context
+	// for the session when the agent has no extension that takes it.
 	block := map[string]any{
-		"type": "text",
-		"text": "<moa_session_context>\n" + sys + "\n</moa_session_context>",
+		"type":        "text",
+		"text":        "<moa_session_context>\n" + sys + "\n</moa_session_context>",
+		"annotations": map[string]any{"audience": []string{"assistant"}},
 	}
 	blocks := make([]any, 0, 1+len(p.blocks))
 	blocks = append(blocks, block)

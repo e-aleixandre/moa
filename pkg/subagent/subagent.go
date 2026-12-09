@@ -1628,9 +1628,6 @@ func canonicalExistingPath(path string) (string, bool) {
 	return filepath.Clean(canonical), true
 }
 
-// antigravityProvider names the provider whose models cannot run as a subagent.
-const antigravityProvider = "antigravity"
-
 // resolveModel picks the child's model. allowedModels is the opt-in allowlist
 // of model IDs; empty means unrestricted.
 //
@@ -1644,14 +1641,14 @@ const antigravityProvider = "antigravity"
 func resolveModel(defaultModel core.Model, defaultDaybreak bool, params map[string]any, allowedModels []string) (core.Model, bool, *core.Result) {
 	modelSpec, _ := params["model"].(string)
 	if strings.TrimSpace(modelSpec) == "" {
-		if defaultModel.Provider == antigravityProvider {
+		if core.IsAgentProvider(defaultModel.Provider) {
 			res := core.ErrorResult(modelErrorMessage("", fmt.Sprintf("model %q runs as a session of its own, not as a subagent", defaultModel.ID), allowedModels))
 			return core.Model{}, false, &res
 		}
 		return defaultModel, defaultDaybreak, nil
 	}
 	model, daybreak, ok := core.ResolveModelDaybreak(modelSpec)
-	if model.Provider == antigravityProvider {
+	if core.IsAgentProvider(model.Provider) {
 		res := core.ErrorResult(modelErrorMessage(modelSpec, fmt.Sprintf("model %q runs as a session of its own, not as a subagent", modelSpec), allowedModels))
 		return core.Model{}, false, &res
 	}
@@ -1719,12 +1716,12 @@ func withDaybreakNote(res core.Result, note string) core.Result {
 	return res
 }
 
-// subagentAliases is the aliases a subagent may be launched with: an
-// Antigravity model runs as a session of its own, so it is never offered.
+// subagentAliases is the aliases a subagent may be launched with: an ACP
+// agent's model runs as a session of its own, so it is never offered.
 func subagentAliases(allowedModels []string) []string {
 	var aliases []string
 	for _, a := range core.AllowedModelAliases(allowedModels) {
-		if m, ok := core.ResolveModel(a); ok && m.Provider == antigravityProvider {
+		if m, ok := core.ResolveModel(a); ok && core.IsAgentProvider(m.Provider) {
 			continue
 		}
 		aliases = append(aliases, a)

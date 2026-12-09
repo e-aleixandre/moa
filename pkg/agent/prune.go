@@ -147,7 +147,7 @@ func (cfg *loopConfig) preparePrune(ctx context.Context, captured []core.AgentMe
 	}
 	program := cfg.accessProgram()
 	llm = withoutForeignThinking(llm, cfg.model, program)
-	if _, ok := core.ProviderTool(cfg.provider, mirrorToolName); !ok {
+	if !handlesMirrorTools(cfg.provider) {
 		llm = withoutForeignMirrorTools(llm)
 	}
 	llm = slices.Clip(llm)

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/e-aleixandre/moa/internal/testenv"
-	"github.com/e-aleixandre/moa/pkg/provider/antigravity/fakeagy"
+	"github.com/e-aleixandre/moa/pkg/provider/acp/fakeacp"
 )
 
 // TestMain keeps this package's tests away from the developer's real moa config.
@@ -18,8 +18,8 @@ import (
 // config with "ask_user_async": false runs. The tests that only make sense with
 // it on pin it with pinAsyncAskUser.
 func TestMain(m *testing.M) {
-	if fakeagy.Active() {
-		fakeagy.Serve()
+	if fakeacp.Active() {
+		fakeacp.Serve()
 		os.Exit(0)
 	}
 	// The crash children of the asynchronous tests are asynchronous whatever
