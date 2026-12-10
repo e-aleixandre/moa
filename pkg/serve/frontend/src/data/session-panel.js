@@ -49,15 +49,16 @@ const PANEL_PAGE_KINDS = {
   taskWhen: { title: 'When', parent: (id) => `task:${id}` },
   taskTarget: { title: 'Send to', parent: (id) => `task:${id}` },
   taskReroute: { title: 'Send to', parent: (id) => `task:${id}` },
-  // The conversation with another owner, by that owner's id.
+  // A conversation with another owner, by that owner's id and, when known,
+  // the conversation's (ownerThread:<other>[:<thread>]).
   ownerThread: { title: 'Conversation', parent: () => 'overview' },
 };
 
 export function parsePanelPage(page) {
   const m = /^(task|taskMove|taskDeps|taskWhen|taskTarget|taskReroute):(\d+)$/.exec(String(page || ''));
   if (m) return { kind: m[1], id: Number(m[2]) };
-  const t = /^ownerThread:(.+)$/.exec(String(page || ''));
-  if (t) return { kind: 'ownerThread', id: t[1] };
+  const t = /^ownerThread:([^:]+)(?::(\d+))?$/.exec(String(page || ''));
+  if (t) return { kind: 'ownerThread', id: t[1], threadId: Number(t[2] || 0) };
   return { kind: page || 'root', id: null };
 }
 

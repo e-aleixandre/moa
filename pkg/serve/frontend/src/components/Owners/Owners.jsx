@@ -546,7 +546,7 @@ export function OwnerOverview({ owner, onOpenChild, onEdit, headerHasEdit = fals
         <>
           <OwnerStateSummary owner={owner} />
           <p class="ow-quiet">No session has run in this project yet.</p>
-          <OwnerThreadsSection ownerId={owner.id} onOpen={(otherId) => setSessionPanelPage(ownerThreadPage(otherId))} />
+          <OwnerThreadsSection ownerId={owner.id} onOpen={(otherId, threadId) => setSessionPanelPage(ownerThreadPage(otherId, threadId))} />
           {onEdit && !headerHasEdit && (
             <button type="button" class="ow-btn ow-edit-owner" onClick={() => onEdit()}>Edit owner</button>
           )}
@@ -618,7 +618,7 @@ export function OwnerOverview({ owner, onOpenChild, onEdit, headerHasEdit = fals
             </div>
           )}
 
-          <OwnerThreadsSection ownerId={owner.id} onOpen={(otherId) => setSessionPanelPage(ownerThreadPage(otherId))} />
+          <OwnerThreadsSection ownerId={owner.id} onOpen={(otherId, threadId) => setSessionPanelPage(ownerThreadPage(otherId, threadId))} />
 
           {idleChildren.length > 0 && (
             <div class="ow-cgroup">

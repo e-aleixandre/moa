@@ -30,7 +30,9 @@ const ownerThreadLiveFor = 10 * time.Minute
 const converseDescription = "Write directly to another project owner, for questions and quick coordination " +
 	"(a formal request with a result is a task: tasks send). The user reads every conversation between owners. " +
 	"The other owner answers in its own turn and you hear it as a message: end your turn if nothing else is pending. " +
-	"An exchange pauses after 12 turns until the user lets you continue. Mark a closing message (thanks, acknowledgement, a final answer) with final: true: it takes no turn."
+	"Two owners can hold several conversations, one per topic: pass thread_id to answer in a conversation, or a short subject to open a new one on an unrelated topic. " +
+	"With neither, the message continues your latest conversation with that owner, or opens a new one if it ended with a final message. " +
+	"Each conversation pauses after 12 turns until the user lets you continue. Mark a closing message (thanks, acknowledgement, a final answer) with final: true: it takes no turn."
 
 const converseSchema = `{
 	"type": "object",
@@ -38,7 +40,9 @@ const converseSchema = `{
 		"to": {"type": "string", "description": "The other owner's name or ID"},
 		"text": {"type": "string", "description": "Your message to that owner"},
 		"final": {"type": "boolean", "description": "true for a closing message: it wakes them to act on it, asks for no reply and takes no turn from the 12-turn limit"},
-		"task_id": {"type": "integer", "description": "Optional: the task between you two this message is about"}
+		"task_id": {"type": "integer", "description": "Optional: the task between you two this message is about"},
+		"thread_id": {"type": "integer", "description": "Optional: the conversation to answer in, as the message you got names it (conversation #N)"},
+		"subject": {"type": "string", "description": "Optional: a short subject (a few words) that opens a new conversation on an unrelated topic. Never to get around a paused or stopped conversation"}
 	},
 	"required": ["to", "text"]
 }`
@@ -108,37 +112,58 @@ func (m *Manager) converse(ctx context.Context, sessionID string, params map[str
 	text, _ := params["text"].(string)
 	in := tasks.OwnerMessageInput{Body: text}
 	in.Final, _ = params["final"].(bool)
-	switch id := params["task_id"].(type) {
-	case float64:
-		in.TaskID = int64(id)
-	case int:
-		in.TaskID = int64(id)
-	case int64:
-		in.TaskID = id
-	case json.Number:
-		in.TaskID, _ = id.Int64()
-	}
+	in.Subject, _ = params["subject"].(string)
+	in.TaskID = intParam(params["task_id"])
+	in.ThreadID = intParam(params["thread_id"])
 	res, err := m.tasks.SendOwnerMessage(ctx, ownerRefOf(from), ownerRefOf(to), in)
 	if err != nil {
 		return core.ErrorResult(err.Error())
 	}
 	m.notices.nudge()
 	th, msg := res.Thread, res.Message
+	// The chat's "Wrote to" event reads the conversation from this text
+	// (stream-model.js), as the model does: keep "in conversation #N" first.
+	conv := conversationRef(th)
 	var out string
 	switch {
 	case msg.Held && th.State == tasks.ThreadStopped:
-		out = fmt.Sprintf("Not delivered: the user stopped your conversation with %s. Your message is kept and reaches %s if the user lets you continue.", to.Name, to.Name)
+		out = fmt.Sprintf("Not delivered: the user stopped your %s with %s. Your message is kept and reaches %s if the user lets you continue.", conv, to.Name, to.Name)
 	case msg.Held:
-		out = fmt.Sprintf("Not delivered: your conversation with %s is paused at its %d-turn limit. Your message is kept and reaches %s if the user lets you continue.",
-			to.Name, tasks.OwnerTurnLimit, to.Name)
+		out = fmt.Sprintf("Not delivered: your %s with %s is paused at its %d-turn limit. Your message is kept and reaches %s if the user lets you continue.",
+			conv, to.Name, tasks.OwnerTurnLimit, to.Name)
 	case th.State == tasks.ThreadPausedLimit:
-		out = fmt.Sprintf("Sent to %s. That was turn %d of %d: the conversation is now paused until the user lets you continue.", to.Name, msg.Turn, tasks.OwnerTurnLimit)
+		out = fmt.Sprintf("Sent to %s in %s. That was turn %d of %d: the conversation is now paused until the user lets you continue.", to.Name, conv, msg.Turn, tasks.OwnerTurnLimit)
 	case msg.Final:
-		out = fmt.Sprintf("Sent to %s as a closing message: they will act on it and are asked not to reply.", to.Name)
+		out = fmt.Sprintf("Sent to %s in %s as a closing message: they will act on it and are asked not to reply.", to.Name, conv)
 	default:
-		out = fmt.Sprintf("Sent to %s (turn %d of %d). Their answer arrives as a message.", to.Name, msg.Turn, tasks.OwnerTurnLimit)
+		out = fmt.Sprintf("Sent to %s in %s (turn %d of %d; thread_id: %d continues it). Their answer arrives as a message.",
+			to.Name, conv, msg.Turn, tasks.OwnerTurnLimit, th.ID)
 	}
 	return core.TextResult(out)
+}
+
+// conversationRef names a thread as the owners read it: conversation #N,
+// with its subject when it has one.
+func conversationRef(th tasks.OwnerThread) string {
+	if th.Subject == "" {
+		return fmt.Sprintf("conversation #%d", th.ID)
+	}
+	return fmt.Sprintf("conversation #%d %q", th.ID, th.Subject)
+}
+
+func intParam(v any) int64 {
+	switch n := v.(type) {
+	case float64:
+		return int64(n)
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case json.Number:
+		i, _ := n.Int64()
+		return i
+	}
+	return 0
 }
 
 func findOwner(owners []owner.Owner, nameOrID string) (owner.Owner, error) {
@@ -181,6 +206,9 @@ func (m *Manager) ownerMessageCustom(ctx context.Context, c map[string]any, n ta
 	c["owner_id"] = msg.FromOwnerID
 	c["owner_name"] = msg.FromOwnerName
 	c["thread_id"] = msg.ThreadID
+	if msg.ThreadSubject != "" {
+		c["thread_subject"] = msg.ThreadSubject
+	}
 }
 
 // resetOwnerBursts gives the open threads of an owner the user just wrote to
@@ -279,9 +307,9 @@ func handleOwnerThreads(mgr *Manager) http.HandlerFunc {
 	}
 }
 
-// handleOwnerThread reads the conversation between an owner and another, by
-// the pair: a chat event names the other owner, not the thread. No thread
-// yet is an empty conversation, not an error.
+// handleOwnerThread reads the latest conversation between an owner and
+// another, by the pair: what a chat event recorded before threads had ids
+// in it opens. No thread yet is an empty conversation, not an error.
 func handleOwnerThread(mgr *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, other := r.PathValue("id"), r.PathValue("other")
@@ -304,26 +332,56 @@ func handleOwnerThread(mgr *Manager) http.HandlerFunc {
 				ownerThreadError(w, err)
 				return
 			}
-			v := mgr.threadView(th, id)
-			out.Thread, out.Messages = &v, msgs
-			for _, msg := range msgs {
-				if msg.TaskID == 0 {
-					continue
-				}
-				if out.Tasks == nil {
-					out.Tasks = map[int64]ownerThreadTask{}
-				}
-				if _, seen := out.Tasks[msg.TaskID]; seen {
-					continue
-				}
-				if rec, err := mgr.tasks.Get(r.Context(), msg.TaskID); err == nil {
-					out.Tasks[msg.TaskID] = ownerThreadTask{ID: rec.ID, Title: rec.Title, Status: rec.Status}
-				}
-			}
+			out = mgr.threadDetail(r.Context(), th, msgs, id)
 			break
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
+}
+
+// handleOwnerThreadByID reads one conversation by its id: what the chat's
+// events and Overview's rows open, now that a pair may hold several.
+func handleOwnerThreadByID(mgr *Manager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("tid"), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "invalid conversation id", http.StatusBadRequest)
+			return
+		}
+		if mgr.tasks == nil {
+			ownerThreadError(w, tasks.ErrThreadNotFound)
+			return
+		}
+		th, msgs, err := mgr.tasks.OwnerThread(r.Context(), id)
+		if err != nil {
+			ownerThreadError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, mgr.threadDetail(r.Context(), th, msgs, r.URL.Query().Get("owner")))
+	}
+}
+
+func (m *Manager) threadDetail(ctx context.Context, th tasks.OwnerThread, msgs []tasks.OwnerMessage, viewer string) ownerThreadDetail {
+	v := m.threadView(th, viewer)
+	out := ownerThreadDetail{Thread: &v, Messages: msgs}
+	if out.Messages == nil {
+		out.Messages = []tasks.OwnerMessage{}
+	}
+	for _, msg := range msgs {
+		if msg.TaskID == 0 {
+			continue
+		}
+		if out.Tasks == nil {
+			out.Tasks = map[int64]ownerThreadTask{}
+		}
+		if _, seen := out.Tasks[msg.TaskID]; seen {
+			continue
+		}
+		if rec, err := m.tasks.Get(ctx, msg.TaskID); err == nil {
+			out.Tasks[msg.TaskID] = ownerThreadTask{ID: rec.ID, Title: rec.Title, Status: rec.Status}
+		}
+	}
+	return out
 }
 
 // handleOwnerThreadAction is the user's Stop and Let them continue.
@@ -379,7 +437,7 @@ func projectOwnerMessage(custom, projected map[string]any) {
 		return
 	}
 	projected["kind"] = string(tasks.NoticeOwnerMessage)
-	for _, key := range []string{"owner_id", "owner_name"} {
+	for _, key := range []string{"owner_id", "owner_name", "thread_subject"} {
 		if value, ok := custom[key].(string); ok {
 			projected[key] = value
 		}

@@ -600,6 +600,62 @@ DROP TABLE task_notifications;
 ALTER TABLE task_notifications_new RENAME TO task_notifications;
 CREATE INDEX task_notifications_task ON task_notifications(task_id, created_at);
 CREATE INDEX task_notifications_open ON task_notifications(state, created_at);`,
+	// 9: several conversations per pair of owners, one per topic, each with
+	// a subject. UNIQUE(owner_a, owner_b) cannot be dropped in place, so
+	// both tables are rebuilt with the same rows, ids and sequences (an
+	// empty copy leaves a 0 sequence row behind, removed as it means no
+	// row). With
+	// foreign keys on (and the pragma inert inside a transaction), dropping
+	// owner_threads while owner_messages references it would cascade into
+	// the messages, so the new messages table references the new threads
+	// table, the old child goes before the old parent, and the renames carry
+	// the reference over.
+	//
+	// Rollback limit: an older binary opens the database and reads every
+	// conversation, but its converse upserts on the removed constraint and
+	// fails, writing nothing; Stop and Let them continue still work.
+	`CREATE TABLE owner_threads_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_a TEXT NOT NULL, owner_b TEXT NOT NULL,
+  name_a TEXT NOT NULL DEFAULT '', name_b TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','paused_limit','stopped')),
+  burst INTEGER NOT NULL DEFAULT 0,
+  state_at INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  CHECK(owner_a < owner_b)
+);
+INSERT INTO owner_threads_new(id, owner_a, owner_b, name_a, name_b, state, burst, state_at, created_at, updated_at)
+  SELECT id, owner_a, owner_b, name_a, name_b, state, burst, state_at, created_at, updated_at FROM owner_threads ORDER BY id;
+CREATE TABLE owner_messages_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id INTEGER NOT NULL REFERENCES owner_threads_new(id) ON DELETE CASCADE,
+  from_owner_id TEXT NOT NULL, from_owner_name TEXT NOT NULL,
+  to_owner_id TEXT NOT NULL, to_owner_name TEXT NOT NULL,
+  body TEXT NOT NULL CHECK(length(trim(body)) > 0),
+  task_id INTEGER,
+  final INTEGER NOT NULL DEFAULT 0,
+  held INTEGER NOT NULL DEFAULT 0,
+  turn INTEGER NOT NULL DEFAULT 0,
+  notice_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+INSERT INTO owner_messages_new(id, thread_id, from_owner_id, from_owner_name, to_owner_id, to_owner_name, body, task_id, final, held, turn, notice_id, created_at)
+  SELECT id, thread_id, from_owner_id, from_owner_name, to_owner_id, to_owner_name, body, task_id, final, held, turn, notice_id, created_at
+  FROM owner_messages ORDER BY id;
+UPDATE sqlite_sequence SET seq = max(seq, (SELECT o.seq FROM sqlite_sequence o WHERE o.name = 'owner_threads'))
+  WHERE name = 'owner_threads_new' AND EXISTS (SELECT 1 FROM sqlite_sequence o WHERE o.name = 'owner_threads');
+UPDATE sqlite_sequence SET seq = max(seq, (SELECT o.seq FROM sqlite_sequence o WHERE o.name = 'owner_messages'))
+  WHERE name = 'owner_messages_new' AND EXISTS (SELECT 1 FROM sqlite_sequence o WHERE o.name = 'owner_messages');
+DROP TABLE owner_messages;
+DROP TABLE owner_threads;
+ALTER TABLE owner_threads_new RENAME TO owner_threads;
+ALTER TABLE owner_messages_new RENAME TO owner_messages;
+DELETE FROM sqlite_sequence WHERE name IN ('owner_threads', 'owner_messages') AND seq = 0;
+CREATE INDEX owner_threads_pair ON owner_threads(owner_a, owner_b, updated_at DESC);
+CREATE INDEX owner_threads_b ON owner_threads(owner_b);
+CREATE INDEX owner_messages_thread ON owner_messages(thread_id, id);
+CREATE INDEX owner_messages_notice ON owner_messages(notice_id) WHERE notice_id <> '';`,
 }
 
 // newsCompatLevel is the compat migration that created the news table.
@@ -808,7 +864,7 @@ var compatTempTables = []struct{ name, ddl string }{
 	{"task_execution_links", `CREATE TEMP TABLE task_execution_links (task_id INTEGER PRIMARY KEY, session_id TEXT, linked_at INTEGER,
   started_at INTEGER, stopped_at INTEGER);`},
 	{"owner_threads", `CREATE TEMP TABLE owner_threads (id INTEGER PRIMARY KEY, owner_a TEXT, owner_b TEXT, name_a TEXT, name_b TEXT,
-  state TEXT, burst INTEGER, state_at INTEGER, created_at INTEGER, updated_at INTEGER);`},
+  state TEXT, burst INTEGER, state_at INTEGER, created_at INTEGER, updated_at INTEGER, subject TEXT NOT NULL DEFAULT '');`},
 	{"owner_messages", `CREATE TEMP TABLE owner_messages (id INTEGER PRIMARY KEY, thread_id INTEGER, from_owner_id TEXT, from_owner_name TEXT,
   to_owner_id TEXT, to_owner_name TEXT, body TEXT, task_id INTEGER, final INTEGER, held INTEGER, turn INTEGER, notice_id TEXT, created_at INTEGER);`},
 }
@@ -848,10 +904,35 @@ func missingCompatTables(ctx context.Context, conn driver.Conn) (string, error) 
 			b.WriteString("\n")
 		}
 	}
+	if have["owner_threads"] {
+		// A compat 8 database has the threads but not their subject (compat
+		// 9): a view by the same name, which TEMP resolves first, adds it.
+		hasSubject, err := hasColumn(ctx, q, "owner_threads", "subject")
+		if err != nil {
+			return "", err
+		}
+		if !hasSubject {
+			b.WriteString("CREATE TEMP VIEW owner_threads AS SELECT *, '' AS subject FROM main.owner_threads;\n")
+		}
+	}
 	if b.Len() == 0 {
 		return "", nil
 	}
 	return "PRAGMA query_only = 0;\n" + b.String() + "PRAGMA query_only = 1;", nil
+}
+
+func hasColumn(ctx context.Context, q driver.QueryerContext, table, column string) (bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT count(*) FROM pragma_table_info('`+table+`', 'main') WHERE name = '`+column+`'`, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	dest := make([]driver.Value, 1)
+	if err := rows.Next(dest); err != nil {
+		return false, err
+	}
+	n, _ := dest[0].(int64)
+	return n > 0, nil
 }
 
 // openReader opens the read pool. With noCompat each connection first gets

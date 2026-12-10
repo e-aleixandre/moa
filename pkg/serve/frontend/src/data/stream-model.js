@@ -167,6 +167,7 @@ import { parseHistoryResult, historyOut } from './history-result.js';
 import { parseFileCardData } from './util/file-card.js';
 import { parseUnifiedDiff } from './util/unified-diff.js';
 import { toolMessage, messagePreview, subagentTaskLine } from './util/message-tools.js';
+import { converseResultThread } from './util/converse-result.js';
 
 export const LIVE_FULL_MAX_LINES = 400;
 export const LIVE_FULL_MAX_CHARS = 20000;
@@ -459,7 +460,8 @@ export function projectStream(session) {
         const args = typeof msg.args === 'string' ? tryParse(msg.args) : (msg.args || {});
         const to = String(args?.to || '').trim();
         if (to) {
-          (doc.ownerWrites ||= []).push({ ref: to, time: msg.timestamp });
+          const { threadId, subject } = converseResultThread(msg.result);
+          (doc.ownerWrites ||= []).push({ ref: to, threadId, subject, time: msg.timestamp });
           continue;
         }
       }
@@ -635,7 +637,12 @@ export function projectStream(session) {
           kind: 'owner_note',
           id: blockID('ownernote', msg, i),
           direction: 'in',
-          owners: [{ id: msg.custom.owner_id || '', name: msg.custom.owner_name || '' }],
+          owners: [{
+            id: msg.custom.owner_id || '',
+            name: msg.custom.owner_name || '',
+            threadId: Number(msg.custom.thread_id) || 0,
+            subject: msg.custom.thread_subject || '',
+          }],
           time: msg.timestamp,
         });
         currentDoc = null;
@@ -913,13 +920,15 @@ function withOwnerWrites(blocks) {
     const { ownerWrites: _, ...doc } = b;
     // A turn that only wrote to owners is just the event.
     if ((doc.blocks || []).length > 0) out.push(doc);
+    // One entry per conversation written in: two topics with one owner
+    // are two conversations to open.
     const seen = new Set();
     const owners = [];
     for (const w of writes) {
-      const key = w.ref.toLowerCase();
+      const key = `${w.ref.toLowerCase()}#${w.threadId || 0}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      owners.push({ ref: w.ref });
+      owners.push({ ref: w.ref, threadId: w.threadId || 0, subject: w.subject || '' });
     }
     out.push({ kind: 'owner_note', id: `${b.id}-wrote`, direction: 'out', owners, time: writes[writes.length - 1].time });
   }

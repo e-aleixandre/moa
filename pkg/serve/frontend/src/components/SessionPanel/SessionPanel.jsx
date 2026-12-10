@@ -251,7 +251,9 @@ export function SessionPanel({
   const ownerStats = isOwner ? ownerTelemetryStrip(session) : [];
 
   const panelName = panelAccessibleName(session, page);
-  const threadWith = parsePanelPage(page).kind === "ownerThread" ? parsePanelPage(page).id : null;
+  const threadPage = parsePanelPage(page);
+  const threadWith = threadPage.kind === "ownerThread" ? threadPage.id : null;
+  const threadId = threadPage.kind === "ownerThread" ? threadPage.threadId : 0;
   const facts = factList || runFacts(session);
   const mcp = mcpVerdict(session);
   const mcpDot = mcp && !mcp.warn ? "green" : "";
@@ -287,7 +289,7 @@ export function SessionPanel({
             >
               <BackIcon />
             </button>
-            <OwnerThreadHead session={session} otherId={threadWith} />
+            <OwnerThreadHead session={session} otherId={threadWith} threadId={threadId} />
           </>
         ) : sub ? (
           <>
@@ -351,7 +353,7 @@ export function SessionPanel({
       </div>
 
       {sub && threadWith ? (
-        <OwnerThreadPage key={page} session={session} otherId={threadWith} />
+        <OwnerThreadPage key={page} session={session} otherId={threadWith} threadId={threadId} />
       ) : sub && TASK_PAGE_KINDS.has(parsePanelPage(page).kind) ? (
         <SessionTasksPage key={page} session={session} page={page} sheet={sheet} goPage={goPage} />
       ) : sub ? (

@@ -191,7 +191,7 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
     // between two agents — never as the owner's own messages.
     // An owner wrote to another owner, or another owner wrote to this one.
     case "owner_note":
-      return <OwnerNote block={block} sessionId={sessionId} onOpen={(sid, otherId) => openSessionPanel(sid, ownerThreadPage(otherId))} />;
+      return <OwnerNote block={block} sessionId={sessionId} onOpen={(sid, otherId, threadId) => openSessionPanel(sid, ownerThreadPage(otherId, threadId))} />;
     case "voice_call":
       return <VoiceCallBlock exchanges={block.exchanges} time={block.time} />;
     // The record a call left at hangup, with its transcript to download.

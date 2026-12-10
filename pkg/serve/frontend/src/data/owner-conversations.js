@@ -3,11 +3,14 @@
 //
 // The user reads them, never writes in them: a thread between two owners is
 // read only, with Stop and Let them continue, and "Write to A / B" goes to
-// that owner's own chat. The server keeps one thread per pair of owners; the
-// chat names the other owner, so a thread is addressed by (owner, other).
+// that owner's own chat. A pair of owners may hold several threads, one per
+// topic (subject); a thread is addressed by its id, and by (owner, other) —
+// the pair's latest — where an older chat event recorded no id.
 
 import { api } from './api.js';
 import { clockHHMM, clockDayLabel } from './util/clock.js';
+
+export { converseResultThread } from './util/converse-result.js';
 
 export const OWNER_TURN_LIMIT = 12;
 
@@ -21,6 +24,13 @@ export function fetchOwnerThread(ownerId, otherId) {
   return api('GET', `/api/owners/${enc(ownerId)}/conversations/${enc(otherId)}`);
 }
 
+// fetchOwnerThreadById — one conversation; ownerId is who reads it, so the
+// server can name the other owner.
+export function fetchOwnerThreadById(threadId, ownerId = '') {
+  const q = ownerId ? `?owner=${enc(ownerId)}` : '';
+  return api('GET', `/api/owner-conversations/${enc(threadId)}${q}`);
+}
+
 export function stopOwnerThread(threadId) {
   return api('POST', `/api/owner-conversations/${enc(threadId)}/stop`);
 }
@@ -29,9 +39,10 @@ export function continueOwnerThread(threadId) {
   return api('POST', `/api/owner-conversations/${enc(threadId)}/continue`);
 }
 
-// The session panel page of the thread with another owner.
-export function ownerThreadPage(otherId) {
-  return `ownerThread:${otherId}`;
+// The session panel page of a thread with another owner: that thread when
+// its id is known, else the pair's latest.
+export function ownerThreadPage(otherId, threadId = 0) {
+  return threadId ? `ownerThread:${otherId}:${threadId}` : `ownerThread:${otherId}`;
 }
 
 function when(ms, now) {

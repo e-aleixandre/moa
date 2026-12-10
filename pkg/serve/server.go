@@ -160,6 +160,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("PUT /api/owners/{id}/book/{path...}", handlePutOwnerBookFile(manager))
 	mux.HandleFunc("GET /api/owners/{id}/conversations", handleOwnerThreads(manager))
 	mux.HandleFunc("GET /api/owners/{id}/conversations/{other}", handleOwnerThread(manager))
+	mux.HandleFunc("GET /api/owner-conversations/{tid}", handleOwnerThreadByID(manager))
 	mux.HandleFunc("POST /api/owner-conversations/{tid}/stop", handleOwnerThreadAction(manager, "stop"))
 	mux.HandleFunc("POST /api/owner-conversations/{tid}/continue", handleOwnerThreadAction(manager, "continue"))
 	mux.HandleFunc("POST /api/sessions", handleCreateSession(manager))

@@ -48,9 +48,10 @@ func ownerNotices(t *testing.T, r *Repo) []Notice {
 	return ns
 }
 
-// One thread per unordered pair, whoever writes first; each message is
-// persisted with its author and time and reaches the other owner's session.
-func TestOwnerThreadIsOnePerPairAndPersists(t *testing.T) {
+// Without thread_id or subject a reply continues the pair's thread, whoever
+// wrote first; each message is persisted with its author and time and reaches
+// the other owner's session.
+func TestOwnerThreadReplyContinuesAndPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cfg", DatabaseName)
 	r := openRepo(t, path)
 	first := sendOwner(t, r, ownerMoa, ownerInfra, "How much memory has the API?")
@@ -338,8 +339,8 @@ func TestOwnerThreadsCompat8PreservesOutboxAndOldBinary(t *testing.T) {
 	if _, err := r.Revision(bg); err != nil {
 		t.Fatal(err)
 	}
-	if v := compatVersion(t, p); v != 8 {
-		t.Fatalf("compat=%d, want 8", v)
+	if v := compatVersion(t, p); v != len(compatMigrations) {
+		t.Fatalf("compat=%d, want %d", v, len(compatMigrations))
 	}
 	after := reviewFullDump(t, p)
 	for table, want := range before {
@@ -367,7 +368,7 @@ func TestOwnerThreadsCompat8PreservesOutboxAndOldBinary(t *testing.T) {
 		VALUES ('tn_old',4,'assigned','s1','wake','run','t','b','pending',2000,2000)`); err != nil {
 		t.Fatalf("compat7 binary cannot write the outbox: %v", err)
 	}
-	if v := compatVersion(t, p); v != 8 {
+	if v := compatVersion(t, p); v != len(compatMigrations) {
 		t.Fatalf("old binary rewrote compat level to %d", v)
 	}
 	if _, err := os.Stat(p + ".pre-compat8.bak"); err != nil {

@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import { projectStream } from "./stream-model.js";
-import { ownerByRef, threadItems, threadRowStatus, threadStatus } from "./owner-conversations.js";
+import { converseResultThread, ownerByRef, ownerThreadPage, threadItems, threadRowStatus, threadStatus } from "./owner-conversations.js";
+import { isPanelPage, panelPageParent, parsePanelPage } from "./session-panel.js";
 
 const user = (text, extra = {}) => ({ role: "user", content: [{ type: "text", text }], ...extra });
 const assistant = (text) => ({ role: "assistant", content: [{ type: "text", text }] });
@@ -77,4 +78,39 @@ test("a tool call names an owner by id or by name, case-insensitive", () => {
   expect(ownerByRef(owners, "infra")).toBe(owners[0]);
   expect(ownerByRef(owners, "own_infra")).toBe(owners[0]);
   expect(ownerByRef(owners, "web")).toBeNull();
+});
+
+test("a converse result names its conversation, which the Wrote to event opens", () => {
+  expect(converseResultThread('Sent to Infra in conversation #12 "Conector \\"Ágora\\"" (turn 1 of 12; thread_id: 12 continues it).'))
+    .toEqual({ threadId: 12, subject: 'Conector "Ágora"' });
+  expect(converseResultThread("Sent to Infra in conversation #3 as a closing message: they will act on it.")).toEqual({ threadId: 3, subject: "" });
+  // A result from before conversations had ids opens the pair's latest.
+  expect(converseResultThread("Sent to Infra (turn 1 of 12).")).toEqual({ threadId: 0, subject: "" });
+  const blocks = projectStream({ messages: [
+    user("ask"),
+    tool("c1", "converse", { to: "Infra", text: "x", subject: "Conector Ágora" }, "done", 'Sent to Infra in conversation #7 "Conector Ágora" (turn 1 of 12; thread_id: 7 continues it).'),
+    tool("c2", "converse", { to: "Infra", text: "y", thread_id: 2 }, "done", "Sent to Infra in conversation #2 (turn 3 of 12; thread_id: 2 continues it)."),
+    tool("c3", "converse", { to: "Infra", text: "z", thread_id: 7 }, "done", 'Sent to Infra in conversation #7 "Conector Ágora" (turn 2 of 12; thread_id: 7 continues it).'),
+  ] });
+  const note = blocks.find((b) => b.kind === "owner_note");
+  expect(note.owners).toEqual([
+    { ref: "Infra", threadId: 7, subject: "Conector Ágora" },
+    { ref: "Infra", threadId: 2, subject: "" },
+  ]);
+});
+
+test("a message from another owner carries its conversation and subject", () => {
+  const blocks = projectStream({ messages: [
+    user("The owner \"Infra\" wrote to you", { custom: { source: "event", kind: "owner_message", owner_id: "own_infra", owner_name: "Infra", thread_id: 9, thread_subject: "Backups" }, timestamp: 100 }),
+  ] });
+  expect(blocks[0].owners).toEqual([{ id: "own_infra", name: "Infra", threadId: 9, subject: "Backups" }]);
+});
+
+test("a thread page names the other owner and, when known, the conversation", () => {
+  expect(ownerThreadPage("own_infra", 12)).toBe("ownerThread:own_infra:12");
+  expect(ownerThreadPage("own_infra")).toBe("ownerThread:own_infra");
+  expect(parsePanelPage("ownerThread:own_infra:12")).toEqual({ kind: "ownerThread", id: "own_infra", threadId: 12 });
+  expect(parsePanelPage("ownerThread:own_infra")).toEqual({ kind: "ownerThread", id: "own_infra", threadId: 0 });
+  expect(isPanelPage("ownerThread:own_infra:12")).toBe(true);
+  expect(panelPageParent("ownerThread:own_infra:12")).toBe("overview");
 });
