@@ -506,6 +506,9 @@ func runNow(c *remoteCall, a remoteArgs) (any, error) {
 	if t.Next == 0 {
 		return nil, errors.New("this task has no next run: it is not scheduled")
 	}
+	if v, ok := a["revision"].(float64); ok {
+		t.Revision = int64(v)
+	}
 	return c.post(p+"/run-now", map[string]any{"revision": t.Revision, "due_at": t.Next})
 }
 

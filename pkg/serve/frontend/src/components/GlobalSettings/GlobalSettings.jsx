@@ -1119,6 +1119,9 @@ function RemoteMcpSection({ active }) {
   const [issued, setIssued] = useState(null);
   const [code, setCode] = useState("");
   const [approving, setApproving] = useState(false);
+  // The request the typed code names, shown for confirmation before it is
+  // approved: who asks and where it returns.
+  const [found, setFound] = useState(null);
 
   const refetch = () => api("GET", "/api/remote-mcp", undefined, { cache: "no-store" })
     .then((payload) => { setState(normalize(payload)); setFailed(false); })
@@ -1160,14 +1163,24 @@ function RemoteMcpSection({ active }) {
     .then(refetch)
     .catch((error) => { report(title)(error); return refetch(); }));
   const revoke = (client) => act(client.id, `/api/remote-mcp/clients/${encodeURIComponent(client.id)}/revoke`, `Could not revoke ${client.name}`);
-  const approveCode = (event) => {
+  const lookupCode = (event) => {
     event?.preventDefault?.();
     if (approving || !code.trim()) return;
     setApproving(true);
     api("POST", "/api/remote-mcp/authorizations/approve", { code: code.trim() })
+      .then((payload) => setFound(payload))
+      .catch(report("Could not find that code"))
+      .finally(() => setApproving(false));
+  };
+  const cancelFound = () => { setFound(null); setCode(""); };
+  const confirmFound = () => {
+    if (approving) return;
+    setApproving(true);
+    api("POST", "/api/remote-mcp/authorizations/approve", { code: code.trim(), confirm: true })
       .then((payload) => {
+        setFound(null);
         setCode("");
-        addToast({ title: `${payload?.client_name || "The app"} is connected`, detail: payload?.redirect_host ? `Back to ${payload.redirect_host}` : undefined });
+        addToast({ title: `${payload?.client_name || "The app"} can connect now`, detail: "Finish in the app's window." });
         return refetch();
       })
       .catch(report("Could not approve"))
@@ -1199,7 +1212,17 @@ function RemoteMcpSection({ active }) {
   const clients = sortClients(state.clients);
   return (
     <>
-      <form class="zl-set-rm-ask" onSubmit={approveCode} aria-label="Approve a connection">
+      {found ? (
+        <div class="zl-set-rm-ask" role="group" aria-label="Confirm the connection">
+          <p class="zl-set-rm-ask-t">Connect {found.client_name}?</p>
+          <p class="zl-set-rm-ask-d">It will act as you. It returns to <strong>{found.redirect_host || "an unknown site"}</strong>: continue only if you started this there.</p>
+          <span class="zl-set-dev-ask is-block">
+            <button type="button" class="zl-set-dev-cancel" onClick={cancelFound}>Cancel</button>
+            <button type="button" class="zl-set-rm-approve" disabled={approving} onClick={confirmFound}>Connect</button>
+          </span>
+        </div>
+      ) : (
+      <form class="zl-set-rm-ask" onSubmit={lookupCode} aria-label="Approve a connection">
         <p class="zl-set-rm-ask-t">Connect an app</p>
         <p class="zl-set-rm-ask-d">Enter the code its sign-in page shows.</p>
         <span class="zl-set-rm-new">
@@ -1214,9 +1237,10 @@ function RemoteMcpSection({ active }) {
             spellcheck={false}
             onInput={(event) => setCode(event.currentTarget.value)}
           />
-          <button type="submit" class="zl-set-rm-approve" disabled={approving || !code.trim()}>Approve</button>
+          <button type="submit" class="zl-set-rm-approve" disabled={approving || !code.trim()}>Continue</button>
         </span>
       </form>
+      )}
 
       <div class="zl-set-card">
         <Row label="Remote control" hint="Off cuts every client at once">

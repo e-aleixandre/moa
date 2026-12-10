@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"time"
 )
 
@@ -112,8 +111,9 @@ func handleRemoteMCPRevoke(rm *RemoteMCP) http.HandlerFunc {
 	}
 }
 
-// handleRemoteMCPApprove approves the connection whose code the user typed.
-func handleRemoteMCPApprove(rm *RemoteMCP) http.HandlerFunc {
+// handleRemoteMCPAuthorization looks up the connection whose code the user
+// typed (confirm false) and, once they confirmed what they saw, approves it.
+func handleRemoteMCPAuthorization(rm *RemoteMCP) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if rm == nil {
 			remoteMCPOff(w)
@@ -121,21 +121,18 @@ func handleRemoteMCPApprove(rm *RemoteMCP) http.HandlerFunc {
 		}
 		limitBody(w, r, maxJSONBodySize)
 		var body struct {
-			Code string `json:"code"`
+			Code    string `json:"code"`
+			Confirm bool   `json:"confirm"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, "invalid JSON", http.StatusBadRequest)
 			return
 		}
-		req, ok := rm.approveByCode(body.Code)
+		req, ok := rm.authorizationByCode(body.Code, body.Confirm)
 		if !ok {
 			http.Error(w, "No connection is waiting for that code. Check it, or start again from your app.", http.StatusNotFound)
 			return
 		}
-		host := ""
-		if u, err := url.Parse(req.RedirectURI); err == nil {
-			host = u.Host
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"client_name": req.ClientName, "redirect_host": host})
+		writeJSON(w, http.StatusOK, map[string]any{"client_name": req.ClientName, "redirect_host": redirectHost(req.RedirectURI), "approved": body.Confirm})
 	}
 }

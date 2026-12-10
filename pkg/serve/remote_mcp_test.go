@@ -331,10 +331,17 @@ func authorizeAndApprove(t *testing.T, env *remoteMCPEnv, c oauthClient) string 
 	if _, body := env.ownerAPI(t, "GET", "/api/remote-mcp", nil); strings.Contains(string(body), code[1]) {
 		t.Fatalf("status exposes the pending code: %s", body)
 	}
-	if status, body := env.ownerAPI(t, "POST", "/api/remote-mcp/authorizations/approve", map[string]any{"code": strings.ToLower(code[1])}); status != http.StatusOK || !strings.Contains(string(body), "client.example") {
-		t.Fatalf("approve: %d %s", status, body)
+	// Step one shows who asks and where it returns, and approves nothing.
+	if status, body := env.ownerAPI(t, "POST", "/api/remote-mcp/authorizations/approve", map[string]any{"code": strings.ToLower(code[1])}); status != http.StatusOK || !strings.Contains(string(body), `"redirect_host":"client.example"`) || !strings.Contains(string(body), `"approved":false`) {
+		t.Fatalf("lookup: %d %s", status, body)
 	}
 	id, _ := url.QueryUnescape(reqID[1])
+	if resp := rawStatus(t, "GET", env.remote.URL+"/oauth/authorize/wait?request="+url.QueryEscape(id), "", ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("a lookup approved the request: %d", resp.StatusCode)
+	}
+	if status, body := env.ownerAPI(t, "POST", "/api/remote-mcp/authorizations/approve", map[string]any{"code": code[1], "confirm": true}); status != http.StatusOK {
+		t.Fatalf("approve: %d %s", status, body)
+	}
 	wait := rawStatus(t, "GET", env.remote.URL+"/oauth/authorize/wait?request="+url.QueryEscape(id), "", "")
 	if wait.StatusCode != http.StatusFound {
 		t.Fatalf("wait after approval: %d", wait.StatusCode)
@@ -436,7 +443,7 @@ func TestRemoteMCPWrongCodeApprovesNothing(t *testing.T) {
 	env := newRemoteMCPEnv(t, newMockProvider(simpleResponseHandler("ok")))
 	c := registerOAuth(t, env, "Stranger")
 	page, _ := io.ReadAll(rawStatus(t, "GET", c.authorizeURL(env.remote.URL, nil), "", "").Body)
-	if status, _ := env.ownerAPI(t, "POST", "/api/remote-mcp/authorizations/approve", map[string]any{"code": "STRA-ZZZZ"}); status != http.StatusNotFound {
+	if status, _ := env.ownerAPI(t, "POST", "/api/remote-mcp/authorizations/approve", map[string]any{"code": "STRA-ZZZZ", "confirm": true}); status != http.StatusNotFound {
 		t.Fatalf("wrong code: %d, want 404", status)
 	}
 	reqID := regexp.MustCompile(`request=([^"&]+)`).FindStringSubmatch(string(page))
@@ -630,6 +637,10 @@ func TestRemoteMCPRefreshRotationIsAtomic(t *testing.T) {
 	if ok != 1 {
 		t.Fatalf("%d concurrent refreshes succeeded, want exactly 1", ok)
 	}
+	// The losers replayed a spent token: by design that revokes the client.
+	if _, found := store.oauthClient(c.ID); found {
+		t.Fatal("a refresh replay did not revoke the client")
+	}
 }
 
 // Unauthenticated registration is capped by refusal, not eviction.
@@ -644,7 +655,13 @@ func TestRemoteMCPRegistrationFloodIsRefused(t *testing.T) {
 		t.Fatalf("registration past the cap: %d, want 429", resp.StatusCode)
 	}
 	if _, ok := env.rm.store.oauthClient(first.id); !ok {
-		t.Fatal("the flood evicted an earlier registration")
+		t.Fatal("the flood evicted a registration inside its approval window")
+	}
+	// Past the approval window the oldest makes room: a flood blocks new
+	// connections for minutes, not a day.
+	env.rm.store.now = func() time.Time { return time.Now().Add(remoteAuthPendingTTL + time.Minute) }
+	if resp := rawStatus(t, "POST", env.remote.URL+"/oauth/register", "", `{"client_name":"y","redirect_uris":["https://y.example/cb"]}`); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("registration after the window: %d, want 201", resp.StatusCode)
 	}
 }
 

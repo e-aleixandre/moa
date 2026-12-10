@@ -242,10 +242,21 @@ func (s *remoteStore) registerOAuth(name string, redirectURIs []string) (*remote
 			unapproved++
 		}
 	}
-	// Registration is unauthenticated: when full, refuse newcomers rather
-	// than evict a registration someone is in the middle of approving.
+	// Registration is unauthenticated: when full, make room by dropping the
+	// oldest registration past the approval window (a real client opens its
+	// sign-in page within seconds), never one that may be mid-approval.
 	if unapproved >= remoteMaxUnapproved {
-		return nil, errRemoteStoreFull
+		oldest := -1
+		for i, c := range s.state.Clients {
+			if c.ApprovedAt.IsZero() && c.Kind == remoteKindOAuth && s.now().Sub(c.CreatedAt) > remoteAuthPendingTTL &&
+				(oldest < 0 || c.CreatedAt.Before(s.state.Clients[oldest].CreatedAt)) {
+				oldest = i
+			}
+		}
+		if oldest < 0 {
+			return nil, errRemoteStoreFull
+		}
+		s.state.Clients = append(s.state.Clients[:oldest:oldest], s.state.Clients[oldest+1:]...)
 	}
 	c := &remoteClient{
 		ID: newRemoteID("rc_"), Name: name, Kind: remoteKindOAuth,
@@ -394,9 +405,9 @@ func (s *remoteStore) revokeToken(tok string) error {
 	for _, c := range s.state.Clients {
 		for i, t := range c.Tokens {
 			if t.Hash == h {
-				before := s.snapshotLocked()
+				// Like revoke: the cut holds in memory even if the save fails.
 				c.Tokens = append(c.Tokens[:i:i], c.Tokens[i+1:]...)
-				return s.commitLocked(before)
+				return s.saveLocked()
 			}
 		}
 	}

@@ -426,6 +426,9 @@ func (rm *RemoteMCP) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	rm.pruneAuthLocked()
 	full := len(rm.pending) >= remoteMaxPending
 	if !full {
+		for rm.codeInUseLocked(req.Code) {
+			req.Code = userCode(client.Name)
+		}
 		rm.pending[req.ID] = req
 	}
 	rm.mu.Unlock()
@@ -508,7 +511,7 @@ func (rm *RemoteMCP) renderWaiting(w http.ResponseWriter, req *remoteAuthRequest
 	rm.renderAuthPage(w, http.StatusOK, authPage{
 		Title:   "Approve " + req.ClientName + " in moa",
 		Code:    req.Code,
-		Body:    "Open moa, go to Settings › Voice & Devices › Remote MCP and enter this code. This page continues on its own.",
+		Body:    "Open moa, go to Settings › Voice & Devices › Remote MCP and enter this code. Only continue if you started this from " + redirectHost(req.RedirectURI) + ". This page continues on its own.",
 		Refresh: "/oauth/authorize/wait?request=" + url.QueryEscape(req.ID),
 	})
 }
@@ -527,24 +530,56 @@ func normalizeUserCode(code string) string {
 	}, code)
 }
 
-// approveByCode is the user's approval in Settings: they type the code their
-// own browser shows, so only the request they started can be approved. A
-// stranger's request is never offered to them.
-func (rm *RemoteMCP) approveByCode(code string) (remoteAuthRequest, bool) {
+func (rm *RemoteMCP) codeInUseLocked(code string) bool {
+	for _, p := range rm.pending {
+		if normalizeUserCode(p.Code) == normalizeUserCode(code) {
+			return true
+		}
+	}
+	return false
+}
+
+// findByCodeLocked is the one pending request with the code the user typed.
+func (rm *RemoteMCP) findByCodeLocked(code string) *remoteAuthRequest {
 	want := normalizeUserCode(code)
 	if want == "" {
-		return remoteAuthRequest{}, false
+		return nil
 	}
+	var found *remoteAuthRequest
+	for _, req := range rm.pending {
+		if req.Status == "pending" && subtle.ConstantTimeCompare([]byte(normalizeUserCode(req.Code)), []byte(want)) == 1 {
+			if found != nil {
+				return nil // ambiguous: approve nothing
+			}
+			found = req
+		}
+	}
+	return found
+}
+
+// authorizationByCode is step one of the user's approval in Settings: they
+// type the code their own browser shows and see who asks and where it
+// returns, before anything is approved. A stranger's request is never
+// offered to them unprompted.
+func (rm *RemoteMCP) authorizationByCode(code string, approve bool) (remoteAuthRequest, bool) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	rm.pruneAuthLocked()
-	for _, req := range rm.pending {
-		if req.Status == "pending" && subtle.ConstantTimeCompare([]byte(normalizeUserCode(req.Code)), []byte(want)) == 1 {
-			req.Status = "approved"
-			return *req, true
-		}
+	req := rm.findByCodeLocked(code)
+	if req == nil {
+		return remoteAuthRequest{}, false
 	}
-	return remoteAuthRequest{}, false
+	if approve {
+		req.Status = "approved"
+	}
+	return *req, true
+}
+
+func redirectHost(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Host
+	}
+	return ""
 }
 
 // sameResource compares a requested resource with this server's, ignoring

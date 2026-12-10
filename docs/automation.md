@@ -723,7 +723,8 @@ on the same machine).
   (`/oauth/register`, dynamic client registration) and opens
   `/oauth/authorize` with PKCE (`S256` is required). That page never asks for a
   password: it shows a short code. Open Moa → Settings → Voice & Devices →
-  Remote MCP, check the code and the return host match, and tap **Approve**.
+  Remote MCP and type that code; Moa shows which app asks and where it
+  returns, and connects it only when you confirm.
   Access tokens last one hour; refresh tokens rotate on every use, and a
   refresh token used twice revokes the client.
 - **Personal token** (scripts, CLIs): Settings → Remote MCP → New token. It is
