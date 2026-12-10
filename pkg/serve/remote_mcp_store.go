@@ -24,7 +24,7 @@ const (
 	remoteRefreshTTL = 30 * 24 * time.Hour
 	// remoteUnapprovedTTL bounds how long a registration nobody approved is
 	// kept: dynamic registration is unauthenticated, so it must not pile up.
-	remoteUnapprovedTTL = 7 * 24 * time.Hour
+	remoteUnapprovedTTL = 24 * time.Hour
 	remoteMaxUnapproved = 32
 	// remoteSpentRefresh is how many rotated refresh tokens a client keeps
 	// to recognise a replay, which revokes the client.
@@ -43,6 +43,7 @@ const (
 var (
 	errRemoteClientNotFound = errors.New("remote client not found")
 	errRemoteStoreClosed    = errors.New("remote MCP store unavailable")
+	errRemoteStoreFull      = errors.New("too many pending registrations")
 )
 
 type remoteToken struct {
@@ -136,7 +137,7 @@ func newRemoteID(prefix string) string {
 // shown in Settings and recorded as the "via" of every answer.
 func cleanRemoteName(name string) string {
 	name = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == '"' || r == '[' || r == ']' || r == '\\' {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '"' || r == '[' || r == ']' || r == '\\' {
 			return -1
 		}
 		return r
@@ -146,6 +147,24 @@ func cleanRemoteName(name string) string {
 		name = string([]rune(name)[:remoteMaxClientName])
 	}
 	return name
+}
+
+// commitLocked saves the state, or puts back the state as it was before the
+// caller changed it: memory never runs ahead of the file.
+func (s *remoteStore) commitLocked(before []byte) error {
+	if err := s.saveLocked(); err != nil {
+		var restored remoteState
+		if json.Unmarshal(before, &restored) == nil {
+			s.state = restored
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *remoteStore) snapshotLocked() []byte {
+	data, _ := json.Marshal(s.state)
+	return data
 }
 
 func (s *remoteStore) saveLocked() error {
@@ -194,18 +213,8 @@ func (s *remoteStore) clientLocked(id string) (*remoteClient, int) {
 func (s *remoteStore) pruneLocked() {
 	now := s.now()
 	kept := s.state.Clients[:0]
-	unapproved := 0
-	for i := len(s.state.Clients) - 1; i >= 0; i-- {
-		c := s.state.Clients[i]
-		if c.ApprovedAt.IsZero() && c.Kind == remoteKindOAuth {
-			unapproved++
-			if unapproved > remoteMaxUnapproved || now.Sub(c.CreatedAt) > remoteUnapprovedTTL {
-				s.state.Clients[i] = nil
-			}
-		}
-	}
 	for _, c := range s.state.Clients {
-		if c == nil {
+		if c.ApprovedAt.IsZero() && c.Kind == remoteKindOAuth && now.Sub(c.CreatedAt) > remoteUnapprovedTTL {
 			continue
 		}
 		toks := c.Tokens[:0]
@@ -225,13 +234,25 @@ func (s *remoteStore) pruneLocked() {
 func (s *remoteStore) registerOAuth(name string, redirectURIs []string) (*remoteClient, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	before := s.snapshotLocked()
+	s.pruneLocked()
+	unapproved := 0
+	for _, c := range s.state.Clients {
+		if c.ApprovedAt.IsZero() && c.Kind == remoteKindOAuth {
+			unapproved++
+		}
+	}
+	// Registration is unauthenticated: when full, refuse newcomers rather
+	// than evict a registration someone is in the middle of approving.
+	if unapproved >= remoteMaxUnapproved {
+		return nil, errRemoteStoreFull
+	}
 	c := &remoteClient{
 		ID: newRemoteID("rc_"), Name: name, Kind: remoteKindOAuth,
 		RedirectURIs: redirectURIs, CreatedAt: s.now(),
 	}
 	s.state.Clients = append(s.state.Clients, c)
-	s.pruneLocked()
-	if err := s.saveLocked(); err != nil {
+	if err := s.commitLocked(before); err != nil {
 		return nil, err
 	}
 	cp := *c
@@ -268,81 +289,69 @@ func (s *remoteStore) createBearer(name string) (remoteClient, string, error) {
 	return *c, tok, nil
 }
 
-// issueOAuthTokens mints an access/refresh pair for an approved client.
-// spent, when set, is the refresh token being rotated out.
+// errRemoteRefreshReplay: a refresh token that was already rotated came
+// back. Someone holds a copy, so the client is revoked.
+var errRemoteRefreshReplay = errors.New("refresh token reused")
+
+// issueOAuthTokens mints an access/refresh pair for a client. With spent
+// set it is a refresh: spent must be the client's live refresh token, and
+// checking and rotating it happen under one lock, so two concurrent uses of
+// the same token cannot both succeed. A spent token that comes back is a
+// replay and revokes the client.
 func (s *remoteStore) issueOAuthTokens(clientID, spent string) (access, refresh string, err error) {
 	access, refresh = newRemoteSecret("moa_at_"), newRemoteSecret("moa_rt_")
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.state.Disabled {
+		s.mu.Unlock()
 		return "", "", errRemoteStoreClosed
 	}
 	c, _ := s.clientLocked(clientID)
 	if c == nil {
+		s.mu.Unlock()
 		return "", "", errRemoteClientNotFound
 	}
 	now := s.now()
-	if c.ApprovedAt.IsZero() {
-		c.ApprovedAt = now
-	}
+	before := s.snapshotLocked()
 	if spent != "" {
 		h := hashRemoteToken(spent)
-		toks := c.Tokens[:0]
-		for _, t := range c.Tokens {
-			if t.Hash != h {
-				toks = append(toks, t)
+		live := -1
+		for i, t := range c.Tokens {
+			if t.Kind == remoteTokenRefresh && t.Hash == h && now.Before(t.ExpiresAt) {
+				live = i
 			}
 		}
-		c.Tokens = toks
+		if live < 0 {
+			replay := false
+			for _, old := range c.SpentRefresh {
+				replay = replay || old == h
+			}
+			s.mu.Unlock()
+			if replay {
+				_ = s.revoke(clientID)
+				return "", "", errRemoteRefreshReplay
+			}
+			return "", "", errRemoteClientNotFound
+		}
+		c.Tokens = append(c.Tokens[:live:live], c.Tokens[live+1:]...)
 		c.SpentRefresh = append(c.SpentRefresh, h)
 		if n := len(c.SpentRefresh); n > remoteSpentRefresh {
 			c.SpentRefresh = c.SpentRefresh[n-remoteSpentRefresh:]
 		}
+	}
+	if c.ApprovedAt.IsZero() {
+		c.ApprovedAt = now
 	}
 	c.Tokens = append(c.Tokens,
 		remoteToken{Hash: hashRemoteToken(access), Kind: remoteTokenAccess, ExpiresAt: now.Add(remoteAccessTTL)},
 		remoteToken{Hash: hashRemoteToken(refresh), Kind: remoteTokenRefresh, ExpiresAt: now.Add(remoteRefreshTTL)},
 	)
 	s.pruneLocked()
-	if err := s.saveLocked(); err != nil {
+	err = s.commitLocked(before)
+	s.mu.Unlock()
+	if err != nil {
 		return "", "", err
 	}
 	return access, refresh, nil
-}
-
-// errRemoteRefreshReplay: a refresh token that was already rotated came
-// back. Someone holds a copy, so the client is revoked.
-var errRemoteRefreshReplay = errors.New("refresh token reused")
-
-// refreshClient returns the client a live refresh token belongs to. A
-// replayed refresh token revokes its client.
-func (s *remoteStore) refreshClient(clientID, refresh string) (string, error) {
-	h := hashRemoteToken(refresh)
-	s.mu.Lock()
-	c, _ := s.clientLocked(clientID)
-	if c == nil || s.state.Disabled {
-		s.mu.Unlock()
-		return "", errRemoteClientNotFound
-	}
-	now := s.now()
-	for _, t := range c.Tokens {
-		if t.Kind == remoteTokenRefresh && t.Hash == h && now.Before(t.ExpiresAt) {
-			s.mu.Unlock()
-			return c.ID, nil
-		}
-	}
-	replay := false
-	for _, spent := range c.SpentRefresh {
-		if spent == h {
-			replay = true
-		}
-	}
-	s.mu.Unlock()
-	if replay {
-		_ = s.revoke(clientID)
-		return "", errRemoteRefreshReplay
-	}
-	return "", errRemoteClientNotFound
 }
 
 // verify maps a bearer token (access or personal) to its client. Refresh
@@ -385,8 +394,9 @@ func (s *remoteStore) revokeToken(tok string) error {
 	for _, c := range s.state.Clients {
 		for i, t := range c.Tokens {
 			if t.Hash == h {
-				c.Tokens = append(c.Tokens[:i], c.Tokens[i+1:]...)
-				return s.saveLocked()
+				before := s.snapshotLocked()
+				c.Tokens = append(c.Tokens[:i:i], c.Tokens[i+1:]...)
+				return s.commitLocked(before)
 			}
 		}
 	}
@@ -401,7 +411,9 @@ func (s *remoteStore) revoke(clientID string) error {
 		s.mu.Unlock()
 		return errRemoteClientNotFound
 	}
-	s.state.Clients = append(s.state.Clients[:i], s.state.Clients[i+1:]...)
+	// Cut in memory even if the file cannot be written: a revocation must
+	// hold now; the caller reports the failed save.
+	s.state.Clients = append(s.state.Clients[:i:i], s.state.Clients[i+1:]...)
 	err := s.saveLocked()
 	cb := s.onRevoke
 	s.mu.Unlock()
@@ -413,6 +425,7 @@ func (s *remoteStore) revoke(clientID string) error {
 
 func (s *remoteStore) setEnabled(enabled bool) error {
 	s.mu.Lock()
+	// Like revoke: switching off holds in memory even if the save fails.
 	s.state.Disabled = !enabled
 	err := s.saveLocked()
 	cb := s.onRevoke

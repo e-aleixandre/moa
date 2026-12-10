@@ -9,7 +9,7 @@ const ago = (ms) => new Date(NOW - ms).toISOString();
 
 describe("normalize", () => {
   test("null and partial payloads get every list", () => {
-    expect(normalize(null)).toEqual({ configured: false, enabled: false, url: "", clients: [], pending: [], activity: [] });
+    expect(normalize(null)).toEqual({ configured: false, enabled: false, url: "", clients: [], activity: [] });
     expect(normalize({ configured: true, clients: null }).clients).toEqual([]);
   });
   test("activity is capped", () => {

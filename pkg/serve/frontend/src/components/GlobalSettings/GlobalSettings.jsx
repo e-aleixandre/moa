@@ -1117,6 +1117,8 @@ function RemoteMcpSection({ active }) {
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
   const [issued, setIssued] = useState(null);
+  const [code, setCode] = useState("");
+  const [approving, setApproving] = useState(false);
 
   const refetch = () => api("GET", "/api/remote-mcp", undefined, { cache: "no-store" })
     .then((payload) => { setState(normalize(payload)); setFailed(false); })
@@ -1158,7 +1160,19 @@ function RemoteMcpSection({ active }) {
     .then(refetch)
     .catch((error) => { report(title)(error); return refetch(); }));
   const revoke = (client) => act(client.id, `/api/remote-mcp/clients/${encodeURIComponent(client.id)}/revoke`, `Could not revoke ${client.name}`);
-  const decide = (item, verb) => act(item.id, `/api/remote-mcp/authorizations/${encodeURIComponent(item.id)}/${verb}`, `Could not ${verb} ${item.client_name}`);
+  const approveCode = (event) => {
+    event?.preventDefault?.();
+    if (approving || !code.trim()) return;
+    setApproving(true);
+    api("POST", "/api/remote-mcp/authorizations/approve", { code: code.trim() })
+      .then((payload) => {
+        setCode("");
+        addToast({ title: `${payload?.client_name || "The app"} is connected`, detail: payload?.redirect_host ? `Back to ${payload.redirect_host}` : undefined });
+        return refetch();
+      })
+      .catch(report("Could not approve"))
+      .finally(() => setApproving(false));
+  };
 
   const createToken = (event) => {
     event?.preventDefault?.();
@@ -1185,18 +1199,24 @@ function RemoteMcpSection({ active }) {
   const clients = sortClients(state.clients);
   return (
     <>
-      {state.pending.map((item) => (
-        <div class="zl-set-rm-ask" key={item.id} role="group" aria-label={`${item.client_name} wants to connect`}>
-          <p class="zl-set-rm-ask-t">{item.client_name} wants to connect</p>
-          {item.redirect_host && <p class="zl-set-rm-ask-d">Returns to {item.redirect_host}</p>}
-          <p class="zl-set-rm-ask-d">Check the code matches:</p>
-          <p class="zl-set-rm-code">{item.code}</p>
-          <span class="zl-set-dev-ask is-block">
-            <button type="button" class="zl-set-dev-cancel" disabled={busy.includes(item.id)} onClick={() => decide(item, "deny")}>Deny</button>
-            <button type="button" class="zl-set-rm-approve" disabled={busy.includes(item.id)} onClick={() => decide(item, "approve")}>Approve</button>
-          </span>
-        </div>
-      ))}
+      <form class="zl-set-rm-ask" onSubmit={approveCode} aria-label="Approve a connection">
+        <p class="zl-set-rm-ask-t">Connect an app</p>
+        <p class="zl-set-rm-ask-d">Enter the code its sign-in page shows.</p>
+        <span class="zl-set-rm-new">
+          <Field
+            class="zl-set-rm-name zl-set-rm-codein"
+            value={code}
+            placeholder="ABCD-1234"
+            aria-label="Connection code"
+            maxLength={20}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellcheck={false}
+            onInput={(event) => setCode(event.currentTarget.value)}
+          />
+          <button type="submit" class="zl-set-rm-approve" disabled={approving || !code.trim()}>Approve</button>
+        </span>
+      </form>
 
       <div class="zl-set-card">
         <Row label="Remote control" hint="Off cuts every client at once">

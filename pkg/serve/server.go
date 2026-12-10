@@ -293,8 +293,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("PATCH /api/remote-mcp", handleRemoteMCPSwitch(o.remoteMCP))
 	mux.HandleFunc("POST /api/remote-mcp/tokens", handleRemoteMCPCreateToken(o.remoteMCP))
 	mux.HandleFunc("POST /api/remote-mcp/clients/{id}/revoke", handleRemoteMCPRevoke(o.remoteMCP))
-	mux.HandleFunc("POST /api/remote-mcp/authorizations/{id}/approve", handleRemoteMCPDecide(o.remoteMCP, true))
-	mux.HandleFunc("POST /api/remote-mcp/authorizations/{id}/deny", handleRemoteMCPDecide(o.remoteMCP, false))
+	mux.HandleFunc("POST /api/remote-mcp/authorizations/approve", handleRemoteMCPApprove(o.remoteMCP))
 
 	mux.Handle("GET /", static.handler)
 	// The manifest needs its own content type; everything else the file server

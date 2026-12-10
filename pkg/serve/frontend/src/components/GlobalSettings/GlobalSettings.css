@@ -909,15 +909,6 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
 .zl-set-rm-issued { margin: var(--space-2) 0 var(--space-3); background: var(--zl-canvas); box-shadow: 0 0 0 1px var(--zl-line); }
 .zl-set-rm-ask-t { color: var(--zl-t1); font-size: var(--zl-fs-title); font-weight: var(--weight-semibold); }
 .zl-set-rm-ask-d { margin-top: var(--space-1); color: var(--zl-t3); font-size: var(--zl-fs-meta); }
-.zl-set-rm-code {
-  margin: var(--space-2) 0 0;
-  color: var(--zl-t1);
-  font-family: var(--mono);
-  font-size: 28px;
-  font-weight: var(--weight-semibold);
-  letter-spacing: 0.08em;
-  user-select: all;
-}
 .zl-set-rm-token {
   margin: var(--space-2) 0;
   padding: var(--space-3);
@@ -961,6 +952,9 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
 }
 .zl-set-rm-head .zl-set-k { margin: 0; }
 .zl-set-rm-new { margin: var(--space-2) 0 var(--space-3); }
+.zl-set-rm-ask .zl-set-rm-new { display: flex; gap: var(--space-2); align-items: stretch; margin-bottom: 0; }
+.zl-set-rm-ask .zl-set-rm-new > :first-child { flex: 1; min-width: 0; }
+.zl-set-rm-ask .zl-set-rm-approve { flex: none; padding: 0 var(--space-4); }
 .zl-set-rm-kind {
   margin-left: var(--space-1);
   padding: 1px 6px;

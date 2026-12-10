@@ -18,7 +18,6 @@ export function normalize(payload) {
     enabled: !!p.enabled,
     url: p.url || "",
     clients: Array.isArray(p.clients) ? p.clients : [],
-    pending: Array.isArray(p.pending) ? p.pending : [],
     activity: Array.isArray(p.activity) ? p.activity.slice(0, ACTIVITY_MAX) : [],
   };
 }

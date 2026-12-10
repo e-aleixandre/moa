@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 )
 
 // Settings › Remote MCP: who is connected, the global switch, personal
-// tokens and the approval of pending OAuth connections. Owner-admin routes
+// tokens and the approval of OAuth connections by the code the user types. Owner-admin routes
 // on the main listener only; the remote listener never serves them.
 
 type remoteMCPStatus struct {
@@ -16,20 +17,18 @@ type remoteMCPStatus struct {
 	Enabled    bool                `json:"enabled"`
 	URL        string              `json:"url"`
 	Clients    []remoteClientView  `json:"clients"`
-	Pending    []remotePendingView `json:"pending"`
 	Activity   []remoteAuditEntry  `json:"activity"`
 }
 
 func (rm *RemoteMCP) status() remoteMCPStatus {
 	if rm == nil {
-		return remoteMCPStatus{Clients: []remoteClientView{}, Pending: []remotePendingView{}, Activity: []remoteAuditEntry{}}
+		return remoteMCPStatus{Clients: []remoteClientView{}, Activity: []remoteAuditEntry{}}
 	}
 	return remoteMCPStatus{
 		Configured: true,
 		Enabled:    rm.store.enabled(),
 		URL:        rm.MCPURL(),
 		Clients:    rm.store.approvedClients(),
-		Pending:    rm.pendingAuthorizations(),
 		Activity:   rm.audit.latest(),
 	}
 }
@@ -113,16 +112,30 @@ func handleRemoteMCPRevoke(rm *RemoteMCP) http.HandlerFunc {
 	}
 }
 
-func handleRemoteMCPDecide(rm *RemoteMCP, approve bool) http.HandlerFunc {
+// handleRemoteMCPApprove approves the connection whose code the user typed.
+func handleRemoteMCPApprove(rm *RemoteMCP) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if rm == nil {
 			remoteMCPOff(w)
 			return
 		}
-		if !rm.decideAuthorization(r.PathValue("id"), approve) {
-			http.Error(w, "this request expired or was already decided", http.StatusNotFound)
+		limitBody(w, r, maxJSONBodySize)
+		var body struct {
+			Code string `json:"code"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		req, ok := rm.approveByCode(body.Code)
+		if !ok {
+			http.Error(w, "No connection is waiting for that code. Check it, or start again from your app.", http.StatusNotFound)
+			return
+		}
+		host := ""
+		if u, err := url.Parse(req.RedirectURI); err == nil {
+			host = u.Host
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"client_name": req.ClientName, "redirect_host": host})
 	}
 }

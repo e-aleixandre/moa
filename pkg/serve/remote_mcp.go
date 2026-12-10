@@ -71,7 +71,7 @@ type remoteAuthRequest struct {
 	CodeChallenge string
 	CreatedAt     time.Time
 	ExpiresAt     time.Time
-	Status        string // pending | approved | denied
+	Status        string // pending | approved
 	issued        bool
 }
 
@@ -208,7 +208,7 @@ func (rm *RemoteMCP) MCPURL() string {
 	if rm.publicURL != "" {
 		return rm.publicURL + "/mcp"
 	}
-	return "http://" + rm.listen + "/mcp"
+	return ""
 }
 
 func writeOAuthJSON(w http.ResponseWriter, status int, v any) {
@@ -299,6 +299,10 @@ func (rm *RemoteMCP) handleRegister(w http.ResponseWriter, r *http.Request) {
 		name = "Remote client"
 	}
 	c, err := rm.store.registerOAuth(name, body.RedirectURIs)
+	if errors.Is(err, errRemoteStoreFull) {
+		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many pending registrations; try again later")
+		return
+	}
 	if err != nil {
 		oauthError(w, http.StatusInternalServerError, "server_error", "registration could not be saved")
 		return
@@ -351,15 +355,6 @@ func (rm *RemoteMCP) pruneAuthLocked() {
 			delete(rm.codes, h)
 		}
 	}
-	for len(rm.pending) >= remoteMaxPending {
-		var oldest *remoteAuthRequest
-		for _, p := range rm.pending {
-			if oldest == nil || p.CreatedAt.Before(oldest.CreatedAt) {
-				oldest = p
-			}
-		}
-		delete(rm.pending, oldest.ID)
-	}
 }
 
 func redirectWith(w http.ResponseWriter, r *http.Request, redirectURI string, params url.Values) {
@@ -381,8 +376,8 @@ func redirectWith(w http.ResponseWriter, r *http.Request, redirectURI string, pa
 }
 
 // handleAuthorize starts an authorization: it never asks for a password.
-// It shows a short code, and the user approves the request with one tap in
-// moa's Settings, where they are already signed in.
+// It shows a short code, and the user approves the request by typing that
+// code in moa's Settings, where they are already signed in.
 func (rm *RemoteMCP) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	client, ok := rm.store.oauthClient(q.Get("client_id"))
@@ -402,8 +397,11 @@ func (rm *RemoteMCP) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := q.Get("state")
-	fail := func(code, desc string) {
-		redirectWith(w, r, redirectURI, url.Values{"error": {code}, "error_description": {desc}, "state": {state}})
+	// Errors before the user consented are shown here, not sent to the
+	// redirect URI: whoever registered it could otherwise use moa's origin
+	// as an open redirect.
+	fail := func(_, desc string) {
+		rm.renderAuthPage(w, http.StatusBadRequest, authPage{Title: "This connection request is not valid", Body: desc + ". Start the connection again from your app."})
 	}
 	if q.Get("response_type") != "code" {
 		fail("unsupported_response_type", "only response_type=code is supported")
@@ -414,7 +412,7 @@ func (rm *RemoteMCP) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		fail("invalid_request", "PKCE with code_challenge_method=S256 is required")
 		return
 	}
-	if res := q.Get("resource"); res != "" && res != rm.baseURL(r)+"/mcp" {
+	if res := q.Get("resource"); res != "" && !sameResource(res, rm.baseURL(r)+"/mcp") {
 		fail("invalid_target", "unknown resource")
 		return
 	}
@@ -426,8 +424,17 @@ func (rm *RemoteMCP) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	rm.mu.Lock()
 	rm.pruneAuthLocked()
-	rm.pending[req.ID] = req
+	full := len(rm.pending) >= remoteMaxPending
+	if !full {
+		rm.pending[req.ID] = req
+	}
 	rm.mu.Unlock()
+	if full {
+		// Refuse rather than evict: a flood must not push out the request
+		// the user is approving.
+		rm.renderAuthPage(w, http.StatusTooManyRequests, authPage{Title: "Too many connection requests", Body: "Wait a few minutes and start the connection again from your app."})
+		return
+	}
 	rm.renderWaiting(w, req)
 }
 
@@ -451,8 +458,6 @@ func (rm *RemoteMCP) handleAuthorizeWait(w http.ResponseWriter, r *http.Request)
 			}
 			req.issued = true
 			delete(rm.pending, id)
-		case req.Status == "denied":
-			delete(rm.pending, id)
 		}
 	}
 	rm.mu.Unlock()
@@ -461,8 +466,6 @@ func (rm *RemoteMCP) handleAuthorizeWait(w http.ResponseWriter, r *http.Request)
 		rm.renderAuthPage(w, http.StatusNotFound, authPage{Title: "This request expired", Body: "Start the connection again from your app."})
 	case code != "":
 		redirectWith(w, r, snapshot.RedirectURI, url.Values{"code": {code}, "state": {snapshot.State}, "iss": {rm.baseURL(r)}})
-	case snapshot.Status == "denied":
-		redirectWith(w, r, snapshot.RedirectURI, url.Values{"error": {"access_denied"}, "state": {snapshot.State}})
 	default:
 		rm.renderWaiting(w, &snapshot)
 	}
@@ -505,53 +508,51 @@ func (rm *RemoteMCP) renderWaiting(w http.ResponseWriter, req *remoteAuthRequest
 	rm.renderAuthPage(w, http.StatusOK, authPage{
 		Title:   "Approve " + req.ClientName + " in moa",
 		Code:    req.Code,
-		Body:    "Open moa, go to Settings › Voice & Devices › Remote MCP and approve this code. This page continues on its own.",
+		Body:    "Open moa, go to Settings › Voice & Devices › Remote MCP and enter this code. This page continues on its own.",
 		Refresh: "/oauth/authorize/wait?request=" + url.QueryEscape(req.ID),
 	})
 }
 
-// decideAuthorization is the user's tap in Settings.
-func (rm *RemoteMCP) decideAuthorization(id string, approve bool) bool {
+// normalizeUserCode makes typing forgiving: case, spaces and dashes do not
+// matter.
+func normalizeUserCode(code string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z':
+			return r - 'a' + 'A'
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		}
+		return -1
+	}, code)
+}
+
+// approveByCode is the user's approval in Settings: they type the code their
+// own browser shows, so only the request they started can be approved. A
+// stranger's request is never offered to them.
+func (rm *RemoteMCP) approveByCode(code string) (remoteAuthRequest, bool) {
+	want := normalizeUserCode(code)
+	if want == "" {
+		return remoteAuthRequest{}, false
+	}
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	rm.pruneAuthLocked()
-	req := rm.pending[id]
-	if req == nil || req.Status != "pending" {
-		return false
+	for _, req := range rm.pending {
+		if req.Status == "pending" && subtle.ConstantTimeCompare([]byte(normalizeUserCode(req.Code)), []byte(want)) == 1 {
+			req.Status = "approved"
+			return *req, true
+		}
 	}
-	if approve {
-		req.Status = "approved"
-	} else {
-		req.Status = "denied"
-	}
-	return true
+	return remoteAuthRequest{}, false
 }
 
-type remotePendingView struct {
-	ID           string    `json:"id"`
-	ClientName   string    `json:"client_name"`
-	Code         string    `json:"code"`
-	RedirectHost string    `json:"redirect_host"`
-	CreatedAt    time.Time `json:"created_at"`
-	ExpiresAt    time.Time `json:"expires_at"`
-}
-
-func (rm *RemoteMCP) pendingAuthorizations() []remotePendingView {
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	rm.pruneAuthLocked()
-	out := []remotePendingView{}
-	for _, p := range rm.pending {
-		if p.Status != "pending" {
-			continue
-		}
-		host := ""
-		if u, err := url.Parse(p.RedirectURI); err == nil {
-			host = u.Host
-		}
-		out = append(out, remotePendingView{ID: p.ID, ClientName: p.ClientName, Code: p.Code, RedirectHost: host, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt})
-	}
-	return out
+// sameResource compares a requested resource with this server's, ignoring
+// the scheme a TLS-terminating proxy may hide from us.
+func sameResource(requested, ours string) bool {
+	a, errA := url.Parse(requested)
+	b, errB := url.Parse(ours)
+	return errA == nil && errB == nil && strings.EqualFold(a.Host, b.Host) && strings.TrimRight(a.Path, "/") == b.Path
 }
 
 func pkceS256(verifier string) string {
@@ -602,7 +603,7 @@ func (rm *RemoteMCP) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 	case "refresh_token":
 		spent = r.PostForm.Get("refresh_token")
-		if _, err := rm.store.refreshClient(clientID, spent); err != nil {
+		if spent == "" {
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "refresh token is not valid")
 			return
 		}
@@ -611,8 +612,12 @@ func (rm *RemoteMCP) handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	access, refresh, err := rm.store.issueOAuthTokens(clientID, spent)
-	if err != nil {
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "this client is no longer connected")
+	switch {
+	case errors.Is(err, errRemoteClientNotFound), errors.Is(err, errRemoteRefreshReplay), errors.Is(err, errRemoteStoreClosed):
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "this grant is not valid or the client is no longer connected")
+		return
+	case err != nil:
+		oauthError(w, http.StatusInternalServerError, "server_error", "the tokens could not be saved; try again")
 		return
 	}
 	writeOAuthJSON(w, http.StatusOK, map[string]any{

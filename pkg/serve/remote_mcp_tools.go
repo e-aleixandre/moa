@@ -49,7 +49,13 @@ func (a remoteArgs) need(k string) (string, error) {
 	return "", fmt.Errorf("%s is required", k)
 }
 
-func (a remoteArgs) has(k string) bool { _, ok := a[k]; return ok }
+// text is a required free-text argument, kept exactly as given.
+func (a remoteArgs) text(k string) (string, error) {
+	if v, ok := a[k].(string); ok && strings.TrimSpace(v) != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("%s is required", k)
+}
 
 // remoteStatusError is a Serve route's refusal, passed back as it was said.
 type remoteStatusError struct {
@@ -99,6 +105,11 @@ func pathOf(segments ...string) string {
 // do runs one Serve route as the user, through this client. The identity
 // is what the route records: an answer to ask_user is "user via mcp:<name>".
 func (c *remoteCall) do(method, path string, query url.Values, body any) (json.RawMessage, error) {
+	// Handlers do not watch the request context: stop between the steps of
+	// a multi-step action once the client is revoked.
+	if err := c.ctx.Err(); err != nil {
+		return nil, errors.New("cancelled: remote access was revoked or the request ended")
+	}
 	var reader *bytes.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -126,7 +137,7 @@ func (c *remoteCall) do(method, path string, query url.Values, body any) (json.R
 	if res.status == 0 {
 		res.status = http.StatusOK
 	}
-	if res.status >= 400 {
+	if res.status >= 300 {
 		return nil, &remoteStatusError{status: res.status, body: truncateRunes(res.body.String(), 600)}
 	}
 	out := bytes.TrimSpace(res.body.Bytes())
@@ -258,11 +269,14 @@ func (rm *RemoteMCP) buildServer(id remoteIdentity, reqCtx context.Context) *sdk
 			}
 			rm.store.touch(id.ClientID, strings.TrimSpace(t.name+" "+action))
 			out, err := run(&remoteCall{rm: rm, id: id, ctx: callCtx}, args)
-			if err == nil && callCtx.Err() != nil {
-				err = errors.New("cancelled: remote access was revoked or the request ended")
-			}
 			entry.OK = err == nil
-			if err != nil {
+			var se *remoteStatusError
+			switch {
+			case errors.As(err, &se):
+				// A route's body can carry content (a task in a 409): the
+				// audit keeps only the status.
+				entry.Error = fmt.Sprintf("%d %s", se.status, http.StatusText(se.status))
+			case err != nil:
 				entry.Error = err.Error()
 			}
 			rm.audit.record(entry)
@@ -379,7 +393,7 @@ func send(c *remoteCall, a remoteArgs, redirect bool) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	text, err := a.need("text")
+	text, err := a.text("text")
 	if err != nil {
 		return nil, err
 	}
@@ -470,6 +484,29 @@ func taskRevisionPost(rest string) remoteAction {
 		}
 		return c.post(p, body)
 	}
+}
+
+// runNow runs a scheduled task's next occurrence, as the UI's Run now does.
+func runNow(c *remoteCall, a remoteArgs) (any, error) {
+	p, err := taskPath(a)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.get(p, nil)
+	if err != nil {
+		return nil, err
+	}
+	var t struct {
+		Revision int64 `json:"revision"`
+		Next     int64 `json:"next"`
+	}
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return nil, err
+	}
+	if t.Next == 0 {
+		return nil, errors.New("this task has no next run: it is not scheduled")
+	}
+	return c.post(p+"/run-now", map[string]any{"revision": t.Revision, "due_at": t.Next})
 }
 
 func bookFilePath(a remoteArgs) (string, error) {
@@ -813,7 +850,7 @@ func remoteTools() []remoteToolSpec {
 		},
 		{
 			name: "tasks", title: "Tasks", destructive: true,
-			description: "The user's tasks. list (project, include_archived), get, comments. create: title, description, place (you: a private note | backlog | agent: a session's checklist), project_key/project_cwd, assignee_session_id (a session or an owner's conversation: that sends the task to it), deliver (wake | hold), when (a schedule, e.g. \"every monday at 09:00\") and tz. update: title, description, status, place, assignee_session_id. assign: assignee_session_id. comment: body. done: completion_note, outcome. schedule: when, tz. pause, resume, run_now. resolve_handoff: handoff_action. revision is optional: the current one is used when left out.",
+			description: "The user's tasks. list (project, include_archived), get, comments. create: title, description, place (you: a private note | backlog | agent: a session's checklist), project_key/project_cwd, assignee_session_id (a session or an owner's conversation: that sends the task to it), deliver (wake | hold). update: title, description, status, place, assignee_session_id. assign: assignee_session_id. comment: body. done: completion_note, outcome. pause, resume, run_now: for a scheduled task. resolve_handoff: handoff_action. revision is optional: the current one is used when left out.",
 			props: `"task_id": {"type": "integer"},
 "revision": {"type": "integer"},
 "project": {"type": "string", "description": "list: project key"},
@@ -826,8 +863,6 @@ func remoteTools() []remoteToolSpec {
 "project_cwd": {"type": "string"},
 "assignee_session_id": {"type": "string"},
 "deliver": {"type": "string"},
-"when": {"type": "string"},
-"tz": {"type": "string"},
 "body": {"type": "string", "description": "comment: the text"},
 "completion_note": {"type": "string"},
 "outcome": {"type": "string", "description": "done between owners: done | cant_do"},
@@ -858,7 +893,7 @@ func remoteTools() []remoteToolSpec {
 					if _, err := a.need("title"); err != nil {
 						return nil, err
 					}
-					return c.post("/api/tasks", pick(a, "title", "description", "place", "status", "project_key", "project_cwd", "assignee_session_id", "deliver", "when", "tz"))
+					return c.post("/api/tasks", pick(a, "title", "description", "place", "status", "project_key", "project_cwd", "assignee_session_id", "deliver"))
 				},
 				"update": func(c *remoteCall, a remoteArgs) (any, error) {
 					return patchTask(c, a, pick(a, "title", "description", "status", "place", "assignee_session_id", "deliver"))
@@ -874,18 +909,12 @@ func remoteTools() []remoteToolSpec {
 					body["status"] = "done"
 					return patchTask(c, a, body)
 				},
-				"schedule": func(c *remoteCall, a remoteArgs) (any, error) {
-					if _, err := a.need("when"); err != nil {
-						return nil, err
-					}
-					return patchTask(c, a, pick(a, "when", "tz"))
-				},
 				"comment": func(c *remoteCall, a remoteArgs) (any, error) {
 					p, err := taskPath(a, "comments")
 					if err != nil {
 						return nil, err
 					}
-					body, err := a.need("body")
+					body, err := a.text("body")
 					if err != nil {
 						return nil, err
 					}
@@ -893,7 +922,7 @@ func remoteTools() []remoteToolSpec {
 				},
 				"pause":           taskRevisionPost("pause"),
 				"resume":          taskRevisionPost("resume"),
-				"run_now":         taskRevisionPost("run-now"),
+				"run_now":         runNow,
 				"resolve_handoff": taskRevisionPost("handoff"),
 			},
 		},
@@ -937,7 +966,7 @@ func remoteTools() []remoteToolSpec {
 					if err != nil {
 						return nil, err
 					}
-					content, err := a.need("content")
+					content, err := a.text("content")
 					if err != nil {
 						return nil, err
 					}

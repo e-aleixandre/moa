@@ -709,10 +709,11 @@ and restart `moa serve`. The server listens on `127.0.0.1:8091` (`listen`
 changes it) and serves **only** `/mcp`, `/oauth/*` and `/.well-known/*`: the
 web UI, `/api/*` and the WebSocket answer `404` there, with or without a
 token. Put a TLS-terminating reverse proxy in front of that listener and point
-it only at those paths; never at the main `moa serve` port. `public_url` is
-the origin the proxy publishes (without it, URLs are derived from each
-request's `Host` and `X-Forwarded-Proto`). The MCP URL to give a client is
-`<public_url>/mcp`.
+it only at those paths; never at the main `moa serve` port. Set `public_url` to
+the origin the proxy publishes: it is the issuer clients see, and Settings
+shows `<public_url>/mcp` as the URL to give them (without it, URLs are derived
+from each request's `Host` and `X-Forwarded-Proto`, which only suits a client
+on the same machine).
 
 ### Connecting a client
 
@@ -747,7 +748,7 @@ Ten tools, each with an `action`:
 | `owner_threads` | `list`, `read`, `stop`, `continue` |
 | `answer_question` | `answer`, `dismiss` |
 | `resolve_permission` | `allow`, `allow_always`, `deny`, `cancel_secret` |
-| `tasks` | `list`, `get`, `comments`, `create`, `update`, `assign`, `comment`, `done`, `schedule`, `pause`, `resume`, `run_now`, `resolve_handoff` |
+| `tasks` | `list`, `get`, `comments`, `create`, `update`, `assign`, `comment`, `done`, `pause`, `resume`, `run_now`, `resolve_handoff` |
 | `book` | `list`, `read`, `search`, `write`, `append` |
 
 Each tool runs the same server code as the web UI, so Moa's rules apply

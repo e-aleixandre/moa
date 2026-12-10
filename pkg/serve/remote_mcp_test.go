@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -312,7 +313,7 @@ func (c oauthClient) authorizeURL(base string, extra url.Values) string {
 }
 
 // authorizeAndApprove runs the browser leg: the page shows a code, the user
-// approves it in Settings, and the waiting page sends back a code.
+// types it in Settings, and the waiting page sends back a code.
 func authorizeAndApprove(t *testing.T, env *remoteMCPEnv, c oauthClient) string {
 	t.Helper()
 	resp := rawStatus(t, "GET", c.authorizeURL(env.remote.URL, nil), "", "")
@@ -320,19 +321,21 @@ func authorizeAndApprove(t *testing.T, env *remoteMCPEnv, c oauthClient) string 
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("authorize: %d %s", resp.StatusCode, page)
 	}
-	status, body := env.ownerAPI(t, "GET", "/api/remote-mcp", nil)
-	var st remoteMCPStatus
-	if err := json.Unmarshal(body, &st); err != nil || status != 200 || len(st.Pending) != 1 {
-		t.Fatalf("pending: %d %s", status, body)
+	code := regexp.MustCompile(`<code>([^<]+)</code>`).FindStringSubmatch(string(page))
+	reqID := regexp.MustCompile(`request=([^"&]+)`).FindStringSubmatch(string(page))
+	if code == nil || reqID == nil {
+		t.Fatalf("page without code or request: %s", page)
 	}
-	p := st.Pending[0]
-	if !strings.Contains(string(page), p.Code) || p.RedirectHost != "client.example" {
-		t.Fatalf("the page does not show the code Settings shows (%s) or host %q", p.Code, p.RedirectHost)
+	// Settings never lists requests: there is nothing a stranger can get
+	// the user to tap.
+	if _, body := env.ownerAPI(t, "GET", "/api/remote-mcp", nil); strings.Contains(string(body), code[1]) {
+		t.Fatalf("status exposes the pending code: %s", body)
 	}
-	if status, _ := env.ownerAPI(t, "POST", "/api/remote-mcp/authorizations/"+p.ID+"/approve", nil); status != http.StatusNoContent {
-		t.Fatalf("approve: %d", status)
+	if status, body := env.ownerAPI(t, "POST", "/api/remote-mcp/authorizations/approve", map[string]any{"code": strings.ToLower(code[1])}); status != http.StatusOK || !strings.Contains(string(body), "client.example") {
+		t.Fatalf("approve: %d %s", status, body)
 	}
-	wait := rawStatus(t, "GET", env.remote.URL+"/oauth/authorize/wait?request="+url.QueryEscape(p.ID), "", "")
+	id, _ := url.QueryUnescape(reqID[1])
+	wait := rawStatus(t, "GET", env.remote.URL+"/oauth/authorize/wait?request="+url.QueryEscape(id), "", "")
 	if wait.StatusCode != http.StatusFound {
 		t.Fatalf("wait after approval: %d", wait.StatusCode)
 	}
@@ -404,10 +407,10 @@ func TestRemoteMCPPKCEIsEnforced(t *testing.T) {
 		"missing challenge": {"code_challenge": {""}},
 		"plain method":      {"code_challenge_method": {"plain"}},
 	} {
+		// Refused on moa's page, never redirected before consent.
 		resp := rawStatus(t, "GET", c.authorizeURL(env.remote.URL, extra), "", "")
-		loc, _ := url.Parse(resp.Header.Get("Location"))
-		if resp.StatusCode != http.StatusFound || loc.Query().Get("error") != "invalid_request" {
-			t.Errorf("%s: %d %s, want a redirect with error=invalid_request", name, resp.StatusCode, loc)
+		if resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" || len(env.rm.pending) != 0 {
+			t.Errorf("%s: %d %q, want a 400 page and no pending request", name, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 	// An unregistered redirect URI is refused on the page, never redirected to.
@@ -427,19 +430,19 @@ func TestRemoteMCPPKCEIsEnforced(t *testing.T) {
 	}
 }
 
-func TestRemoteMCPDeniedAuthorizationReturnsAccessDenied(t *testing.T) {
+// Only the code shown on the user's own page approves: a wrong code
+// approves nothing, and the waiting page keeps waiting.
+func TestRemoteMCPWrongCodeApprovesNothing(t *testing.T) {
 	env := newRemoteMCPEnv(t, newMockProvider(simpleResponseHandler("ok")))
 	c := registerOAuth(t, env, "Stranger")
-	rawStatus(t, "GET", c.authorizeURL(env.remote.URL, nil), "", "")
-	pending := env.rm.pendingAuthorizations()
-	if len(pending) != 1 {
-		t.Fatalf("pending = %+v", pending)
+	page, _ := io.ReadAll(rawStatus(t, "GET", c.authorizeURL(env.remote.URL, nil), "", "").Body)
+	if status, _ := env.ownerAPI(t, "POST", "/api/remote-mcp/authorizations/approve", map[string]any{"code": "STRA-ZZZZ"}); status != http.StatusNotFound {
+		t.Fatalf("wrong code: %d, want 404", status)
 	}
-	env.ownerAPI(t, "POST", "/api/remote-mcp/authorizations/"+pending[0].ID+"/deny", nil)
-	resp := rawStatus(t, "GET", env.remote.URL+"/oauth/authorize/wait?request="+url.QueryEscape(pending[0].ID), "", "")
-	loc, _ := url.Parse(resp.Header.Get("Location"))
-	if resp.StatusCode != http.StatusFound || loc.Query().Get("error") != "access_denied" || loc.Query().Get("code") != "" {
-		t.Fatalf("deny: %d %s", resp.StatusCode, loc)
+	reqID := regexp.MustCompile(`request=([^"&]+)`).FindStringSubmatch(string(page))
+	id, _ := url.QueryUnescape(reqID[1])
+	if resp := rawStatus(t, "GET", env.remote.URL+"/oauth/authorize/wait?request="+url.QueryEscape(id), "", ""); resp.StatusCode != http.StatusOK || resp.Header.Get("Location") != "" {
+		t.Fatalf("wait after a wrong code: %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
 
@@ -596,5 +599,79 @@ func TestRemoteMCPToolsEndToEnd(t *testing.T) {
 	}
 	if len(st.Activity) == 0 || st.Activity[0].Client != "Claude" {
 		t.Fatalf("activity: %+v", st.Activity)
+	}
+}
+
+// Two concurrent uses of one refresh token: exactly one rotates it.
+func TestRemoteMCPRefreshRotationIsAtomic(t *testing.T) {
+	dir := t.TempDir()
+	store, err := openRemoteStore(filepath.Join(dir, remoteMCPStoreFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := store.registerOAuth("Client", []string{"https://c.example/cb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, refresh, err := store.issueOAuthTokens(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 8)
+	for range 8 {
+		go func() { _, _, err := store.issueOAuthTokens(c.ID, refresh); results <- err }()
+	}
+	ok := 0
+	for range 8 {
+		if <-results == nil {
+			ok++
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("%d concurrent refreshes succeeded, want exactly 1", ok)
+	}
+}
+
+// Unauthenticated registration is capped by refusal, not eviction.
+func TestRemoteMCPRegistrationFloodIsRefused(t *testing.T) {
+	env := newRemoteMCPEnv(t, newMockProvider(simpleResponseHandler("ok")))
+	first := registerOAuth(t, env, "Mine")
+	for range remoteMaxUnapproved - 1 {
+		registerOAuth(t, env, "Flood")
+	}
+	resp := rawStatus(t, "POST", env.remote.URL+"/oauth/register", "", `{"client_name":"x","redirect_uris":["https://x.example/cb"]}`)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("registration past the cap: %d, want 429", resp.StatusCode)
+	}
+	if _, ok := env.rm.store.oauthClient(first.id); !ok {
+		t.Fatal("the flood evicted an earlier registration")
+	}
+}
+
+// A failed save leaves memory as the file is: a rotated refresh token is
+// not burned by a write that did not happen.
+func TestRemoteMCPFailedSaveKeepsState(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := t.TempDir()
+	store, err := openRemoteStore(filepath.Join(dir, remoteMCPStoreFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := store.registerOAuth("Client", []string{"https://c.example/cb"})
+	_, refresh, err := store.issueOAuthTokens(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.issueOAuthTokens(c.ID, refresh); err == nil {
+		t.Fatal("rotation reported success without saving")
+	}
+	_ = os.Chmod(dir, 0o700)
+	if _, _, err := store.issueOAuthTokens(c.ID, refresh); err != nil {
+		t.Fatalf("the refresh token was burned by a failed save: %v", err)
 	}
 }
