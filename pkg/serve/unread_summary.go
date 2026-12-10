@@ -175,13 +175,9 @@ func (m *Manager) summaryProvider(sess *ManagedSession) (core.Provider, core.Mod
 	if err != nil {
 		return nil, core.Model{}, err
 	}
-	spec := core.GetCompactModel(core.LoadGlobalConfig())
-	model, fallback := core.ResolveCompactModel(spec, sessionModel, m.providerCredentialAvailable)
-	switch fallback {
-	case core.CompactModelFallbackUnknown:
-		return nil, core.Model{}, fmt.Errorf("%w: %s is not a known model", ErrSummaryModelUnavailable, spec)
-	case core.CompactModelFallbackNoCredential:
-		return nil, core.Model{}, fmt.Errorf("%w: no working account for %s", ErrSummaryModelUnavailable, spec)
+	model, err := m.resolveSummaryModel(core.GetCompactModel(core.LoadGlobalConfig()), sessionModel)
+	if err != nil {
+		return nil, core.Model{}, err
 	}
 	if m.providerFactory == nil {
 		return nil, core.Model{}, ErrSummaryModelUnavailable
@@ -191,6 +187,41 @@ func (m *Manager) summaryProvider(sess *ManagedSession) (core.Provider, core.Mod
 		return nil, core.Model{}, fmt.Errorf("%w: %v", ErrSummaryModelUnavailable, err)
 	}
 	return prov, model, nil
+}
+
+// summaryFallbackModels are tried in order when nobody chose a Summaries model
+// and the session runs in an agent (ACP) provider, which cannot serve as a
+// helper model: cheap and fast direct models first.
+var summaryFallbackModels = []string{"claude-haiku-5-5", "claude-sonnet-5-5", "luna"}
+
+// resolveSummaryModel picks the model for spec. With no explicit choice and a
+// session in an agent provider, it falls back to the first direct model that
+// has a credential and a provider; an explicit choice is never replaced.
+func (m *Manager) resolveSummaryModel(spec string, sessionModel core.Model) (core.Model, error) {
+	if s := strings.TrimSpace(spec); (s == "" || strings.EqualFold(s, core.CompactModelSession)) && core.IsAgentProvider(sessionModel.Provider) {
+		for _, c := range summaryFallbackModels {
+			cand, ok := core.ResolveModel(c)
+			if !ok || cand.ID == "" || core.IsAgentProvider(cand.Provider) {
+				continue
+			}
+			if m.providerCredentialAvailable == nil || !m.providerCredentialAvailable(cand.Provider) || m.providerFactory == nil {
+				continue
+			}
+			if _, err := m.providerFactory(cand); err != nil {
+				continue
+			}
+			return cand, nil
+		}
+		return core.Model{}, fmt.Errorf("%w: this conversation runs in %s and no direct model is connected", ErrSummaryModelUnavailable, core.AgentProviderLabel(sessionModel.Provider))
+	}
+	model, fallback := core.ResolveCompactModel(spec, sessionModel, m.providerCredentialAvailable)
+	switch fallback {
+	case core.CompactModelFallbackUnknown:
+		return core.Model{}, fmt.Errorf("%w: %s is not a known model", ErrSummaryModelUnavailable, spec)
+	case core.CompactModelFallbackNoCredential:
+		return core.Model{}, fmt.Errorf("%w: no working account for %s", ErrSummaryModelUnavailable, spec)
+	}
+	return model, nil
 }
 
 // SummarizeUnread indexes the messages of session id after afterMsgID ("" is
@@ -289,7 +320,7 @@ func handleUnreadSummary(mgr *Manager) http.HandlerFunc {
 			if reason != "" {
 				reason = " (" + reason + ")"
 			}
-			http.Error(w, "The Summaries model is not available"+reason+". Pick one with a working account in Settings → Providers & Models.", http.StatusServiceUnavailable)
+			http.Error(w, "The Summaries model is not available"+reason+". Connect a direct provider and pick a model under Summaries in Settings → Providers & Models.", http.StatusServiceUnavailable)
 		case errors.Is(err, context.DeadlineExceeded):
 			http.Error(w, "The summary took too long. Try again.", http.StatusGatewayTimeout)
 		default:

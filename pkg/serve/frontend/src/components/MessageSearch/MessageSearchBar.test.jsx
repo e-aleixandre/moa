@@ -127,3 +127,19 @@ test('no matches says so and suggests the next step', async () => {
   expect(text(byClass(root, 'msearch-note')[0])).toContain('Try other words');
   expect(text(byClass(root, 'msearch-count')[0])).toBe('No matches');
 });
+
+test('choosing a match folds the list to the bar; the input or the counter brings it back', async () => {
+  answer({ matches, total: 2, has_more: false });
+  act(() => render(h(MessageSearchBar, { sessionId: 's1' }), root));
+  await type('currency');
+  expect(byClass(root, 'msearch-row')).toHaveLength(2);
+  act(() => byClass(root, 'msearch-row')[1].dispatch('click'));
+  expect(byClass(root, 'msearch-row')).toHaveLength(0);
+  expect(byClass(root, 'msearch-bar')).toHaveLength(1);
+  act(() => fire(byClass(root, 'msearch-count')[0], 'click'));
+  expect(byClass(root, 'msearch-row')).toHaveLength(2);
+  act(() => fire(byClass(root, 'msearch-btn')[1], 'click'));
+  expect(byClass(root, 'msearch-row')).toHaveLength(0);
+  act(() => fire(byClass(root, 'msearch-input')[0], 'click'));
+  expect(byClass(root, 'msearch-row')).toHaveLength(2);
+});

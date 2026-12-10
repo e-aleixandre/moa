@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -166,5 +167,28 @@ func TestUnreadSummaryWithoutSummariesCredentialFailsCleanly(t *testing.T) {
 	}
 	if prov.calls.Load() != before {
 		t.Fatal("a model was called although the Summaries model is unavailable")
+	}
+}
+
+func TestSummaryModelFallsBackFromAnAgentSession(t *testing.T) {
+	core.RegisterAgentProvider(core.AgentProvider{Name: "fakeagent", Label: "Fake Agent", ModelPrefix: "fakeagent/"})
+	agent := core.Model{ID: "fakeagent/x", Provider: "fakeagent"}
+	mgr := &Manager{providerFactory: func(core.Model) (core.Provider, error) { return newMockProvider(), nil }}
+
+	mgr.providerCredentialAvailable = func(p string) bool { return p == "anthropic" }
+	got, err := mgr.resolveSummaryModel("", agent)
+	if err != nil || got.Provider != "anthropic" || core.IsAgentProvider(got.Provider) {
+		t.Fatalf("no choice in an agent session = %+v, %v; want a direct anthropic model", got, err)
+	}
+
+	// An explicit choice wins and is not silently replaced.
+	if got, err = mgr.resolveSummaryModel("claude-sonnet-5-5", agent); err != nil || got.ID == "" || core.IsAgentProvider(got.Provider) {
+		t.Fatalf("explicit = %+v, %v", got, err)
+	}
+
+	mgr.providerCredentialAvailable = func(string) bool { return false }
+	_, err = mgr.resolveSummaryModel("", agent)
+	if !errors.Is(err, ErrSummaryModelUnavailable) || !strings.Contains(err.Error(), "Fake Agent") {
+		t.Fatalf("no direct model connected = %v", err)
 	}
 }

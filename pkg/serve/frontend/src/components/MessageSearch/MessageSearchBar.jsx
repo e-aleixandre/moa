@@ -104,6 +104,8 @@ export function MessageSearchBar({ sessionId, agentName = "moa", phone = false, 
     const match = matches[index];
     if (!match) return;
     setActive(index);
+    // Choosing a message hands the screen to it: only the bar stays.
+    setListOpen(false);
     requestMessageJump(sessionId, match.id, { terms: queryTerms(result.query) });
   }, [matches, sessionId, result.query]);
 
@@ -161,11 +163,12 @@ export function MessageSearchBar({ sessionId, agentName = "moa", phone = false, 
           aria-controls="msearch-results"
           aria-activedescendant={showList && matches.length ? `msearch-row-${active}` : undefined}
           value={query}
-          onInput={(e) => setQuery(e.currentTarget.value)}
+          onInput={(e) => { setQuery(e.currentTarget.value); setListOpen(true); }}
+          onClick={() => setListOpen(true)}
           onFocus={() => setListOpen(true)}
           onKeyDown={onKeyDown}
         />
-        <span class={`msearch-count${result.status === "loading" ? " is-busy" : ""}`} aria-live="polite">
+        <span class={`msearch-count${result.status === "loading" ? " is-busy" : ""}`} aria-live="polite" onClick={() => setListOpen(true)}>
           {result.status === "done" && !matches.length ? "No matches" : counter}
         </span>
         <span class="msearch-sep" aria-hidden="true" />

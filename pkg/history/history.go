@@ -429,6 +429,28 @@ func (mt matcher) match(ctx context.Context, s string, buf []byte, found []bool)
 	return -1, buf, nil
 }
 
+// literalBreaks turns escaped line breaks that survived inside quoted JSON or
+// tool output into spaces, so a snippet reads as one line.
+var literalBreaks = strings.NewReplacer(`\r\n`, " ", `\n`, " ", `\r`, " ", `\t`, " ")
+
+// internalNote reports harness-injected user messages (For you snapshots,
+// system reminders, internal notes): they are not part of what was said.
+func internalNote(m *core.AgentMessage, body string) bool {
+	if m.Role != "user" {
+		return false
+	}
+	if src, _ := m.Custom["source"].(string); src == core.SourceForYouSnapshot {
+		return true
+	}
+	t := strings.TrimSpace(body)
+	for _, p := range []string{"<foryou_snapshot>", "<system-reminder>", "[internal]"} {
+		if strings.HasPrefix(t, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // snippet cuts about snippetBytes of original around byte at.
 func snippet(original string, at int) string {
 	start := runeStart(original, max(0, at-snippetBytes/4))
@@ -787,12 +809,23 @@ func Search(ctx context.Context, visit Visitor, q Query) (Result, error) {
 			fn(m)
 		})
 	}
-	_, err := scan(ctx, interruptible(ctx, spy), mt, "", conversational, func(_ int, m *core.AgentMessage, body string, at int) {
-		if m.MsgID == "" {
+	var lastRole, lastSnippet string
+	lastPos := -1
+	_, err := scan(ctx, interruptible(ctx, spy), mt, "", conversational, func(pos int, m *core.AgentMessage, body string, at int) {
+		if m.MsgID == "" || internalNote(m, body) {
 			return
 		}
 		src, owner := origin(m)
-		k := kept{Match: Match{ID: m.MsgID, Role: kind(m), Timestamp: m.Timestamp, Snippet: snippet(body, originalOffset(body, at)), Source: src, OwnerName: owner}, seq: res.Total}
+		snip := literalBreaks.Replace(snippet(body, originalOffset(body, at)))
+		snip = strings.Join(strings.Fields(snip), " ")
+		// Back-to-back identical messages (a re-injected note, a repeated
+		// paste) add nothing to the list; the same words later are a new message.
+		if role := kind(m); pos == lastPos+1 && role == lastRole && snip == lastSnippet {
+			lastPos = pos
+			return
+		}
+		lastPos, lastRole, lastSnippet = pos, kind(m), snip
+		k := kept{Match: Match{ID: m.MsgID, Role: kind(m), Timestamp: m.Timestamp, Snippet: snip, Source: src, OwnerName: owner}, seq: res.Total}
 		res.Total++
 		if len(ring) < limit {
 			ring = append(ring, k)

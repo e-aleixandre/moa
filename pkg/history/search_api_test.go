@@ -243,3 +243,20 @@ func TestAround_OwnerAuthor(t *testing.T) {
 		t.Fatalf("%+v", items[0])
 	}
 }
+
+func TestSearch_SnippetsAreOneLineAndSkipInternalNotes(t *testing.T) {
+	snap := msg("s", "user", "<foryou_snapshot>\nneedle state\n</foryou_snapshot>")
+	tagged := msg("t", "user", "needle tagged")
+	tagged.Custom = map[string]any{"source": core.SourceForYouSnapshot}
+	rem := msg("r", "user", "<system-reminder>needle</system-reminder>")
+	escaped := msg("e", "assistant", `see needle\n\n## Debt\n\n- **Tests:**`)
+	real1 := msg("d1", "user", "needle dup")
+	real2 := msg("d2", "user", "needle dup")
+	res := runSearch(t, []core.AgentMessage{snap, tagged, rem, escaped, real1, real2}, Query{Text: "needle"})
+	if got := matchIDs(res); got != "d1,e" || res.Total != 2 {
+		t.Fatalf("matches = %s total=%d", got, res.Total)
+	}
+	if s := res.Matches[1].Snippet; strings.Contains(s, `\n`) || strings.Contains(s, "\n") || strings.Contains(s, "  ") {
+		t.Errorf("snippet = %q", s)
+	}
+}

@@ -57,6 +57,7 @@ import { useUnreadVisit, landingOffset } from "../../data/stream-unread.js";
 import { findMessageNode, useMessageJump } from "../../data/stream-message-jump.js";
 import { markSearchHit, requestMessageJump } from "../../data/message-search.js";
 import { store } from "../../data/store.js";
+import { useStore } from "../../hooks/useStore.js";
 import "./search-hit.css";
 import { UnreadDivider } from "../../components/UnreadDivider/UnreadDivider.jsx";
 // The queue lives at the end of the thread: what the owner already said, with
@@ -337,6 +338,7 @@ export function ConversationStream({
     lastMsg && lastMsg._type === "tool_start" && lastMsg.streamingResult
       ? lastMsg.streamingResult.length
       : 0;
+  const searchOpen = useStore((st) => st.messageSearch?.sessionId === session?.id);
   const { containerRef, contentRef, setScrollEl, checkScroll, scrollToBottom, placeReadAnchor, showNewBtn, stickToBottom } = useStreamScroll({
     session,
     sessionId: session?.id,
@@ -485,8 +487,9 @@ export function ConversationStream({
         </div>
       </div>
 
-      {showNewBtn && (
-        // It shows whenever the reader is above the bottom, new content or
+      {showNewBtn && !searchOpen && (
+        // Hidden while this conversation is being searched: on a phone it would
+        // cover the highlighted message. It shows whenever the reader is above the bottom, new content or
         // not, so it names where it goes rather than promising news.
         <button
           class={`zl-transcript-new${unreadVisit.unreadCount ? " has-new" : ""}`}
