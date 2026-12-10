@@ -13,11 +13,11 @@ import (
 // on the main listener only; the remote listener never serves them.
 
 type remoteMCPStatus struct {
-	Configured bool                `json:"configured"`
-	Enabled    bool                `json:"enabled"`
-	URL        string              `json:"url"`
-	Clients    []remoteClientView  `json:"clients"`
-	Activity   []remoteAuditEntry  `json:"activity"`
+	Configured bool               `json:"configured"`
+	Enabled    bool               `json:"enabled"`
+	URL        string             `json:"url"`
+	Clients    []remoteClientView `json:"clients"`
+	Activity   []remoteAuditEntry `json:"activity"`
 }
 
 func (rm *RemoteMCP) status() remoteMCPStatus {
