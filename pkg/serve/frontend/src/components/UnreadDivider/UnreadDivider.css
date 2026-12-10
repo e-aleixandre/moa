@@ -1,0 +1,196 @@
+/* ── The unread divider ────────────────────────────────────────────────────
+   Where the reader stopped. It is a line, not a banner: two mauve hairlines
+   and a short label, because the reader came for the messages under it, not
+   for the marker. Mauve is the product's one state colour for work you have
+   not read (tokens.css), so it is the only colour on it.
+
+   The summary under it is a quiet card in the tonal ladder: one line per
+   point, each a row that takes the reader to the message it came from. */
+
+.ud { margin: var(--space-4) 0 var(--space-3); }
+
+.ud-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 28px;
+  font-family: var(--font);
+  font-size: var(--zl-fs-meta);
+  line-height: 1;
+}
+.ud-line::before,
+.ud-line::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--zl-accent-line);
+  opacity: 0.55;
+}
+.ud-label {
+  flex: none;
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--zl-accent);
+  letter-spacing: 0.01em;
+}
+
+/* A control in the line, not a second banner: text with a rim, the size of
+   the label. On a phone its hit area grows past the pixels it draws. */
+.ud-action {
+  position: relative;
+  flex: none;
+  height: 22px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--zl-r-sm);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--zl-line-2);
+  color: var(--zl-t3);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: color var(--duration) var(--ease), box-shadow var(--duration) var(--ease), background var(--duration) var(--ease);
+}
+.ud-action::after { content: ""; position: absolute; inset: -11px -6px; }
+@media (hover: hover) {
+  .ud-action:hover { color: var(--zl-t1); background: var(--zl-hi); box-shadow: inset 0 0 0 1px var(--zl-accent-line); }
+}
+.ud-action:focus-visible,
+.ud-toggle:focus-visible,
+.ud-close:focus-visible,
+.ud-item:focus-visible,
+.ud-retry:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: 2px; }
+
+.ud-card {
+  margin-top: var(--space-3);
+  border-radius: var(--zl-r-md);
+  background: var(--zl-sheet);
+  box-shadow: inset 0 0 0 1px var(--zl-line);
+  font-family: var(--font);
+  overflow: hidden;
+}
+
+.ud-head { display: flex; align-items: center; }
+.ud-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--zl-t3);
+  font: inherit;
+  font-size: var(--zl-fs-meta);
+  text-align: left;
+  cursor: pointer;
+}
+.ud-chev { flex: none; color: var(--zl-t4); transform: rotate(-90deg); transition: transform var(--duration) var(--ease); }
+.ud-card.is-open .ud-chev { transform: none; }
+.ud-title { font-weight: var(--weight-medium); color: var(--zl-t2); }
+.ud-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--zl-t4); }
+.ud-close {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--zl-t4);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .ud-toggle:hover .ud-title, .ud-close:hover { color: var(--zl-t1); }
+}
+
+.ud-items { list-style: none; margin: 0; padding: 0 0 var(--space-2); border-top: 1px solid var(--zl-line); }
+.ud-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: 7px var(--space-3) 7px calc(var(--space-3) + 2px);
+  border: 0;
+  background: transparent;
+  color: var(--zl-t2);
+  font: inherit;
+  font-size: var(--zl-fs-body);
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+.ud-item::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin-top: 0.5lh;
+  translate: 0 -50%;
+  border-radius: 50%;
+  background: var(--zl-accent-line);
+}
+.ud-item-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ud-item-go { flex: none; margin-top: 3px; color: var(--zl-t4); opacity: 0; transition: opacity var(--duration) var(--ease); }
+@media (hover: hover) {
+  .ud-item:hover { background: var(--zl-hi); color: var(--zl-t1); }
+  .ud-item:hover .ud-item-go { opacity: 1; }
+}
+/* No hover to reveal it on a touch screen: the arrow says the row goes
+   somewhere, and every row is a full 44. */
+@media (hover: none) {
+  .ud-item-go { opacity: 1; }
+}
+.mconv .ud-item { min-height: 44px; padding-block: 10px; }
+.mconv .ud-toggle, .mconv .ud-close { min-height: 44px; height: 44px; }
+.mconv .ud-close { width: 44px; }
+
+.ud-foot { margin: 0; padding: 0 var(--space-3) var(--space-3); font-size: var(--zl-fs-meta); color: var(--zl-t4); }
+
+.ud-error { padding: var(--space-3); border-top: 1px solid var(--zl-line); font-size: var(--zl-fs-body); line-height: 1.45; color: var(--zl-t2); }
+.ud-error p { margin: 0 0 var(--space-2); }
+.ud-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--zl-r-sm);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--zl-line-2);
+  color: var(--zl-t2);
+  font: inherit;
+  font-size: var(--zl-fs-meta);
+  cursor: pointer;
+}
+.mconv .ud-retry { height: 44px; }
+
+/* Three lines of the shape the answer will take, breathing. */
+.ud-loading { display: grid; gap: 10px; padding: var(--space-3) var(--space-3) var(--space-4); border-top: 1px solid var(--zl-line); }
+.ud-loading span {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--zl-hi);
+  animation: ud-breathe var(--token-pulse) var(--motion-ease) infinite alternate;
+}
+.ud-loading span:nth-child(1) { width: 78%; }
+.ud-loading span:nth-child(2) { width: 62%; animation-delay: calc(var(--token-pulse) / 6); }
+.ud-loading span:nth-child(3) { width: 70%; animation-delay: calc(var(--token-pulse) / 3); }
+@keyframes ud-breathe {
+  from { background: var(--zl-hi); }
+  to { background: var(--zl-line-2); }
+}
+
+/* Where a summary line lands: the message lights once and settles. */
+.zl-unread-flash {
+  border-radius: var(--zl-r-sm);
+  animation: ud-flash calc(var(--token-pulse) * 3) var(--motion-ease);
+}
+@keyframes ud-flash {
+  0%, 45% { box-shadow: 0 0 0 6px var(--zl-accent-dim), inset 0 0 0 999px var(--zl-accent-dim); }
+  100% { box-shadow: 0 0 0 4px transparent, inset 0 0 0 999px transparent; }
+}

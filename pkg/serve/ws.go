@@ -331,6 +331,8 @@ func wsEventFromBus(event any) (Event, bool) {
 		return Event{Type: "keepalive", Data: KeepAliveData{Pings: e.Pings, CostUSD: e.CostUSD, SavedUSD: e.SavedUSD}}, true
 	case bus.SessionCostUpdated:
 		return Event{Type: "session_cost", Data: SessionCostData{CostUSD: e.TotalUSD}}, true
+	case bus.ReadCursorMoved:
+		return Event{Type: "read_cursor", Data: ReadCursorData{MsgID: e.MsgID}}, true
 	case bus.CacheUsageUpdated:
 		return Event{Type: "cache_usage", Data: cacheUsageData(e.Summary)}, true
 	case bus.RateLimitUpdated:

@@ -71,7 +71,7 @@ test('liveTrayAgents adds no session chips for a non-owner session', () => {
 test('projects the durable compaction contract as its own card block', () => {
   const [block] = projectStream(session([compaction('entry-42')]));
   expect(block).toEqual({
-    kind: 'compaction', id: 'compaction-entry-42-0',
+    kind: 'compaction', id: 'compaction-entry-42-0', msgFirst: 0, msgLast: 0,
     summary: 'Kept the important implementation context.', tokensBefore: 24000,
     timestamp: 1788000000000,
     readFiles: ['pkg/a.go'], modifiedFiles: ['pkg/b.go'],
@@ -1473,7 +1473,7 @@ const event = (text, custom = {}, extra = {}) => user(text, {
 test('a delivered event is projected as its own block, not a waypoint', () => {
   const [block] = projectStream(session([event('{"level":"error"}')]));
   expect(block).toEqual({
-    kind: 'event', id: 'event-ev-msg-1-0',
+    kind: 'event', id: 'event-ev-msg-1-0', msgFirst: 0, msgLast: 0,
     source: 'sentry-tienda', title: 'Checkout 500s', body: '{"level":"error"}',
     time: undefined, steer: false, autorun: true,
   });
@@ -1621,6 +1621,8 @@ test('a voice question is its own block, never a waypoint, and shows what was as
   ]));
   expect(blocks).toEqual([{
     kind: 'voice_call', id: 'voicecall-vq-1-0', callId: 'call-1', time: 1725357600000,
+    // Both messages draw this block: the question and the answer it absorbed.
+    msgFirst: 0, msgLast: 1,
     exchanges: [{
       id: 'voiceask-vq-1-0',
       question: 'What did we decide about the drawer?',
@@ -2136,4 +2138,18 @@ test('a turn\'s final response is quoted by the message that holds it, not the o
   expect(turnFinalResponse(doc.blocks)).toBe('Found it.');
   expect(turnFinalMessageId(doc.blocks)).toBe('a1');
   expect(turnFinalMessageId([])).toBe('');
+});
+
+test('each block names the range of messages it draws', () => {
+  const blocks = projectStream(session([
+    user('first'),
+    assistant('one'),
+    { _type: 'tool_start', tool_call_id: 't1', tool_name: 'read', args: { path: 'a' }, status: 'done', _msg_id: 'a2' },
+    assistant('two'),
+    user('second'),
+    assistant('three'),
+  ]));
+  expect(blocks.map((b) => [b.kind, b.msgFirst, b.msgLast])).toEqual([
+    ['waypoint', 0, 0], ['document', 1, 3], ['waypoint', 4, 4], ['document', 5, 5],
+  ]);
 });

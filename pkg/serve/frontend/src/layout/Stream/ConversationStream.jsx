@@ -1,3 +1,4 @@
+import { Fragment } from "preact";
 import { useRef, useLayoutEffect, useCallback, useState } from "preact/hooks";
 import { ArrowDown, ListRestart, Scissors } from "lucide-preact";
 import {
@@ -52,6 +53,9 @@ import { ownerMessageSummary, ownerMessageFolds } from "../../data/util/owner-me
 import {
   READ_ANCHOR_MARGIN, consumeReadAnchor, hasReadAnchor, readAnchorTargetID, settleReadAnchor,
 } from "../../data/stream-read-anchor.js";
+import { useUnreadVisit, blockForRecord, landingOffset } from "../../data/stream-unread.js";
+import { recordIndex } from "../../data/read-cursor.js";
+import { UnreadDivider } from "../../components/UnreadDivider/UnreadDivider.jsx";
 // The queue lives at the end of the thread: what the owner already said, with
 // the one gesture that brings it back to the input.
 import { recallQueuedSteers, redirectQueuedSteers, promoteSubagent } from "../../data/session-actions.js";
@@ -75,10 +79,11 @@ import { recallQueuedSteers, redirectQueuedSteers, promoteSubagent } from "../..
 // the markdown pipeline through DOMPurify, so the output is safe to inject; the
 // component's own sanitizeHtml pass is a second, allowlist-based guard. No raw
 // user/assistant text ever reaches innerHTML unsanitized.
-export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onExpandBlock) {
+export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onExpandBlock, divider = null) {
   const out = [];
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
+    if (divider && b.type === "prose" && b.msgId === divider.msgId) out.push(divider.node);
     switch (b.type) {
       case "prose": {
         const isClosingProse = i === blocks.length - 1;
@@ -158,7 +163,7 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
   return out;
 }
 
-function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable }) {
+function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable, divider }) {
   switch (block.kind) {
     case "system":
       if (block.systemType === "trim_marker") {
@@ -270,7 +275,7 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
       const proseHasCaret = block.blocks.some((b) => b.type === "prose" && b.caret);
       return (
         <AssistantDocument streaming={block.kind === "streaming" && block.textLive === true && !proseHasCaret}>
-          {docChildren(block.blocks, onOpenSubagent, visibleDone, sessionId, onExpandBlock)}
+          {docChildren(block.blocks, onOpenSubagent, visibleDone, sessionId, onExpandBlock, divider)}
           {/* The foot marks the END of a turn, so a turn still running has
               none: there is no final response yet and no hour to stamp on it.
               It lands under the last line rather than inside it, so nothing
@@ -356,6 +361,11 @@ export function ConversationStream({
     hydrationAnchor.current = pending ? captureHydrationAnchor(el, session?.id, true) : null;
   }, [session?.id, session?.historyPending, blocks]);
 
+  // After the hydration anchor above (which keeps a cached reader in place when
+  // init lands, and would undo the landing) and before the read anchor below,
+  // whose one-shot place the divider takes for the visit.
+  const unreadVisit = useUnreadVisit({ session, blocks, containerRef, contentRef, placeReadAnchor, stickToBottom });
+
   // The visibility action armed this only while the unread completed result
   // still existed. Cached history cannot consume it: wait for the
   // authoritative init and then for its durable block to be in the DOM.
@@ -377,6 +387,36 @@ export function ConversationStream({
   // opened. The disclosure keeps the place it had instead — the same primitive
   // the read anchor uses, with no margin: the reader chose this line.
   const placeOpenedBlock = useCallback((node) => placeReadAnchor(node, 0), [placeReadAnchor]);
+  // A summary line takes the reader to its message, and lights it once.
+  const jumpToMessage = useCallback((msgId) => {
+    const el = containerRef.current;
+    const content = contentRef.current;
+    if (!el || !content || !msgId) return;
+    let node = [...content.querySelectorAll("[data-q-id]")].find((item) => item.dataset.qId === msgId);
+    if (!node) {
+      const block = blockForRecord(blocks, recordIndex(session?.messages, msgId));
+      node = block && [...content.querySelectorAll("[data-stream-anchor]")].find((item) => item.dataset.streamAnchor === block.id);
+    }
+    if (!node) return;
+    const top = el.scrollTop + node.getBoundingClientRect().top - el.getBoundingClientRect().top - landingOffset(el, READ_ANCHOR_MARGIN * 4);
+    el.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    node.classList.remove("zl-unread-flash");
+    void node.offsetWidth;
+    node.classList.add("zl-unread-flash");
+    node.addEventListener("animationend", () => node.classList.remove("zl-unread-flash"), { once: true });
+  }, [blocks, session?.messages]);
+
+  const divider = unreadVisit.divider;
+  const dividerNode = divider && (
+    <UnreadDivider
+      key={`unread-${session?.id}`}
+      sessionId={session?.id}
+      count={divider.count}
+      partial={divider.partial}
+      afterMsgId={divider.afterMsgId}
+      onJump={jumpToMessage}
+    />
+  );
   const frameRef = useRef(null);
   const [phone, setPhone] = useState(false);
   useLayoutEffect(() => {
@@ -395,14 +435,20 @@ export function ConversationStream({
       <div
         class={`zl-transcript${dense ? " is-dense" : ""}`}
         ref={setScrollEl}
-        onScroll={checkScroll}
+        onScroll={(event) => {
+          checkScroll(event);
+          unreadVisit.onScroll();
+        }}
       >
         <div ref={contentRef}>
           {lead}
           {blocks.map((block) => (
+            <Fragment key={block.id}>
+            {divider?.beforeBlockId === block.id && dividerNode}
             <div key={block.id} data-stream-anchor={block.id} {...(quotable ? quoteSource(block) : {})}>
-              <StreamBlock block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id} rewind={rewind} waypointAccent={waypointAccent} visibleDone={visibleDone} onExpandBlock={placeOpenedBlock} quotable={quotable} />
+              <StreamBlock block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id} rewind={rewind} waypointAccent={waypointAccent} visibleDone={visibleDone} onExpandBlock={placeOpenedBlock} quotable={quotable} divider={divider?.insideBlockId === block.id ? { msgId: divider.beforeProseMsgId, node: dividerNode } : null} />
             </div>
+            </Fragment>
           ))}
           <ProviderErrorAction session={session} />
           {tail}
@@ -424,9 +470,13 @@ export function ConversationStream({
       {showNewBtn && (
         // It shows whenever the reader is above the bottom, new content or
         // not, so it names where it goes rather than promising news.
-        <button class="zl-transcript-new" onClick={scrollToBottom} aria-label="Scroll to the latest message">
+        <button
+          class={`zl-transcript-new${unreadVisit.unreadCount ? " has-new" : ""}`}
+          onClick={scrollToBottom}
+          aria-label={unreadVisit.unreadCount ? `Jump to the latest message, ${unreadVisit.unreadCount} new` : "Scroll to the latest message"}
+        >
           <ArrowDown size={16} aria-hidden="true" />
-          Latest
+          {unreadVisit.unreadCount ? `${unreadVisit.unreadCount} new` : "Latest"}
         </button>
       )}
     </div>

@@ -199,3 +199,6 @@
   0% { box-shadow: 0 0 0 2px var(--zl-accent-line); background: var(--zl-accent-dim); }
   100% { box-shadow: 0 0 0 0 transparent; background: transparent; }
 }
+
+/* With news below, the pill says how much, in the unread colour. */
+.zl-transcript-new.has-new { color: var(--zl-accent); font-variant-numeric: tabular-nums; }

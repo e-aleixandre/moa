@@ -896,6 +896,10 @@ type Manager struct {
 
 	conversationKey []byte // process-local HMAC key for read cursors
 
+	// readCursorMu serializes moves of the persisted read cursors (see
+	// read_cursor.go), so each compare-and-write is one step.
+	readCursorMu sync.Mutex
+
 	// voiceCalls are the voice call registries of this Manager's servers;
 	// Shutdown ends their calls before any session is torn down.
 	voiceCallsMu sync.Mutex
@@ -1520,6 +1524,7 @@ func (m *Manager) SendHuman(sessionID, text string, atts []Attachment, steerID, 
 		}
 		m.tellOwnerUserSaid(sessionID, said)
 		m.resetOwnerBursts(sessionID)
+		m.readThroughTail(sessionID)
 	}
 	return action, id, descriptors, err
 }

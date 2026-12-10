@@ -335,6 +335,7 @@ export function projectStream(session) {
   }
 
   for (let i = 0; i < messages.length; i++) {
+    if (i > 0) spanMessage(blocks, i - 1);
     const msg = messages[i];
     if (msg && msg._type === 'system') {
       // System line breaks the turn: emit at top level, start fresh doc after.
@@ -801,6 +802,7 @@ export function projectStream(session) {
     }
     // Unknown message shapes are ignored (robustness).
   }
+  if (messages.length > 0) spanMessage(blocks, messages.length - 1);
 
   // ── Live work: streaming text/thinking, a trailing running tool, and the
   // in-flight subagents/bash still living in session.subagents (only those,
@@ -890,6 +892,17 @@ export function projectStream(session) {
   finalizeDelegations(blocks);
 
   return withNoteTimes(withOwnerWrites(blocks));
+}
+
+// spanMessage records that message `index` ended up in the last block: blocks
+// carry msgFirst/msgLast, the range of session.messages they draw, so the
+// reader's place (read-cursor.js) can be told in blocks and back in messages.
+// A message that drew nothing counts toward the block before it.
+function spanMessage(blocks, index) {
+  const block = blocks[blocks.length - 1];
+  if (!block) return;
+  if (block.msgFirst === undefined) block.msgFirst = index;
+  block.msgLast = index;
 }
 
 // withNoteTimes stamps the hour on an owner event only when it is the first

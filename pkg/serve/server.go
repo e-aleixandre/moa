@@ -181,6 +181,8 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("DELETE /api/remembered-secrets", handleForgetSecrets(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/resume", handleResumeSession(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/read", handleReadSession(manager))
+	mux.HandleFunc("POST /api/sessions/{id}/read-cursor", handleReadCursor(manager))
+	mux.HandleFunc("POST /api/sessions/{id}/unread-summary", handleUnreadSummary(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/cancel", handleCancel(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/cancel-and-recall", handleCancelAndRecall(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/subagents/{jobID}/cancel", handleCancelSubagent(manager))
@@ -1043,6 +1045,9 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 		sinceMsg := query.Get("since_msg")
 		initData := buildInitData(sess, streaming, liveTools, sinceMsg)
 		initData.LastSeq = cut
+		if cursor, err := mgr.ReadCursor(sess.ID); err == nil {
+			initData.ReadThroughMsgID = &cursor
+		}
 		abortInit := func() bool {
 			if deviceLeaseClosed(lease) {
 				return true
@@ -1969,6 +1974,7 @@ func handleBranch(mgr *Manager) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		mgr.resetReadCursor(sess.ID)
 
 		// The bounded branch snapshot is delivered by CommandExecuted over the
 		// session WebSocket. Do not duplicate an unbounded history in this REST

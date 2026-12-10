@@ -1,5 +1,6 @@
 // WebSocket init snapshot handling.
 
+import { laterCursor } from '../read-cursor.js';
 import { wsState, normalizeBackgroundCompaction } from './shared.js';
 import { appendNormalizedHistoryDelta, extractToolNote, normalizeHistory } from './history.js';
 import { attentionNamespaceFromInit, attentionNamespaceTransition } from './attention.js';
@@ -197,6 +198,11 @@ export function handleWsInit(id, data) {
     goalStalled: data.goal_stalled || 0,
     goalVerifying: !!data.goal_verifying,
     lastSeq: data.last_seq || 0,
+    // Where the user stopped reading (read-cursor.js). Absent from a server
+    // that predates it: the stream then shows no unread divider.
+    ...(typeof data.read_through_msg_id === 'string'
+      ? { readThroughMsgId: laterCursor(messages, prev.readThroughMsgId, data.read_through_msg_id) }
+      : {}),
   });
   if (!data.delta_base) seedOlderHistory(id, data.history_before);
   if (cursorTransition.accepted) {

@@ -221,6 +221,7 @@ func (m *Manager) CreateSession(opts CreateOpts) (*ManagedSession, error) {
 	if beforeSessionPublish != nil {
 		beforeSessionPublish(sess)
 	}
+	m.seedReadCursor(sess)
 
 	m.mu.Lock()
 	m.initializeAttentionRuntimeLocked(sess)
@@ -1075,7 +1076,9 @@ func (m *Manager) deleteSession(id string) (err error) {
 		// so a Resume cannot load a file the settlement already gave up on.
 		m.mu.Unlock()
 		m.questions.deletedSaved(id)
+		m.readCursorMu.Lock() // see the live path below
 		err := session.RemoveSideFiles(savedDir, id)
+		m.readCursorMu.Unlock()
 		m.invalidateSavedCache()
 		if err != nil {
 			return err
@@ -1200,6 +1203,14 @@ func (m *Manager) deleteSession(id string) (err error) {
 			}
 			// A deleted session's calls go with it, journals included.
 			if err := os.RemoveAll(voiceJournalDir(store.Dir(), id)); err != nil {
+				deleteErrs = append(deleteErrs, err)
+			}
+			// Under the cursor lock, so a move already past its checks
+			// cannot write the sidecar back after this.
+			m.readCursorMu.Lock()
+			err := session.RemoveReadCursor(store.Dir(), id)
+			m.readCursorMu.Unlock()
+			if err != nil {
 				deleteErrs = append(deleteErrs, err)
 			}
 		}
@@ -1573,6 +1584,7 @@ func (m *Manager) resumeSessionValidated(id string, maxLoaded int, validate func
 
 	// 6. Finalize.
 	sess.Created = saved.Created
+	m.seedReadCursor(sess)
 	m.mu.Lock()
 	delete(m.resuming, id)
 	m.initializeAttentionRuntimeLocked(sess)

@@ -1,5 +1,6 @@
 // api.js — fetch helpers + centralized WS manager
 
+import { applyServerReadCursor } from './read-cursor.js';
 import {
   handleWsInit, handleWsTextDelta, handleWsThinkingDelta,
   handleWsMessageStart,
@@ -696,6 +697,9 @@ function routeEvent(sessionId, evt) {
       break;
     case 'session_cost':
       handleWsSessionCost(sessionId, evt.data);
+      break;
+    case 'read_cursor':
+      applyServerReadCursor(sessionId, evt.data?.msg_id);
       break;
     case 'cache_usage':
       handleWsCacheUsage(sessionId, evt.data);

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/bus"
+	"github.com/e-aleixandre/moa/pkg/session"
 )
 
 // A restart fixture must finish runtime teardown before giving up ownership,
@@ -84,6 +85,11 @@ func TestUnloadSessionStopsPersistenceBeforeDirectoryCleanup(t *testing.T) {
 					t.Fatal("orphaned runtime did not finish its real transcript save")
 				}
 				sess.runtime.Bus.Drain(time.Second)
+			}
+			// The read cursor sidecar was written when the session was created,
+			// not by the orphaned runtime.
+			if err := session.RemoveReadCursor(dir, sess.ID); err != nil {
+				t.Fatal(err)
 			}
 			if err := os.Remove(dir); err != nil {
 				t.Errorf("runtime wrote after %s and manager shutdown; directory cleanup: %v", teardown, err)

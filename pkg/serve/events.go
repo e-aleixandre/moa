@@ -90,6 +90,10 @@ type InitData struct {
 	// cards, oldest first. Like the live secret_request event, they carry no
 	// values.
 	PendingSecretRequests []secretaction.Request `json:"pending_secret_requests,omitempty"`
+	// ReadThroughMsgID is the last message the user has read (see
+	// read_cursor.go). Empty means nothing read yet; absent means the server
+	// could not tell, and the client shows no unread divider.
+	ReadThroughMsgID *string `json:"read_through_msg_id,omitempty"`
 }
 
 // PromptResolvedData identifies the prompt cleared by a resolution event.
@@ -408,6 +412,11 @@ type KeepAliveData struct {
 
 type SessionCostData struct {
 	CostUSD float64 `json:"cost_usd"`
+}
+
+// ReadCursorData moves the read cursor on every client of a session.
+type ReadCursorData struct {
+	MsgID string `json:"msg_id"`
 }
 
 // RateLimitData carries the provider's per-request rate-limit state: plan-window

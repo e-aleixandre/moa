@@ -536,6 +536,14 @@ type SessionCostUpdated struct {
 	persistLater bool
 }
 
+// ReadCursorMoved is published when the user's read cursor of a session moves,
+// so every client showing it learns where the user has read up to, whichever
+// device did the reading.
+type ReadCursorMoved struct {
+	SessionID string
+	MsgID     string
+}
+
 // RateLimitUpdated is published after each assistant message with the provider's
 // reported rate-limit state (plan-window utilization + whether the request drew
 // on extra usage). Enables instant, per-session overage awareness without
