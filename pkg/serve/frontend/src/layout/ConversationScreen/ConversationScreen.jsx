@@ -38,6 +38,8 @@ import { addToast } from "../../data/notifications.js";
 import { configureSession, openPersistedSubagent, openBashJob, rewindToMessage, setSessionFast, daybreakSelectorProps, stopRun } from "../../data/session-actions.js";
 import { toggleSessionPanel, sessionPanelView, openSessionPanel, taskPanelPage } from "../../data/session-panel.js";
 import { PinnedTaskLine } from "../../components/Tasks/PinnedTaskLine.jsx";
+import { MessageSearchBar } from "../../components/MessageSearch/MessageSearchBar.jsx";
+import { closeMessageSearch, openMessageSearch } from "../../data/message-search.js";
 import { AsyncAskPin } from "../../components/AskUserCard/AsyncAskPin.jsx";
 import { useOwnerStatusItem } from "../../components/Owners/OwnerChipEntry.jsx";
 import { useSessionTasksStatus } from "../../components/Tasks/useSessionTasksStatus.js";
@@ -64,6 +66,10 @@ export function ConversationScreen() {
   const loaded = useStore((s) => s.sessionsLoaded);
   const usage = useStore((s) => s.usage);
   const panel = useStore((s) => sessionPanelView(s, activeId));
+  const search = useStore((s) => s.messageSearch);
+  const searchOpen = !!session && search?.sessionId === session.id;
+  // The agent's name in this conversation's results: an owner's own, else moa.
+  const agentName = useStore((s) => ownersSlice(s).list.find((o) => o.session_id === activeId)?.name || "moa");
 
   // --- Live Dock (SUBAGENTS-PERSISTENT-SPEC) ---
   // The dock is the permanent home for live ASYNC work (async subagents + bash)
@@ -143,6 +149,10 @@ export function ConversationScreen() {
   // Close popovers when the focused session changes.
   useEffect(() => {
     setModelOpen(false);
+  }, [activeId]);
+  // A search belongs to the conversation it was opened in.
+  useEffect(() => {
+    if (search && search.sessionId !== activeId) closeMessageSearch();
   }, [activeId]);
 
   // --- Rewind timeline sheet ---
@@ -281,7 +291,12 @@ export function ConversationScreen() {
           onPreviewToggle={() => updateSession(session.id, { previewOpen: !session.previewOpen })}
           headExtra={<ArtifactsEntry sessionId={session.id} />}
           forYou={{ ...sessionForYou, open: forYouSheetId === session.id, onOpen: () => setForYouSheetId(session.id) }}
+          searchOpen={searchOpen}
+          onSearch={() => (searchOpen ? closeMessageSearch() : openMessageSearch(session.id))}
         />
+        {searchOpen && !viewingSub && !viewingBash && (
+          <MessageSearchBar key={session.id} sessionId={session.id} agentName={agentName} focusSeq={search.seq} />
+        )}
         {viewingSub ? (
           <SubagentView
             key={viewingSub}

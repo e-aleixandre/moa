@@ -22,6 +22,8 @@ import { OwnerAvatarFor } from "../../../components/Owners/OwnerAvatar.jsx";
 import { LivePreview } from "../../../components/LivePreview/LivePreview.jsx";
 import { MobileComposer } from "../MobileComposer/MobileComposer.jsx";
 import { MobileChrome } from "../MobileChrome/MobileChrome.jsx";
+import { MessageSearchBar } from "../../../components/MessageSearch/MessageSearchBar.jsx";
+import { closeMessageSearch, openMessageSearch } from "../../../data/message-search.js";
 import { SessionDrawer } from "../SessionDrawer/SessionDrawer.jsx";
 import { MobileSheet } from "../MobileSheet/MobileSheet.jsx";
 import { SessionPanel } from "../../../components/index.js";
@@ -551,11 +553,20 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
   // taken from `chrome`: the chrome snapshot is deliberately the ROSTER, and
   // adding a whole session to it would rebuild the header on every token.
   const chromeSession = useStore((s) => (chrome.activeId ? s.sessions[chrome.activeId] : null));
+  const search = useStore((s) => s.messageSearch);
+  const searchOpen = !!chrome.activeId && search?.sessionId === chrome.activeId;
+  // A search belongs to the conversation it was opened in.
+  useEffect(() => {
+    if (search && search.sessionId !== chrome.activeId) closeMessageSearch();
+  }, [chrome.activeId]);
 
   return (
     <>
       <RememberedSheet />
-      {chrome.showChip && !chrome.inboxOpen && !tasksOpen && !forYouOpen && !settingsOpen && (
+      {chrome.showChip && !chrome.inboxOpen && !tasksOpen && !forYouOpen && !settingsOpen && searchOpen && (
+        <MessageSearchBar key={chrome.activeId} phone sessionId={chrome.activeId} agentName={chrome.titleOwner?.name || "moa"} focusSeq={search.seq} />
+      )}
+      {chrome.showChip && !chrome.inboxOpen && !tasksOpen && !forYouOpen && !settingsOpen && !searchOpen && (
         <MobileChrome
           title={chrome.title}
           attention={chrome.attention}
@@ -570,6 +581,7 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
           forYouNews={sessionForYou.unread}
           forYouOpen={forYouSheetId === chrome.activeId}
           onForYou={() => setForYouSheetId(chrome.activeId)}
+          onSearch={chrome.activeId ? () => openMessageSearch(chrome.activeId) : undefined}
         />
       )}
       {chrome.inboxOpen && (

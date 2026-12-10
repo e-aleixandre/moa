@@ -1,0 +1,23 @@
+/* The message a search landed on (data/message-search.js markSearchHit): a
+   mauve edge and a faint wash while the search is open, the same language as
+   the unread flash it follows, quiet enough to read through. */
+.zl-search-hit {
+  border-radius: var(--zl-r-sm);
+  /* The edge is a shadow shrunk by 5px and moved 8px left, so it draws as a
+     3px bar just outside the message, inside the 8px halo: never over text. */
+  box-shadow: -8px 0 0 -5px var(--zl-accent), 0 0 0 8px var(--zl-accent-dim), inset 0 0 0 999px var(--zl-accent-dim);
+}
+
+/* The words that matched, inside that message. Peach is what the user typed:
+   here, literally, the words they searched for. */
+::highlight(moa-search) {
+  background-color: rgba(250, 179, 135, 0.22);
+  color: var(--zl-peach);
+}
+
+/* On a phone the matches list covers the top of the screen, so the message
+   the search landed on is the one thing left lit below it. */
+body:has(.msearch.is-phone) .zl-transcript:has(.zl-search-hit) [data-stream-anchor]:not(.zl-search-hit):not(:has(.zl-search-hit)) {
+  opacity: 0.32;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}

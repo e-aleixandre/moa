@@ -1,4 +1,5 @@
 import { useRef } from "preact/hooks";
+import { Search } from "lucide-preact";
 import { SessionForYouButton } from "../../../components/ForYou/SessionForYou.jsx";
 import {
   mobileSessionsDoorLabel,
@@ -55,6 +56,8 @@ export function MobileChrome({
   forYouCount = 0,
   forYouNews = 0,
   onForYou,
+  // onSearch — search inside this conversation; the bar takes this row's place.
+  onSearch,
 }) {
   const presentation = mobileTitleChipPresentation(attention);
   const arrivalRef = useRef(0);
@@ -85,6 +88,11 @@ export function MobileChrome({
         alert={alert}
         owner={owner}
       />
+      {onSearch && (
+        <button type="button" class="zl-cap zl-cap-search" onClick={onSearch} aria-label="Search this conversation">
+          <Search aria-hidden="true" />
+        </button>
+      )}
       {onForYou && (
         <SessionForYouButton phone waiting={forYouCount} unread={forYouNews} open={forYouOpen} onClick={onForYou} />
       )}

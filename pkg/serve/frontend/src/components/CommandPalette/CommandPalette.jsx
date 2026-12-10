@@ -35,6 +35,11 @@ import {
 import { ordinarySessions, sessionSearchMatch } from "../../data/util/project-sessions.js";
 import { modLabel } from "../../data/util/shortcut.js";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
+import { SearchSnippet } from "../MessageSearch/SearchSnippet.jsx";
+import {
+  MIN_QUERY_CHARS, SEARCH_DEBOUNCE_MS, queryTerms, requestMessageJump, searchAllMessages, searchWhen,
+} from "../../data/message-search.js";
+import { openOwnerConversation } from "../../data/owners.js";
 import { ownerRows, ownerState } from "../../data/owners-model.js";
 import { deriveModelSpecs } from "../../data/selectors.js";
 import {
@@ -116,6 +121,15 @@ function relativeWhen(ms) {
   const d = Math.floor(h / 24);
   if (d < 7) return `${d}d`;
   return `${Math.floor(d / 7)}w`;
+}
+
+// letterTone picks one of a few quiet tile colours from a name, so the same
+// conversation keeps its colour from one search to the next.
+const LETTER_TONES = ["mauve", "peach", "green", "blue", "teal", "pink"];
+function letterTone(name) {
+  let h = 0;
+  for (const ch of String(name || "")) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return LETTER_TONES[h % LETTER_TONES.length];
 }
 
 // modelSpec builds the "provider/id" spec createSession/configureSession send
@@ -237,6 +251,8 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("all");
   const [selectedIdx, setSelectedIdx] = useState(0);
+  // MESSAGES: what the project indexes (pkg/recall) hold for the query.
+  const [messageHits, setMessageHits] = useState({ q: "", matches: [], hasMore: false });
 
   // create-step state
   const [caps, setCaps] = useState(_caps || {});
@@ -326,6 +342,23 @@ export function CommandPalette({
     getPinnedIDs().then(setPinnedIDs);
     if (!models.length) getModels().then(setModels);
   }, [open, step]);
+
+  // Messages are a server search, so they follow the query at a pause rather
+  // than per key, and an answer for an older query is dropped.
+  const messageQuery = open && step === "search" && !sharing ? query.trim() : "";
+  useEffect(() => {
+    if (messageQuery.length < MIN_QUERY_CHARS) {
+      setMessageHits((h) => (h.q || h.matches.length ? { q: "", matches: [], hasMore: false } : h));
+      return undefined;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      searchAllMessages(messageQuery, { limit: 10 })
+        .then((res) => { if (live) setMessageHits({ q: messageQuery, matches: res?.matches || [], hasMore: !!res?.has_more }); })
+        .catch(() => { if (live) setMessageHits({ q: messageQuery, matches: [], hasMore: false }); });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => { live = false; clearTimeout(timer); };
+  }, [messageQuery]);
 
   // ── SEARCH: recent-projects for the create step (dedupe basename) ───────────
   const recents = useMemo(() => {
@@ -667,6 +700,30 @@ export function CommandPalette({
       out.push(...cappedSessions);
     }
 
+    // Messages that say what was typed, in any conversation: under the
+    // conversations whose names match, since a name is the stronger hit.
+    const messageRows = [];
+    if (showGoTo && q && messageHits.q === query.trim()) {
+      for (const m of messageHits.matches) {
+        const own = m.owner_id ? (state.owners?.list || []).find((o) => o.id === m.owner_id) : null;
+        messageRows.push({
+          kind: "message",
+          id: `msg:${m.session_id}:${m.message_id}`,
+          sessionId: m.session_id,
+          messageId: m.message_id,
+          owner: own,
+          title: m.owner_name || m.session_title || "Untitled session",
+          when: searchWhen(m.timestamp),
+          snippet: m.snippet || "",
+        });
+      }
+    }
+    if (messageRows.length) {
+      const n = messageRows.length;
+      out.push({ kind: "group", label: "Messages", count: `${n}${messageHits.hasMore ? "+" : ""} match${n === 1 && !messageHits.hasMore ? "" : "es"}` });
+      out.push(...messageRows);
+    }
+
     if (actRows.length && !goToBeforeRecent) {
       out.push({ kind: "group", label: "Go to" });
       for (const a of actRows) out.push({ kind: "action", ...a });
@@ -674,14 +731,14 @@ export function CommandPalette({
 
     // Empty state (spec §7): zero session AND zero action hits → one selectable
     // "create from query" row (CORE fallback = open create with the query).
-    const hasHits = (showSessions && cappedSessions.length > 0) || ctxShown.length > 0 || actRows.length > 0;
+    const hasHits = (showSessions && cappedSessions.length > 0) || ctxShown.length > 0 || actRows.length > 0 || messageRows.length > 0;
     if (q && !hasHits) {
       out.push(sharing
         ? { kind: "note", text: `No session matches “${query}”` }
         : { kind: "create-from-query", query });
     }
     return out;
-  }, [state.sessions, state.owners, state.tileTree, query, actions, contextActions, activeOwner, scope, sharing]);
+  }, [state.sessions, state.owners, state.tileTree, query, actions, contextActions, activeOwner, scope, sharing, messageHits]);
 
   // ── Build the flat item list for the CREATE step ───────────────────────────
   const createItems = useMemo(() => {
@@ -782,8 +839,10 @@ export function CommandPalette({
     const n = (pred) => selectable.filter(pred).length;
     const sess = n((it) => it.kind === "session" || it.kind === "owner");
     const acts = n((it) => it.kind === "action");
+    const msgs = n((it) => it.kind === "message");
     const parts = [];
     if (sess) parts.push(`${sess} session${sess === 1 ? "" : "s"}`);
+    if (msgs) parts.push(`${msgs} message${msgs === 1 ? "" : "s"}`);
     if (acts) parts.push(`${acts} action${acts === 1 ? "" : "s"}`);
     return parts.length ? parts.join(" · ") : `${selectable.length} result${selectable.length === 1 ? "" : "s"}`;
   }, [selectable]);
@@ -869,6 +928,29 @@ export function CommandPalette({
     onClose();
   }, [context, focusedPane, onClose, sharing]);
 
+  // A message opens its conversation and lands on it. An owner's conversation
+  // is not in the ordinary roster, so it opens through the owner; a closed one
+  // is reopened first. The jump waits in the store for that stream to mount.
+  const activateMessage = useCallback(async (item) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    const id = item.sessionId;
+    try {
+      const sess = store.get().sessions[id];
+      if (sess && sess.state !== "saved") openSession(id);
+      else if (item.owner && !sess) openOwnerConversation(item.owner);
+      else await resumeSession(id);
+      if (context === "grid" || store.get().view) navigate(null, { session: id });
+    } catch (e) {
+      addToast({ title: "Could not open the conversation", detail: String(e.message || e), type: "error" });
+      inFlightRef.current = false;
+      return;
+    }
+    requestMessageJump(id, item.messageId, { terms: queryTerms(query) });
+    inFlightRef.current = false;
+    onClose();
+  }, [context, onClose, query]);
+
   // ── Create a session on the chosen dir (spec §5) ────────────────────────────
   const doCreate = useCallback(async (dir) => {
     const cwd = dir || createTarget;
@@ -947,6 +1029,7 @@ export function CommandPalette({
       return;
     }
     if (sel.kind === "session" || sel.kind === "owner") { activateSession(sel, secondary); return; }
+    if (sel.kind === "message") { activateMessage(sel); return; }
     if (sel.kind === "action") { sel.run(); return; }
     if (sel.kind === "create-from-query") {
       // CORE fallback: open create with the query preserved (recents/browse
@@ -962,7 +1045,7 @@ export function CommandPalette({
       if (secondary) doCreate(exploreDir); else goToDir(sel.path);
       return;
     }
-  }, [selectable, selectedIdx, step, activateSession, doCreate, goToDir, exploreDir, goToCreate, chooseModel, activateMilestone]);
+  }, [selectable, selectedIdx, step, activateSession, activateMessage, doCreate, goToDir, exploreDir, goToCreate, chooseModel, activateMilestone]);
 
   // create-step input handler (recents filter vs path explorer — ported from
   // NewSessionSheet.onInput).
@@ -1130,7 +1213,12 @@ export function CommandPalette({
   let selCounter = -1;
   const rows = items.map((it, i) => {
     if (it.kind === "group") {
-      return <div class="pal-group" role="presentation" key={`g${i}`}>{it.label}</div>;
+      return (
+        <div class="pal-group" role="presentation" key={`g${i}`}>
+          {it.label}
+          {it.count && <span class="pal-group-count">{it.count}</span>}
+        </div>
+      );
     }
     if (it.kind === "note") {
       return <div class={`pal-note${it.error ? " err" : ""}`} key={`n${i}`}>{it.text}</div>;
@@ -1169,6 +1257,24 @@ export function CommandPalette({
           </span>
           <span class="badge origin">owner</span>
           {it.when && <span class="when">{it.when}</span>}
+        </div>
+      );
+    }
+    if (it.kind === "message") {
+      const face = it.owner
+        ? <OwnerAvatarFor owner={it.owner} state={ownerState(it.owner)} size={isMobile ? 28 : 26} />
+        : <span class={`pal-msg-tile tone-${letterTone(it.title)}`} aria-hidden="true">{(it.title.trim()[0] || "·").toUpperCase()}</span>;
+      return (
+        <div {...common} class={`${common.class} pal-msg`} key={it.id}>
+          <span class="pal-msg-face">{face}</span>
+          <span class="pal-msg-body">
+            <span class="pal-msg-head">
+              <span class="pal-msg-name">{it.title}</span>
+              {it.when && <span class="pal-msg-when">· {it.when}</span>}
+            </span>
+            <span class="pal-msg-snippet"><SearchSnippet text={it.snippet} terms={queryTerms(query)} /></span>
+          </span>
+          {!isMobile && sel && <kbd class="kbd pal-msg-enter" aria-hidden="true">↵</kbd>}
         </div>
       );
     }
@@ -1275,6 +1381,7 @@ export function CommandPalette({
     const sel = selectable[si];
     if (!sel) return;
     if (sel.kind === "session" || sel.kind === "owner") { activateSession(sel, false); return; }
+    if (sel.kind === "message") { activateMessage(sel); return; }
     if (sel.kind === "action") { sel.run(); return; }
     if (sel.kind === "create-from-query") { goToCreate(); return; }
     if (sel.kind === "project") { doCreate(sel.cwd); return; }
@@ -1290,6 +1397,8 @@ export function CommandPalette({
     // One verb: there is no "also open it in a pane" for a share — the session
     // it goes to is brought into view anyway.
     primaryHint = "put it here";
+  } else if (step === "search" && selectable[selectedIdx]?.kind === "message") {
+    primaryHint = "jump to message";
   } else if (step === "search") {
     if (context === "grid") {
       primaryHint = focusedPane != null ? `→ pane ${focusedPane}` : "→ pane";

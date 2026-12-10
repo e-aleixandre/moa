@@ -488,6 +488,49 @@ func clip(s string, n int) string {
 // Actions
 // ---------------------------------------------------------------------------
 
+// scan is the matching loop shared by the tool's search and Search. It calls
+// hit, in transcript order, for every visible message whose kind is accepted
+// and whose text holds every term (every message when there are none), with
+// pos the 1-based position among visible messages and at the folded offset of
+// the first term. Messages at or before the one with ID after are skipped; it
+// reports whether that message was seen (always true when after is empty).
+func scan(ctx context.Context, visit Visitor, mt matcher, after string, accept func(kind string) bool, hit func(pos int, m *core.AgentMessage, body string, at int)) (bool, error) {
+	var buf []byte
+	found := make([]bool, len(mt.terms))
+	var matchErr error
+	afterSeen := after == ""
+	pos := 0
+	err := visit(func(m *core.AgentMessage) {
+		if hidden(m) {
+			return
+		}
+		pos++
+		if !afterSeen {
+			if msgID(pos, m) == after {
+				afterSeen = true
+			}
+			return
+		}
+		k := kind(m)
+		if k == "event" || !accept(k) || ownCopy(m) || matchErr != nil {
+			return
+		}
+		body := searchText(m)
+		at := 0
+		if len(mt.terms) > 0 {
+			at, buf, matchErr = mt.match(ctx, body, buf, found)
+			if at < 0 {
+				return
+			}
+		}
+		hit(pos, m, body, at)
+	})
+	if err == nil {
+		err = matchErr
+	}
+	return afterSeen, err
+}
+
 func search(ctx context.Context, visit Visitor, params map[string]any) (string, error) {
 	query := str(params, "query")
 	role := str(params, "role")
@@ -523,49 +566,20 @@ func search(ctx context.Context, visit Visitor, params map[string]any) (string, 
 	budget := MaxOutputBytes - len(what) - len(scope) - 400
 
 	var lines []string
-	var buf []byte
-	found := make([]bool, len(mt.terms))
-	var matchErr error
 	total, shown, size := 0, 0, 0
-	lastShown, afterSeen := "", after == ""
-	pos := 0
-	err := visit(func(m *core.AgentMessage) {
-		if hidden(m) {
+	lastShown := ""
+	afterSeen, err := scan(ctx, visit, mt, after, func(k string) bool { return role == "all" || role == k }, func(pos int, m *core.AgentMessage, body string, at int) {
+		total++
+		if shown >= limit {
 			return
 		}
-		pos++
-		if !afterSeen {
-			if msgID(pos, m) == after {
-				afterSeen = true
-			}
-			return
-		}
-		k := kind(m)
-		if k == "event" || (role != "all" && role != k) || ownCopy(m) {
-			return
-		}
-		body := searchText(m)
-		line := ""
+		var line string
 		if len(mt.terms) == 0 {
-			total++
-			if shown < limit {
-				line = header(pos, m) + " " + clip(body, snippetBytes)
-			}
+			line = header(pos, m) + " " + clip(body, snippetBytes)
 		} else {
-			var at int
-			if matchErr != nil {
-				return
-			}
-			at, buf, matchErr = mt.match(ctx, body, buf, found)
-			if at < 0 {
-				return
-			}
-			total++
-			if shown < limit {
-				line = header(pos, m) + " " + snippet(body, originalOffset(body, at))
-			}
+			line = header(pos, m) + " " + snippet(body, originalOffset(body, at))
 		}
-		if line == "" || size+len(line)+1 > budget {
+		if size+len(line)+1 > budget {
 			shown = limit // stop showing; keep counting
 			return
 		}
@@ -574,9 +588,6 @@ func search(ctx context.Context, visit Visitor, params map[string]any) (string, 
 		shown++
 		lastShown = msgID(pos, m)
 	})
-	if err == nil {
-		err = matchErr
-	}
 	if err != nil {
 		return "", err
 	}
@@ -681,4 +692,174 @@ func around(visit Visitor, params map[string]any) (string, error) {
 		return "", err
 	}
 	return sb.String(), nil
+}
+
+// ---------------------------------------------------------------------------
+// Structured API (the web UI's message search)
+// ---------------------------------------------------------------------------
+
+// aroundItemBytes bounds the text of one context item.
+const aroundItemBytes = 2000
+
+// Match is one message found by Search.
+type Match struct {
+	ID            string
+	Role          string // user, assistant or ask_user
+	Timestamp     int64
+	Snippet       string
+	BeforeCompact bool
+	Source        string // Custom["source"] of a user message, "" otherwise
+	OwnerName     string // Custom["owner_name"] when Source is "owner"
+}
+
+// Query is a Search request. CompactionID is the ID of the branch's latest
+// compaction marker; messages before it are flagged BeforeCompact.
+type Query struct {
+	Text         string
+	Limit        int
+	CompactionID string
+}
+
+// Result holds the newest Limit matches, newest first, and the count of all.
+type Result struct {
+	Matches []Match
+	Total   int
+}
+
+// Item is one message of an Around window.
+type Item struct {
+	ID, Role  string
+	Timestamp int64
+	Text      string
+	Target    bool
+	Source    string
+	OwnerName string
+}
+
+// conversational reports the kinds a person reads as the conversation.
+func conversational(k string) bool { return k == "user" || k == "assistant" || k == "ask_user" }
+
+func origin(m *core.AgentMessage) (source, owner string) {
+	if m.Role != "user" {
+		return "", ""
+	}
+	source, _ = m.Custom["source"].(string)
+	if source == "owner" {
+		owner, _ = m.Custom["owner_name"].(string)
+	}
+	return source, owner
+}
+
+// Search finds the messages of the conversation (user, assistant, ask_user
+// answers) holding every word of q.Text, with the tool's folding and phrase
+// rules. Matches are newest first; messages without an ID are skipped because
+// nothing can address them.
+func Search(ctx context.Context, visit Visitor, q Query) (Result, error) {
+	text := strings.TrimSpace(q.Text)
+	if len(text) > MaxQueryBytes {
+		return Result{}, fmt.Errorf("query is longer than %d bytes", MaxQueryBytes)
+	}
+	mt := newMatcher(text)
+	if len(mt.terms) == 0 {
+		return Result{}, fmt.Errorf("query is required")
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+	limit = min(limit, maxLimit)
+
+	// Scanning is oldest-first, so a ring holds the newest limit matches. seq
+	// orders each against the compaction marker, which the spy sees go by.
+	type kept struct {
+		Match
+		seq int
+	}
+	ring := make([]kept, 0, limit)
+	next := 0
+	res := Result{}
+	markerSeq := -1
+	spy := func(fn func(*core.AgentMessage)) error {
+		return visit(func(m *core.AgentMessage) {
+			if q.CompactionID != "" && markerSeq < 0 && m.Role == "session_event" && m.MsgID == q.CompactionID {
+				markerSeq = res.Total
+			}
+			fn(m)
+		})
+	}
+	_, err := scan(ctx, interruptible(ctx, spy), mt, "", conversational, func(_ int, m *core.AgentMessage, body string, at int) {
+		if m.MsgID == "" {
+			return
+		}
+		src, owner := origin(m)
+		k := kept{Match: Match{ID: m.MsgID, Role: kind(m), Timestamp: m.Timestamp, Snippet: snippet(body, originalOffset(body, at)), Source: src, OwnerName: owner}, seq: res.Total}
+		res.Total++
+		if len(ring) < limit {
+			ring = append(ring, k)
+		} else {
+			ring[next] = k
+			next = (next + 1) % limit
+		}
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	res.Matches = make([]Match, 0, len(ring))
+	for i := len(ring) - 1; i >= 0; i-- {
+		k := ring[(next+i)%len(ring)]
+		k.BeforeCompact = k.seq < markerSeq
+		res.Matches = append(res.Matches, k.Match)
+	}
+	return res, nil
+}
+
+// Around returns the conversation messages around the one with ID id, the
+// target flagged, before and after clamped to 0..maxWindow.
+func Around(ctx context.Context, visit Visitor, id string, before, after int) ([]Item, error) {
+	if id == "" {
+		return nil, fmt.Errorf("id is required")
+	}
+	before = min(max(before, 0), maxWindow)
+	after = min(max(after, 0), maxWindow)
+
+	// Only the last `before` messages are held while looking for the target.
+	var prev []core.AgentMessage
+	var window []core.AgentMessage
+	target := -1
+	err := interruptible(ctx, visit)(func(m *core.AgentMessage) {
+		if hidden(m) || m.MsgID == "" || !conversational(kind(m)) || ownCopy(m) {
+			return
+		}
+		switch {
+		case target >= 0:
+			if len(window)-target <= after {
+				window = append(window, *m)
+			}
+		case m.MsgID == id:
+			window = append(append(window, prev...), *m)
+			target = len(prev)
+		default:
+			if before == 0 {
+				return
+			}
+			if len(prev) == before {
+				copy(prev, prev[1:])
+				prev = prev[:before-1]
+			}
+			prev = append(prev, *m)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if target < 0 {
+		return nil, fmt.Errorf("no message with id %q in this session", short(id, nameBytes))
+	}
+	items := make([]Item, len(window))
+	for i := range window {
+		m := &window[i]
+		src, owner := origin(m)
+		items[i] = Item{ID: m.MsgID, Role: kind(m), Timestamp: m.Timestamp, Text: clip(searchText(m), aroundItemBytes), Target: i == target, Source: src, OwnerName: owner}
+	}
+	return items, nil
 }

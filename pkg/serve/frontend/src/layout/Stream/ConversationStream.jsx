@@ -53,8 +53,11 @@ import { ownerMessageSummary, ownerMessageFolds } from "../../data/util/owner-me
 import {
   READ_ANCHOR_MARGIN, consumeReadAnchor, hasReadAnchor, readAnchorTargetID, settleReadAnchor,
 } from "../../data/stream-read-anchor.js";
-import { useUnreadVisit, blockForRecord, landingOffset } from "../../data/stream-unread.js";
-import { recordIndex } from "../../data/read-cursor.js";
+import { useUnreadVisit, landingOffset } from "../../data/stream-unread.js";
+import { findMessageNode, useMessageJump } from "../../data/stream-message-jump.js";
+import { markSearchHit, requestMessageJump } from "../../data/message-search.js";
+import { store } from "../../data/store.js";
+import "./search-hit.css";
 import { UnreadDivider } from "../../components/UnreadDivider/UnreadDivider.jsx";
 // The queue lives at the end of the thread: what the owner already said, with
 // the one gesture that brings it back to the input.
@@ -387,24 +390,39 @@ export function ConversationStream({
   // opened. The disclosure keeps the place it had instead — the same primitive
   // the read anchor uses, with no margin: the reader chose this line.
   const placeOpenedBlock = useCallback((node) => placeReadAnchor(node, 0), [placeReadAnchor]);
-  // A summary line takes the reader to its message, and lights it once.
-  const jumpToMessage = useCallback((msgId) => {
+  // Lands the reader on a message's node and lights it once. A search hit also
+  // keeps a quiet mark, with its matching words painted, while the search is
+  // open. The landing clears the search bar and its results when they float
+  // over this transcript, so the message is never drawn underneath them.
+  const landOnMessage = useCallback((node, { smooth = true, terms = null } = {}) => {
     const el = containerRef.current;
-    const content = contentRef.current;
-    if (!el || !content || !msgId) return;
-    let node = [...content.querySelectorAll("[data-q-id]")].find((item) => item.dataset.qId === msgId);
-    if (!node) {
-      const block = blockForRecord(blocks, recordIndex(session?.messages, msgId));
-      node = block && [...content.querySelectorAll("[data-stream-anchor]")].find((item) => item.dataset.streamAnchor === block.id);
+    if (!el || !node) return;
+    const frame = el.getBoundingClientRect();
+    let offset = landingOffset(el, READ_ANCHOR_MARGIN * 4);
+    const overlay = typeof document !== "undefined" ? document.querySelector("[data-msearch-overlay]") : null;
+    const cover = overlay?.getBoundingClientRect();
+    if (cover && cover.left < frame.right && cover.right > frame.left) {
+      offset = Math.max(offset, cover.bottom - frame.top + READ_ANCHOR_MARGIN * 2);
     }
-    if (!node) return;
-    const top = el.scrollTop + node.getBoundingClientRect().top - el.getBoundingClientRect().top - landingOffset(el, READ_ANCHOR_MARGIN * 4);
-    el.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    stickToBottom.current = false;
+    const top = el.scrollTop + node.getBoundingClientRect().top - frame.top - offset;
+    el.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
+    if (!smooth) settleReadAnchor(el, contentRef.current, node, (target) => placeReadAnchor(target, offset));
     node.classList.remove("zl-unread-flash");
     void node.offsetWidth;
     node.classList.add("zl-unread-flash");
     node.addEventListener("animationend", () => node.classList.remove("zl-unread-flash"), { once: true });
-  }, [blocks, session?.messages]);
+    if (terms) markSearchHit(node, terms, { transient: store.get().messageSearch?.sessionId !== session?.id });
+  }, [placeReadAnchor, session?.id]);
+  // A summary line takes the reader to its message, and lights it once. One
+  // that is not rendered yet goes through the same jump a search result does.
+  const jumpToMessage = useCallback((msgId) => {
+    if (!msgId) return;
+    const node = findMessageNode(contentRef.current, blocks, session?.messages, msgId);
+    if (node) landOnMessage(node);
+    else requestMessageJump(session?.id, msgId);
+  }, [blocks, session?.messages, session?.id, landOnMessage]);
+  useMessageJump({ session, blocks, contentRef, land: landOnMessage });
 
   const divider = unreadVisit.divider;
   const dividerNode = divider && (

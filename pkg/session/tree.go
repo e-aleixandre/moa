@@ -1058,6 +1058,23 @@ func (t *Tree) VisitTranscript(fn func(*core.AgentMessage)) {
 	}
 }
 
+// LastCompactionID returns the ID of the last compaction on the current path
+// ("" if none): the ID VisitTranscript gives that compaction's marker.
+func (t *Tree) LastCompactionID() string {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if t.leafID == "" {
+		return ""
+	}
+	idxs := t.pathIndexesLocked(t.leafID)
+	for i := len(idxs) - 1; i >= 0; i-- {
+		if e := &t.entries[idxs[i]]; e.Type == EntryCompaction {
+			return e.ID
+		}
+	}
+	return ""
+}
+
 // DisplayMessagesSince returns the display projection strictly after entryID
 // when entryID is on the current root-to-leaf path. The boolean is false for
 // an empty, unknown, or off-path token; callers must then use a full snapshot.

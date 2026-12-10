@@ -21,6 +21,9 @@ import { loadProviderStatus } from "./data/providers.js";
 import { startTasksSync, resumeTasksSync } from "./data/tasks.js";
 import { startRememberedSecrets } from "./data/remembered-secrets.js";
 import { TasksScreen } from "./components/Tasks/TasksScreen.jsx";
+import { MessageContextSheet } from "./components/MessageSearch/MessageContextSheet.jsx";
+import { isMessageSearchShortcut, openMessageSearch } from "./data/message-search.js";
+import { focusedSessionId } from "./data/selectors.js";
 import { ForYouScreen } from "./components/ForYou/ForYou.jsx";
 import { loadForYou } from "./data/for-you.js";
 import { IncomingCall } from "./components/IncomingCall/IncomingCall.jsx";
@@ -326,6 +329,21 @@ function useBootstrap() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // ⌘F / Ctrl+F — search the open conversation instead of the page, which
+  // only holds the part of it the stream has loaded. Desktop conversation only,
+  // and never under another layer (palette, sheet, popover).
+  useEffect(() => {
+    const onKey = (e) => {
+      const state = store.get();
+      const id = focusedSessionId(state);
+      if (!id || !isMessageSearchShortcut(e, state, hasBlockingOverlay())) return;
+      e.preventDefault();
+      openMessageSearch(id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // ⌘G / Ctrl+G — the grid button advertises this desktop shortcut. Keep it
   // below transient overlays, and leave the mobile drawer's keyboard entirely
   // alone even when a hardware keyboard is attached.
@@ -441,6 +459,7 @@ function App() {
         <GlobalSharePicker />
         <GlobalPairingPanel />
         <ArtifactsDrawer />
+        <MessageContextSheet />
         {/* The phone's call screen, over everything while a call is shown. */}
         <VoiceCallScreen />
         <IncomingCall />
@@ -456,6 +475,7 @@ function App() {
       <GlobalPalette />
       <GlobalSharePicker />
       <GlobalPairingPanel />
+      <MessageContextSheet />
       {/* Artifacts — ONE shared drawer for conversation and grid, mounted
           globally so switching screens never duplicates or loses a reader. */}
       <ArtifactsDrawer />

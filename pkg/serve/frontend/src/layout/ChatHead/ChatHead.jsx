@@ -1,3 +1,4 @@
+import { Search } from "lucide-preact";
 import { formatShortcut } from "../../data/util/shortcut.js";
 import { SessionForYouButton } from "../../components/ForYou/SessionForYou.jsx";
 import "./ChatHead.css";
@@ -60,9 +61,12 @@ export function ChatHead({
   // forYou — { waiting, unread, open, onOpen }: For you of THIS conversation,
   // top right of its head. Always drawn, quiet when empty.
   forYou,
+  // onSearch — open the search inside this conversation (⌘F).
+  onSearch,
+  searchOpen = false,
 }) {
   const Crumb = onTitleClick ? "button" : "div";
-  const hasActions = !!(forYou || headExtra || onPreviewToggle || onGridToggle);
+  const hasActions = !!(onSearch || forYou || headExtra || onPreviewToggle || onGridToggle);
   return (
     <header class="zl-desk-head">
       <Crumb
@@ -80,6 +84,18 @@ export function ChatHead({
 
       {hasActions && (
         <div class="zl-desk-acts">
+          {onSearch && (
+            <button
+              type="button"
+              class={`zl-desk-act${searchOpen ? " is-on" : ""}`}
+              onClick={onSearch}
+              aria-label="Search this conversation"
+              aria-pressed={searchOpen || undefined}
+              title={`Search this conversation (${formatShortcut("F", { mod: true })})`}
+            >
+              <Search aria-hidden="true" />
+            </button>
+          )}
           {forYou && (
             <SessionForYouButton waiting={forYou.waiting} unread={forYou.unread} open={forYou.open} onClick={forYou.onOpen} />
           )}

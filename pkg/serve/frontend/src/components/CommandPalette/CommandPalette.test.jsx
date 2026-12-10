@@ -443,3 +443,47 @@ test("outside a share, Recent keeps its seven-day window and its cap", async () 
   expect(rows).not.toContain("Dormant owner");
   expect(rows).not.toContain("Owner behind cap");
 });
+
+test("a query lists matching messages under Messages, and choosing one jumps to it", async () => {
+  const { setState, store } = await import("../../data/store.js");
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = (url, opts) => {
+    if (!url.startsWith("/api/search/messages")) return realFetch(url, opts);
+    asked.push(url);
+    const body = { matches: [
+      { session_id: "s9", session_title: "Invoice formatting", message_id: "m7", role: "assistant", timestamp: 1765378620, snippet: "now uses Intl for each Currency" },
+      { session_id: "o1", session_title: "Billing", owner_id: "own", owner_name: "Billing", message_id: "m2", role: "user", timestamp: 1765300000, snippet: "keep ISO currency codes" },
+    ], has_more: false };
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)), json: () => Promise.resolve(body) });
+  };
+  setState({
+    sessions: { s9: { id: "s9", title: "Invoice formatting", state: "idle", updated: Date.now() } },
+    owners: { list: [{ id: "own", name: "Billing", root: "/repo", session_id: "o1", session_state: "idle", updated: Date.now() }], loaded: true },
+    messageJump: null,
+  });
+  try {
+    await mount({ initialStep: "search" });
+    await type("c");
+    await new Promise((r) => setTimeout(r, 220));
+    await flush();
+    // Earlier tests leave debounced searches behind: only this test's count.
+    expect(asked.filter((u) => u.includes("q=c&"))).toEqual([]);
+    await type("currency");
+    await new Promise((r) => setTimeout(r, 220));
+    await flush();
+    expect(asked.filter((u) => u.includes("q=currency"))).toEqual(["/api/search/messages?q=currency&limit=10"]);
+    expect(groups()).toContain("Messages2 matches");
+    const rows = byClass("pal-msg");
+    expect(rows.map(text)).toEqual([
+      expect.stringContaining("Invoice formatting"),
+      expect.stringContaining("Billing"),
+    ]);
+    await click(rows[0]);
+    await flush();
+    expect(store.get().messageJump).toMatchObject({ sessionId: "s9", msgId: "m7", terms: ["currency"] });
+  } finally {
+    globalThis.fetch = realFetch;
+    setState({ sessions: {}, owners: { list: [], loaded: true }, messageJump: null });
+  }
+});

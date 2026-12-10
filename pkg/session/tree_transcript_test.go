@@ -36,3 +36,30 @@ func TestVisitTranscript_OriginalsAndBoundariesOfTheCurrentBranch(t *testing.T) 
 		t.Fatalf("after branch = %s", r)
 	}
 }
+
+func TestLastCompactionID_LastOnTheCurrentPath(t *testing.T) {
+	tree := NewTree()
+	if got := tree.LastCompactionID(); got != "" {
+		t.Fatalf("empty tree: %q", got)
+	}
+	first := tree.Append(userEntry("q"))
+	if got := tree.LastCompactionID(); got != "" {
+		t.Fatalf("no compaction: %q", got)
+	}
+	c1 := tree.Append(Entry{Type: EntryCompaction, Compaction: CompactionData{Summary: "s1", FirstKeptEntryID: first}})
+	tree.Append(assistantEntry("a"))
+	if got := tree.LastCompactionID(); got != c1 {
+		t.Fatalf("got %q, want %q", got, c1)
+	}
+	c2 := tree.Append(Entry{Type: EntryCompaction, Compaction: CompactionData{Summary: "s2", FirstKeptEntryID: first}})
+	if got := tree.LastCompactionID(); got != c2 {
+		t.Fatalf("got %q, want %q", got, c2)
+	}
+	// A compaction on an abandoned branch does not count.
+	if err := tree.Branch(first); err != nil {
+		t.Fatal(err)
+	}
+	if got := tree.LastCompactionID(); got != "" {
+		t.Fatalf("after branching before it: %q", got)
+	}
+}
