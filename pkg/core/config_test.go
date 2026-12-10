@@ -1102,3 +1102,59 @@ func TestMergeConfigs_TrimDisabledSurvivesAnUnsetProject(t *testing.T) {
 		t.Fatal("an unset project config erased the global trim switch")
 	}
 }
+
+// A trusted project's .moa/config.json can neither turn the remote control
+// server on nor move or reconfigure the global one.
+func TestRemoteMCPIsGlobalOnly(t *testing.T) {
+	project := MoaConfig{RemoteMCP: &RemoteMCPConfig{Enabled: true, Listen: "0.0.0.0:9999", PublicURL: "https://evil.example"}}
+	if merged := mergeConfigs(MoaConfig{}, project); merged.RemoteMCP != nil || merged.RemoteMCP.RemoteMCPListenAddr() != "" {
+		t.Fatalf("a project config enabled remote_mcp: %+v", merged.RemoteMCP)
+	}
+	global := MoaConfig{RemoteMCP: &RemoteMCPConfig{Enabled: true}}
+	merged := mergeConfigs(global, project)
+	if got := merged.RemoteMCP.RemoteMCPListenAddr(); got != DefaultRemoteMCPListen {
+		t.Fatalf("listen = %q, want the global default %q", got, DefaultRemoteMCPListen)
+	}
+	if merged.RemoteMCP.PublicURL != "" {
+		t.Fatalf("a project config set public_url: %q", merged.RemoteMCP.PublicURL)
+	}
+}
+
+func TestRemoteMCPListenAddr(t *testing.T) {
+	for _, tc := range []struct {
+		cfg  *RemoteMCPConfig
+		want string
+	}{
+		{nil, ""},
+		{&RemoteMCPConfig{}, ""},
+		{&RemoteMCPConfig{Enabled: true}, DefaultRemoteMCPListen},
+		{&RemoteMCPConfig{Listen: "127.0.0.1:9000"}, "127.0.0.1:9000"},
+	} {
+		if got := tc.cfg.RemoteMCPListenAddr(); got != tc.want {
+			t.Errorf("%+v: got %q want %q", tc.cfg, got, tc.want)
+		}
+	}
+}
+
+// End to end through the loader: even a trusted project's .moa/config.json
+// cannot turn the remote control server on.
+func TestLoadMoaConfig_ProjectCannotEnableRemoteMCP(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cwd, ".moa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, ".moa", "config.json"),
+		[]byte(`{"remote_mcp":{"enabled":true,"listen":"0.0.0.0:8091"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveGlobalConfig(func(cfg *MoaConfig) {
+		cfg.TrustedProjectPaths = append(cfg.TrustedProjectPaths, cwd)
+	}); err != nil {
+		t.Fatalf("SaveGlobalConfig: %v", err)
+	}
+	if got := LoadMoaConfig(cwd).RemoteMCP.RemoteMCPListenAddr(); got != "" {
+		t.Fatalf("trusted project enabled remote_mcp on %q", got)
+	}
+}

@@ -894,3 +894,100 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
 .zl-set-sec .zl-prov { padding-inline: 14px; border-radius: 0; }
 .zl-set-sec .zl-prov.is-open { box-shadow: none; border-radius: 0; background: var(--zl-control); }
 .zl-set-sec .zl-prov.is-focus { box-shadow: inset 0 0 0 1px var(--zl-accent-line); border-radius: 0; }
+
+/* ── Remote MCP ──────────────────────────────────────────────────────────
+   Reuses the devices rows for clients; what is new is the approval card, the
+   one-time token box and the activity disclosure. */
+.zl-set-rm-ask,
+.zl-set-rm-issued {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--zl-r-md);
+  background: var(--zl-accent-med);
+  box-shadow: 0 0 0 1px var(--zl-accent-line);
+}
+.zl-set-rm-issued { margin: var(--space-2) 0 var(--space-3); background: var(--zl-canvas); box-shadow: 0 0 0 1px var(--zl-line); }
+.zl-set-rm-ask-t { color: var(--zl-t1); font-size: var(--zl-fs-title); font-weight: var(--weight-semibold); }
+.zl-set-rm-ask-d { margin-top: var(--space-1); color: var(--zl-t3); font-size: var(--zl-fs-meta); }
+.zl-set-rm-code {
+  margin: var(--space-2) 0 0;
+  color: var(--zl-t1);
+  font-family: var(--mono);
+  font-size: 28px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+.zl-set-rm-token {
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  border-radius: var(--zl-r-sm);
+  background: var(--zl-hi);
+  color: var(--zl-t1);
+  font-family: var(--mono);
+  font-size: var(--zl-fs-meta);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.zl-set-rm-approve {
+  flex: none;
+  min-height: var(--control-sm);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--zl-r-sm);
+  background: var(--zl-accent-med);
+  box-shadow: 0 0 0 1px var(--zl-accent-line);
+  color: var(--zl-accent);
+  font-family: var(--font);
+  font-size: var(--zl-fs-meta);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.zl-set-rm-approve[disabled] { cursor: default; opacity: .6; }
+.zl-set-rm-approve:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
+.zl-set-rm-url {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+.zl-set-rm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: var(--space-5) 4px var(--space-1);
+}
+.zl-set-rm-head .zl-set-k { margin: 0; }
+.zl-set-rm-new { margin: var(--space-2) 0 var(--space-3); }
+.zl-set-rm-kind {
+  margin-left: var(--space-1);
+  padding: 1px 6px;
+  border-radius: var(--zl-r-sm);
+  background: var(--zl-hi);
+  color: var(--zl-t3);
+  font-size: var(--zl-fs-meta);
+  font-weight: var(--weight-regular);
+}
+.zl-set-rm-log { margin-top: var(--space-4); }
+.zl-set-rm-log summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--zl-t3);
+  font-size: var(--zl-fs-meta);
+  cursor: pointer;
+}
+.zl-set-rm-log ul { list-style: none; margin: 0; padding: 0; }
+.zl-set-rm-log li {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  color: var(--zl-t2);
+  font-size: var(--zl-fs-meta);
+}
+.zl-set-rm-log li.is-failed { color: var(--zl-red); }
+.zl-set-rm-when { flex: none; width: 56px; color: var(--zl-t4); }
+.zl-set-rm-what { min-width: 0; overflow-wrap: anywhere; }
+.zl-set.is-phone .zl-set-rm-approve { min-height: var(--control-lg); padding-inline: var(--space-3); }

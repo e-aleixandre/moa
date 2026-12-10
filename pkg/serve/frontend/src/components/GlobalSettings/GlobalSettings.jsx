@@ -3,6 +3,12 @@ import {
   Cpu, Info, KeyRound, Laptop, MessagesSquare, MonitorSmartphone, Phone, QrCode, Smartphone, Tablet,
 } from "lucide-preact";
 import { api } from "../../data/api.js";
+import { copyToClipboard } from "../../data/util/format.js";
+import { Field } from "../../primitives/Field/Field.jsx";
+import {
+  CONFIG_HINT, POLL_MS, activityLine, activitySummary, activityWhen, kindLabel,
+  lastUsedLine, normalize, sortClients, tokenName, withEnabled,
+} from "./remote-mcp-model.js";
 import { addToast } from "../../data/notifications.js";
 import { toggleSound } from "../../data/tile-actions.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
@@ -1076,6 +1082,215 @@ function DevicesPage({ state, onClose }) {
   );
 }
 
+// ── Remote MCP ─────────────────────────────────────────────────────────────
+// Self-contained: it mounts only when its group is on screen, reads on mount
+// and then every POLL_MS while mounted, so an approval request from a remote
+// agent shows up without the owner reloading anything.
+
+function CopyButton({ text, label }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return undefined;
+    const timer = setTimeout(() => setDone(false), 1500);
+    return () => clearTimeout(timer);
+  }, [done]);
+  return (
+    <button
+      type="button"
+      class="zl-set-dev-act"
+      aria-label={label}
+      onClick={() => copyToClipboard(text).then((ok) => {
+        if (ok) setDone(true);
+        else addToast({ title: "Could not copy", type: "error" });
+      })}
+    >
+      {done ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
+function RemoteMcpSection({ active }) {
+  const [state, setState] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState([]);
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [issued, setIssued] = useState(null);
+
+  const refetch = () => api("GET", "/api/remote-mcp", undefined, { cache: "no-store" })
+    .then((payload) => { setState(normalize(payload)); setFailed(false); })
+    .catch(() => setFailed(true));
+
+  useEffect(() => {
+    if (!active) return undefined;
+    let live = true;
+    const read = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      api("GET", "/api/remote-mcp", undefined, { cache: "no-store" })
+        .then((payload) => { if (live) { setState(normalize(payload)); setFailed(false); } })
+        .catch(() => { if (live) setFailed(true); });
+    };
+    read();
+    const timer = setInterval(read, POLL_MS);
+    return () => { live = false; clearInterval(timer); };
+  }, [active]);
+
+  const report = (title) => (error) => {
+    addToast({ title, detail: String(error?.message || error), type: "error" });
+  };
+  const guard = (id, run) => {
+    setBusy((ids) => [...ids, id]);
+    return run().finally(() => setBusy((ids) => ids.filter((x) => x !== id)));
+  };
+
+  const setEnabled = (enabled) => {
+    const previous = state;
+    setState((s) => withEnabled(s, enabled));
+    return api("PATCH", "/api/remote-mcp", { enabled })
+      .then((payload) => setState(normalize(payload)))
+      .catch((error) => {
+        setState(previous);
+        report("Could not change Remote control")(error);
+      });
+  };
+  const act = (id, path, title) => guard(id, () => api("POST", path, {})
+    .then(refetch)
+    .catch((error) => { report(title)(error); return refetch(); }));
+  const revoke = (client) => act(client.id, `/api/remote-mcp/clients/${encodeURIComponent(client.id)}/revoke`, `Could not revoke ${client.name}`);
+  const decide = (item, verb) => act(item.id, `/api/remote-mcp/authorizations/${encodeURIComponent(item.id)}/${verb}`, `Could not ${verb} ${item.client_name}`);
+
+  const createToken = (event) => {
+    event?.preventDefault?.();
+    if (creating) return;
+    setCreating(true);
+    api("POST", "/api/remote-mcp/tokens", { name: tokenName(name) })
+      .then((payload) => {
+        setIssued({ name: payload?.client?.name || tokenName(name), token: payload?.token || "" });
+        setNaming(false);
+        setName("");
+        return refetch();
+      })
+      .catch(report("Could not create the token"))
+      .finally(() => setCreating(false));
+  };
+
+  if (!state) {
+    return failed
+      ? <p class="zl-set-sum">Could not read Remote MCP. Check the connection and try again.</p>
+      : <p class="zl-set-sum" aria-busy="true">…</p>;
+  }
+  if (!state.configured) return <p class="zl-set-sum">{CONFIG_HINT}</p>;
+
+  const clients = sortClients(state.clients);
+  return (
+    <>
+      {state.pending.map((item) => (
+        <div class="zl-set-rm-ask" key={item.id} role="group" aria-label={`${item.client_name} wants to connect`}>
+          <p class="zl-set-rm-ask-t">{item.client_name} wants to connect</p>
+          {item.redirect_host && <p class="zl-set-rm-ask-d">Returns to {item.redirect_host}</p>}
+          <p class="zl-set-rm-ask-d">Check the code matches:</p>
+          <p class="zl-set-rm-code">{item.code}</p>
+          <span class="zl-set-dev-ask is-block">
+            <button type="button" class="zl-set-dev-cancel" disabled={busy.includes(item.id)} onClick={() => decide(item, "deny")}>Deny</button>
+            <button type="button" class="zl-set-rm-approve" disabled={busy.includes(item.id)} onClick={() => decide(item, "approve")}>Approve</button>
+          </span>
+        </div>
+      ))}
+
+      <div class="zl-set-card">
+        <Row label="Remote control" hint="Off cuts every client at once">
+          <Switch on={state.enabled} onChange={setEnabled} label="Remote control" />
+        </Row>
+        {state.url && (
+          <Row label="MCP URL" hint={<span class="zl-set-rm-url zl-data">{state.url}</span>}>
+            <CopyButton text={state.url} label="Copy MCP URL" />
+          </Row>
+        )}
+      </div>
+
+      <div class="zl-set-rm-head">
+        <span class="zl-set-k">Clients</span>
+        {!naming && !issued && (
+          <button type="button" class="zl-set-dev-act" onClick={() => setNaming(true)}>New token</button>
+        )}
+      </div>
+
+      {naming && (
+        <form class="zl-set-rm-new" onSubmit={createToken}>
+          <Field
+            class="zl-set-rm-name"
+            value={name}
+            placeholder="Script"
+            aria-label="Token name"
+            maxLength={60}
+            autoFocus
+            onInput={(event) => setName(event.currentTarget.value)}
+          />
+          <span class="zl-set-dev-ask is-block">
+            <button type="button" class="zl-set-dev-cancel" onClick={() => { setNaming(false); setName(""); }}>Cancel</button>
+            <button type="submit" class="zl-set-rm-approve" disabled={creating}>Create</button>
+          </span>
+        </form>
+      )}
+
+      {issued && (
+        <div class="zl-set-rm-issued" role="status">
+          <p class="zl-set-rm-ask-t">Token for {issued.name}</p>
+          <p class="zl-set-rm-token zl-data">{issued.token}</p>
+          <p class="zl-set-rm-ask-d">Copy it now: you won't see it again.</p>
+          <span class="zl-set-dev-ask is-block">
+            <CopyButton text={issued.token} label="Copy token" />
+            <button type="button" class="zl-set-dev-cancel" onClick={() => setIssued(null)}>Done</button>
+          </span>
+        </div>
+      )}
+
+      {clients.length === 0 ? (
+        <p class="zl-set-sum">No remote client is connected.</p>
+      ) : (
+        <div role="group" aria-label="Remote clients">
+          {clients.map((client) => (
+            <div class="zl-set-dev" key={client.id}>
+              <span class="zl-set-dev-txt">
+                <span class="zl-set-dev-n">
+                  {client.name} <span class="zl-set-rm-kind">{kindLabel(client.kind)}</span>
+                </span>
+                <span class="zl-set-dev-d">
+                  {lastUsedLine(client)}{client.last_action ? ` · ${client.last_action}` : ""}
+                </span>
+              </span>
+              <button
+                type="button"
+                class="zl-set-dev-act"
+                disabled={busy.includes(client.id)}
+                aria-label={`Revoke ${client.name}`}
+                onClick={() => revoke(client)}
+              >
+                Revoke
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {state.activity.length > 0 && (
+        <details class="zl-set-rm-log">
+          <summary>{activitySummary(state.activity)}</summary>
+          <ul>
+            {state.activity.map((entry, index) => (
+              <li key={`${entry.at}-${index}`} class={entry.ok ? "" : "is-failed"}>
+                <span class="zl-set-rm-when">{activityWhen(entry)}</span>
+                <span class="zl-set-rm-what">{activityLine(entry)}{entry.ok ? "" : " · failed"}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
 // ── Passwords saved on this iPhone ─────────────────────────────────────────
 // Native app only: the list lives in the iPhone's Keychain and is read through
 // window.moaSavedSecrets. On the web the bridge does not exist, so there is no
@@ -1475,6 +1690,9 @@ export function GlobalSettings({
         </Section>
         <Section label="Paired devices">
           <DevicesPage state={devices} onClose={onClose} />
+        </Section>
+        <Section label="Remote MCP">
+          <RemoteMcpSection active={open} />
         </Section>
       </>
     ),

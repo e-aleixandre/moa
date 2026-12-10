@@ -511,8 +511,10 @@ func (am *ApprovalManager) ResolveAskUser(id string, answers []string, responder
 		am.mu.Unlock()
 		return nil
 	}
-	// A confirmation is the human's alone: owner, automation, voice and any
+	// A confirmation is the user's alone: owner, automation, voice and any
 	// kind this code does not know are refused before anything is consumed.
+	// The user includes a remote MCP client they connected (Kind user, Via
+	// mcp:<client>): it acts as them, with its name on the answer.
 	// Checked under the same lock that consumes the request, so contenders
 	// have a single winner and a rejected one leaves the request pending.
 	if p.RequiresTap && responder.Kind != askuser.ResponderUser {

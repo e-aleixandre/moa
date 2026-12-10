@@ -91,7 +91,7 @@ type Responder struct {
 	ID   string `json:"id,omitempty"`
 	Name string `json:"name,omitempty"`
 	// Via is the authenticated channel of a user answer (device:<id>,
-	// network or token), as the server audits it.
+	// network, token or mcp:<remote client name>), as the server audits it.
 	Via string `json:"via,omitempty"`
 	// CallID and Quote are the evidence of a voice answer: the local call and
 	// the owner's words as heard.
@@ -158,7 +158,7 @@ func (b *Bridge) Prompts() <-chan Prompt {
 func NewTool(b *Bridge) core.Tool {
 	return core.Tool{
 		Name:        "ask_user",
-		Description: `Ask the user one or more questions and wait for their responses. Use this when you need clarification, a decision, or information you cannot determine on your own. You can provide predefined options for each question — the user can pick one or write a custom answer. Do not use this for rhetorical questions or confirmations of actions you can take directly. Fill each question's context so the user can answer without reading the conversation: what is going on, why you ask, what each option changes. Set requires_tap to true when the question authorizes a deploy, merge, release or permission-like action: only a tap or typed answer may resolve it, never a spoken relay.`,
+		Description: `Ask the user one or more questions and wait for their responses. Use this when you need clarification, a decision, or information you cannot determine on your own. You can provide predefined options for each question — the user can pick one or write a custom answer. Do not use this for rhetorical questions or confirmations of actions you can take directly. Fill each question's context so the user can answer without reading the conversation: what is going on, why you ask, what each option changes. Set requires_tap to true when the question authorizes a deploy, merge, release or permission-like action: only the user's tap or typed answer may resolve it (in moa or through a remote client they connected), never a spoken relay.`,
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {

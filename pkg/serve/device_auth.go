@@ -53,6 +53,9 @@ type authIdentity struct {
 	// was checked: withdrawing the VoIP destination moves it on, so a
 	// request already admitted cannot take a lease after that.
 	VoiceGen uint64
+	// Client is the name of the remote MCP client acting for the user
+	// (Kind "mcp"); DeviceID then holds the client's id.
+	Client string
 }
 
 type authIdentityContextKey struct{}
@@ -82,6 +85,9 @@ func (i authIdentity) auditID() string {
 	}
 	if i.Kind == "network" {
 		return "network"
+	}
+	if i.Kind == "mcp" {
+		return "mcp:" + i.Client
 	}
 	return "token"
 }

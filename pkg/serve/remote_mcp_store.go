@@ -1,0 +1,474 @@
+package serve
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+// Remote MCP credentials. Only SHA-256 hashes of tokens reach the disk; the
+// raw value exists in memory for the one response that hands it out.
+const (
+	remoteAccessTTL  = time.Hour
+	remoteRefreshTTL = 30 * 24 * time.Hour
+	// remoteUnapprovedTTL bounds how long a registration nobody approved is
+	// kept: dynamic registration is unauthenticated, so it must not pile up.
+	remoteUnapprovedTTL = 7 * 24 * time.Hour
+	remoteMaxUnapproved = 32
+	// remoteSpentRefresh is how many rotated refresh tokens a client keeps
+	// to recognise a replay, which revokes the client.
+	remoteSpentRefresh   = 16
+	remoteMaxClientName  = 64
+	remoteKindOAuth      = "oauth"
+	remoteKindBearer     = "bearer"
+	remoteTokenAccess    = "access"
+	remoteTokenRefresh   = "refresh"
+	remoteTokenPersonal  = "personal"
+	remoteMCPStoreFile   = "remote_mcp.json"
+	remoteMCPAuditFile   = "remote_mcp_audit.jsonl"
+	remoteAuditRetention = 90 * 24 * time.Hour
+)
+
+var (
+	errRemoteClientNotFound = errors.New("remote client not found")
+	errRemoteStoreClosed    = errors.New("remote MCP store unavailable")
+)
+
+type remoteToken struct {
+	Hash      string    `json:"hash"`
+	Kind      string    `json:"kind"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+}
+
+type remoteClient struct {
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Kind         string        `json:"kind"`
+	RedirectURIs []string      `json:"redirect_uris,omitempty"`
+	CreatedAt    time.Time     `json:"created_at"`
+	ApprovedAt   time.Time     `json:"approved_at,omitzero"`
+	LastUsedAt   time.Time     `json:"last_used_at,omitzero"`
+	LastAction   string        `json:"last_action,omitempty"`
+	Tokens       []remoteToken `json:"tokens,omitempty"`
+	SpentRefresh []string      `json:"spent_refresh,omitempty"`
+}
+
+type remoteState struct {
+	// Disabled is the global "Remote control" switch, off = every call 401.
+	Disabled bool            `json:"disabled,omitempty"`
+	Clients  []*remoteClient `json:"clients"`
+}
+
+// remoteIdentity is who a verified token belongs to.
+type remoteIdentity struct {
+	ClientID  string
+	Name      string
+	ExpiresAt time.Time
+}
+
+// remoteStore persists remote clients and their token hashes in a 0600 JSON
+// file. Every check reads memory under one mutex, so a revocation is seen by
+// the very next request.
+type remoteStore struct {
+	mu    sync.Mutex
+	path  string
+	state remoteState
+	now   func() time.Time
+	// onRevoke runs (outside mu) after a client loses its access, to cut its
+	// in-flight calls.
+	onRevoke func(clientID string)
+}
+
+func openRemoteStore(path string) (*remoteStore, error) {
+	if path == "" {
+		return nil, errors.New("remote MCP storage path unavailable")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create remote MCP directory: %w", err)
+	}
+	s := &remoteStore{path: path, now: time.Now}
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, fmt.Errorf("read remote MCP store: %w", err)
+	default:
+		if err := json.Unmarshal(data, &s.state); err != nil {
+			return nil, fmt.Errorf("parse remote MCP store: %w", err)
+		}
+	}
+	return s, nil
+}
+
+func hashRemoteToken(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:])
+}
+
+func newRemoteSecret(prefix string) string {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		panic(fmt.Sprintf("crypto/rand: %v", err))
+	}
+	return prefix + base64.RawURLEncoding.EncodeToString(raw[:])
+}
+
+func newRemoteID(prefix string) string {
+	var raw [9]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		panic(fmt.Sprintf("crypto/rand: %v", err))
+	}
+	return prefix + base64.RawURLEncoding.EncodeToString(raw[:])
+}
+
+// cleanRemoteName keeps a client name to one short printable line: it is
+// shown in Settings and recorded as the "via" of every answer.
+func cleanRemoteName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '"' || r == '[' || r == ']' || r == '\\' {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(name))
+	name = strings.Join(strings.Fields(name), " ")
+	if len([]rune(name)) > remoteMaxClientName {
+		name = string([]rune(name)[:remoteMaxClientName])
+	}
+	return name
+}
+
+func (s *remoteStore) saveLocked() error {
+	data, err := json.MarshalIndent(s.state, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeRemoteFileAtomic(s.path, data)
+}
+
+func writeRemoteFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".remote-mcp-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath) //nolint:errcheck // gone after a successful rename
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
+}
+
+func (s *remoteStore) clientLocked(id string) (*remoteClient, int) {
+	for i, c := range s.state.Clients {
+		if c.ID == id {
+			return c, i
+		}
+	}
+	return nil, -1
+}
+
+// pruneLocked drops expired tokens and stale unapproved registrations.
+func (s *remoteStore) pruneLocked() {
+	now := s.now()
+	kept := s.state.Clients[:0]
+	unapproved := 0
+	for i := len(s.state.Clients) - 1; i >= 0; i-- {
+		c := s.state.Clients[i]
+		if c.ApprovedAt.IsZero() && c.Kind == remoteKindOAuth {
+			unapproved++
+			if unapproved > remoteMaxUnapproved || now.Sub(c.CreatedAt) > remoteUnapprovedTTL {
+				s.state.Clients[i] = nil
+			}
+		}
+	}
+	for _, c := range s.state.Clients {
+		if c == nil {
+			continue
+		}
+		toks := c.Tokens[:0]
+		for _, t := range c.Tokens {
+			if t.ExpiresAt.IsZero() || now.Before(t.ExpiresAt) {
+				toks = append(toks, t)
+			}
+		}
+		c.Tokens = toks
+		kept = append(kept, c)
+	}
+	s.state.Clients = kept
+}
+
+// registerOAuth records a dynamically registered client. It has no access
+// until the user approves an authorization for it.
+func (s *remoteStore) registerOAuth(name string, redirectURIs []string) (*remoteClient, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := &remoteClient{
+		ID: newRemoteID("rc_"), Name: name, Kind: remoteKindOAuth,
+		RedirectURIs: redirectURIs, CreatedAt: s.now(),
+	}
+	s.state.Clients = append(s.state.Clients, c)
+	s.pruneLocked()
+	if err := s.saveLocked(); err != nil {
+		return nil, err
+	}
+	cp := *c
+	return &cp, nil
+}
+
+// oauthClient returns a registered OAuth client by id.
+func (s *remoteStore) oauthClient(id string) (remoteClient, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, _ := s.clientLocked(id)
+	if c == nil || c.Kind != remoteKindOAuth {
+		return remoteClient{}, false
+	}
+	return *c, true
+}
+
+// createBearer mints a personal token for a named client. The raw token is
+// returned once and never stored.
+func (s *remoteStore) createBearer(name string) (remoteClient, string, error) {
+	tok := newRemoteSecret("moa_pat_")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	c := &remoteClient{
+		ID: newRemoteID("rc_"), Name: name, Kind: remoteKindBearer, CreatedAt: now, ApprovedAt: now,
+		Tokens: []remoteToken{{Hash: hashRemoteToken(tok), Kind: remoteTokenPersonal}},
+	}
+	s.state.Clients = append(s.state.Clients, c)
+	if err := s.saveLocked(); err != nil {
+		s.state.Clients = s.state.Clients[:len(s.state.Clients)-1]
+		return remoteClient{}, "", err
+	}
+	return *c, tok, nil
+}
+
+// issueOAuthTokens mints an access/refresh pair for an approved client.
+// spent, when set, is the refresh token being rotated out.
+func (s *remoteStore) issueOAuthTokens(clientID, spent string) (access, refresh string, err error) {
+	access, refresh = newRemoteSecret("moa_at_"), newRemoteSecret("moa_rt_")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Disabled {
+		return "", "", errRemoteStoreClosed
+	}
+	c, _ := s.clientLocked(clientID)
+	if c == nil {
+		return "", "", errRemoteClientNotFound
+	}
+	now := s.now()
+	if c.ApprovedAt.IsZero() {
+		c.ApprovedAt = now
+	}
+	if spent != "" {
+		h := hashRemoteToken(spent)
+		toks := c.Tokens[:0]
+		for _, t := range c.Tokens {
+			if t.Hash != h {
+				toks = append(toks, t)
+			}
+		}
+		c.Tokens = toks
+		c.SpentRefresh = append(c.SpentRefresh, h)
+		if n := len(c.SpentRefresh); n > remoteSpentRefresh {
+			c.SpentRefresh = c.SpentRefresh[n-remoteSpentRefresh:]
+		}
+	}
+	c.Tokens = append(c.Tokens,
+		remoteToken{Hash: hashRemoteToken(access), Kind: remoteTokenAccess, ExpiresAt: now.Add(remoteAccessTTL)},
+		remoteToken{Hash: hashRemoteToken(refresh), Kind: remoteTokenRefresh, ExpiresAt: now.Add(remoteRefreshTTL)},
+	)
+	s.pruneLocked()
+	if err := s.saveLocked(); err != nil {
+		return "", "", err
+	}
+	return access, refresh, nil
+}
+
+// errRemoteRefreshReplay: a refresh token that was already rotated came
+// back. Someone holds a copy, so the client is revoked.
+var errRemoteRefreshReplay = errors.New("refresh token reused")
+
+// refreshClient returns the client a live refresh token belongs to. A
+// replayed refresh token revokes its client.
+func (s *remoteStore) refreshClient(clientID, refresh string) (string, error) {
+	h := hashRemoteToken(refresh)
+	s.mu.Lock()
+	c, _ := s.clientLocked(clientID)
+	if c == nil || s.state.Disabled {
+		s.mu.Unlock()
+		return "", errRemoteClientNotFound
+	}
+	now := s.now()
+	for _, t := range c.Tokens {
+		if t.Kind == remoteTokenRefresh && t.Hash == h && now.Before(t.ExpiresAt) {
+			s.mu.Unlock()
+			return c.ID, nil
+		}
+	}
+	replay := false
+	for _, spent := range c.SpentRefresh {
+		if spent == h {
+			replay = true
+		}
+	}
+	s.mu.Unlock()
+	if replay {
+		_ = s.revoke(clientID)
+		return "", errRemoteRefreshReplay
+	}
+	return "", errRemoteClientNotFound
+}
+
+// verify maps a bearer token (access or personal) to its client. Refresh
+// tokens are not accepted here.
+func (s *remoteStore) verify(tok string) (remoteIdentity, bool) {
+	if tok == "" {
+		return remoteIdentity{}, false
+	}
+	h := hashRemoteToken(tok)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Disabled {
+		return remoteIdentity{}, false
+	}
+	now := s.now()
+	for _, c := range s.state.Clients {
+		for _, t := range c.Tokens {
+			if t.Hash != h || t.Kind == remoteTokenRefresh {
+				continue
+			}
+			if !t.ExpiresAt.IsZero() && !now.Before(t.ExpiresAt) {
+				return remoteIdentity{}, false
+			}
+			exp := t.ExpiresAt
+			if exp.IsZero() {
+				// Personal tokens never expire; the SDK middleware wants a time.
+				exp = now.Add(24 * time.Hour)
+			}
+			return remoteIdentity{ClientID: c.ID, Name: c.Name, ExpiresAt: exp}, true
+		}
+	}
+	return remoteIdentity{}, false
+}
+
+// revokeToken drops one token (RFC 7009). Unknown tokens are not an error.
+func (s *remoteStore) revokeToken(tok string) error {
+	h := hashRemoteToken(tok)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.state.Clients {
+		for i, t := range c.Tokens {
+			if t.Hash == h {
+				c.Tokens = append(c.Tokens[:i], c.Tokens[i+1:]...)
+				return s.saveLocked()
+			}
+		}
+	}
+	return nil
+}
+
+// revoke deletes a client with every token it holds and cuts its calls.
+func (s *remoteStore) revoke(clientID string) error {
+	s.mu.Lock()
+	c, i := s.clientLocked(clientID)
+	if c == nil {
+		s.mu.Unlock()
+		return errRemoteClientNotFound
+	}
+	s.state.Clients = append(s.state.Clients[:i], s.state.Clients[i+1:]...)
+	err := s.saveLocked()
+	cb := s.onRevoke
+	s.mu.Unlock()
+	if cb != nil {
+		cb(clientID)
+	}
+	return err
+}
+
+func (s *remoteStore) setEnabled(enabled bool) error {
+	s.mu.Lock()
+	s.state.Disabled = !enabled
+	err := s.saveLocked()
+	cb := s.onRevoke
+	s.mu.Unlock()
+	if !enabled && cb != nil {
+		cb("")
+	}
+	return err
+}
+
+func (s *remoteStore) enabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.state.Disabled
+}
+
+// touch records a client's last call. Only memory: the audit log is the
+// durable record, and a write per call would be wasted I/O.
+func (s *remoteStore) touch(clientID, action string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, _ := s.clientLocked(clientID); c != nil {
+		c.LastUsedAt = s.now()
+		c.LastAction = action
+	}
+}
+
+// remoteClientView is a client as Settings lists it.
+type remoteClientView struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Kind       string     `json:"kind"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	LastAction string     `json:"last_action"`
+}
+
+func (c remoteClient) view() remoteClientView {
+	v := remoteClientView{ID: c.ID, Name: c.Name, Kind: c.Kind, CreatedAt: c.CreatedAt, LastAction: c.LastAction}
+	if !c.LastUsedAt.IsZero() {
+		t := c.LastUsedAt
+		v.LastUsedAt = &t
+	}
+	return v
+}
+
+// approvedClients lists the clients the user connected, newest first.
+func (s *remoteStore) approvedClients() []remoteClientView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []remoteClientView{}
+	for _, c := range s.state.Clients {
+		if !c.ApprovedAt.IsZero() {
+			out = append(out, c.view())
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out
+}

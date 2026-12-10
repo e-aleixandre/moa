@@ -89,6 +89,9 @@ func serveRouteAccess(r *http.Request) routeAccess {
 		return routeOwnerAdmin
 	case isPulseDeviceRevokeRoute(r.URL.Path) && r.Method == http.MethodPost:
 		return routeOwnerAdmin
+	case r.URL.Path == "/api/remote-mcp" || strings.HasPrefix(r.URL.Path, "/api/remote-mcp/"):
+		// Who may act as the user remotely is the user's own decision.
+		return routeOwnerAdmin
 	case isProvidersPath(r.URL.Path):
 		// Classified by path, whatever the method, so an unknown path or
 		// method never falls through to the generic default.

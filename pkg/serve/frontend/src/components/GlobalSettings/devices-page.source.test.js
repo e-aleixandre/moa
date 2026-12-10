@@ -21,7 +21,7 @@ describe("how Devices is reached", () => {
   test("the four groups, in order, with Devices inside Voice & Devices", () => {
     expect(SETTINGS_GROUPS).toEqual(["providers-models", "conversations", "voice-devices", "about"]);
     const keys = [...jsx.matchAll(/<Section label="([^"]+)"/g)].map((m) => m[1]);
-    expect(keys).toEqual(["Sign-ins", "Models by role", "Compaction", "Cache keep-alive", "Calls", "This device", "Paired devices"]);
+    expect(keys).toEqual(["Sign-ins", "Models by role", "Compaction", "Cache keep-alive", "Calls", "This device", "Paired devices", "Remote MCP"]);
   });
 
   test("the group's root row states its count of devices, like every other reading", () => {

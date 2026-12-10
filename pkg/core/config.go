@@ -206,6 +206,39 @@ type MoaConfig struct {
 	// Coding agents moa drives over ACP on stdio, each a provider of its own
 	// (global-only: they are commands moa runs). See ACPAgentConfig.
 	ACPAgents map[string]ACPAgentConfig `json:"acp_agents,omitempty"`
+
+	// Remote MCP control server (global-only: it opens a listener that acts
+	// as the user). See RemoteMCPConfig.
+	RemoteMCP *RemoteMCPConfig `json:"remote_mcp,omitempty"`
+}
+
+// DefaultRemoteMCPListen is where the remote MCP listener binds when it is
+// enabled without an explicit address: loopback, for a proxy in front of it.
+const DefaultRemoteMCPListen = "127.0.0.1:8091"
+
+// RemoteMCPConfig turns on the remote MCP control server: a listener of its
+// own that serves only /mcp, /oauth/* and /.well-known/*, never the web UI or
+// /api. Only the global config is read; a project config cannot set it.
+type RemoteMCPConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// Listen is the address the listener binds. Setting it also turns the
+	// server on. Empty = DefaultRemoteMCPListen.
+	Listen string `json:"listen,omitempty"`
+	// PublicURL is the origin remote clients reach the listener through
+	// (e.g. https://example.com). Empty = derived from each request.
+	PublicURL string `json:"public_url,omitempty"`
+}
+
+// RemoteMCPListenAddr returns the address the remote MCP listener binds, or
+// "" when the server is off.
+func (c *RemoteMCPConfig) RemoteMCPListenAddr() string {
+	if c == nil || (!c.Enabled && c.Listen == "") {
+		return ""
+	}
+	if c.Listen != "" {
+		return c.Listen
+	}
+	return DefaultRemoteMCPListen
 }
 
 // VoiceConfig chooses how voice calls are made. Every field is optional and
@@ -887,6 +920,9 @@ func mergeConfigs(base, override MoaConfig) MoaConfig {
 	merged.Events = base.Events
 	// What happens after a restart is the server's policy, not a project's.
 	merged.ResumeAfterRestart = base.ResumeAfterRestart
+	// The remote control server acts as the user: a repository must never be
+	// able to open, move or reconfigure it.
+	merged.RemoteMCP = base.RemoteMCP
 	merged.SubagentMaxConcurrent = mergeScalar(base.SubagentMaxConcurrent, override.SubagentMaxConcurrent)
 	return merged
 }

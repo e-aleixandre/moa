@@ -686,3 +686,77 @@ can call the Automation API can therefore make Moa issue a POST to an internal
 address — which is why the automation token is a production credential (see
 [Security model](#security-model)). The `callback_secret` is stored in plain
 text in the local session file; use one dedicated to this callback.
+
+## Remote MCP control
+
+The Automation API starts sessions for machines. The **remote MCP server** is
+different: it lets an agent *you* connect (Claude, Grok or any client that
+speaks MCP over Streamable HTTP) act in Moa **as you**: read and search
+conversations, write to, redirect, stop and close sessions, manage owners,
+their books and tasks, and answer questions and permissions — including
+questions that require a tap. Every answer records you as the answerer *via*
+that client, and every call is written to an audit log.
+
+### Turning it on
+
+In `~/.config/moa/config.json` (global only; a project config is ignored):
+
+```json
+{ "remote_mcp": { "enabled": true, "public_url": "https://moa.example.com" } }
+```
+
+and restart `moa serve`. The server listens on `127.0.0.1:8091` (`listen`
+changes it) and serves **only** `/mcp`, `/oauth/*` and `/.well-known/*`: the
+web UI, `/api/*` and the WebSocket answer `404` there, with or without a
+token. Put a TLS-terminating reverse proxy in front of that listener and point
+it only at those paths; never at the main `moa serve` port. `public_url` is
+the origin the proxy publishes (without it, URLs are derived from each
+request's `Host` and `X-Forwarded-Proto`). The MCP URL to give a client is
+`<public_url>/mcp`.
+
+### Connecting a client
+
+- **OAuth 2.1** (what hosted assistants use): the client discovers the server
+  through `/.well-known/oauth-protected-resource` and
+  `/.well-known/oauth-authorization-server`, registers itself
+  (`/oauth/register`, dynamic client registration) and opens
+  `/oauth/authorize` with PKCE (`S256` is required). That page never asks for a
+  password: it shows a short code. Open Moa → Settings → Voice & Devices →
+  Remote MCP, check the code and the return host match, and tap **Approve**.
+  Access tokens last one hour; refresh tokens rotate on every use, and a
+  refresh token used twice revokes the client.
+- **Personal token** (scripts, CLIs): Settings → Remote MCP → New token. It is
+  shown once; send it as `Authorization: Bearer <token>`.
+
+Only SHA-256 hashes of tokens are stored (`remote_mcp.json`, mode `0600`, in
+the Moa config directory). **Revoke** removes a client and every token it
+holds, and cuts its calls in flight; the **Remote control** switch refuses
+every client at once until it is turned back on.
+
+### Tools
+
+Ten tools, each with an `action`:
+
+| Tool | Actions |
+|---|---|
+| `overview` | `get`: sessions and owners with their state, what waits for you, plan usage |
+| `for_you` | `list`, `mark_read` |
+| `session_read` | `list`, `get`, `messages`, `unread_summary`, `search`, `subagents`, `files` |
+| `session_act` | `create`, `send`, `redirect`, `stop`, `close`, `resume`, `configure`, `command`, `cancel_subagent` |
+| `owners` | `list`, `get`, `create`, `update`, `close`, `talk` |
+| `owner_threads` | `list`, `read`, `stop`, `continue` |
+| `answer_question` | `answer`, `dismiss` |
+| `resolve_permission` | `allow`, `allow_always`, `deny`, `cancel_secret` |
+| `tasks` | `list`, `get`, `comments`, `create`, `update`, `assign`, `comment`, `done`, `schedule`, `pause`, `resume`, `run_now`, `resolve_handoff` |
+| `book` | `list`, `read`, `search`, `write`, `append` |
+
+Each tool runs the same server code as the web UI, so Moa's rules apply
+unchanged (for example, only `PROJECT.md` of an owner's book is editable).
+Passwords are never typed through this server: a password request can only be
+refused here, and is answered in Moa itself. Write tools carry
+`destructiveHint`, so a client that asks before acting can be configured to
+do so.
+
+The audit log (`remote_mcp_audit.jsonl`, `0600`, 90 days) records the client,
+tool, action, target ids and outcome of every call, never message text,
+answers or secrets. Settings shows the latest entries.

@@ -167,6 +167,10 @@ const RESPONDER_LINE = /^\[Answered by (?:the owner agent(?: "[^"\n]*")?|an auto
 export function splitAskResponder(result, recorded) {
   const text = result == null ? '' : String(result);
   const kind = recorded?.kind;
+  // The user through a remote client they connected: theirs, so no line to
+  // strip, but the card names the client.
+  const remote = remoteClientName(recorded);
+  if (remote) return { responder: `you via ${remote}`, body: text };
   if (kind !== 'owner' && kind !== 'automation') return { responder: null, body: text };
   const responder = kind === 'automation'
     ? 'an automation'
@@ -175,9 +179,18 @@ export function splitAskResponder(result, recorded) {
   return { responder, body: match ? text.slice(match[0].length) : text };
 }
 
+// remoteClientName is the remote MCP client a user answer came through
+// (via "mcp:<name>"), or null.
+export function remoteClientName(recorded) {
+  if (recorded?.kind !== 'user' || typeof recorded.via !== 'string' || !recorded.via.startsWith('mcp:')) return null;
+  return recorded.via.slice(4) || 'a remote client';
+}
+
 // answererLabel names who gave an answer, from the recorded responder only.
 // No record means the user: older sessions never recorded one.
 export function answererLabel(recorded) {
+  const remote = remoteClientName(recorded);
+  if (remote) return `you via ${remote}`;
   switch (recorded?.kind) {
     case 'owner': return recorded.name ? `${recorded.name} (owner)` : 'the owner';
     case 'automation': return 'an automation';

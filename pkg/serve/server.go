@@ -54,6 +54,7 @@ type serverOptions struct {
 	providerStore   *auth.Store
 	providerLogins  *auth.ProviderLoginManager
 	voice           VoiceCallOptions
+	remoteMCP       *RemoteMCP
 }
 
 // RealtimeAPIKeyFunc returns only a normal OpenAI API key. ok must be false
@@ -284,6 +285,16 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("POST /api/events/dismiss", handleDismissEventSource(manager))
 	mux.HandleFunc("POST /api/events/{id}/route", handleRouteEvent(manager))
 	mux.HandleFunc("POST /api/events/{id}/dismiss", handleDismissEvent(manager))
+
+	// Remote MCP: its tools dispatch to these same routes, in process, and
+	// Settings administers its clients here (owner-admin routes).
+	o.remoteMCP.attach(manager, mux)
+	mux.HandleFunc("GET /api/remote-mcp", handleRemoteMCPStatus(o.remoteMCP))
+	mux.HandleFunc("PATCH /api/remote-mcp", handleRemoteMCPSwitch(o.remoteMCP))
+	mux.HandleFunc("POST /api/remote-mcp/tokens", handleRemoteMCPCreateToken(o.remoteMCP))
+	mux.HandleFunc("POST /api/remote-mcp/clients/{id}/revoke", handleRemoteMCPRevoke(o.remoteMCP))
+	mux.HandleFunc("POST /api/remote-mcp/authorizations/{id}/approve", handleRemoteMCPDecide(o.remoteMCP, true))
+	mux.HandleFunc("POST /api/remote-mcp/authorizations/{id}/deny", handleRemoteMCPDecide(o.remoteMCP, false))
 
 	mux.Handle("GET /", static.handler)
 	// The manifest needs its own content type; everything else the file server

@@ -195,7 +195,15 @@ func runServe(args []string) {
 	if *previewPort != 0 || *previewPublicURL != "" {
 		preview.Configure(*previewPublicURL, *previewPort)
 	}
+	// Remote MCP control server: only when the global config turns it on
+	// (a project config cannot), on a listener of its own.
+	remoteMCP, err := serve.NewRemoteMCP(moaCfg.RemoteMCP, core.ConfigDir())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "⚠️  Remote MCP disabled: %v\n", err)
+		remoteMCP = nil
+	}
 	srv := serve.NewServer(mgr,
+		serve.WithRemoteMCP(remoteMCP),
 		serve.WithAllowedHosts(splitCSV(*allowedHosts)),
 		serve.WithAuthToken(token, false),
 		serve.WithAutomationToken(automationToken),
@@ -246,6 +254,15 @@ func runServe(args []string) {
 		preview.Close()
 		providerLogins.Close()
 	}()
+
+	if remoteMCP != nil {
+		fmt.Printf("moa remote MCP listening on http://%s (only /mcp, /oauth/*, /.well-known/*)\n", remoteMCP.Addr())
+		go func() {
+			if err := remoteMCP.ListenAndServe(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "⚠️  Remote MCP stopped: %v\n", err)
+			}
+		}()
+	}
 
 	if err := httpServer.ListenAndServe(); err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)

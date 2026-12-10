@@ -84,3 +84,11 @@ test('who answered comes from the record; none recorded means the user', () => {
   expect(answererLabel({ kind: 'automation' })).toBe('an automation');
   expect(answererLabel({ kind: 'weird' })).toBe('an unidentified responder');
 });
+
+test('an answer through a remote MCP client is the user\'s, named with the client', () => {
+  const via = { kind: 'user', via: 'mcp:Grok Bot' };
+  expect(answererLabel(via)).toBe('you via Grok Bot');
+  expect(splitAskResponder('Yes', via)).toEqual({ responder: 'you via Grok Bot', body: 'Yes' });
+  expect(answererLabel({ kind: 'user', via: 'device:abc' })).toBe('you');
+  expect(splitAskResponder('Yes', { kind: 'user', via: 'network' }).responder).toBeNull();
+});
