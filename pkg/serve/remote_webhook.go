@@ -264,7 +264,8 @@ func validateRemoteWebhookAuth(mode, secret string, headers map[string]string) e
 // token text (moa's are), else a msg_ id derived from it.
 func standardWebhookID(deliveryID string) string {
 	for _, r := range deliveryID {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+		token := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-'
+		if !token {
 			sum := sha256.Sum256([]byte(deliveryID))
 			return "msg_" + hex.EncodeToString(sum[:12])
 		}
