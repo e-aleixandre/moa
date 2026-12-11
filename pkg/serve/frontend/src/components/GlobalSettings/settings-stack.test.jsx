@@ -97,6 +97,8 @@ test("swiping back from a group drags only the group and reveals the index under
   // Mid-gesture: the page follows the finger, the index is under it moving
   // into place — the Settings place itself does not move.
   expect(page.style.transform).toBe("translateX(194px)");
+  // The finger owns the page: a slide-in still running cannot override it.
+  expect(page.style.animation).toBe("none");
   expect(index.style.transform).toMatch(/^translateX\(-\d/);
   expect(index.style.filter).toMatch(/^brightness\(0\.\d+\)$/);
   const section = root.byClass("zl-set")[0];
@@ -168,4 +170,10 @@ test("the index has no back gesture of its own: its edge belongs to the drawer",
   expect(store.get().placeSub).toBe(false);
   await openGroup("Conversations");
   expect(store.get().placeSub).toBe(true);
+});
+
+test("a push never scrolls the stack sideways to focus the incoming title", () => {
+  const read = (p) => require("node:fs").readFileSync(new URL(p, import.meta.url), "utf8");
+  expect(read("./GlobalSettings.jsx")).toContain(".current?.focus?.({ preventScroll: true })");
+  expect(read("./GlobalSettings.css")).toMatch(/\.zl-set\.is-phone \{[^}]*overflow: clip;/);
 });

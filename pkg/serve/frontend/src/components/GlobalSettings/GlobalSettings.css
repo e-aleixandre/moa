@@ -51,6 +51,9 @@
 .zl-set.is-phone {
   position: absolute;
   inset: 0;
+  /* clip, not hidden: a hidden box can still be scrolled by script (a focus
+     on a page that is sliding in), and the stack must never move sideways. */
+  overflow: clip;
   z-index: var(--z-overlay);
   animation: minbox-place-in var(--motion-fast) var(--motion-ease);
 }

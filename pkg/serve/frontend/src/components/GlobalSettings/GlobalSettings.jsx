@@ -1716,6 +1716,11 @@ export function GlobalSettings({
     busy: "Applying…",
   };
 
+  // The listener below is bound per [open, deep, phone]; the way back it
+  // calls must be this render's, not the one it was bound in.
+  const backRef = useRef(goBack);
+  backRef.current = phone ? edge.back : goBack;
+
   // Escape steps back one page and, on the root, leaves the place. Anything
   // layered over Settings (a sheet, the palette) answers its own Escape first.
   useEffect(() => {
@@ -1725,8 +1730,7 @@ export function GlobalSettings({
       if (deep) {
         event.preventDefault();
         event.stopPropagation();
-        if (phone) edge.back();
-        else goBack();
+        backRef.current();
       } else if (!phone) {
         event.preventDefault();
         onClose?.();
@@ -1745,7 +1749,10 @@ export function GlobalSettings({
   // are and rings nothing.
   useEffect(() => {
     if (!open) return;
-    (!phone && deep ? subTitleRef : titleRef).current?.focus?.();
+    // preventScroll: on the phone the new page is still sliding in from the
+    // right when this runs, and a scrolling focus would yank the whole stack
+    // sideways to bring the title into view.
+    (!phone && deep ? subTitleRef : titleRef).current?.focus?.({ preventScroll: true });
   }, [open, shown, group]);
 
   if (!open) return null;
