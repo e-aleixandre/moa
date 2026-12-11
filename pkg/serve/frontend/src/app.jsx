@@ -21,7 +21,6 @@ import { loadProviderStatus } from "./data/providers.js";
 import { startTasksSync, resumeTasksSync } from "./data/tasks.js";
 import { startRememberedSecrets } from "./data/remembered-secrets.js";
 import { TasksScreen } from "./components/Tasks/TasksScreen.jsx";
-import { MessageContextSheet } from "./components/MessageSearch/MessageContextSheet.jsx";
 import { isMessageSearchShortcut, openMessageSearch } from "./data/message-search.js";
 import { focusedSessionId } from "./data/selectors.js";
 import { ForYouScreen } from "./components/ForYou/ForYou.jsx";
@@ -459,7 +458,6 @@ function App() {
         <GlobalSharePicker />
         <GlobalPairingPanel />
         <ArtifactsDrawer />
-        <MessageContextSheet />
         {/* The phone's call screen, over everything while a call is shown. */}
         <VoiceCallScreen />
         <IncomingCall />
@@ -475,7 +473,6 @@ function App() {
       <GlobalPalette />
       <GlobalSharePicker />
       <GlobalPairingPanel />
-      <MessageContextSheet />
       {/* Artifacts — ONE shared drawer for conversation and grid, mounted
           globally so switching screens never duplicates or loses a reader. */}
       <ArtifactsDrawer />

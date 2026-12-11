@@ -227,11 +227,9 @@ let state = {
   paletteStep: 'search',
 
   // Message search (data/message-search.js): the conversation whose search
-  // bar is open, the pending jump to a message, and the context sheet shown
-  // when a message cannot be brought into the stream.
+  // bar is open, and the pending jump to a message.
   messageSearch: null,
   messageJump: null,
-  messageContext: null,
 
   // The project owners (see data/owners.js). Server state like `events`:
   // never persisted, so a stale roster can never offer an owner that is gone.

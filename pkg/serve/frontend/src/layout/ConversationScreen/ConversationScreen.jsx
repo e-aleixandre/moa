@@ -23,6 +23,7 @@ import { sessionForYouSheetFor, setSessionForYouSheet } from "../../data/for-you
 import { useStore } from "../../hooks/useStore.js";
 import { usePresence } from "../../hooks/usePresence.js";
 import { projectStream, selectLiveTrayAgents } from "../../data/stream-model.js";
+import { streamSession } from "../../data/history-window.js";
 import { rosterSessions } from "../../data/roster.js";
 import { focusedSession, focusedSessionId, matchSelectedModel } from "../../data/selectors.js";
 import { catalogThinkingPosition, ensureModelCatalog, modelCatalog } from "../../data/model-catalog.js";
@@ -198,7 +199,9 @@ export function ConversationScreen() {
       </div>
     );
   } else {
-    const blocks = projectStream(session);
+    // While the reader is in the past, the stream draws the window, not the live tail.
+    const streamView = streamSession(session);
+    const blocks = projectStream(streamView);
     const specs = catalog.entries || [];
     const selectedModel = matchSelectedModel(specs, session.model);
     const thinking = session.thinking === "none" ? "off" : (session.thinking || "off");
@@ -314,7 +317,7 @@ export function ConversationScreen() {
         ) : (
           <>
             <Stream
-              session={session}
+              session={streamView}
               blocks={blocks}
               rewind={{
                 to: (msgId, options) => rewindToMessage(session.id, msgId, options),

@@ -1,11 +1,27 @@
-/* The message a search landed on (data/message-search.js markSearchHit): a
-   mauve edge and a faint wash while the search is open, the same language as
-   the unread flash it follows, quiet enough to read through. */
-.zl-search-hit {
-  border-radius: var(--zl-r-sm);
-  /* The edge is a shadow shrunk by 5px and moved 8px left, so it draws as a
-     3px bar just outside the message, inside the 8px halo: never over text. */
-  box-shadow: -8px 0 0 -5px var(--zl-accent), 0 0 0 8px var(--zl-accent-dim), inset 0 0 0 999px var(--zl-accent-dim);
+/* The message a search landed on (data/message-search.js markSearchHit). It
+   rests on a faint neutral surface, a little wider than the text so nothing
+   touches its edge, while the search is open; it lights once as it arrives.
+   The rest of the conversation stays as it is: the reader is reading it. */
+.zl-search-hit:not(:has(.zl-user-cell)) {
+  border-radius: var(--zl-r-md);
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow: 0 0 0 8px rgba(255, 255, 255, 0.035);
+  animation: zl-search-land 1.4s var(--motion-ease) both;
+}
+@keyframes zl-search-land {
+  0% { background: rgba(255, 255, 255, 0.09); box-shadow: 0 0 0 8px rgba(255, 255, 255, 0.09); }
+  100% { background: rgba(255, 255, 255, 0.035); box-shadow: 0 0 0 8px rgba(255, 255, 255, 0.035); }
+}
+/* Your own message already sits on a bubble: the bubble itself rises a step
+   instead of a second surface around it. */
+.zl-search-hit .zl-user-cell {
+  background: var(--zl-control);
+  box-shadow: 0 0 0 1px var(--zl-line-2);
+  animation: zl-search-land-cell 1.4s var(--motion-ease) both;
+}
+@keyframes zl-search-land-cell {
+  0% { background: #32323f; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2); }
+  100% { background: var(--zl-control); box-shadow: 0 0 0 1px var(--zl-line-2); }
 }
 
 /* The words that matched, inside that message. Peach is what the user typed:
@@ -15,9 +31,11 @@
   color: var(--zl-peach);
 }
 
-/* On a phone the matches list covers the top of the screen, so the message
-   the search landed on is the one thing left lit below it. */
-body:has(.msearch.is-phone) .zl-transcript:has(.zl-search-hit) [data-stream-anchor]:not(.zl-search-hit):not(:has(.zl-search-hit)) {
-  opacity: 0.32;
-  transition: opacity var(--motion-fast) var(--motion-ease);
+/* Where a window of the past ends and the reader can scroll on towards now. */
+.zl-past-newer {
+  color: var(--zl-t4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zl-search-hit, .zl-search-hit .zl-user-cell { animation: none; }
 }

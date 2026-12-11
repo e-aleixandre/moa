@@ -6,8 +6,8 @@
 // every project). Both end the same way: a message id the reader wants to see.
 // requestMessageJump hands that id to the conversation stream that owns it
 // (useMessageJump in stream-message-jump.js), which scrolls to it if it is
-// rendered, loads earlier pages if it is not, and otherwise opens the context
-// sheet — a result is never a dead click.
+// rendered and otherwise loads the transcript around it into the stream
+// (history-window.js) — a result is never a dead click.
 
 import { api } from './api.js';
 import { store, setState } from './store.js';
@@ -87,6 +87,19 @@ export function highlightRanges(text, terms) {
   return merged;
 }
 
+// cleanSnippet is an excerpt as a reader scans it: one line of words, without
+// the escaped breaks a tool's JSON leaves behind or the markdown marks that
+// only mean something rendered.
+export function cleanSnippet(text) {
+  return String(text || '')
+    .replace(/\\[nrt]/g, ' ')
+    .replace(/\\"/g, '"')
+    .replace(/\*\*|`+/g, '')
+    .replace(/(^|\s)#{1,6}\s+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 // highlightParts splits text into plain and marked parts for rendering.
 export function highlightParts(text, terms) {
   const s = String(text || '');
@@ -137,10 +150,6 @@ export function searchAllMessages(query, { limit = 20, cwd = '' } = {}) {
   return api('GET', path);
 }
 
-export function messageContext(sessionId, msgId) {
-  return api('GET', `/api/sessions/${encodeURIComponent(sessionId)}/search/around?id=${encodeURIComponent(msgId)}&before=4&after=4`);
-}
-
 // ── The in-conversation search bar (open/closed per session) ───────────────
 
 export function openMessageSearch(sessionId) {
@@ -183,14 +192,6 @@ export function requestMessageJump(sessionId, msgId, { terms = [] } = {}) {
   setState({ messageJump: { sessionId, msgId, terms, seq: jumpSeq, at: Date.now() } });
 }
 
-export function openMessageContext(sessionId, msgId, terms = []) {
-  setState({ messageContext: { sessionId, msgId, terms } });
-}
-
-export function closeMessageContext() {
-  setState({ messageContext: null });
-}
-
 // ── The hit on screen ──────────────────────────────────────────────────────
 // The message the search landed on keeps a quiet mark while the search is
 // open, and its matching words are painted with the CSS Custom Highlight API,
@@ -224,6 +225,7 @@ export function markSearchHit(node, terms = [], { transient = false } = {}) {
   if (!node) return;
   hitNode = node;
   if (transient) setTimeout(() => { if (hitNode === node) clearSearchHit(); }, TRANSIENT_HIT_MS);
+  void node.offsetWidth;
   node.classList.add('zl-search-hit');
   const registry = globalThis.CSS?.highlights;
   const Highlight = globalThis.Highlight;

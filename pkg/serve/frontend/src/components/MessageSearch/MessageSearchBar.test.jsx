@@ -94,7 +94,7 @@ test('typing searches this session once, at a pause, and lists the matches', asy
   const rows = byClass(root, 'msearch-row');
   expect(rows).toHaveLength(2);
   expect(text(byClass(root, 'msearch-count')[0])).toBe('1 / 2');
-  expect(byClass(rows[1], 'msearch-pill').map(text)).toEqual(['before compact']);
+  expect(byClass(rows[1], 'msearch-pill').map(text)).toEqual(['Before compaction']);
   expect(byClass(rows[0], 'msearch-hl').map(text)).toEqual(['currency']);
   expect(byClass(rows[1], 'msearch-hl').map(text)).toEqual(['Currency']);
 });
@@ -142,4 +142,13 @@ test('choosing a match folds the list to the bar; the input or the counter bring
   expect(byClass(root, 'msearch-row')).toHaveLength(0);
   act(() => fire(byClass(root, 'msearch-input')[0], 'click'));
   expect(byClass(root, 'msearch-row')).toHaveLength(2);
+});
+
+test('on a phone the bar offers Cancel until a match is chosen, then Done', async () => {
+  answer({ matches, total: 2, has_more: false });
+  act(() => render(h(MessageSearchBar, { sessionId: 's1', phone: true }), root));
+  await type('currency');
+  expect(text(byClass(root, 'msearch-cancel')[0])).toBe('Cancel');
+  act(() => byClass(root, 'msearch-row')[0].dispatch('click'));
+  expect(text(byClass(root, 'msearch-cancel')[0])).toBe('Done');
 });

@@ -2,9 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preac
 import { bottomScrollTop, followsTail, isAtBottom } from "./stream-scroll-policy.js";
 import { loadOlderHistory, olderHistoryState } from "./history-paging.js";
 import { capturePrependAnchor, nearTranscriptTop, restorePrependAnchor } from "./stream-prepend-anchor.js";
+import { closeHistoryWindow, loadNewerHistory } from "./history-window.js";
 
 export function shouldLoadOlderHistory(el, paging, armed) {
   return armed && nearTranscriptTop(el) && paging.hasMore && !paging.loading;
+}
+
+// nearTranscriptBottom — close enough to the end of a history window to ask
+// for the next page before the reader reaches it.
+export function nearTranscriptBottom(el, threshold = 480) {
+  return !!el && el.scrollHeight - el.scrollTop - el.clientHeight <= Math.max(threshold, el.clientHeight);
 }
 
 export function capturePrependForSession(currentSessionId, sessionId, el) {
@@ -36,6 +43,10 @@ export function useStreamScroll({ session, sessionId, pendingPromptKey: promptKe
   const lastScrollTop = useRef(0);
   const currentSessionId = useRef(sessionId);
   currentSessionId.current = sessionId;
+  // A history window (history-window.js) is the past: the stream never follows
+  // a tail while one is open, and "Latest" is always on offer.
+  const detached = useRef(false);
+  detached.current = !!session?.historyWindow;
   const [showNewBtn, setShowNewBtn] = useState(false);
 
   const scrollToBottomNow = useCallback(() => {
@@ -59,6 +70,12 @@ export function useStreamScroll({ session, sessionId, pendingPromptKey: promptKe
   // Also consulted before every pin, because iOS can move scrollTop under a
   // momentum gesture before it delivers the scroll event.
   const followTail = useCallback((el) => {
+    if (detached.current) {
+      lastScrollTop.current = el.scrollTop;
+      stickToBottom.current = false;
+      setShowNewBtn(true);
+      return false;
+    }
     const following = followsTail(stickToBottom.current, lastScrollTop.current, el.scrollTop, el.scrollHeight, el.clientHeight);
     lastScrollTop.current = el.scrollTop;
     stickToBottom.current = following;
@@ -76,6 +93,7 @@ export function useStreamScroll({ session, sessionId, pendingPromptKey: promptKe
       return;
     }
     followTail(el);
+    if (session?.historyWindow?.hasNewer && nearTranscriptBottom(el)) loadNewerHistory(sessionId);
     const paging = olderHistoryState(session);
     if (!nearTranscriptTop(el)) {
       olderHistoryArmed.current = true;
@@ -138,6 +156,9 @@ export function useStreamScroll({ session, sessionId, pendingPromptKey: promptKe
     if (!el) return undefined;
 
     const snapshot = prependAnchor.current?.sessionId === sessionId ? prependAnchor.current : null;
+    // One snapshot per page: a later version bump (a history window opening
+    // or closing) must not replay it.
+    prependAnchor.current = null;
     const node = restorePrependAnchor(el, snapshot, stickToBottom.current);
     lastScrollTop.current = el.scrollTop;
     if (!node || !snapshot || typeof globalThis.ResizeObserver === "undefined") return undefined;
@@ -179,13 +200,30 @@ export function useStreamScroll({ session, sessionId, pendingPromptKey: promptKe
   }, [scrollToBottomNow, followTail]);
 
   useEffect(() => {
-    if (!promptKey) return;
+    if (!promptKey || detached.current) return;
     stickToBottom.current = true;
     setShowNewBtn(false);
     scrollToBottomNow();
   }, [promptKey, scrollToBottomNow]);
 
   const scrollToBottom = useCallback(() => {
+    if (detached.current) {
+      // Back to the live conversation: the window gives way to the live tail,
+      // which the next layout pins once it is rendered. Held programmatic so
+      // the swap's clamped scrollTop is not read as the reader moving up.
+      programmaticScroll.current = true;
+      detached.current = false;
+      stickToBottom.current = true;
+      setShowNewBtn(false);
+      closeHistoryWindow(currentSessionId.current);
+      const settle = () => {
+        scrollToBottomNow();
+        requestAnimationFrame(() => { programmaticScroll.current = false; });
+      };
+      if (typeof globalThis.requestAnimationFrame === "function") globalThis.requestAnimationFrame(settle);
+      else queueMicrotask(settle);
+      return;
+    }
     stickToBottom.current = true;
     scrollToBottomNow();
     setShowNewBtn(false);

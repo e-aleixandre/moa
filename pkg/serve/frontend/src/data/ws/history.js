@@ -110,6 +110,9 @@ export function normalizeHistory(raw, liveSubagents = []) {
             subagentJobId: tr?.custom?.subagent_job_id || undefined,
             // Who answered an ask_user, as recorded by the server.
             askResponder: tr?.custom?.ask_responder || undefined,
+            // The result's own id: a search finds an ask_user answer by it,
+            // and the row that draws the answer is this one.
+            _result_msg_id: tr?.msg_id || undefined,
             // The acknowledgement of an asynchronous ask_user: posted, not answered.
             openQuestionId: tr?.custom?.question_state === 'open' ? tr.custom.question_id : undefined,
             // The diffs an apply_patch actually wrote, as its result recorded them.

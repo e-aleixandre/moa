@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { ChevronRight, FileText, Pencil, Scissors } from "lucide-preact";
-import { clockHHMM } from "../../data/util/clock.js";
+import { clockDayLabel, clockHHMM } from "../../data/util/clock.js";
 import { fmtTokens } from "../../data/util/format.js";
 import "./CompactionCard.css";
 
@@ -17,9 +17,12 @@ export function compactionSummaryPreview(summary, limit = COMPACTION_SUMMARY_PRE
 // so it is scaled here like every other timestamp in the UI.
 // Through clockHHMM, the 24-hour clock the rest of the transcript prints: left
 // to the locale it read "09:07 PM" two lines under a waypoint saying "21:08".
-export function compactionClock(timestampSeconds) {
+// A compaction from another day carries the day too: a search can land the
+// reader weeks back, where an hour alone places nothing.
+export function compactionClock(timestampSeconds, now = Date.now()) {
   if (!Number.isFinite(timestampSeconds) || timestampSeconds <= 0) return "";
-  return clockHHMM(timestampSeconds);
+  const day = clockDayLabel(timestampSeconds, now);
+  return day ? `${day} · ${clockHHMM(timestampSeconds)}` : clockHHMM(timestampSeconds);
 }
 
 function FileList({ title, files, Icon }) {

@@ -17,5 +17,12 @@ test("short compaction summaries do not expose a redundant expansion", () => {
 // the locale and read "09:07 PM" beside a waypoint saying "21:08".
 test("the compaction clock is the transcript's 24-hour clock", () => {
   const t = new Date(2026, 8, 22, 21, 7).getTime() / 1000;
-  expect(compactionClock(t)).toBe("21:07");
+  expect(compactionClock(t, new Date(2026, 8, 22, 23, 0).getTime())).toBe("21:07");
+});
+
+test("a compaction from another day names the day before the hour", () => {
+  const t = new Date(2026, 8, 22, 21, 7).getTime() / 1000;
+  const label = compactionClock(t, new Date(2026, 8, 30, 9, 0).getTime());
+  expect(label).toMatch(/22/);
+  expect(label.endsWith(" · 21:07")).toBe(true);
 });

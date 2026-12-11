@@ -1398,6 +1398,8 @@ Beyond the per-session WebSocket, Serve exposes a few global read/write endpoint
 | `GET /api/share/destinations` | Where a native app's share sheet can drop something: owners first, then the 50 most recent conversations |
 | `POST /api/sessions/{id}/branch` · `GET /api/sessions/{id}/branches` | [Rewind](#rewind) to a point (`{"entry_id", "before"?}`) and list the points that have branches |
 | `GET /api/sessions/{id}/history?before={msg_id}&limit={n}` | Chronological, lossless display-history page before a message ID; the page size is an objective and can grow to keep tool calls with their results |
+| `GET /api/sessions/{id}/history?around={msg_id}&limit={n}` | A window of about `n` messages centred on a message ID (a search result), from the whole transcript including what precedes compactions; returns `next_before`/`has_more` and `next_after`/`has_newer`. `before`, `after` and `around` are exclusive (400); an ID off the current branch is 410 |
+| `GET /api/sessions/{id}/history?after={msg_id}&limit={n}` | The next page after a message ID, towards the tail; `has_newer` is false once it reaches it |
 | `GET /api/model-preferences` · `PATCH /api/model-preferences` | Read or pin/unpin models in the owner's global preferences |
 | `GET /api/compact-strategy` · `PATCH /api/compact-strategy` | Read or set what the agent gets before an automatic compaction (`plain`, `notify`, `prepare`) |
 | `GET /api/compact-model` · `PATCH /api/compact-model` | Read or set the model that writes compaction summaries (`session`, or a model spec). Only models whose provider has a usable credential are offered, and an unknown spec is rejected on the spot |

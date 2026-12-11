@@ -1,5 +1,5 @@
 import { Fragment } from "preact";
-import { useRef, useLayoutEffect, useCallback, useState } from "preact/hooks";
+import { useRef, useLayoutEffect, useCallback, useEffect, useState } from "preact/hooks";
 import { ArrowDown, ListRestart, Scissors } from "lucide-preact";
 import {
   UserWaypoint,
@@ -56,6 +56,7 @@ import {
 import { useUnreadVisit, landingOffset } from "../../data/stream-unread.js";
 import { findMessageNode, useMessageJump } from "../../data/stream-message-jump.js";
 import { markSearchHit, requestMessageJump } from "../../data/message-search.js";
+import { closeHistoryWindow, newSinceWindow } from "../../data/history-window.js";
 import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
 import "./search-hit.css";
@@ -339,10 +340,13 @@ export function ConversationStream({
       ? lastMsg.streamingResult.length
       : 0;
   const searchOpen = useStore((st) => st.messageSearch?.sessionId === session?.id);
+  // Reading the past (data/history-window.js): `session` is then the window
+  // streamSession drew, and nothing live is drawn below it.
+  const pastWindow = session?.historyWindow || null;
   const { containerRef, contentRef, setScrollEl, checkScroll, scrollToBottom, placeReadAnchor, showNewBtn, stickToBottom } = useStreamScroll({
     session,
     sessionId: session?.id,
-    pendingPromptKey: pendingPromptKey(session),
+    pendingPromptKey: pastWindow ? "" : pendingPromptKey(session),
     onScrollEl,
     followSignals: [
       blocks.length,
@@ -396,7 +400,7 @@ export function ConversationStream({
   // keeps a quiet mark, with its matching words painted, while the search is
   // open. The landing clears the search bar and its results when they float
   // over this transcript, so the message is never drawn underneath them.
-  const landOnMessage = useCallback((node, { smooth = true, terms = null } = {}) => {
+  const landOnMessage = useCallback((node, { smooth = true, terms = null, center = false } = {}) => {
     const el = containerRef.current;
     if (!el || !node) return;
     const frame = el.getBoundingClientRect();
@@ -406,15 +410,29 @@ export function ConversationStream({
     if (cover && cover.left < frame.right && cover.right > frame.left) {
       offset = Math.max(offset, cover.bottom - frame.top + READ_ANCHOR_MARGIN * 2);
     }
+    // A search result is centred in what is left of the screen, so what led
+    // to it and what followed are both in view; one taller than that starts
+    // at the top.
+    if (center) {
+      const below = typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(el).paddingBottom) || 0 : 0;
+      const room = frame.height - offset - below;
+      const height = node.getBoundingClientRect().height;
+      if (height < room) offset += (room - height) / 2;
+    }
     stickToBottom.current = false;
     const top = el.scrollTop + node.getBoundingClientRect().top - frame.top - offset;
     el.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
     if (!smooth) settleReadAnchor(el, contentRef.current, node, (target) => placeReadAnchor(target, offset));
+    // A search hit lights with its own mark (search-hit.css); anything else
+    // flashes once like the unread landing it shares.
+    if (terms) {
+      markSearchHit(node, terms, { transient: store.get().messageSearch?.sessionId !== session?.id });
+      return;
+    }
     node.classList.remove("zl-unread-flash");
     void node.offsetWidth;
     node.classList.add("zl-unread-flash");
     node.addEventListener("animationend", () => node.classList.remove("zl-unread-flash"), { once: true });
-    if (terms) markSearchHit(node, terms, { transient: store.get().messageSearch?.sessionId !== session?.id });
   }, [placeReadAnchor, session?.id]);
   // A summary line takes the reader to its message, and lights it once. One
   // that is not rendered yet goes through the same jump a search result does.
@@ -425,6 +443,12 @@ export function ConversationStream({
     else requestMessageJump(session?.id, msgId);
   }, [blocks, session?.messages, session?.id, landOnMessage]);
   useMessageJump({ session, blocks, contentRef, land: landOnMessage });
+  // A window belongs to the visit that opened it: leaving the conversation
+  // brings it back live next time.
+  useEffect(() => {
+    const id = session?.id;
+    return () => closeHistoryWindow(id);
+  }, [session?.id]);
 
   const divider = unreadVisit.divider;
   const dividerNode = divider && (
@@ -437,6 +461,7 @@ export function ConversationStream({
       onJump={jumpToMessage}
     />
   );
+  const newCount = pastWindow ? newSinceWindow(session) : unreadVisit.unreadCount;
   const frameRef = useRef(null);
   const [phone, setPhone] = useState(false);
   useLayoutEffect(() => {
@@ -457,7 +482,8 @@ export function ConversationStream({
         ref={setScrollEl}
         onScroll={(event) => {
           checkScroll(event);
-          unreadVisit.onScroll();
+          // The past is not news: reading it moves no read cursor.
+          if (!pastWindow) unreadVisit.onScroll();
         }}
       >
         <div ref={contentRef}>
@@ -470,14 +496,20 @@ export function ConversationStream({
             </div>
             </Fragment>
           ))}
-          <ProviderErrorAction session={session} />
-          {tail}
-          <QueuedTail
-            queue={session?.pendingSteers}
-            onBringBack={() => recallQueuedSteers(session?.id)}
-            onRedirect={() => redirectQueuedSteers(session?.id)}
-          />
-          {historyHydrationTailVisible(session) && (
+          {pastWindow ? (
+            <div class="zl-sys zl-past-newer" aria-hidden="true">{pastWindow.loadingNewer ? "Loading newer messages…" : "Newer messages…"}</div>
+          ) : (
+            <>
+              <ProviderErrorAction session={session} />
+              {tail}
+              <QueuedTail
+                queue={session?.pendingSteers}
+                onBringBack={() => recallQueuedSteers(session?.id)}
+                onRedirect={() => redirectQueuedSteers(session?.id)}
+              />
+            </>
+          )}
+          {!pastWindow && historyHydrationTailVisible(session) && (
             <HistoryHydrationTail
               hasCachedTranscript={(session.messages || []).length > 0}
               stale={session.historyStale}
@@ -487,17 +519,18 @@ export function ConversationStream({
         </div>
       </div>
 
-      {showNewBtn && !searchOpen && (
-        // Hidden while this conversation is being searched: on a phone it would
-        // cover the highlighted message. It shows whenever the reader is above the bottom, new content or
-        // not, so it names where it goes rather than promising news.
+      {(pastWindow || (showNewBtn && !searchOpen)) && (
+        // It shows whenever the reader is above the bottom, new content or
+        // not, so it names where it goes rather than promising news. While
+        // this conversation is searched it stays out of the way of the hit,
+        // unless the reader is in the past: then it is the way back, always.
         <button
-          class={`zl-transcript-new${unreadVisit.unreadCount ? " has-new" : ""}`}
+          class={`zl-transcript-new${newCount ? " has-new" : ""}`}
           onClick={scrollToBottom}
-          aria-label={unreadVisit.unreadCount ? `Jump to the latest message, ${unreadVisit.unreadCount} new` : "Scroll to the latest message"}
+          aria-label={newCount ? `Jump to the latest message, ${newCount} new` : "Scroll to the latest message"}
         >
           <ArrowDown size={16} aria-hidden="true" />
-          {unreadVisit.unreadCount ? `${unreadVisit.unreadCount} new` : "Latest"}
+          {newCount ? `${newCount} new` : "Latest"}
         </button>
       )}
     </div>

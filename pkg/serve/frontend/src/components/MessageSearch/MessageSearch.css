@@ -1,45 +1,52 @@
 /* MessageSearch — the in-conversation search (MessageSearchBar.jsx).
 
-   Desktop: a thin floating bar under the conversation's head, and under it the
-   matches, both on the sheet surface the palette uses — lit from their own rim,
-   floating over the transcript rather than pushing it down. Phone: the bar
-   takes the header's place, inset like its capsules, and the matches hang
-   under it edge to edge. */
+   Desktop: one floating panel under the conversation's head, at the right
+   where the search was opened — the bar on top, the matches under it, on the
+   sheet surface the palette uses. Phone: the bar takes the header's place as
+   a capsule with Cancel/Done beside it, and the matches hang under it edge to
+   edge. The chosen match is told apart by a raised neutral surface and the
+   type, never by a coloured edge. */
 
 .msearch {
   position: absolute;
-  top: 56px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(600px, calc(100% - 48px));
+  top: 60px;
+  right: 16px;
+  width: min(520px, calc(100% - 32px));
   z-index: 6;
   display: flex;
   flex-direction: column;
-  gap: 8px;
   font-family: var(--font);
   color: var(--zl-t1);
-  animation: msearch-in var(--motion-fast) var(--motion-ease);
-}
-@keyframes msearch-in {
-  from { opacity: 0; transform: translate(-50%, calc(-1 * var(--motion-rise))); }
-}
-
-.msearch-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 48px;
-  padding: 0 8px 0 14px;
   background: var(--zl-sheet);
   border-radius: var(--zl-r-lg);
   box-shadow: var(--zl-rim-2), var(--zl-shadow-pop);
+  overflow: hidden;
+  animation: msearch-in var(--motion-fast) var(--motion-ease);
 }
-.msearch-bar:focus-within { box-shadow: 0 0 0 1px var(--zl-accent-line), var(--zl-shadow-pop); }
-.msearch-glass { color: var(--zl-accent); flex: none; }
+@keyframes msearch-in {
+  from { opacity: 0; transform: translateY(calc(-1 * var(--motion-rise))); }
+}
+
+.msearch-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.msearch-bar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  padding: 0 8px 0 14px;
+}
+.msearch-glass { color: var(--zl-t3); flex: none; }
+.msearch-bar:focus-within .msearch-glass { color: var(--zl-t2); }
 .msearch-input {
   flex: 1;
   min-width: 0;
-  margin-left: 4px;
+  margin-left: 6px;
   background: transparent;
   border: 0;
   outline: none;
@@ -53,80 +60,94 @@
 .msearch-count {
   flex: none;
   padding: 0 6px;
-  font-family: var(--mono);
-  font-size: var(--zl-fs-meta);
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--zl-t3);
   white-space: nowrap;
+  cursor: default;
 }
 .msearch-count.is-busy { opacity: 0.5; }
-.msearch-sep { width: 1px; height: 20px; background: var(--zl-line); flex: none; margin: 0 2px; }
+.msearch-sep { width: 1px; height: 18px; background: var(--zl-line-2); flex: none; margin: 0 4px; }
 .msearch-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   flex: none;
   border: 0;
-  border-radius: var(--zl-r-md);
+  border-radius: var(--zl-r-sm);
   background: transparent;
   color: var(--zl-t3);
   cursor: pointer;
 }
-.msearch-btn:hover:not(:disabled) { background: var(--zl-hi); color: var(--zl-t1); }
+@media (hover: hover) {
+  .msearch-btn:hover:not(:disabled) { background: var(--zl-hi); color: var(--zl-t1); }
+}
 .msearch-btn:disabled { opacity: 0.35; cursor: default; }
+.msearch-esc {
+  flex: none;
+  height: 24px;
+  margin-left: 6px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--zl-r-sm);
+  background: var(--zl-control);
+  color: var(--zl-t3);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.msearch-esc:hover { color: var(--zl-t1); }
 .msearch-btn:focus-visible,
-.msearch-cancel:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 1px; }
+.msearch-esc:focus-visible,
+.msearch-cancel:focus-visible { outline: 2px solid var(--focus-ring, var(--zl-accent)); outline-offset: 1px; }
 
 /* ── matches ──────────────────────────────────────────────────────────── */
 .msearch-pop {
-  max-height: min(340px, 46vh);
+  max-height: min(360px, 48vh);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px;
-  background: var(--zl-sheet);
-  border-radius: var(--zl-r-lg);
-  box-shadow: var(--zl-rim-2), var(--zl-shadow-pop);
+  box-shadow: inset 0 1px 0 var(--zl-line);
   scrollbar-width: thin;
   scrollbar-color: var(--zl-line-2) transparent;
 }
 .msearch-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 14px;
+  gap: 3px;
+  padding: 9px 12px;
   border-radius: var(--zl-r-md);
   cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .msearch-row.is-active {
-  background: var(--zl-raised);
-  box-shadow: inset 2px 0 0 var(--zl-accent), var(--zl-rim);
+  background: var(--zl-control);
+  box-shadow: var(--zl-rim);
 }
 .msearch-meta {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   min-width: 0;
   font-size: var(--zl-fs-meta);
   line-height: 16px;
 }
 .msearch-who { color: var(--zl-t2); font-weight: 600; white-space: nowrap; }
+.msearch-row.is-active .msearch-who { color: var(--zl-t1); }
 .msearch-when { color: var(--zl-t4); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.msearch-row.is-active .msearch-when { color: var(--zl-accent); }
+.msearch-row.is-active .msearch-when { color: var(--zl-t3); }
 .msearch-pill {
-  padding: 1px 8px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--zl-line-2);
-  color: var(--zl-t3);
-  font-size: 11px;
-  line-height: 15px;
+  color: var(--zl-t4);
   white-space: nowrap;
 }
 .msearch-snippet {
-  font-size: var(--zl-fs-body);
-  line-height: 20px;
-  color: var(--zl-t2);
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--zl-t3);
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -138,7 +159,7 @@
   background: rgba(250, 179, 135, 0.16);
   color: var(--zl-peach);
   border-radius: 3px;
-  padding: 0 2px;
+  padding: 0 1px;
 }
 .msearch-note {
   padding: 12px 14px;
@@ -149,7 +170,7 @@
   display: flex;
   justify-content: space-between;
   margin-top: 4px;
-  padding: 8px 14px 4px;
+  padding: 8px 12px 4px;
   box-shadow: inset 0 1px 0 var(--zl-line);
   font-size: var(--zl-fs-meta);
   color: var(--zl-t4);
@@ -162,30 +183,30 @@
   top: 0;
   left: 0;
   right: 0;
-  padding: calc(10px + var(--shell-top)) 12px 0;
-  background: var(--zl-canvas);
   width: auto;
-  transform: none;
-  gap: 0;
-  animation-name: msearch-in-phone;
+  padding: calc(8px + var(--shell-top)) 12px 8px;
+  background: var(--zl-canvas);
+  border-radius: 0;
+  box-shadow: 0 1px 0 var(--zl-line);
+  overflow: visible;
 }
-@keyframes msearch-in-phone {
-  from { opacity: 0; transform: translateY(calc(-1 * var(--motion-rise))); }
-}
+.msearch.is-phone .msearch-head { gap: 4px; }
 .msearch.is-phone .msearch-bar {
-  height: 52px;
-  gap: 2px;
-  padding: 0 4px 0 14px;
+  height: 44px;
+  gap: 0;
+  padding: 0 2px 0 12px;
+  background: var(--zl-sheet);
   border-radius: var(--zl-r-lg);
+  box-shadow: var(--zl-rim-2);
 }
-.msearch.is-phone .msearch-btn { width: 40px; height: 44px; }
+.msearch.is-phone .msearch-btn { width: 36px; height: 44px; }
 .msearch-cancel {
   flex: none;
   height: 44px;
-  padding: 0 10px;
+  padding: 0 6px 0 8px;
   border: 0;
   background: transparent;
-  color: var(--zl-accent);
+  color: var(--zl-t1);
   font-family: var(--font);
   font-size: var(--zl-fs-title);
   font-weight: 500;
@@ -194,56 +215,32 @@
 /* The matches hang under the bar edge to edge: a list to thumb through, not a
    floating card that leaves slivers of transcript at its sides. */
 .msearch.is-phone .msearch-pop {
-  margin: 10px -12px 0;
-  max-height: 48vh;
+  margin: 8px -12px -8px;
+  max-height: 58vh;
   padding: 0;
-  border-radius: 0;
+  background: var(--zl-canvas);
   box-shadow: inset 0 1px 0 var(--zl-line), 0 1px 0 var(--zl-line), var(--zl-shadow-pop);
 }
 .msearch.is-phone .msearch-row {
-  padding: 12px 18px;
+  gap: 4px;
+  padding: 13px 18px 14px;
   min-height: 48px;
   border-radius: 0;
   box-shadow: inset 0 -1px 0 var(--zl-line);
 }
 .msearch.is-phone .msearch-row.is-active {
-  box-shadow: inset 3px 0 0 var(--zl-accent), inset 0 -1px 0 var(--zl-line);
+  background: var(--zl-raised);
+  box-shadow: inset 0 -1px 0 var(--zl-line);
 }
+.msearch.is-phone .msearch-meta { font-size: 14px; line-height: 18px; }
+.msearch.is-phone .msearch-when { margin-left: auto; padding-left: 12px; }
 .msearch.is-phone .msearch-snippet {
-  font-size: var(--zl-fs-title);
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--zl-t2);
 }
-.msearch.is-phone .msearch-meta { font-size: 13px; }
+.msearch.is-phone .msearch-row.is-active .msearch-snippet { color: var(--zl-t1); }
 
 @media (prefers-reduced-motion: reduce) {
-  .msearch, .msearch.is-phone { animation: none; }
-}
-
-/* ── context sheet (MessageContextSheet.jsx) ──────────────────────────── */
-.mctx {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: min(70vh, 640px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.mctx-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: var(--zl-r-md);
-  color: var(--zl-t3);
-}
-.mctx-item.is-target {
-  color: var(--zl-t1);
-  background: var(--zl-accent-dim);
-  box-shadow: inset 3px 0 0 var(--zl-accent);
-}
-.mctx-text {
-  font-size: var(--zl-fs-body);
-  line-height: 21px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  .msearch { animation: none; }
 }

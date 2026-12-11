@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
 import { store, setState } from './store.js';
 import {
-  foldWithMap, highlightParts, highlightRanges, isMessageSearchShortcut, openMessageSearch,
+  cleanSnippet, foldWithMap, highlightParts, highlightRanges, isMessageSearchShortcut, openMessageSearch,
   closeMessageSearch, queryTerms, requestMessageJump, searchWhen, __resetMessageSearchForTests,
 } from './message-search.js';
 
 afterEach(() => {
-  setState({ messageSearch: null, messageJump: null, messageContext: null });
+  setState({ messageSearch: null, messageJump: null });
   __resetMessageSearchForTests();
 });
 
@@ -63,4 +63,9 @@ test('the search is opened per conversation and every jump is a new request', ()
   requestMessageJump('s1', 'm1');
   expect(store.get().messageJump.seq).toBeGreaterThan(first.seq);
   expect(first).toMatchObject({ sessionId: 's1', msgId: 'm1', terms: ['x'] });
+});
+
+test('snippets read as one line of words, without escaped breaks or markdown marks', () => {
+  expect(cleanSnippet('**Fixed** the `formatAmount`\\n## Notes\\tdone')).toBe('Fixed the formatAmount Notes done');
+  expect(cleanSnippet('unos segundos de \\"vacío\\"')).toBe('unos segundos de "vacío"');
 });

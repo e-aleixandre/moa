@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { ChevronLeft, ChevronRight, Search, X } from "lucide-preact";
+import { ChevronLeft, ChevronRight, Search } from "lucide-preact";
 import {
   MIN_QUERY_CHARS, SEARCH_DEBOUNCE_MS, clearSearchHit, closeMessageSearch, queryTerms,
   requestMessageJump, searchSessionMessages, searchWhen,
@@ -33,6 +33,8 @@ export function MessageSearchBar({ sessionId, agentName = "moa", phone = false, 
   const [result, setResult] = useState({ status: "idle", matches: [], total: 0, query: "" });
   const [active, setActive] = useState(0);
   const [listOpen, setListOpen] = useState(true);
+  // Once the reader has gone to a match, closing leaves them there: Done.
+  const [landed, setLanded] = useState(false);
   const inputRef = useRef(null);
   const rootRef = useRef(null);
   const listRef = useRef(null);
@@ -106,6 +108,7 @@ export function MessageSearchBar({ sessionId, agentName = "moa", phone = false, 
     setActive(index);
     // Choosing a message hands the screen to it: only the bar stays.
     setListOpen(false);
+    setLanded(true);
     requestMessageJump(sessionId, match.id, { terms: queryTerms(result.query) });
   }, [matches, sessionId, result.query]);
 
@@ -148,42 +151,43 @@ export function MessageSearchBar({ sessionId, agentName = "moa", phone = false, 
       role="search"
       aria-label="Search this conversation"
     >
-      <div class="msearch-bar">
-        <Search class="msearch-glass" size={phone ? 18 : 16} aria-hidden="true" />
-        <input
-          ref={inputRef}
-          class="msearch-input"
-          type="search"
-          enterkeyhint="search"
-          autocomplete="off" autocapitalize="off" spellcheck={false}
-          placeholder="Search this conversation"
-          aria-label="Search this conversation"
-          role="combobox"
-          aria-expanded={showList}
-          aria-controls="msearch-results"
-          aria-activedescendant={showList && matches.length ? `msearch-row-${active}` : undefined}
-          value={query}
-          onInput={(e) => { setQuery(e.currentTarget.value); setListOpen(true); }}
-          onClick={() => setListOpen(true)}
-          onFocus={() => setListOpen(true)}
-          onKeyDown={onKeyDown}
-        />
-        <span class={`msearch-count${result.status === "loading" ? " is-busy" : ""}`} aria-live="polite" onClick={() => setListOpen(true)}>
-          {result.status === "done" && !matches.length ? "No matches" : counter}
-        </span>
-        <span class="msearch-sep" aria-hidden="true" />
-        <button type="button" class="msearch-btn" onClick={() => step(-1)} disabled={!matches.length} aria-label="Previous match" title="Previous match (⇧↵)">
-          <ChevronLeft size={phone ? 18 : 16} aria-hidden="true" />
-        </button>
-        <button type="button" class="msearch-btn" onClick={() => step(1)} disabled={!matches.length} aria-label="Next match" title="Next match">
-          <ChevronRight size={phone ? 18 : 16} aria-hidden="true" />
-        </button>
-        {phone ? (
-          <button type="button" class="msearch-cancel" onClick={close}>Cancel</button>
-        ) : (
-          <button type="button" class="msearch-btn" onClick={close} aria-label="Close search" title="Close (esc)">
-            <X size={16} aria-hidden="true" />
+      <div class="msearch-head">
+        <div class="msearch-bar">
+          <Search class="msearch-glass" size={phone ? 18 : 16} aria-hidden="true" />
+          <input
+            ref={inputRef}
+            class="msearch-input"
+            type="search"
+            enterkeyhint="search"
+            autocomplete="off" autocapitalize="off" spellcheck={false}
+            placeholder="Search this conversation"
+            aria-label="Search this conversation"
+            role="combobox"
+            aria-expanded={showList}
+            aria-controls="msearch-results"
+            aria-activedescendant={showList && matches.length ? `msearch-row-${active}` : undefined}
+            value={query}
+            onInput={(e) => { setQuery(e.currentTarget.value); setListOpen(true); }}
+            onClick={() => setListOpen(true)}
+            onFocus={() => setListOpen(true)}
+            onKeyDown={onKeyDown}
+          />
+          <span class={`msearch-count${result.status === "loading" ? " is-busy" : ""}`} aria-live="polite" onClick={() => setListOpen(true)}>
+            {result.status === "done" && !matches.length ? "No matches" : counter}
+          </span>
+          <span class="msearch-sep" aria-hidden="true" />
+          <button type="button" class="msearch-btn" onClick={() => step(-1)} disabled={!matches.length} aria-label="Previous match" title="Previous match (⇧↵)">
+            <ChevronLeft size={phone ? 18 : 16} aria-hidden="true" />
           </button>
+          <button type="button" class="msearch-btn" onClick={() => step(1)} disabled={!matches.length} aria-label="Next match" title="Next match (↵)">
+            <ChevronRight size={phone ? 18 : 16} aria-hidden="true" />
+          </button>
+          {!phone && (
+            <button type="button" class="msearch-esc" onClick={close} aria-label="Close search" title="Close (esc)">Esc</button>
+          )}
+        </div>
+        {phone && (
+          <button type="button" class="msearch-cancel" onClick={close}>{landed ? "Done" : "Cancel"}</button>
         )}
       </div>
 
@@ -206,8 +210,8 @@ export function MessageSearchBar({ sessionId, agentName = "moa", phone = false, 
             >
               <div class="msearch-meta">
                 <span class="msearch-who">{resultAuthor(m, agentName)}</span>
+                {m.before_compact && <span class="msearch-pill">Before compaction</span>}
                 <span class="msearch-when">{searchWhen(m.timestamp)}</span>
-                {m.before_compact && <span class="msearch-pill">before compact</span>}
               </div>
               <div class="msearch-snippet"><SearchSnippet text={m.snippet} terms={terms} /></div>
             </div>

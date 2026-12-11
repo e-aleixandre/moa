@@ -29,6 +29,7 @@ import { useSessionTasksStatus } from "../../components/Tasks/useSessionTasksSta
 import { useStore } from "../../hooks/useStore.js";
 import { usePresence } from "../../hooks/usePresence.js";
 import { projectStream, selectLiveTrayAgents } from "../../data/stream-model.js";
+import { streamSession } from "../../data/history-window.js";
 import { rosterSessions } from "../../data/roster.js";
 import { openPersistedSubagent, openBashJob, configureSession, setSessionFast, daybreakSelectorProps, stopRun } from "../../data/session-actions.js";
 import { matchSelectedModel } from "../../data/selectors.js";
@@ -338,7 +339,11 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
     );
   }
 
-  const blocks = projectStream(session);
+  // While the reader is in the past, the stream draws the window, not the live tail.
+
+  const streamView = streamSession(session);
+
+  const blocks = projectStream(streamView);
   const dotState = sessionDisplayDotState(session);
   const thinking = session.thinking === "none" ? "off" : (session.thinking || "off");
   const blocking = (session.untrustedMcp || session.pendingPerm || session.pendingAsk || session.pendingSecrets?.length > 0) ? (
@@ -498,7 +503,7 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
       )}
     >
       <Stream
-        session={session}
+        session={streamView}
         blocks={blocks}
       />
     </Pane>

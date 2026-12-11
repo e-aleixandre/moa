@@ -39,7 +39,33 @@ function prependDeduped(page, current) {
   return [...page.filter(message => !message?._msg_id || !seen.has(message._msg_id)), ...current];
 }
 
+// While a history window is open (history-window.js) the reader is scrolling
+// up from it, so the page comes before the window, not before the live tail.
+async function loadOlderWindow(id, beforePrepend) {
+  const w = store.get().sessions[id]?.historyWindow;
+  if (!w || w.loadingOlder || !w.hasMore || !w.nextBefore) return false;
+  const epoch = w.epoch;
+  updateSession(id, { historyWindow: { ...w, loadingOlder: true } });
+  try {
+    const result = await api('GET', `/api/sessions/${id}/history?before=${encodeURIComponent(w.nextBefore)}&limit=${PAGE_SIZE}`);
+    const now = store.get().sessions[id]?.historyWindow;
+    if (!now || now.epoch !== epoch) return false;
+    const messages = settleFreshMarkers(prependDeduped(normalizeHistory(result.messages || []), now.messages));
+    beforePrepend?.();
+    updateSession(id, { historyWindow: {
+      ...now, messages, nextBefore: result.next_before || '', hasMore: !!result.has_more,
+      loadingOlder: false, prependVersion: now.prependVersion + 1,
+    } });
+    return true;
+  } catch {
+    const now = store.get().sessions[id]?.historyWindow;
+    if (now && now.epoch === epoch) updateSession(id, { historyWindow: { ...now, loadingOlder: false } });
+    return false;
+  }
+}
+
 export async function loadOlderHistory(id, beforePrepend) {
+  if (store.get().sessions[id]?.historyWindow) return loadOlderWindow(id, beforePrepend);
   const session = store.get().sessions[id];
   const paging = stateFor(session);
   if (!session || paging.loading || !paging.hasMore || !paging.before) return false;

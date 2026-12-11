@@ -12,20 +12,40 @@ import (
 
 const (
 	defaultHistoryPageSize = 50
-	maxHistoryPageSize     = 100
+	// maxHistoryPageSize matches the init tail, so a jump can load a window
+	// as large as the one a session opens with.
+	maxHistoryPageSize = initHistoryMaxMessages
 )
 
 type historyResponse struct {
 	Messages   []core.AgentMessage `json:"messages"`
 	NextBefore string              `json:"next_before,omitempty"`
 	HasMore    bool                `json:"has_more"`
+	// Set by ?around= and ?after=, the windows that do not reach the tail.
+	NextAfter string `json:"next_after,omitempty"`
+	HasNewer  bool   `json:"has_newer"`
 }
 
-// handleHistory returns chronological display history in backwards pages. Page
-// size is an objective: a page may grow to keep an assistant and its contiguous
+// handleHistory returns chronological display history in pages. Without a
+// cursor, or with ?before=, it pages backwards from the tail; ?around= is a
+// window centred on one message (a search result the client jumps to) and
+// ?after= pages forwards from such a window back towards the tail. Page size
+// is an objective: a page may grow to keep an assistant and its contiguous
 // tool results together, but remains bounded for mobile clients.
 func handleHistory(m *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		before, after, around := query.Get("before"), query.Get("after"), query.Get("around")
+		cursors := 0
+		for _, c := range []string{before, after, around} {
+			if c != "" {
+				cursors++
+			}
+		}
+		if cursors > 1 {
+			http.Error(w, "use only one of before, after and around", http.StatusBadRequest)
+			return
+		}
 		limit := defaultHistoryPageSize
 		if raw := r.URL.Query().Get("limit"); raw != "" {
 			value, err := strconv.Atoi(raw)
@@ -44,12 +64,24 @@ func handleHistory(m *Manager) http.HandlerFunc {
 			http.Error(w, "history unavailable", http.StatusConflict)
 			return
 		}
-		page, nextBefore, hasMore, ok := historyPage(messages, r.URL.Query().Get("before"), limit)
+		var res historyResponse
+		ok := true
+		switch {
+		case around != "":
+			res, ok = historyAround(messages, around, limit)
+		case after != "":
+			res, ok = historyAfter(messages, after, limit)
+		default:
+			res.Messages, res.NextBefore, res.HasMore, ok = historyPage(messages, before, limit)
+		}
 		if !ok {
 			http.Error(w, "history anchor is no longer on this branch", http.StatusGone)
 			return
 		}
-		writeJSON(w, http.StatusOK, historyResponse{Messages: page, NextBefore: nextBefore, HasMore: hasMore})
+		if res.Messages == nil {
+			res.Messages = []core.AgentMessage{}
+		}
+		writeJSON(w, http.StatusOK, res)
 	}
 }
 
@@ -97,4 +129,72 @@ func historyPage(messages []core.AgentMessage, before string, limit int) ([]core
 		return page, "", false, true
 	}
 	return page, page[0].MsgID, true, true
+}
+
+func historyIndex(messages []core.AgentMessage, id string) int {
+	for i := range messages {
+		if messages[i].MsgID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// historyPageEnd extends a region's upper boundary over the tool results that
+// answer the assistant just inside it, so a window never ends between a call
+// and its results.
+func historyPageEnd(messages []core.AgentMessage, end int) int {
+	for end < len(messages) && messages[end].Role == "tool_result" {
+		end++
+	}
+	return end
+}
+
+// historyWindow bounds messages[start:end] and reports the cursors on both
+// sides of what it kept.
+func historyWindow(messages []core.AgentMessage, start, end int) historyResponse {
+	page := boundedHistoryRange(messages[start:end])
+	res := historyResponse{Messages: page}
+	if len(page) == 0 {
+		return res
+	}
+	if start > 0 && page[0].MsgID != "" {
+		res.NextBefore, res.HasMore = page[0].MsgID, true
+	}
+	if last := page[len(page)-1]; start+len(page) < len(messages) && last.MsgID != "" {
+		res.NextAfter, res.HasNewer = last.MsgID, true
+	}
+	return res
+}
+
+// historyAround returns about limit messages with id in the middle: half
+// before it, the rest from it on. When the aggregate bound would cut the
+// window before reaching id (a run of huge messages above it), the window
+// starts at id instead, so the message asked for is always in it.
+func historyAround(messages []core.AgentMessage, id string, limit int) (historyResponse, bool) {
+	target := historyIndex(messages, id)
+	if target < 0 {
+		return historyResponse{}, false
+	}
+	start := historyPageStart(messages, target+1, max(0, target-limit/2))
+	end := historyPageEnd(messages, min(len(messages), max(target+1, start+limit)))
+	res := historyWindow(messages, start, end)
+	if start+len(res.Messages) <= target {
+		start = historyPageStart(messages, target+1, target)
+		res = historyWindow(messages, start, historyPageEnd(messages, min(len(messages), start+limit)))
+	}
+	return res, true
+}
+
+// historyAfter returns up to limit messages after id, in order.
+func historyAfter(messages []core.AgentMessage, id string, limit int) (historyResponse, bool) {
+	at := historyIndex(messages, id)
+	if at < 0 {
+		return historyResponse{}, false
+	}
+	start := at + 1
+	if start >= len(messages) {
+		return historyResponse{}, true
+	}
+	return historyWindow(messages, start, historyPageEnd(messages, min(len(messages), start+limit))), true
 }

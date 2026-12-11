@@ -190,6 +190,9 @@ function normalizeSessionInfo(info, existing, visible) {
     // The roster has no transcript authority, so preserve their cursor and
     // epoch exactly like cached messages.
     olderHistory: existing ? existing.olderHistory : undefined,
+    // The stretch of the past the reader is in (history-window.js): client
+    // state the roster knows nothing of, kept like the pages above.
+    historyWindow: existing && !transcriptReset ? existing.historyWindow : undefined,
     contextPercent: wsOwns ? existing.contextPercent : (info.context_percent ?? (existing ? existing.contextPercent : -1)),
     providerExecution: cursorTransition.reset ? (info.provider_execution || null) : newerProviderExecution(existing?.providerExecution, info.provider_execution),
     contextWindow: wsOwns ? existing.contextWindow : (info.context_window || (existing ? existing.contextWindow : 0)),
