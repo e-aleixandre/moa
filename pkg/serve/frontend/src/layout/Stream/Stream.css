@@ -69,21 +69,79 @@
 .conversation-main .zl-transcript,
 .mconv .zl-transcript { overflow-x: hidden; }
 
-/* The conversation header overlays the stream, but is now an opaque bar.
-   Clear the full safe area even when scrolled to the first message; fade
-   inside the reading area so no fragments appear along the hairline. */
+/* Phone: the capsules float over the transcript, so it fades out under them.
+   Production adds the iOS safe-area the catalogue's device frame never had,
+   and a short bottom fade so the dock is not a hard edge.
+
+   The fade STARTS AT THE TOP EDGE, not below the status bar. It used to hold
+   full transparency through the whole safe-area inset, which drew a clean
+   horizontal seam exactly where the clock begins: above it nothing, below it
+   the conversation, and the eye reads that as the screen being cut in two.
+   Letting the text climb into the status-bar band and dissolve there is what
+   makes the surface continuous -- the words nearest the clock are faint enough
+   not to compete with it, so the time stays readable without a border to
+   enforce it. The capsules keep their own inset (MobileChrome), so the row
+   itself never rides under the clock. */
 .mconv .zl-transcript {
-  --stream-top: calc(var(--shell-top) + 52px);
-  padding: calc(var(--stream-top) + 20px) 18px 24px;
-  --stream-fade: linear-gradient(
+  /* Where the app owns the screen (tokens/shell.css) the text climbs into the
+     status-bar band and dissolves there. Where it does not, the bleed is 0 and
+     the same gradient collapses to a plain top fade.
+
+     The 74px of clearance the capsules need is measured from the SAFE AREA,
+     not from the viewport edge, or an installed web app -- whose viewport does
+     start at the physical top -- puts the first line under the clock.
+
+     At edge level the half-bleed is then subtracted back, so the text climbs
+     into the band instead of clearing it: 62+74-31 = 105 on the measured
+     iPhone, the same place it sat when the effect was approved, while an
+     installed web app gets 62+74 = 136 and stays clear. */
+  padding: calc(var(--shell-top) + 74px - var(--edge-bleed-top) * 0.5) 18px 24px;
+  mask-image: linear-gradient(
     to bottom,
-    transparent var(--stream-top),
-    #000 calc(var(--stream-top) + 16px),
+    transparent 0,
+    rgba(0, 0, 0, 0.32) calc(var(--edge-bleed-top) * 0.6),
+    rgba(0, 0, 0, 0.6) calc(var(--edge-bleed-top) + 12px),
+    #000 calc(var(--edge-bleed-top) + 84px),
     #000 calc(100% - 28px),
     transparent 100%
   );
-  -webkit-mask-image: var(--stream-fade);
-  mask-image: var(--stream-fade);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgba(0, 0, 0, 0.32) calc(var(--edge-bleed-top) * 0.6),
+    rgba(0, 0, 0, 0.6) calc(var(--edge-bleed-top) + 12px),
+    #000 calc(var(--edge-bleed-top) + 84px),
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+
+  /* The half-bleed above is a SCROLLING effect: it spends half the status-bar
+     inset so a long history climbs into the band and dissolves there. A
+     conversation that does not scroll has nothing to climb -- its first
+     message simply sits 31px too high, under the capsules, which is where the
+     owner found it with a single message on screen.
+
+     So the bleed is given back exactly when it buys nothing. Not by measuring
+     heights in JS -- that desynchronises the moment the text grows -- but by
+     making the clearance a flex item that is ALLOWED to shrink: the column
+     below is `flex: none`, this spacer is the only thing with give, and the
+     browser takes the overflow out of it before it lets the scroller scroll.
+
+     That is also why the threshold cannot jump. The spacer does not switch
+     between two values; it is squeezed continuously from its full height down
+     to 0 as the content grows into it, so the message that crosses over slides
+     the transcript up by exactly as much as it needs and no more. The same
+     arithmetic absorbs the keyboard: when the viewport shrinks under `100dvh`,
+     what was slack becomes scroll, gradually. */
+  display: flex;
+  flex-direction: column;
+}
+.mconv .zl-transcript > * { flex: none; }
+.mconv .zl-transcript::before {
+  content: "";
+  flex: 0 1 auto;
+  min-height: 0;
+  height: calc(var(--edge-bleed-top) * 0.5);
 }
 
 /* A subagent screen already has a head: no capsule padding, no mask. */
@@ -92,6 +150,9 @@
   -webkit-mask-image: none;
   mask-image: none;
 }
+/* ...and therefore nothing to clear: the spacer belongs to the floating
+   capsules, which this screen does not have. */
+.msa .zl-transcript::before { content: none; }
 
 /* System line: a note about the conversation rather than part of it. */
 .zl-sys {

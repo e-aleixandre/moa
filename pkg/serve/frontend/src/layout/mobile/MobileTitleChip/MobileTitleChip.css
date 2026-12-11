@@ -1,14 +1,17 @@
-/* Give the session name all space between the fixed touch targets. */
-.zl-chrome .zl-chip {
-  flex: 1;
-  min-width: 0;
-  gap: 5px;
-  justify-content: flex-start;
-  font-size: 15px;
-  font-weight: 610;
-  color: var(--zl-t1);
-  letter-spacing: -0.025em;
-}
+/* MobileTitleChip — the middle capsule of the phone's header.
+
+   This sheet is the catalogue's, MOVED (catalog/zones-lab.css `.zl-chip`,
+   `.zl-chip-name`, `.zl-chip .zl-chev`), not translated. The shared capsule
+   (`.zl-cap`: 44px, 16px radius, the glass) lives in MobileChrome.css; this
+   file is only what the name adds: it grows, the title ellipsises, the
+   chevron is a glyph in the title's own row.
+
+   What is added below the catalogue's block is only what the prototype never
+   had: the inbox count, the open face (chevron flipped — the panel is a
+   bottom sheet on the phone, so the chip stays on screen), and the focus
+   ring the catalogue declared on `.zl` rather than on the chip. */
+
+.zl-chip { flex: 1; min-width: 0; gap: 6px; }
 .zl-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 /* An owner's own conversation: its face, left of the name. Fixed; the name
