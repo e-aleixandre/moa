@@ -26,7 +26,22 @@ const FLICK_VELOCITY = 0.4; // px/ms rightward flick that goes back regardless
 const SETTLE_MS = MOTION.exitBase;
 const SETTLE_EASE = MOTION.ease;
 
-export function useEdgeSwipeBack({ onBack, ignore = "" }) {
+// A screen pushed over a sibling of the same stack (Settings' index under one
+// of its pages) can hand the hook that sibling as `parentRef`: it rests shifted
+// left and dimmed behind the screen, follows the drag back to its place, and is
+// what the gesture reveals, as in UINavigationController.
+export const PARENT_SHIFT = 0.3; // fraction of the width the parent rests to the left
+const PARENT_DIM = 0.72; // brightness of the parent at rest under the screen
+
+function paintParent(el, progress, transition) {
+  if (!el) return;
+  const width = el.offsetWidth || window.innerWidth;
+  el.style.transition = transition;
+  el.style.transform = `translateX(${-PARENT_SHIFT * width * (1 - progress)}px)`;
+  el.style.filter = `brightness(${PARENT_DIM + (1 - PARENT_DIM) * progress})`;
+}
+
+export function useEdgeSwipeBack({ onBack, ignore = "", parentRef = null }) {
   const screenRef = useRef(null);
   const [dragging, setDragging] = useState(false);
 
@@ -46,14 +61,22 @@ export function useEdgeSwipeBack({ onBack, ignore = "" }) {
       el.style.transition = "";
       el.style.transform = "";
     }
-  }, []);
+    const parent = parentRef?.current;
+    if (parent) {
+      parent.style.transition = "";
+      parent.style.transform = "";
+      parent.style.filter = "";
+    }
+  }, [parentRef]);
 
   const paint = useCallback((dx) => {
     const el = screenRef.current;
     if (!el) return;
     el.style.transition = "none";
     el.style.transform = `translateX(${dx}px)`;
-  }, []);
+    const width = el.offsetWidth || window.innerWidth;
+    paintParent(parentRef?.current, Math.min(1, dx / width), "none");
+  }, [parentRef]);
 
   // Animate to rest (0) or off the right edge, then hand control back: going
   // back unmounts this screen, springing back leaves it in place.
@@ -67,18 +90,52 @@ export function useEdgeSwipeBack({ onBack, ignore = "" }) {
         el.style.transition = reduce ? "none" : `transform ${SETTLE_MS}ms ${SETTLE_EASE}`;
         el.style.transform = toBack ? `translateX(${width}px)` : "translateX(0)";
       }
+      const parent = parentRef?.current || null;
+      paintParent(
+        parent,
+        toBack ? 1 : 0,
+        reduce ? "none" : `transform ${SETTLE_MS}ms ${SETTLE_EASE}, filter ${SETTLE_MS}ms ${SETTLE_EASE}`
+      );
       const finish = () => {
         settleTimerRef.current = null;
-        clearGesture(el);
         setDragging(false);
         settlingRef.current = false;
+        if (toBack && parent) {
+          // The parent becomes the screen. It keeps its revealed pose until
+          // the navigation has rendered it as the top page, so it never
+          // flashes back to its resting offset in between.
+          startRef.current = null;
+          activeRef.current = false;
+          samplesRef.current = [];
+          offsetRef.current = 0;
+          onBack?.();
+          const release = () => {
+            parent.style.transition = "";
+            parent.style.transform = "";
+            parent.style.filter = "";
+          };
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(release);
+          else release();
+          return;
+        }
+        clearGesture(el);
         if (toBack) onBack?.();
       };
       if (reduce) finish();
       else settleTimerRef.current = setTimeout(finish, SETTLE_MS);
     },
-    [clearGesture, onBack]
+    [clearGesture, onBack, parentRef]
   );
+
+  // The header's back button: the same animation as a completed swipe, so
+  // ‹ and the edge leave the screen the same way.
+  const back = useCallback(() => {
+    if (settlingRef.current) return;
+    startRef.current = null;
+    activeRef.current = false;
+    setDragging(true);
+    settle(true);
+  }, [settle]);
 
   const onTouchStart = useCallback((e) => {
     // A second touch can arrive while the outgoing screen is still settling.
@@ -179,6 +236,7 @@ export function useEdgeSwipeBack({ onBack, ignore = "" }) {
   return {
     screenRef,
     dragging,
+    back,
     swipeBind: {
       onTouchStart,
       onTouchMove,

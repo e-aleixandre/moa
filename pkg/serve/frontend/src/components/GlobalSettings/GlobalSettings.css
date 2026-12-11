@@ -54,10 +54,36 @@
   z-index: var(--z-overlay);
   animation: minbox-place-in var(--motion-fast) var(--motion-ease);
 }
-.zl-set.is-phone.is-swiping {
-  animation: none;
+/* The phone's navigation stack (UINavigationController): every page is a full
+   layer with its own head. The page that pushed the one on top stays mounted
+   under it, shifted left and dimmed, and the top page slides back over it —
+   from ‹, Esc or the left edge — so going back reveals Settings, never the
+   conversation. The resting pose of the layer underneath must match
+   useEdgeSwipeBack's PARENT_SHIFT (0.3) and PARENT_DIM (0.72). */
+.zl-set-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--zl-sheet);
+  transition: transform var(--motion-exit-base) var(--motion-ease), filter var(--motion-exit-base) var(--motion-ease);
+}
+.zl-set-layer.is-top { z-index: 1; }
+.zl-set-layer.is-under {
+  transform: translateX(-30%);
+  filter: brightness(0.72);
+  pointer-events: none;
+}
+.zl-set-layer.is-entering { animation: zl-set-layer-in var(--motion-exit-base) var(--motion-ease); }
+.zl-set-layer.is-swiping {
   will-change: transform;
-  box-shadow: -8px 0 24px rgb(0 0 0 / 0.35);
+  box-shadow: -1px 0 0 var(--zl-line), -12px 0 32px rgb(0 0 0 / 0.4);
+}
+@keyframes zl-set-layer-in { from { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .zl-set-layer { transition: none; }
+  .zl-set-layer.is-entering { animation: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .zl-set.is-phone { animation: none; }
@@ -282,6 +308,8 @@ button.zl-set-row[disabled] { cursor: default; }
 }
 .zl-set-body.is-sub { animation: zl-set-push var(--motion-fast) var(--motion-ease); }
 @keyframes zl-set-push { from { opacity: 0; transform: translateX(12px); } }
+.zl-set.is-phone .zl-set-body.is-sub,
+.zl-set.is-phone .zl-set-title { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .zl-set-body.is-sub, .zl-set-title { animation: none; }
   .zl-sw, .zl-sw i { transition: none; }

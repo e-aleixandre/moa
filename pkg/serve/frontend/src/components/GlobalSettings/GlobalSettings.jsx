@@ -1599,6 +1599,14 @@ function Section({ label, note, children }) {
   );
 }
 
+// The pages under the one Settings opens on. The phone's stack always has the
+// index at its bottom, so the first page it opens on still slides back to it.
+function initialTrail(initialPage, phone) {
+  const parent = GROUP_OF[initialPage];
+  if (phone) return initialPage === "root" ? [] : parent ? ["root", parent] : ["root"];
+  return parent ? [parent] : [];
+}
+
 export function GlobalSettings({
   soundEnabled, version = null, phone = false, open = true, onClose, initialPage = "root",
   // A request to open on Providers with one provider in focus (see
@@ -1608,7 +1616,8 @@ export function GlobalSettings({
   const [page, setPage] = useState(initialPage);
   // Pages already walked through, so ‹ and Esc return to the page that opened
   // this one (Voice → Providers goes back to Voice) rather than to the root.
-  const trail = useRef([]);
+  const trail = useRef(null);
+  if (trail.current === null) trail.current = initialTrail(initialPage, phone);
   const goTo = (next) => {
     if (next === "root" || (!phone && isGroup(next))) trail.current = [];
     else trail.current.push(page);
@@ -1629,14 +1638,18 @@ export function GlobalSettings({
   const deep = phone ? shown !== "root" : !isGroup(shown);
   // A page goes back from the left edge on the phone; the root has ☰ and no
   // edge gesture.
-  const edge = useEdgeSwipeBack({ onBack: goBack });
+  // On the phone Settings is a navigation stack: the page on top slides back to
+  // reveal the page that pushed it (the index, or a group under one of its own
+  // pages), which stays mounted behind it, shifted and dimmed.
+  const parentRef = useRef(null);
+  const entered = useRef({ top: null, push: false, stack: [] });
+  const edge = useEdgeSwipeBack({ onBack: goBack, parentRef });
   useEffect(() => { if (phone) setPlaceSub(deep); }, [phone, deep]);
   useEffect(() => () => { if (phone) setPlaceSub(false); }, [phone]);
   // `providerFocus.seq` re-pushes the page even when Settings was left on it.
   // Reopening Settings starts from where it was asked to, not from a stale subpage.
   useEffect(() => {
-    const parent = GROUP_OF[initialPage];
-    trail.current = parent && phone ? ["root", parent] : parent ? [parent] : [];
+    trail.current = initialTrail(initialPage, phone);
     setPage(initialPage);
   }, [initialPage, providerFocus?.seq, open]);
   const providerStatus = useProviderStatus();
@@ -1686,7 +1699,8 @@ export function GlobalSettings({
       if (deep) {
         event.preventDefault();
         event.stopPropagation();
-        goBack();
+        if (phone) edge.back();
+        else goBack();
       } else if (!phone) {
         event.preventDefault();
         onClose?.();
@@ -1877,77 +1891,115 @@ export function GlobalSettings({
     about: <AboutVersion version={version} label="Version" />,
   };
 
-  const subPages = (
+  // A choice made on a page returns to the page that pushed it: on the phone
+  // with the same slide as ‹, so a pick never makes the stack jump.
+  const done = () => (phone ? edge.back() : goBack());
+  const subPage = (id) => (
     <>
-      {shown === "compact-at" && <CompactAtPage state={compactAt} />}
-      {shown === "compact-strategy" && <CompactStrategyPage state={strategy} onDone={goBack} />}
-      {shown === "compact-model" && <CompactModelPage state={compactModel} onDone={goBack} />}
-      {shown === "subagent-models" && <SubagentModelsPage state={subagents} />}
-      {ROLES.map((role) => shown === `dreaming-${role}` && (
-        <DreamingModelPage key={role} state={dreaming} role={role} onDone={goBack} />
+      {id === "compact-at" && <CompactAtPage state={compactAt} />}
+      {id === "compact-strategy" && <CompactStrategyPage state={strategy} onDone={done} />}
+      {id === "compact-model" && <CompactModelPage state={compactModel} onDone={done} />}
+      {id === "subagent-models" && <SubagentModelsPage state={subagents} />}
+      {ROLES.map((role) => id === `dreaming-${role}` && (
+        <DreamingModelPage key={role} state={dreaming} role={role} onDone={done} />
       ))}
-      {shown === "saved-secrets" && <SavedSecretsPage state={saved} />}
-      {shown === "voice-model" && <VoiceModelPage state={voiceSettings} onDone={goBack} />}
+      {id === "saved-secrets" && <SavedSecretsPage state={saved} />}
+      {id === "voice-model" && <VoiceModelPage state={voiceSettings} onDone={done} />}
     </>
   );
 
   // The page's title and its way back, for the phone head and the desktop pane.
   const backButton = (
-    <button type="button" class="zl-set-back" onClick={goBack} aria-label="Back to settings">
+    <button type="button" class="zl-set-back" onClick={phone ? edge.back : goBack} aria-label="Back to settings">
       <BackIcon />
     </button>
   );
 
-  const content = deep && !(phone && isGroup(shown)) ? (
-    <div class="zl-set-body is-sub" key={shown}>{subPages}</div>
-  ) : phone && shown === "root" ? (
-    <div class="zl-set-body">
-      {rootNotice}
-      <div class="zl-set-card is-groups">{SETTINGS_GROUPS.map(groupRow)}</div>
-    </div>
+  if (phone) {
+    // The stack's two visible levels: the page on top and the one under it.
+    // Keyed by page, so the page that pushed another is the SAME element
+    // moved under it, never remounted, and comes back exactly as it was left.
+    const stack = [...trail.current, shown];
+    const top = stack[stack.length - 1];
+    const under = stack.length > 1 ? stack[stack.length - 2] : null;
+    // A page slides in when it is pushed; a page uncovered by going back is
+    // already where it belongs and must not.
+    if (entered.current.top !== top) {
+      entered.current = { top, push: entered.current.top !== null && !entered.current.stack.includes(top), stack };
+    } else {
+      entered.current.stack = stack;
+    }
+    const layer = (id, isTop) => (
+      <div
+        key={id}
+        class={`zl-set-layer${isTop ? " is-top" : " is-under"}${isTop && entered.current.push ? " is-entering" : ""}${isTop && edge.dragging ? " is-swiping" : ""}`}
+        data-page={id}
+        ref={isTop ? edge.screenRef : parentRef}
+        aria-hidden={isTop ? undefined : "true"}
+        inert={isTop ? undefined : true}
+        {...(isTop && under ? edge.swipeBind : {})}
+      >
+        <div class={`zl-set-head${id !== "root" ? " is-sub" : ""}`}>
+          {id !== "root" ? (
+            <>
+              {isTop ? backButton : <span class="zl-set-back" aria-hidden="true"><BackIcon /></span>}
+              <span class="zl-set-title" ref={isTop ? titleRef : undefined} tabIndex={isTop ? -1 : undefined}>{SETTINGS_PAGES[id]}</span>
+            </>
+          ) : (
+            <>
+              <PlaceMenu />
+              <span class="zl-set-title is-root" ref={isTop ? titleRef : undefined} tabIndex={isTop ? -1 : undefined}>Settings</span>
+            </>
+          )}
+        </div>
+        {id === "root" ? (
+          <div class="zl-set-body">
+            {rootNotice}
+            <div class="zl-set-card is-groups">{SETTINGS_GROUPS.map(groupRow)}</div>
+          </div>
+        ) : isGroup(id) ? (
+          <div class="zl-set-body">{groups[id]}</div>
+        ) : (
+          <div class="zl-set-body is-sub">{subPage(id)}</div>
+        )}
+      </div>
+    );
+    return (
+      <section class="zl-set zl-set-place is-phone" aria-label="Settings">
+        {under && layer(under, false)}
+        {layer(top, true)}
+      </section>
+    );
+  }
+
+  const content = deep ? (
+    <div class="zl-set-body is-sub" key={shown}>{subPage(shown)}</div>
   ) : (
     <div class="zl-set-body" key={shown}>
-      {!phone && shown === "providers-models" && rootNotice}
+      {shown === "providers-models" && rootNotice}
       {groups[shown]}
     </div>
   );
 
   return (
-    <section
-      class={`zl-set zl-set-place${phone ? " is-phone" : " is-desk"}${phone && edge.dragging ? " is-swiping" : ""}`}
-      aria-label="Settings"
-      ref={phone ? edge.screenRef : undefined}
-      {...(phone && deep ? edge.swipeBind : {})}
-    >
-      <div class={`zl-set-head${phone && deep ? " is-sub" : ""}`}>
-        {phone && deep ? (
-          <>
-            {backButton}
-            <span class="zl-set-title" key={shown} ref={titleRef} tabIndex={-1}>{SETTINGS_PAGES[shown]}</span>
-          </>
-        ) : (
-          <>
-            {phone && <PlaceMenu />}
-            <span class="zl-set-title is-root" ref={titleRef} tabIndex={-1}>Settings</span>
-          </>
-        )}
+    <section class="zl-set zl-set-place is-desk" aria-label="Settings">
+      <div class="zl-set-head">
+        <span class="zl-set-title is-root" ref={titleRef} tabIndex={-1}>Settings</span>
       </div>
-      {phone ? content : (
-        <div class="zl-set-split">
-          <nav class="zl-set-nav" aria-label="Settings groups">
-            {SETTINGS_GROUPS.map(groupRow)}
-          </nav>
-          <div class="zl-set-pane">
-            {deep && (
-              <div class="zl-set-subhead">
-                {backButton}
-                <span class="zl-set-title" key={shown} ref={subTitleRef} tabIndex={-1}>{SETTINGS_PAGES[shown]}</span>
-              </div>
-            )}
-            {content}
-          </div>
+      <div class="zl-set-split">
+        <nav class="zl-set-nav" aria-label="Settings groups">
+          {SETTINGS_GROUPS.map(groupRow)}
+        </nav>
+        <div class="zl-set-pane">
+          {deep && (
+            <div class="zl-set-subhead">
+              {backButton}
+              <span class="zl-set-title" key={shown} ref={subTitleRef} tabIndex={-1}>{SETTINGS_PAGES[shown]}</span>
+            </div>
+          )}
+          {content}
         </div>
-      )}
+      </div>
     </section>
   );
 }

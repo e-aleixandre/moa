@@ -42,7 +42,7 @@ describe("the saved passwords list", () => {
 describe("where it lives", () => {
   test("it is a page of the settings sheet, reached from This device, only with the native bridge", () => {
     expect(SETTINGS_PAGES["saved-secrets"]).toBe("Saved passwords");
-    expect(jsx).toMatch(/shown === "saved-secrets" && <SavedSecretsPage/);
+    expect(jsx).toMatch(/id === "saved-secrets" && <SavedSecretsPage/);
     expect(jsx).toMatch(/\{saved\.available && \(\s*<Row\s+label="Saved passwords"/);
     expect(jsx).toContain("Passwords saved on this iPhone");
     expect(jsx).toMatch(/aria-label=\{`Forget \$\{item\.alias\}`\}/);
