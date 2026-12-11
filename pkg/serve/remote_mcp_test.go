@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -690,5 +691,150 @@ func TestRemoteMCPFailedSaveKeepsState(t *testing.T) {
 	_ = os.Chmod(dir, 0o700)
 	if _, _, err := store.issueOAuthTokens(c.ID, refresh); err != nil {
 		t.Fatalf("the refresh token was burned by a failed save: %v", err)
+	}
+}
+
+// readOnlyStoreDir makes the store's directory unwritable, so the atomic
+// save (temp file + rename) fails while the file itself stays writable.
+func readOnlyStoreDir(t *testing.T, dir string) {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+}
+
+// A revocation or switch-off whose save fails must not come back after a
+// restart: the old file is cleared and moa reopens with remote control off.
+func TestRemoteMCPFailedCutDoesNotResurrect(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cut  func(s *remoteStore, clientID, token string) error
+	}{
+		{"revoke", func(s *remoteStore, id, _ string) error { return s.revoke(id) }},
+		{"revokeToken", func(s *remoteStore, _, tok string) error { return s.revokeToken(tok) }},
+		{"switch off", func(s *remoteStore, _, _ string) error { return s.setEnabled(false) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, remoteMCPStoreFile)
+			store, err := openRemoteStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cancelled := make(chan string, 4)
+			store.onRevoke = func(id string) { cancelled <- id }
+			client, token, err := store.createBearer("Script")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, other, _ := store.createBearer("Other")
+			readOnlyStoreDir(t, dir)
+
+			if err := tc.cut(store, client.ID, token); !errors.Is(err, errRemoteCutWiped) {
+				t.Fatalf("cut with an unwritable directory: %v, want errRemoteCutWiped", err)
+			}
+			if got := <-cancelled; got != "" {
+				t.Fatalf("a cleared store cancelled only %q, want every call", got)
+			}
+			// Memory follows the disk: what Settings shows is what holds.
+			for _, tok := range []string{token, other} {
+				if _, ok := store.verify(tok); ok {
+					t.Fatal("a token still works after the store was cleared")
+				}
+			}
+			if store.enabled() {
+				t.Fatal("Settings would show Remote control on after a cleared store")
+			}
+
+			reopened, err := openRemoteStore(path)
+			if err != nil {
+				t.Fatalf("reopen: %v", err)
+			}
+			if _, ok := reopened.verify(token); ok {
+				t.Fatal("the revoked token came back after a restart")
+			}
+			if reopened.enabled() {
+				t.Fatal("remote control came back on after a restart")
+			}
+		})
+	}
+}
+
+// When even clearing the file fails, the cut holds in memory and the error
+// says plainly that a restart would undo it.
+func TestRemoteMCPCutThatCannotBeSavedSaysSo(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, remoteMCPStoreFile)
+	store, _ := openRemoteStore(path)
+	client, token, _ := store.createBearer("Script")
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	readOnlyStoreDir(t, dir)
+	err := store.revoke(client.ID)
+	if !errors.Is(err, errRemoteCutNotSaved) || !strings.Contains(err.Error(), "until moa restarts") {
+		t.Fatalf("revoke: %v, want errRemoteCutNotSaved", err)
+	}
+	if _, ok := store.verify(token); ok {
+		t.Fatal("the cut does not hold in memory")
+	}
+}
+
+// Settings gets the truth when the switch-off cannot be saved: 200, the
+// switch off, and a warning, never a revert to on.
+func TestRemoteMCPSwitchOffWarningShowsOff(t *testing.T) {
+	env := newRemoteMCPEnv(t, newMockProvider(simpleResponseHandler("ok")))
+	env.createToken(t, "Script")
+	readOnlyStoreDir(t, env.dir)
+	status, body := env.ownerAPI(t, "PATCH", "/api/remote-mcp", map[string]any{"enabled": false})
+	var got struct {
+		Enabled bool   `json:"enabled"`
+		Warning string `json:"warning"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil || status != http.StatusOK || got.Enabled || got.Warning == "" {
+		t.Fatalf("switch off with a failed save: %d %s", status, body)
+	}
+}
+
+// RFC 7009: revoking a refresh token also kills the client's access tokens
+// and its calls in flight.
+func TestRemoteMCPRevokeEndpointKillsAccessTokens(t *testing.T) {
+	env := newRemoteMCPEnv(t, newMockProvider(simpleResponseHandler("ok")))
+	c := registerOAuth(t, env, "Claude")
+	code := authorizeAndApprove(t, env, c)
+	_, tok := tokenRequest(t, env, url.Values{"grant_type": {"authorization_code"}, "code": {code},
+		"redirect_uri": {c.redirect}, "client_id": {c.id}, "code_verifier": {c.verifier}})
+	access, refresh := tok["access_token"].(string), tok["refresh_token"].(string)
+
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	h := env.rm.requireToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+		done <- r.Context().Err()
+	}))
+	go func() {
+		req := httptest.NewRequest("POST", "/mcp", nil)
+		req.Header.Set("Authorization", "Bearer "+access)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	<-started
+
+	resp, err := http.PostForm(env.remote.URL+"/oauth/revoke", url.Values{"token": {refresh}})
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke: %v %v", resp, err)
+	}
+	_ = resp.Body.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("the client's call in flight survived revoking its refresh token")
+	}
+	if rawStatus(t, "POST", env.remote.URL+"/mcp", access, mcpInitBody).StatusCode != http.StatusUnauthorized {
+		t.Fatal("the access token still works after its refresh token was revoked")
 	}
 }

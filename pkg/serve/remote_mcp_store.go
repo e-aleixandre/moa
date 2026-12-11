@@ -44,6 +44,13 @@ var (
 	errRemoteClientNotFound = errors.New("remote client not found")
 	errRemoteStoreClosed    = errors.New("remote MCP store unavailable")
 	errRemoteStoreFull      = errors.New("too many pending registrations")
+	// errRemoteCutWiped: a revocation or switch-off could not be written, so
+	// the old file was cleared instead. Every client is disconnected and
+	// remote control is off, now and after a restart.
+	errRemoteCutWiped = errors.New("could not save the change, so remote access was cleared: every app is disconnected and Remote control is off")
+	// errRemoteCutNotSaved: neither the change nor the clearing could be
+	// written. The cut holds until moa restarts, then the old file returns.
+	errRemoteCutNotSaved = errors.New("could not save the change: it holds until moa restarts, then the revoked access comes back. Fix the permissions of the remote MCP store and repeat it")
 )
 
 type remoteToken struct {
@@ -104,6 +111,9 @@ func openRemoteStore(path string) (*remoteStore, error) {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return nil, fmt.Errorf("read remote MCP store: %w", err)
+	case len(data) == 0:
+		// Cleared by a revocation that could not be saved: start closed.
+		s.state = remoteState{Disabled: true}
 	default:
 		if err := json.Unmarshal(data, &s.state); err != nil {
 			return nil, fmt.Errorf("parse remote MCP store: %w", err)
@@ -397,20 +407,66 @@ func (s *remoteStore) verify(tok string) (remoteIdentity, bool) {
 	return remoteIdentity{}, false
 }
 
-// revokeToken drops one token (RFC 7009). Unknown tokens are not an error.
+// saveCutLocked saves a revocation or a switch-off, failing closed: if the
+// new state cannot be written, the old file must not survive either, or the
+// next start would bring the cut access back. It is truncated (removed if
+// that fails), which reopens as remote control off with no clients, and
+// memory follows it so what Settings shows is what holds.
+func (s *remoteStore) saveCutLocked() error {
+	err := s.saveLocked()
+	if err == nil {
+		return nil
+	}
+	cleared := false
+	if terr := os.Truncate(s.path, 0); terr == nil || errors.Is(terr, os.ErrNotExist) {
+		cleared = true
+	} else if rerr := os.Remove(s.path); rerr == nil || errors.Is(rerr, os.ErrNotExist) {
+		cleared = true
+	}
+	if !cleared {
+		return fmt.Errorf("%w (%v)", errRemoteCutNotSaved, err)
+	}
+	s.state = remoteState{Disabled: true}
+	return fmt.Errorf("%w (%v)", errRemoteCutWiped, err)
+}
+
+// cutDone runs after a cut, outside mu: it cancels the calls of clientID
+// (all calls when the cut cleared everything or clientID is "").
+func (s *remoteStore) cutDone(cb func(string), clientID string, err error) error {
+	if cb != nil {
+		if errors.Is(err, errRemoteCutWiped) {
+			clientID = ""
+		}
+		cb(clientID)
+	}
+	return err
+}
+
+// revokeToken is RFC 7009: it drops the token and, with it, every access
+// token of the same client, and cuts the client's calls in flight. Unknown
+// tokens are not an error.
 func (s *remoteStore) revokeToken(tok string) error {
 	h := hashRemoteToken(tok)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, c := range s.state.Clients {
-		for i, t := range c.Tokens {
-			if t.Hash == h {
-				// Like revoke: the cut holds in memory even if the save fails.
-				c.Tokens = append(c.Tokens[:i:i], c.Tokens[i+1:]...)
-				return s.saveLocked()
+		for _, t := range c.Tokens {
+			if t.Hash != h {
+				continue
 			}
+			kept := []remoteToken{}
+			for _, other := range c.Tokens {
+				if other.Hash != h && other.Kind != remoteTokenAccess {
+					kept = append(kept, other)
+				}
+			}
+			c.Tokens = kept
+			err := s.saveCutLocked()
+			cb, id := s.onRevoke, c.ID
+			s.mu.Unlock()
+			return s.cutDone(cb, id, err)
 		}
 	}
+	s.mu.Unlock()
 	return nil
 }
 
@@ -422,29 +478,29 @@ func (s *remoteStore) revoke(clientID string) error {
 		s.mu.Unlock()
 		return errRemoteClientNotFound
 	}
-	// Cut in memory even if the file cannot be written: a revocation must
-	// hold now; the caller reports the failed save.
 	s.state.Clients = append(s.state.Clients[:i:i], s.state.Clients[i+1:]...)
-	err := s.saveLocked()
+	err := s.saveCutLocked()
 	cb := s.onRevoke
 	s.mu.Unlock()
-	if cb != nil {
-		cb(clientID)
-	}
-	return err
+	return s.cutDone(cb, clientID, err)
 }
 
 func (s *remoteStore) setEnabled(enabled bool) error {
 	s.mu.Lock()
-	// Like revoke: switching off holds in memory even if the save fails.
 	s.state.Disabled = !enabled
-	err := s.saveLocked()
+	var err error
+	if enabled {
+		// A failed save leaves the file off: safe, so plainly an error.
+		if err = s.saveLocked(); err != nil {
+			s.state.Disabled = true
+		}
+		s.mu.Unlock()
+		return err
+	}
+	err = s.saveCutLocked()
 	cb := s.onRevoke
 	s.mu.Unlock()
-	if !enabled && cb != nil {
-		cb("")
-	}
-	return err
+	return s.cutDone(cb, "", err)
 }
 
 func (s *remoteStore) enabled() bool {

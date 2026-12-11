@@ -32,6 +32,17 @@ func (rm *RemoteMCP) status() remoteMCPStatus {
 	}
 }
 
+type remoteMCPStatusWithWarning struct {
+	remoteMCPStatus
+	Warning string `json:"warning"`
+}
+
+// isRemoteCutWarning: a revocation or switch-off took effect but its save
+// failed; the response carries what holds now and after a restart.
+func isRemoteCutWarning(err error) bool {
+	return errors.Is(err, errRemoteCutWiped) || errors.Is(err, errRemoteCutNotSaved)
+}
+
 func remoteMCPOff(w http.ResponseWriter) {
 	http.Error(w, "remote MCP is not enabled in the global config", http.StatusNotFound)
 }
@@ -56,8 +67,14 @@ func handleRemoteMCPSwitch(rm *RemoteMCP) http.HandlerFunc {
 			http.Error(w, "enabled is required", http.StatusBadRequest)
 			return
 		}
-		if err := rm.store.setEnabled(*body.Enabled); err != nil {
-			http.Error(w, "the switch could not be saved", http.StatusInternalServerError)
+		err := rm.store.setEnabled(*body.Enabled)
+		if isRemoteCutWarning(err) {
+			// The switch is off (and stays off): say so, with what failed.
+			writeJSON(w, http.StatusOK, remoteMCPStatusWithWarning{rm.status(), err.Error()})
+			return
+		}
+		if err != nil {
+			http.Error(w, "Remote control could not be turned on: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		writeJSON(w, http.StatusOK, rm.status())
@@ -102,9 +119,11 @@ func handleRemoteMCPRevoke(rm *RemoteMCP) http.HandlerFunc {
 		switch {
 		case errors.Is(err, errRemoteClientNotFound):
 			http.Error(w, "not found", http.StatusNotFound)
+		case isRemoteCutWarning(err):
+			// Revoked now; the warning says what holds after a restart.
+			writeJSON(w, http.StatusOK, map[string]string{"warning": err.Error()})
 		case err != nil:
-			// The client is already cut in memory; only the file lagged.
-			http.Error(w, "revoked, but the change could not be saved", http.StatusInternalServerError)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}

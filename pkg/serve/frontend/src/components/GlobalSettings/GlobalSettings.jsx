@@ -1149,20 +1149,28 @@ function RemoteMcpSection({ active }) {
     return run().finally(() => setBusy((ids) => ids.filter((x) => x !== id)));
   };
 
+  // A cut whose save failed still took effect: the server answers with what
+  // holds and a warning, shown as is.
+  const warn = (title, payload) => {
+    if (payload?.warning) addToast({ title, detail: payload.warning, type: "error", sticky: true });
+  };
   const setEnabled = (enabled) => {
-    const previous = state;
     setState((s) => withEnabled(s, enabled));
     return api("PATCH", "/api/remote-mcp", { enabled })
-      .then((payload) => setState(normalize(payload)))
+      .then((payload) => {
+        setState(normalize(payload));
+        warn("Remote control is off, but not saved as asked", payload);
+      })
       .catch((error) => {
-        setState(previous);
+        // Show what the server holds, never the state from before the tap.
         report("Could not change Remote control")(error);
+        return refetch();
       });
   };
-  const act = (id, path, title) => guard(id, () => api("POST", path, {})
-    .then(refetch)
+  const act = (id, path, title, warning) => guard(id, () => api("POST", path, {})
+    .then((payload) => { warn(warning, payload); return refetch(); })
     .catch((error) => { report(title)(error); return refetch(); }));
-  const revoke = (client) => act(client.id, `/api/remote-mcp/clients/${encodeURIComponent(client.id)}/revoke`, `Could not revoke ${client.name}`);
+  const revoke = (client) => act(client.id, `/api/remote-mcp/clients/${encodeURIComponent(client.id)}/revoke`, `Could not revoke ${client.name}`, `${client.name} is revoked, but not saved as asked`);
   const lookupCode = (event) => {
     event?.preventDefault?.();
     if (approving || !code.trim()) return;
