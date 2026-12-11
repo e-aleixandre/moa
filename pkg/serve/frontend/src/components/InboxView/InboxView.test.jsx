@@ -99,7 +99,7 @@ function byClasses(nodes, ...need) {
 }
 
 // useState call order under the vnode walk:
-//   0 selected · 1 step · 2 override · 3 models · 4 defaultModel
+//   0 selected · 1 step · 2 override · 3 models · 4 defaultModel · 5 source
 function render(states, props = {}) {
   calls = 0;
   setters.length = 0;
@@ -306,4 +306,23 @@ test("a stale inbox keeps its rows and says since when they stopped being curren
 test("a healthy empty inbox still says nothing has arrived", () => {
   const nodes = render({}, { cards: [], health: { status: "ready" } });
   expect(text(nodes)).toContain("Nothing has arrived yet.");
+});
+
+test("the source filter covers waiting and settled, without hiding new sources after refresh", () => {
+  const routed = { ...CARD, pending: false, event: { ...EVENT, id: "ev_2", state: "routed" } };
+  const other = { ...CARD, event: { ...EVENT, id: "ev_3", source: "ci", title: "Build failed" } };
+  const cards = [CARD, routed, other];
+  const all = render({}, { cards });
+  const [reset, ci] = byClass(all, "zi-source");
+  expect(reset.props["aria-pressed"]).toBe(true);
+  ci.props.onClick();
+  expect(setters[5]).toHaveBeenCalledWith("ci");
+  const filtered = render({ 5: EVENT.source }, { cards });
+  expect(byClass(filtered, "zi-row")).toHaveLength(2);
+  expect(text(filtered)).not.toContain("Build failed");
+  byClass(filtered, "zi-source")[0].props.onClick();
+  expect(setters[5]).toHaveBeenCalledWith(null);
+  const refreshed = render({ 5: EVENT.source }, { cards: [other] });
+  expect(byClass(refreshed, "zi-source")).toHaveLength(0);
+  expect(text(refreshed)).toContain("Build failed");
 });

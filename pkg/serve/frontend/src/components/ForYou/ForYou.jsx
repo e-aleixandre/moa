@@ -171,7 +171,6 @@ export function Row({ row, open, phone, onToggle, onLeave }) {
       </button>
       {open && (
         <div class={`fy-body${(item.questions?.length || 0) === 1 ? " is-single" : ""}`}>
-          {item.requires_tap && phone && <span class="fy-chip"><UserCheck size={12} aria-hidden="true" />Only you can answer</span>}
           <Answer row={row} phone={phone} onDone={done} onLeave={onLeave} />
           <StopQuestionCall item={item} />
           <button type="button" class="fy-open" onClick={() => openConversation(item.session_id, onLeave)}>
@@ -547,7 +546,7 @@ function List({ phone, scope, keys, onOpenAll, onLeave, onReturn }) {
       )}
       <Radar quiet={quiet} phone={phone} onLeave={onLeave} />
       {!scope && <RecurringWatch phone={phone} />}
-      {upToDate && <div class="fy-empty">{scope ? "Nothing is waiting on you here." : "You are up to date."}</div>}
+      {upToDate && <div class="fy-empty"><Check size={20} aria-hidden="true" />{scope ? "Nothing is waiting on you here." : "You are up to date."}</div>}
       {scope && upToDate && news.length === 0 && onOpenAll && (
         <button type="button" class="fy-open fy-all" onClick={onOpenAll}>See everything in For you<ArrowUpRight size={14} aria-hidden="true" /></button>
       )}

@@ -46,7 +46,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--zl-t4);
+  color: var(--zl-t2);
 }
 
 .sa-ident-dot {
@@ -183,8 +183,8 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
-  border-top: 1px solid var(--surface0);
-  background: var(--mantle);
+  border-top: 1px solid var(--zl-line);
+  background: var(--zl-panel);
 }
 
 /* The phone clears the home indicator, and the figures get room to wrap onto
@@ -208,8 +208,8 @@
   padding: var(--space-1) var(--space-2);
   margin-left: calc(var(--space-2) * -1);
   border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
+  border-radius: var(--zl-r-md);
+  background: var(--zl-raised);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -230,6 +230,7 @@
   font-size: var(--text-sm);
   color: var(--overlay1);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .sa-mark.zl-data {

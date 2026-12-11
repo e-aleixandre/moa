@@ -2,25 +2,29 @@
    name, one line of state), with the sign-in or key flow opening INSIDE the
    row rather than over the sheet. Same markup at 390px and on the desktop. */
 
-/* One card per provider, Linear-style: a neutral surface with a hairline, its
+/* A single group of providers with hairline dividers, each with its
    identity on the left and its state as a dot and a word on the right. The
    accounts, their quota and the actions are sections of the same card,
    divided by hairlines. No fills of colour, no glow: colour is a dot, a bar or
    the one action the row needs. */
-.zl-prov-list { display: flex; flex-direction: column; gap: 10px; }
-
-.zl-prov {
-  padding: 14px 16px;
+.zl-prov-list {
   border-radius: var(--zl-r-md);
   background: var(--zl-raised);
-  box-shadow: 0 0 0 1px var(--zl-line);
+  box-shadow: var(--zl-rim);
+}
+.zl-prov {
+  padding: 12px 14px;
+  border-radius: inherit;
   transition: box-shadow var(--motion-hover) ease;
+}
+.zl-prov + .zl-prov {
+  background: linear-gradient(var(--zl-line), var(--zl-line)) 14px 0 / calc(100% - 28px) 1px no-repeat;
 }
 /* Arrived from a session's error action: the card it is about is outlined. */
 .zl-prov.is-focus { box-shadow: 0 0 0 1px var(--zl-accent-line); }
 
 .zl-prov-head { display: flex; align-items: center; gap: 12px; min-height: 36px; }
-.zl-prov-head .zl-set-prov-mark { width: 32px; height: 32px; border-radius: 8px; font-size: 13px; }
+.zl-prov-head .zl-set-prov-mark { width: 32px; height: 32px; border-radius: 9px; font: 550 14px var(--font); color: var(--zl-t2); background: var(--zl-control); }
 .zl-prov-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .zl-prov-n {
   display: inline-flex;
@@ -29,7 +33,7 @@
   color: var(--zl-t1);
   font-size: 15px;
   letter-spacing: -0.012em;
-  font-weight: var(--weight-medium);
+  font-weight: 550;
 }
 .zl-prov-attn {
   width: 6px;

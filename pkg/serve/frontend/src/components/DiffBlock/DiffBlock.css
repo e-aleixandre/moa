@@ -1,5 +1,5 @@
 .code.diff .code-head .lang {
-  color: var(--teal);
+  color: var(--zl-t2);
 }
 
 .code.diff pre {
@@ -11,33 +11,37 @@
 
 .code.diff .dl {
   display: flex;
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-3);
+  width: max-content;
+  min-width: 100%;
 }
 
 .code.diff .dl .no {
-  width: 34px;
+  width: 4ch;
   flex: none;
   color: var(--zl-t4);
   font-variant-numeric: tabular-nums;
   text-align: right;
   padding-right: var(--space-3);
   user-select: none;
+  box-sizing: content-box;
 }
 
 .code.diff .dl .txt {
   white-space: pre;
+  tab-size: 4;
 }
 
 .code.diff .dl.add {
-  background: color-mix(in srgb, var(--zl-green) 10%, transparent);
+  background: color-mix(in srgb, var(--zl-green) 13%, transparent);
   color: color-mix(in srgb, var(--zl-green) 75%, var(--zl-t1));
 }
 
 .code.diff .dl.del {
-  background: color-mix(in srgb, var(--zl-red) 10%, transparent);
+  background: color-mix(in srgb, var(--zl-red) 13%, transparent);
   color: color-mix(in srgb, var(--zl-red) 75%, var(--zl-t1));
 }
 
 .code.diff .dl.ctx {
-  color: var(--subtext0);
+  color: var(--zl-t2);
 }

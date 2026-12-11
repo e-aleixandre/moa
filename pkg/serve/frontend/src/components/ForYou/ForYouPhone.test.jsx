@@ -38,6 +38,7 @@ test("a For you row says Only you can answer in words on both platforms, not onl
     const shown = text(Row({ row, phone, open: false }));
     expect(shown).toContain("Only you can answer");
     expect(shown).not.toContain("Needs your tap");
+    expect(text(Row({ row, phone, open: true })).match(/Only you can answer/g)).toHaveLength(1);
   }
 });
 

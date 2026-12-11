@@ -5,18 +5,21 @@
 /* ── head ───────────────────────────────────────────────────────────────── */
 .wk-head {
   flex: none;
-  padding: var(--space-3) var(--space-6) var(--space-4);
+  padding: var(--space-2) var(--space-6) var(--space-3);
+  background: var(--zl-panel);
   border-bottom: 1px solid var(--surface0);
 }
 
 .wk-head.is-phone {
-  padding: calc(var(--shell-top) + 8px) var(--space-4) var(--space-3);
+  padding: calc(var(--shell-top) + 4px) var(--space-4) var(--space-2);
 }
 
 /* ONE row: the errand shares the row with the way back and the state, so the
    head stops being two stacked bands. Nothing below the row survives, so the
    block's bottom padding goes with them. */
-.wk-head.is-one-row { padding-bottom: var(--space-3); }
+.wk-head.is-one-row { padding-bottom: 7px; }
+
+.wk-head.is-phone.is-one-row { padding-bottom: 3px; }
 
 .wk-head-top {
   display: flex;
@@ -40,16 +43,17 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: var(--text-md);
+  font-size: 16px;
   font-weight: var(--weight-semibold);
   line-height: var(--leading-tight);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  letter-spacing: -0.018em;
 }
 
-.wk-head.is-phone .wk-title-inline { font-size: var(--text-base); }
+.wk-head.is-phone .wk-title-inline { font-size: 16px; }
 
 /* With the title on the row the spring has nothing left to push, so the
    controls sit right after the state rather than at the far edge. */
@@ -78,6 +82,7 @@
   padding: 0 var(--space-3) 0 var(--space-2);
   margin-left: -8px;
   font-size: var(--text-base);
+  min-width: 44px;
 }
 
 .wk-home svg { flex: none; }
@@ -470,7 +475,7 @@
   font-weight: var(--weight-normal);
   color: var(--zl-t1);
 }
-.wk-title.is-copy { border-radius: var(--zl-r-md); }
+.wk-title.is-copy { border-radius: var(--zl-r-md); background: var(--zl-raised); }
 .wk-title.is-copy svg { color: var(--zl-t4); }
 @media (hover: hover) {
   .wk-title.is-copy:hover { background: var(--zl-hi); }
@@ -491,7 +496,7 @@
   font-weight: var(--weight-medium);
 }
 .wk-state.is-neutral { color: var(--zl-t3); }
-.wk-state-t { color: var(--zl-t4); }
+.wk-state-t { color: var(--zl-t3); font-variant-numeric: tabular-nums; }
 
 /* Controls go achromatic on the control step, like every other control here.
    The stop button only becomes red once it is ASKING -- an armed question is
@@ -500,8 +505,8 @@
 .wk-stop {
   border: 0;
   border-radius: var(--zl-r-md);
-  background: var(--zl-control);
-  box-shadow: inset 0 0 0 1px var(--zl-line);
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim);
   font-family: var(--font);
   font-size: 14px;
   color: var(--zl-t2);
@@ -523,6 +528,7 @@
 
 /* the disclosure and the audit under it */
 .wk-disc { border-top-color: var(--zl-line); }
+.wk-disc-b[aria-expanded="true"] { color: var(--zl-t1); }
 .wk-disc-b {
   font-family: var(--font);
   font-size: 14px;

@@ -188,7 +188,7 @@
 .af-head-heading { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .af-head-file .af-head-name { flex: 0 1 auto; min-width: 0; }
 /* name · size · age: data, so mono and one truncated line. */
-.af-head-sub { overflow: hidden; color: var(--zl-t4); font-family: var(--mono); font-size: var(--zl-fs-meta); line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
+.af-head-sub { overflow: hidden; color: var(--zl-t3); font-family: var(--font); font-size: var(--zl-fs-meta); line-height: 16px; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .af-head.is-reader { min-height: 60px; }
 .af-head-count { color: var(--zl-t4); font-family: var(--mono); font-size: var(--zl-fs-meta); font-variant-numeric: tabular-nums; }
 .af-head-origin { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--zl-t4); font-size: var(--zl-fs-meta); white-space: nowrap; text-overflow: ellipsis; }
@@ -291,11 +291,11 @@
 .af-image-wrap.is-zoomed { cursor: grab; }
 .af-image-wrap.is-zoomed:active { cursor: grabbing; }
 .af-markdown-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.af-markdown { max-width: var(--content-block); margin: 0 auto; padding: 24px 24px 48px; color: var(--zl-t2); font-size: var(--zl-fs-body); }
-.af-markdown h1 { margin: 0 0 16px; color: var(--zl-t1); font-size: var(--zl-fs-display); font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
-.af-markdown h2 { margin: 24px 0 12px; color: var(--zl-t1); font-size: var(--zl-fs-title); font-weight: 600; }
+.af-markdown { max-width: var(--content-block); margin: 0 auto; padding: 32px 28px 56px; color: var(--zl-t2); font-size: 15px; letter-spacing: -0.008em; overflow-wrap: anywhere; }
+.af-markdown h1 { margin: 0 0 16px; color: var(--zl-t1); font-size: 22px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.25; }
+.af-markdown h2 { margin: 26px 0 10px; color: var(--zl-t1); font-size: 17px; font-weight: 600; letter-spacing: -0.015em; }
 .af-markdown h3 { margin: 20px 0 8px; color: var(--zl-t2); font-size: var(--zl-fs-body); font-weight: 500; }
-.af-markdown blockquote { margin: 16px 0; padding: 10px 16px; background: var(--zl-hi); border-radius: var(--zl-r-md); color: var(--zl-t2); }
+.af-markdown blockquote { margin: 16px 0; padding: 14px 16px; background: var(--zl-sheet); border-radius: var(--zl-r-md); color: var(--zl-t2); box-shadow: var(--zl-rim); }
 .af-markdown blockquote p { margin: 0; }
 .af-markdown table { width: 100%; margin: 12px 0 20px; border-collapse: collapse; font-size: var(--zl-fs-meta); }
 .af-markdown th,
@@ -314,7 +314,7 @@
 .af-markdown pre { margin: 0 0 14px; }
 .af-markdown hr { margin: 24px 0; border: 0; border-top: 1px solid var(--zl-line); }
 .af-plain { margin: 0; padding: 20px; color: var(--zl-t2); font: var(--zl-fs-meta)/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; }
-.af-drawer.is-mobile .af-markdown { padding: 16px 16px 40px; }
+.af-drawer.is-mobile .af-markdown { padding: 22px 18px 44px; font-size: 16px; }
 .af-loading { display: flex; align-items: center; justify-content: center; gap: 8px; flex: 1; color: var(--zl-t3); font-size: var(--zl-fs-meta); }
 
 /* ── Interaction ────────────────────────────────────────────────────────── */

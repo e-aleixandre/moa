@@ -200,12 +200,10 @@ export function OwnerThreadsSection({ ownerId, onOpen }) {
               <OwnerAvatarFor owner={other} state={t.live ? "working" : "idle"} size={32} />
               <span class="oth-row-main">
                 <span class="oth-row-top">
-                  <span class="oth-row-title">
-                    <span class="oth-row-n">{other.name}</span>
-                    {t.subject && <span class="oth-row-subj"> · {t.subject}</span>}
-                  </span>
+                  <span class="oth-row-n">{other.name}</span>
                   <span class={`oth-row-s${row.tone ? ` is-${row.tone}` : ""}`}>{row.text}</span>
                 </span>
+                {t.subject && <span class="oth-row-subj">{t.subject}</span>}
                 {last && <span class="oth-row-snip"><b>{lastWho}: </b>{last.body}</span>}
               </span>
             </button>

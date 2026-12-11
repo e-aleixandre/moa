@@ -84,8 +84,8 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
   white-space: nowrap;
   overflow: hidden;
 }
-.zl-lg-tool { flex: none; min-width: 2.6em; font-weight: 560; color: var(--zl-t2); }
-.zl-lg-arg { min-width: 0; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; color: var(--zl-t3); }
+.zl-lg-tool { flex: none; min-width: 2.6em; font-weight: 560; color: var(--zl-t1); }
+.zl-lg-arg { min-width: 0; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; color: var(--zl-t2); }
 /* A path's name is at its END, so the cut moves to the head: the row keeps
    `…/MobileStream.jsx`, which identifies the file, instead of the prefix every
    sibling row shares. `direction: rtl` is what moves the ellipsis to the front;
@@ -245,13 +245,13 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
   tab-size: 4;
 }
 .zl-diff { padding: 6px 0; }
-.zl-dl { display: flex; min-height: 18px; }
+.zl-dl { display: flex; min-height: 20px; min-width: 100%; width: max-content; }
 .zl-dl-no { flex: none; width: 32px; padding-right: 10px; text-align: right; color: var(--zl-t4); user-select: none; }
-.zl-dl-sign { flex: none; width: 14px; text-align: center; user-select: none; }
+.zl-dl-sign { flex: none; width: 14px; text-align: center; user-select: none; font-weight: 600; }
 .zl-dl-txt { flex: 1; padding-right: 10px; white-space: pre; }
-.zl-dl.is-add { background: rgba(166, 227, 161, 0.1); color: var(--zl-t1); }
+.zl-dl.is-add { background: color-mix(in srgb, var(--zl-green) 13%, transparent); color: var(--zl-t1); }
 .zl-dl.is-add .zl-dl-sign { color: var(--zl-green); }
-.zl-dl.is-del { background: rgba(243, 139, 168, 0.1); color: var(--zl-t2); }
+.zl-dl.is-del { background: color-mix(in srgb, var(--zl-red) 13%, transparent); color: var(--zl-t2); }
 .zl-dl.is-del .zl-dl-sign { color: var(--zl-red); }
 
 .zl-ledger.is-dense .zl-lg-head,
@@ -471,9 +471,9 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
   mask-image: none;
 }
 .zl-lg-ln { display: block; }
-.zl-lg-log.is-diff .zl-lg-ln { padding: 0 10px; }
-.zl-lg-ln.is-add { background: rgba(166, 227, 161, 0.1); color: var(--zl-green); }
-.zl-lg-ln.is-del { background: rgba(243, 139, 168, 0.1); color: var(--zl-red); }
+.zl-lg-log.is-diff .zl-lg-ln { padding: 0 10px; width: max-content; min-width: 100%; }
+.zl-lg-ln.is-add { background: color-mix(in srgb, var(--zl-green) 13%, transparent); color: var(--zl-green); }
+.zl-lg-ln.is-del { background: color-mix(in srgb, var(--zl-red) 13%, transparent); color: var(--zl-red); }
 .zl-lg-ln.is-ctx { color: var(--zl-t3); }
 .zl-lg-cursor::after {
   content: "▌";

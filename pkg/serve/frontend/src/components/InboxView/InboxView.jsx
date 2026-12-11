@@ -162,10 +162,9 @@ function InboxRow({ card, onOpen }) {
       <SourceMark source={event.source} />
       <span class="zi-row-main">
         <span class="zi-row-l1">
-          <span class="zi-row-from zi-data">{event.source}{card.projectName && <span class="zi-row-proj"> · {card.projectName}</span>}</span>
+          <span class="zi-row-from">{event.source}{card.projectName && <span class="zi-row-proj"> · {card.projectName}</span>}</span>
           <span class="zi-row-meta">
-            {pending && <span class="zi-dot is-needs" aria-hidden="true" />}
-            <span class="zi-row-when zi-data">{card.age}</span>
+            <span class="zi-row-when">{card.age}</span>
           </span>
         </span>
         <span class="zi-row-title">{event.title}</span>
@@ -223,8 +222,10 @@ function InboxStale({ checkedAt, retrying, onRetry }) {
   );
 }
 
-function EventList({ items, onOpen, stale, health, onRetry }) {
-  const groups = inboxGroups(items);
+function EventList({ items, source, onSource, onOpen, stale, health, onRetry }) {
+  const sources = [...new Set(items.map((c) => c.event.source).filter(Boolean))].sort();
+  const active = sources.length > 1 && sources.includes(source) ? source : null;
+  const groups = inboxGroups(active ? items.filter((c) => c.event.source === active) : items);
   const waiting = groups.find((g) => g.key === "waiting")?.cards || [];
   const settled = groups.find((g) => g.key === "settled")?.cards || [];
   if (items.length === 0 && !stale) {
@@ -237,6 +238,14 @@ function EventList({ items, onOpen, stale, health, onRetry }) {
   return (
     <div class="zi-list">
       {stale && <InboxStale checkedAt={health?.checkedAt} retrying={health?.retrying} onRetry={onRetry} />}
+      {sources.length > 1 && (
+        <div class="zi-sources" role="group" aria-label="Filter by source">
+          {[null, ...sources].map((name) => (
+            <button type="button" key={name} class="zi-source" aria-pressed={name === active}
+              onClick={() => onSource(name === active ? null : name)}>{name ?? "All"}</button>
+          ))}
+        </div>
+      )}
       <Group label="Waiting" n={waiting.length} attn />
       {waiting.length === 0 && <p class="zi-quiet">Nothing waiting.</p>}
       {waiting.map((c) => <InboxRow card={c} onOpen={onOpen} key={c.event.id} />)}
@@ -293,7 +302,7 @@ function Decide({ card, sameSource, models, defaultModel, override, onChange, on
             <span class="zi-dest-main">
               <span class="zi-dest-l1">
                 <span class="zi-dest-t">{s.title}</span>
-                <span class="zi-row-when zi-data">{s.when}</span>
+                <span class="zi-row-when">{s.when}</span>
               </span>
               {s.brief && <span class={`zi-dest-b is-${s.state}`}>{s.brief}</span>}
               {!hasProject && s.path && <span class="zi-dest-b zi-data">{s.path.split("/").filter(Boolean).slice(-2).join("/")}</span>}
@@ -430,6 +439,7 @@ export function InboxView({
   const [step, setStep] = useState(defaultStep);
   const [override, setOverride] = useState(null);
   const { models, defaultModel } = useEventCreateModels();
+  const [source, setSource] = useState(null);
   const status = health?.status || "ready";
   const card = selected ? cards.find((c) => c.event.id === selected) : null;
   const phone = variant === "sheet";
@@ -516,6 +526,8 @@ export function InboxView({
       <div class="zi-body">
         <EventList
           items={cards}
+          source={source}
+          onSource={setSource}
           onOpen={open}
           stale={status === "stale"}
           health={health}

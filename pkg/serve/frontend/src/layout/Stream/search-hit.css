@@ -20,15 +20,14 @@
   animation: zl-search-land-cell 1.4s var(--motion-ease) both;
 }
 @keyframes zl-search-land-cell {
-  0% { background: #32323f; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2); }
+  0% { background: var(--zl-control); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2); }
   100% { background: var(--zl-control); box-shadow: 0 0 0 1px var(--zl-line-2); }
 }
 
-/* The words that matched, inside that message. Peach is what the user typed:
-   here, literally, the words they searched for. */
+/* Keep the same ink as both search result lists when the reader lands. */
 ::highlight(moa-search) {
-  background-color: rgba(250, 179, 135, 0.22);
-  color: var(--zl-peach);
+  background-color: var(--zl-accent-dim);
+  color: var(--zl-accent);
 }
 
 /* Where a window of the past ends and the reader can scroll on towards now. */
