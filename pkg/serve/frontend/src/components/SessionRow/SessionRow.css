@@ -43,7 +43,7 @@
    this", and the accent is for actions, not for where you are. */
 .zl-row.is-current {
   background: var(--zl-raised);
-  box-shadow: var(--zl-rim);
+  box-shadow: var(--zl-rim), 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 @media (hover: hover) {
   .zl-row.is-current:hover { background: var(--zl-control); }
@@ -113,15 +113,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.zl-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
-.zl-dot.is-running { background: var(--blue); box-shadow: 0 0 0 3px rgba(137, 180, 250, 0.18); }
-.zl-dot.is-permission { background: var(--zl-yellow); box-shadow: 0 0 0 3px rgba(249, 226, 175, 0.22); }
-.zl-dot.is-error { background: var(--zl-red); box-shadow: 0 0 0 3px rgba(243, 139, 168, 0.2); }
-/* Unseen keeps production's mauve: it is the colour this product has always
-   used for work you have not read, and it separates cleanly from idle grey.
-   The cost is that mauve now says two things -- accent and unseen -- so the
-   accent has to stay off anything that could be mistaken for a state. */
-.zl-dot.is-unseen { background: var(--zl-accent); box-shadow: 0 0 0 3px rgba(203, 166, 247, 0.2); }
+.zl-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.zl-dot.is-running { background: var(--blue); }
+.zl-dot.is-permission { background: var(--zl-yellow); }
+.zl-dot.is-error { background: var(--zl-red); }
+.zl-dot.is-unseen { background: var(--zl-unseen); }
 .zl-dot.is-idle { display: none; }
 /* `saved` is production's sixth state and the prototype has no word for it: a
    parked session is not running and not asking, so it is drawn the way idle
@@ -231,3 +227,10 @@
 }
 
 .zl-row-lock { display: inline-block; margin-right: 4px; vertical-align: -1px; }
+
+/* Paths: the tail (project folder) is what tells two rows apart, so the
+   ellipsis eats the head. rtl on the clipping box moves the ellipsis to the
+   left; the <bdi> inside keeps the slashes in reading order. */
+.zl-row-path { direction: rtl; text-align: left; }
+.zl-row-path bdi { unicode-bidi: isolate; direction: ltr; }
+.zl-row.is-current .zl-row-path { color: var(--zl-t3); }

@@ -16,6 +16,7 @@
 }
 
 .dlg.settled {
+  background: var(--zl-panel);
   box-shadow: var(--zl-rim);
 }
 
@@ -481,8 +482,8 @@
 /* Outcome-line is a cataloged alternative to the dense default row. It keeps
    payload and actions in separate bands so narrow screens never make two
    destinations compete for one horizontal track. */
-.dlg-outcome-card { border-top: 1px solid var(--zl-line); }
-.dlg-outcome-summary { width: 100%; display: grid; gap: 3px; padding: var(--space-3) var(--space-4); border: 0; background: transparent; color: inherit; text-align: left; font: inherit; }
+.dlg-outcome-card:not(:first-child) { border-top: 1px solid var(--zl-line); }
+.dlg-outcome-summary { width: 100%; display: grid; gap: 5px; padding: var(--space-3) var(--space-4); border: 0; background: transparent; color: inherit; text-align: left; font: inherit; }
 .dlg-outcome-summary.clickable { cursor: pointer; }
 @media (hover: hover) {
 
@@ -501,7 +502,7 @@
 .dlg-outcome-card.cancelled .outcome-preview { color: var(--overlay1); }
 .dlg-outcome-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--zl-line); }
 .dlg-outcome-actions.single { grid-template-columns: minmax(0, 1fr); }
-.dlg-outcome-actions button { min-height: 44px; display: inline-flex; justify-content: center; align-items: center; gap: 3px; border: 0; background: transparent; color: var(--a); font: inherit; font-size: var(--text-xs); cursor: pointer; }
+.dlg-outcome-actions button { transition: background var(--motion-hover) var(--motion-ease); min-height: 44px; display: inline-flex; justify-content: center; align-items: center; gap: 3px; border: 0; background: transparent; color: var(--a); font: inherit; font-size: var(--text-xs); cursor: pointer; }
 .dlg-outcome-actions button + button { border-left: 1px solid var(--zl-line); }
 @media (hover: hover) {
 

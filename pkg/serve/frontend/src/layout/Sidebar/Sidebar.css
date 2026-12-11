@@ -40,7 +40,7 @@
   color: var(--zl-t1);
   font-family: var(--font);
   font-size: var(--zl-fs-body);
-  letter-spacing: -0.005em;
+  letter-spacing: 0;
 }
 .zl-desk-side .zl-side-body,
 .zl-side-left .zl-side-body,
@@ -64,8 +64,8 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 14px 8px 4px 20px;
+  gap: 8px;
+  padding: 10px 12px 4px 20px;
 }
 /* Inside the phone drawer the sidebar is a full-height surface starting at the
    physical top of the screen (the installed PWA runs under the status bar), so
@@ -73,11 +73,13 @@
    Scoped to .sdrawer: on desktop there is no status bar to clear, and the
    catalogue's 16px is the drawn value there. */
 .sdrawer .zl-side-body .zl-side-head {
-  padding-top: calc(16px + var(--shell-top));
+  padding-top: calc(10px + var(--shell-top));
 }
 .zl-side-body .zl-side-title {
   flex: 1;
   min-width: 0;
+  /* The wordmark is the one place Outfit stays: it is the logo, not UI. */
+  font-family: 'Outfit', var(--font);
   font-size: var(--zl-fs-display);
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -117,10 +119,14 @@
 .zl-search-kbd {
   font: inherit;
   font-family: var(--mono);
-  font-size: var(--zl-fs-meta);
-  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--zl-canvas);
+  box-shadow: var(--zl-rim);
+  font-size: var(--zl-fs-micro);
+  line-height: 18px;
   letter-spacing: 0;
-  color: var(--zl-t4);
+  color: var(--zl-t3);
   white-space: nowrap;
 }
 .zl-search.is-door:has(.zl-search-kbd) { width: auto; padding: 0 10px; gap: 6px; }
@@ -147,7 +153,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   min-height: 0;
-  padding: 4px 8px 8px;
+  padding: 6px 8px 8px;
 }
 
 /* A row that joins a list already on screen rises into place (useFlip marks
@@ -169,9 +175,9 @@
   padding: 8px 12px 4px;
   font-size: var(--zl-fs-meta);
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--zl-t4);
+  color: var(--zl-t3);
 }
 .zl-list > .zl-group:first-child { margin-top: 0; }
 .zl-list .zl-group-n { letter-spacing: 0; color: var(--zl-t4); }
@@ -181,10 +187,7 @@
    is how a list stops being scannable. */
 .zl-list .zl-group.is-attn { color: var(--zl-t1); }
 .zl-list .zl-group.is-attn .zl-group-n {
-  color: var(--zl-canvas);
-  background: var(--zl-yellow);
-  border-radius: var(--radius-full);
-  padding: 0 6px;
+  color: var(--zl-yellow);
   font-weight: 600;
 }
 
@@ -465,6 +468,17 @@ button.zl-group.is-proj:focus-visible {
   cursor: pointer;
   transition: background var(--motion-hover) ease, color var(--motion-hover) ease;
 }
+.zl-side-head :is(.zl-search, .zl-side-add) {
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim);
+  color: var(--zl-t2);
+}
+.zl-side-body:not(.is-phone) .zl-side-head :is(.zl-search, .zl-side-add) { height: 32px; }
+.zl-side-body:not(.is-phone) .zl-side-add { width: 32px; }
+@media (hover: hover) {
+  .zl-side-head :is(.zl-search, .zl-side-add):hover { background: var(--zl-control); color: var(--zl-t1); }
+}
+.zl-side-head :is(.zl-search, .zl-side-add):active { background: var(--zl-control); }
 .zl-side-add svg { width: 18px; height: 18px; }
 .zl-side-add:hover { background: var(--zl-hi); color: var(--zl-t1); }
 .zl-side-add:active { background: var(--zl-hi); color: var(--zl-t1); }
@@ -484,7 +498,7 @@ button.zl-group.is-proj:focus-visible {
   flex: none;
   display: flex;
   container-type: inline-size;
-  margin: 6px 8px 4px;
+  margin: 8px 8px 6px;
   border-radius: var(--zl-r-md);
   background: var(--zl-raised);
   box-shadow: var(--zl-rim);
@@ -547,18 +561,23 @@ button.zl-group.is-proj:focus-visible {
   line-height: 1;
 }
 .zl-doors .zl-inbox-n,
-.zl-doors .fy-door-n { background: var(--zl-yellow); color: #241d0b; }
+.zl-doors .fy-door-n { background: none; color: var(--zl-yellow); padding: 0; min-width: 0; font-weight: 600; }
 /* A request an agent made waits for you, but it is not an alarm: a quiet
    number, no pill. */
 .zl-doors .tk-door-n { padding: 0; min-width: 0; background: none; color: var(--zl-t3); }
 .zl-doors .zl-inbox.tk-door.is-on .tk-door-n { color: var(--zl-t2); }
-.zl-doors .fy-door-dot { flex: none; }
+.zl-doors .fy-door-dot { flex: none; width: 6px; height: 6px; background: var(--zl-unseen); }
 .zl-doors .fy-door-label,
 .zl-doors .zl-inbox { min-width: 0; }
-@container (max-width: 290px) {
+@container (max-width: 200px) {
   .zl-doors > button { gap: 5px; padding: 0 4px; }
   .zl-doors .fy-door-ico,
   .zl-doors .zl-inbox svg { display: none; }
+}
+/* With Events present, protect the three labels in the narrow desktop rail. */
+@container (max-width: 290px) {
+  .zl-doors:has(> button:nth-child(3)) > button { padding: 0 4px; gap: 5px; }
+  .zl-doors:has(> button:nth-child(3)) > button svg { display: none; }
 }
 
 /* ── 4. Foot: the things about the APP ───────────────────────────────────
@@ -570,7 +589,7 @@ button.zl-group.is-proj:focus-visible {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px 8px;
+  padding: 6px 8px 8px;
   border-top: 1px solid var(--zl-line);
 }
 .zl-inbox {

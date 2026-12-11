@@ -45,6 +45,7 @@ body {
   line-height: var(--leading-normal);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  letter-spacing: -0.012em;
 }
 
 img, picture, svg {
@@ -52,8 +53,11 @@ img, picture, svg {
   max-width: 100%;
 }
 
+code, pre, kbd, samp { letter-spacing: normal; }
+
 button, input, textarea, select {
   font: inherit;
+  letter-spacing: inherit;
   color: inherit;
 }
 

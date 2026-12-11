@@ -15,11 +15,10 @@
   display: block;
   width: 100%;
   margin: 2px 0 8px;
-  padding: 2px 0 2px 10px;
+  padding: 8px 10px;
   border: 0;
-  border-left: 2px solid var(--zl-t4);
-  border-radius: 0;
-  background: none;
+  border-radius: var(--zl-r-sm);
+  background: var(--zl-hi);
   text-align: left;
   font: inherit;
   color: inherit;
@@ -43,7 +42,7 @@
   white-space: pre-wrap;
 }
 @media (hover: hover) {
-  .qt-msg:hover { border-left-color: var(--zl-t3); }
+  .qt-msg:hover { background: var(--zl-line); }
   .qt-msg:hover .qt-msg-text { color: var(--zl-t1); }
 }
 .qt-msg:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: 2px; }

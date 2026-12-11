@@ -3,7 +3,7 @@
    amber "waiting on you" ink and the card folded inside it. */
 .aq-pin-ico { flex: none; display: inline-flex; color: var(--zl-yellow); }
 .aq-pin .tk-pin-bar { cursor: pointer; }
-.aq-pin:not(.is-open) { box-shadow: var(--zl-rim-2), inset 2px 0 0 color-mix(in srgb, var(--zl-yellow) 70%, transparent); }
+.aq-pin:not(.is-open) { box-shadow: var(--zl-rim-2); }
 .aq-pin-tap {
   flex: none; display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: 999px;

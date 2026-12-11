@@ -19,8 +19,8 @@
 .zl-ledger {
   position: relative;
   border-radius: var(--zl-r-md);
-  background: color-mix(in srgb, var(--zl-sheet) 76%, var(--zl-canvas));
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05);
+  background: var(--zl-panel);
+  box-shadow: var(--zl-rim);
   overflow: hidden;
 }
 .zl-lg-head,
@@ -29,9 +29,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  /* 36, not the catalogue's 32: at 14px a 32px row reads as a footnote next
-     to 16px prose, and the phone already sat at 36. One number, every host. */
-  min-height: 36px;
+  min-height: 40px;
   padding: 0 11px;
   border: 0;
   background: transparent;
@@ -86,8 +84,8 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
   white-space: nowrap;
   overflow: hidden;
 }
-.zl-lg-tool { flex: none; font-weight: 500; color: var(--zl-t2); }
-.zl-lg-arg { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--zl-t3); }
+.zl-lg-tool { flex: none; min-width: 2.6em; font-weight: 560; color: var(--zl-t2); }
+.zl-lg-arg { min-width: 0; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; color: var(--zl-t3); }
 /* A path's name is at its END, so the cut moves to the head: the row keeps
    `…/MobileStream.jsx`, which identifies the file, instead of the prefix every
    sibling row shares. `direction: rtl` is what moves the ellipsis to the front;
@@ -133,7 +131,7 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
   /* On a SUCCESSFUL row the echo is still the lesser half: the body is one tap
      away and the argument is what the eye scans, so it yields first and never
      takes more than its share of the row. */
-  max-width: 45%;
+  max-width: 36%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -267,7 +265,10 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
-.zl-lg-arg.zl-data { font-size: inherit; }
+.zl-lg-arg.zl-data { font-size: 13px; }
+@media (max-width: 480px) {
+  .zl-lg-echo.is-ok { max-width: 28%; }
+}
 .zl-ledger.is-dense .zl-lg-arg.zl-data { font-size: var(--zl-fs-meta); }
 
 .zl-ledger .sr-only {

@@ -12,9 +12,6 @@
   overflow: hidden;
 }
 
-/* No glow of its own: the aurora on body::before is the one wash, and a
-   second pair of pools here doubled it (tokens/shell.css). */
-
 /* A pushed child normally replaces this tree. Keep the real conversation
    mounted only for the interactive back drag, where it is the surface being
    revealed. It cannot receive input while the child is still on top. */
@@ -278,9 +275,4 @@
   .mconv-empty-new {
     transition: none;
   }
-}
-
-/* Keep the aurora around the reading zone, never directly behind its text. */
-.mconv {
-  background: rgba(16, 16, 24, 0.78);
 }

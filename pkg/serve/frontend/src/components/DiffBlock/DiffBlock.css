@@ -17,7 +17,8 @@
 .code.diff .dl .no {
   width: 34px;
   flex: none;
-  color: var(--surface2);
+  color: var(--zl-t4);
+  font-variant-numeric: tabular-nums;
   text-align: right;
   padding-right: var(--space-3);
   user-select: none;
@@ -28,13 +29,13 @@
 }
 
 .code.diff .dl.add {
-  background: color-mix(in srgb, var(--green) 9%, transparent);
-  color: var(--green);
+  background: color-mix(in srgb, var(--zl-green) 10%, transparent);
+  color: color-mix(in srgb, var(--zl-green) 75%, var(--zl-t1));
 }
 
 .code.diff .dl.del {
-  background: color-mix(in srgb, var(--red) 9%, transparent);
-  color: var(--red);
+  background: color-mix(in srgb, var(--zl-red) 10%, transparent);
+  color: color-mix(in srgb, var(--zl-red) 75%, var(--zl-t1));
 }
 
 .code.diff .dl.ctx {

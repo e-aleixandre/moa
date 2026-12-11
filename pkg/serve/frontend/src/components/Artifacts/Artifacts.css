@@ -295,7 +295,7 @@
 .af-markdown h1 { margin: 0 0 16px; color: var(--zl-t1); font-size: var(--zl-fs-display); font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
 .af-markdown h2 { margin: 24px 0 12px; color: var(--zl-t1); font-size: var(--zl-fs-title); font-weight: 600; }
 .af-markdown h3 { margin: 20px 0 8px; color: var(--zl-t2); font-size: var(--zl-fs-body); font-weight: 500; }
-.af-markdown blockquote { margin: 16px 0; padding: 4px 16px; border-left: 2px solid var(--zl-accent); color: var(--zl-t2); }
+.af-markdown blockquote { margin: 16px 0; padding: 10px 16px; background: var(--zl-hi); border-radius: var(--zl-r-md); color: var(--zl-t2); }
 .af-markdown blockquote p { margin: 0; }
 .af-markdown table { width: 100%; margin: 12px 0 20px; border-collapse: collapse; font-size: var(--zl-fs-meta); }
 .af-markdown th,

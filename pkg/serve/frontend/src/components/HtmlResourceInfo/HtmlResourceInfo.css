@@ -16,8 +16,8 @@
 .html-resource-notice {
   margin: 0 0 var(--space-4);
   padding: var(--space-3) 12px;
-  border-left: 3px solid var(--yellow);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  box-shadow: var(--zl-rim);
+  border-radius: var(--zl-r-sm);
   background: var(--mantle);
   color: var(--subtext0);
   font-size: var(--text-sm);

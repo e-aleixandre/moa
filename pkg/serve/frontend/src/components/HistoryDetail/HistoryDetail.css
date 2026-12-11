@@ -50,7 +50,8 @@
 
 /* The message a window was opened on. */
 .history-hit.focus {
-  border-left: 2px solid var(--zl-accent);
+  background: var(--zl-hi);
+  border-radius: var(--zl-r-sm);
   padding-left: 10px;
 }
 .history-hit.focus .history-hit-text { color: var(--zl-t1); }

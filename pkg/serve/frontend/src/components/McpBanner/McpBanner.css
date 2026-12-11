@@ -42,8 +42,8 @@
    the product the loudest thing on the screen. */
 .mcp-banner {
   border: 0;
-  border-left: 3px solid var(--yellow);
-  border-radius: 4px var(--zl-r-md) var(--zl-r-md) 4px;
+  box-shadow: var(--zl-rim);
+  border-radius: var(--zl-r-md);
   background: var(--zl-raised);
 }
 .mcp-banner .mcp-banner-icon { color: var(--yellow); }

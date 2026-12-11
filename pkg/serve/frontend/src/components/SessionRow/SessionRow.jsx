@@ -145,7 +145,7 @@ export function SessionRow({
               {project && <span class="zl-row-proj zl-data" aria-hidden="true">{project}</span>}
             </span>
           )}
-          {path && <span class="zl-row-path zl-data" aria-hidden="true">{path}</span>}
+          {path && <span class="zl-row-path zl-data" aria-hidden="true"><bdi>{path}</bdi></span>}
         </span>
       </button>
       {onClose && (

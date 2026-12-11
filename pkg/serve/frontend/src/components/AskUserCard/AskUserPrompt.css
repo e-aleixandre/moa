@@ -157,7 +157,6 @@
    rather than through a toast: the question is what the user is looking at. */
 .ask-user-prompt-voice-error {
   padding: 8px 12px;
-  border-left: 2px solid var(--zl-red);
   border-radius: var(--zl-r-sm);
   background: color-mix(in srgb, var(--zl-red) 8%, transparent);
   font-family: var(--font);

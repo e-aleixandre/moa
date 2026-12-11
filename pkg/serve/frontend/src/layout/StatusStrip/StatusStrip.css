@@ -21,7 +21,7 @@
    line is a container: it degrades by its OWN width, so the same component
    behaves in the desktop column, a pane and the phone dock.
 
-   Words are Outfit 14/500 in t3; data is Plex Mono 12 in t2. That contrast is
+   Words are UI text 13/500 in t3; data is Plex Mono 12 in t2. That contrast is
    the hierarchy: the number is what you read, the word is what tells you which
    number. Nothing on the line is white; the transcript is. */
 .zl-status {
@@ -52,13 +52,14 @@
   background: transparent;
   color: inherit;
   font-family: inherit;
-  font-size: var(--zl-fs-body);
+  font-size: 13px;
   font-weight: 500;
   letter-spacing: inherit;
   white-space: nowrap;
   min-width: 0;
 }
-button.zl-st { cursor: pointer; transition: background var(--motion-hover) ease; }
+button.zl-st { cursor: pointer; transition: background var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease); }
+button.zl-st:active { background: var(--zl-hi); }
 @media (hover: hover) {
   button.zl-st:hover { background: var(--zl-hi); color: var(--zl-t2); }
 }

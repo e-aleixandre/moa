@@ -482,9 +482,9 @@ button.zl-set-row[disabled] { cursor: default; }
   width: 26px;
   height: 26px;
   border-radius: var(--zl-r-sm);
-  background: hsl(var(--h) 50% 60% / 0.16);
-  box-shadow: 0 0 0 1px hsl(var(--h) 50% 65% / 0.18);
-  color: hsl(var(--h) 65% 78%);
+  background: var(--zl-control);
+  box-shadow: var(--zl-rim);
+  color: var(--zl-t2);
   font-family: var(--mono);
   font-size: var(--zl-fs-meta);
   text-transform: uppercase;
@@ -819,11 +819,11 @@ button.zl-set-row[disabled] { cursor: default; }
    groups are a column on the left and the active group fills the pane. Rows are
    52px on the phone and 44px on the desktop, in one card per section with
    hairlines between rows. Amber is only ever what waits for the owner. */
-.zl-set-title.is-root { font-size: var(--zl-fs-title); font-weight: 600; letter-spacing: -0.01em; text-transform: none; color: var(--zl-t1); animation: none; }
+.zl-set-title.is-root { font-size: 17px; font-weight: 600; letter-spacing: -0.02em; text-transform: none; color: var(--zl-t1); animation: none; }
 .zl-set-card {
   background: var(--zl-raised);
   box-shadow: 0 0 0 1px var(--zl-line);
-  border-radius: 12px;
+  border-radius: var(--zl-r-md);
   overflow: hidden;
 }
 .zl-set-card > .zl-set-row,
@@ -831,12 +831,12 @@ button.zl-set-row[disabled] { cursor: default; }
 .zl-set-card > .zl-set-row + .zl-set-row { border-top: 1px solid var(--zl-line); }
 .zl-set.is-phone .zl-set-card > .zl-set-row,
 .zl-set.is-phone .zl-set-card > button.zl-set-row { min-height: 52px; }
-.zl-set-row .zl-set-l { font-size: 14px; }
+.zl-set-row .zl-set-l { font-size: 14px; letter-spacing: -0.01em; }
 .zl-set.is-phone .zl-set-row .zl-set-l { font-size: 15px; }
-.zl-set-l em { font-size: 13px; line-height: 1.35; }
+.zl-set-l em { font-size: 12.5px; line-height: 1.4; letter-spacing: 0; color: var(--zl-t3); }
 .zl-set-sec { padding: 8px 0 14px; border-top: 0; }
 .zl-set-sec + .zl-set-sec { border-top: 0; padding-top: 6px; }
-.zl-set-sec > .zl-set-k { margin: 14px 4px 8px; }
+.zl-set-sec > .zl-set-k { margin: 20px 2px 8px; font-size: var(--zl-fs-micro); letter-spacing: .1em; color: var(--zl-t3); }
 .zl-set-note-under { margin: 8px 4px 0; font-size: 13px; line-height: 1.45; color: var(--zl-t3); }
 a.zl-set-link.is-quiet { color: var(--zl-t2); font-weight: 400; }
 
@@ -860,6 +860,7 @@ button.zl-set-group {
 }
 button.zl-set-group > svg { flex: none; color: var(--zl-t3); }
 .zl-set-card.is-groups > .zl-set-group + .zl-set-group { box-shadow: inset 0 1px 0 var(--zl-line); }
+button.zl-set-group { letter-spacing: -0.01em; }
 .zl-set-group-l { flex: none; }
 .zl-set-group-v {
   flex: 1;
@@ -950,9 +951,10 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
 .zl-set-split { flex: 1; min-height: 0; display: flex; }
 .zl-set-nav {
   flex: none;
-  width: 240px;
+  width: 232px;
   box-sizing: border-box;
-  padding: 12px 8px;
+  padding: 16px 10px;
+  background: var(--zl-sheet);
   border-right: 1px solid var(--zl-line);
   display: flex;
   flex-direction: column;
@@ -963,11 +965,11 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
 .zl-set-nav .zl-set-group-v, .zl-set-nav .zl-set-caret { display: none; }
 .zl-set-nav .zl-set-group-dot { margin-left: auto; }
 .zl-set-nav button.zl-set-group { color: var(--zl-t2); }
-.zl-set-nav button.zl-set-group.is-active { background: var(--zl-control); color: var(--zl-t1); }
+.zl-set-nav button.zl-set-group.is-active { background: var(--zl-raised); box-shadow: var(--zl-rim); color: var(--zl-t1); }
 .zl-set-nav button.zl-set-group.is-active > svg { color: var(--zl-t1); }
 @media (hover: hover) { .zl-set-nav button.zl-set-group:hover { background: var(--zl-hi); } }
 .zl-set-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.zl-set-pane > .zl-set-body { padding: 8px 24px 32px; }
+.zl-set-pane > .zl-set-body { padding: 8px 24px 40px; }
 .zl-set-pane > .zl-set-body > * { max-width: 640px; margin-left: 0; margin-right: auto; }
 .zl-set-subhead { flex: none; display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 24px 0 16px; border-bottom: 1px solid var(--zl-line); }
 .zl-set.is-phone .zl-set-body { padding: 6px 16px calc(24px + env(safe-area-inset-bottom)); }

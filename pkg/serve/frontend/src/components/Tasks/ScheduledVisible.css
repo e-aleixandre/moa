@@ -4,7 +4,7 @@
 .sv-head-fold { width: 100%; min-height: 44px; align-items: center; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; box-sizing: border-box; }
 .sv-head-fold .fy-fold-chev { align-self: center; }
 .sv-watch-why { margin: 0; padding: 0 4px 8px; font-size: var(--zl-fs-meta); color: var(--zl-t3); }
-.sv-head-t { font-size: var(--zl-fs-meta); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--zl-t2); }
+.sv-head-t { font-size: var(--zl-fs-micro); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--zl-t3); }
 .sv-sum { font-size: var(--zl-fs-meta); color: var(--zl-t3); display: inline-flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .sv-sum-rec { color: var(--zl-t1); font-weight: 500; }
 .sv-sum-attn { color: var(--zl-yellow); font-weight: 500; }
@@ -16,7 +16,7 @@
 .sv-row.is-selected { background: var(--zl-raised); box-shadow: var(--zl-rim); }
 .sv-row.is-paused .sv-title, .sv-row.is-paused .sv-meta { color: var(--zl-t4); }
 .sv-glyph { flex: none; display: inline-flex; width: 18px; height: 20px; align-items: center; color: var(--zl-t3); }
-.sv-row.is-repeat .sv-glyph { color: var(--zl-accent); }
+.sv-row.is-repeat .sv-glyph { color: var(--zl-t2); }
 .sv-row.is-stale .sv-glyph, .sv-row.is-late .sv-glyph { color: var(--zl-yellow); }
 .sv-wait { color: var(--zl-yellow); font-weight: 500; }
 .sv-row.is-paused .sv-glyph { color: var(--zl-t4); }
@@ -54,7 +54,7 @@
 .sv-empty { padding: 24px 14px; color: var(--zl-t3); }
 .sv-card { margin: 6px 0; padding: 12px 14px; border-radius: var(--zl-r-md); background: var(--zl-raised); box-shadow: var(--zl-rim); display: flex; flex-direction: column; gap: 4px; }
 .sv-card-t { display: flex; gap: 8px; align-items: center; color: var(--zl-t1); font-weight: 500; }
-.sv-card-t svg { color: var(--zl-accent); flex: none; }
+.sv-card-t svg { color: var(--zl-t3); flex: none; }
 .sv-card-b { font-size: var(--zl-fs-meta); color: var(--zl-t3); }
 .sv-card-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 .sv-card-acts .sv-acts { align-self: auto; }

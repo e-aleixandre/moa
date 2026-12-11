@@ -1,5 +1,11 @@
 # Bundled fonts
 
+## Inter
+
+Latin and Latin Extended variable WOFF2 subsets from `@fontsource-variable/inter` 5.3.1, unmodified. Copyright 2016 The Inter Project Authors. See [Inter-OFL.txt](Inter-OFL.txt).
+
+## IBM Plex Mono and Outfit
+
 Copied unmodified from Google Fonts (fonts.googleapis.com css2, woff2 subsets) so the app does not load them from another origin. Both families are licensed under the SIL Open Font License 1.1, reproduced below.
 
 ## IBM Plex Mono

@@ -816,7 +816,7 @@
 .pal-ms-tag.is-user { background: rgba(250, 179, 135, 0.14); color: var(--zl-peach); }
 .pal-ms-tag.is-verify { background: rgba(166, 227, 161, 0.14); color: var(--zl-green); }
 .pal-ms-tag.is-error { background: rgba(243, 139, 168, 0.14); color: var(--zl-red); }
-.pal-ms-tag.is-compact { background: rgba(203, 166, 247, 0.14); color: var(--zl-accent); }
+.pal-ms-tag.is-compact { background: var(--zl-accent-dim); color: var(--zl-accent); }
 
 /* Reduced motion is handled once, in tokens.css: every animation here
    collapses to 0.01ms there, and usePresence unmounts at once. */
@@ -899,5 +899,5 @@
   border-radius: 3px;
   padding: 0 2px;
 }
-.row.pal-msg.sel { box-shadow: inset 2px 0 0 var(--zl-accent); }
+.row.pal-msg.sel { background: var(--zl-hi); box-shadow: var(--zl-rim); }
 .palette .pal-msg-enter { align-self: center; flex: none; }

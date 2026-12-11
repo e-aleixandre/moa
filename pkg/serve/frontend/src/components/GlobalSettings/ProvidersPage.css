@@ -10,8 +10,8 @@
 .zl-prov-list { display: flex; flex-direction: column; gap: 10px; }
 
 .zl-prov {
-  padding: 14px;
-  border-radius: 12px;
+  padding: 14px 16px;
+  border-radius: var(--zl-r-md);
   background: var(--zl-raised);
   box-shadow: 0 0 0 1px var(--zl-line);
   transition: box-shadow var(--motion-hover) ease;
@@ -28,6 +28,7 @@
   gap: 6px;
   color: var(--zl-t1);
   font-size: 15px;
+  letter-spacing: -0.012em;
   font-weight: var(--weight-medium);
 }
 .zl-prov-attn {

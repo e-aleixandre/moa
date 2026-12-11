@@ -83,7 +83,8 @@
   flex-direction: column;
   gap: 2px;
   padding: 2px 36px 2px 12px;
-  border-left: 2px solid var(--zl-peach);
+  background: var(--zl-hi);
+  border-radius: var(--zl-r-sm);
 }
 .dn-quote-q {
   display: -webkit-box;
@@ -147,8 +148,8 @@
 .dn-doc .dn-sent::before { background: var(--zl-t4); }
 .dn-doc li.dn-picked::before, .dn-doc li.dn-noted::before, .dn-doc li.dn-sent::before { left: -33px; }
 .dn-doc tr.dn-picked::before, .dn-doc tr.dn-noted::before, .dn-doc tr.dn-sent::before { display: none; }
-.dn-doc tr.dn-noted { box-shadow: inset 3px 0 0 var(--zl-peach); }
-.dn-doc tr.dn-sent { box-shadow: inset 3px 0 0 var(--zl-t4); }
+.dn-doc tr.dn-noted { background: color-mix(in srgb, var(--zl-peach) 9%, transparent); }
+.dn-doc tr.dn-sent { background: var(--zl-hi); }
 .dn-item-q { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 @media (hover: hover) {
   .dn-doc [data-dn]:hover { background: color-mix(in srgb, var(--zl-t1) 4%, transparent); }

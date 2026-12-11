@@ -192,9 +192,9 @@
 .zi-mono.is-sm { width: 26px; height: 26px; margin-top: 0; border-radius: var(--zl-r-sm); }
 
 .zi-dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
-.zi-dot.is-needs, .zi-dot.is-permission { background: var(--zl-yellow); box-shadow: 0 0 0 3px rgba(249, 226, 175, 0.22); }
-.zi-dot.is-running { background: var(--blue); box-shadow: 0 0 0 3px rgba(137, 180, 250, 0.18); }
-.zi-dot.is-error { background: var(--zl-red); box-shadow: 0 0 0 3px rgba(243, 139, 168, 0.2); }
+.zi-dot.is-needs, .zi-dot.is-permission { background: var(--zl-yellow); }
+.zi-dot.is-running { background: var(--blue); }
+.zi-dot.is-error { background: var(--zl-red); }
 .zi-dot.is-idle { background: var(--zl-t4); }
 
 /* ── States that are not a list ─────────────────────────────────────── */

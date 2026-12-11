@@ -217,9 +217,9 @@
 .ow-mono.is-sm { width: 26px; height: 26px; margin-top: 0; border-radius: var(--zl-r-sm); font-size: var(--zl-fs-meta); }
 
 .ow-dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
-.ow-dot.is-running { background: var(--blue); box-shadow: 0 0 0 3px rgba(137, 180, 250, 0.18); }
-.ow-dot.is-permission { background: var(--zl-yellow); box-shadow: 0 0 0 3px rgba(249, 226, 175, 0.22); }
-.ow-dot.is-error { background: var(--zl-red); box-shadow: 0 0 0 3px rgba(243, 139, 168, 0.2); }
+.ow-dot.is-running { background: var(--blue); }
+.ow-dot.is-permission { background: var(--zl-yellow); }
+.ow-dot.is-error { background: var(--zl-red); }
 /* Idle and saved are not drawn, which is the rule the session dot already
    follows: a quiet thing does not need a mark to say it is quiet. */
 .ow-dot.is-idle, .ow-dot.is-saved { display: none; }

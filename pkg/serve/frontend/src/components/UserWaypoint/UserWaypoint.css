@@ -39,6 +39,7 @@
 
 .zl-user-foot {
   grid-row: 2;
+  justify-content: flex-end;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -79,12 +80,13 @@
   grid-row: 1;
   position: relative;
   width: fit-content;
+  justify-self: end;
   max-width: 100%;
   min-width: 0;
-  padding: 12px 15px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--zl-raised) 76%, var(--zl-canvas));
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.045);
+  padding: 11px 15px;
+  border-radius: 16px 16px 6px 16px;
+  background: color-mix(in srgb, var(--zl-accent) 9%, var(--zl-raised));
+  box-shadow: var(--zl-rim);
 }
 .zl-user.has-skirt .zl-user-cell,
 .zl-user-cell:has(.zl-user-disc) {
@@ -572,8 +574,7 @@
 
 .wp-rewind-quote {
   margin: 0;
-  border-left: 3px solid var(--peach);
-  border-radius: 3px var(--radius-md) var(--radius-md) 3px;
+  border-radius: var(--zl-r-md);
   background: color-mix(in srgb, var(--surface0) 45%, transparent);
   padding: var(--space-3) var(--space-4);
   color: var(--text);

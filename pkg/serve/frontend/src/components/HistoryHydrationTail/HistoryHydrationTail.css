@@ -58,13 +58,6 @@
   margin-bottom: var(--space-4);
 }
 
-.history-hydration-skeleton-user {
-  padding: var(--space-3);
-  border-left: var(--space-1) solid color-mix(in srgb, var(--peach) 45%, transparent);
-  border-radius: var(--radius-sm) var(--radius-md) var(--radius-md) var(--radius-sm);
-  background: var(--mantle);
-}
-
 .history-hydration-skeleton-tool {
   padding: var(--space-3);
   border: 1px solid var(--surface0);
@@ -150,14 +143,10 @@
   color: var(--zl-t3);
 }
 .button.history-hydration-retry { color: var(--zl-t2); }
-/* The placeholder for a message you sent keeps the peach bar, because that is
-   exactly the shape it is standing in for: the waypoint is a peach edge on the
-   bare page, and its skeleton must not be a card. */
 .history-hydration-skeleton-user {
-  border-left: 3px solid var(--peach);
-  border-radius: 0;
-  background: transparent;
-  padding: 2px 0 2px 14px;
+  padding: 11px 15px;
+  border-radius: 16px 16px 6px 16px;
+  background: color-mix(in srgb, var(--zl-accent) 9%, var(--zl-raised));
 }
 /* The placeholder for a ledger is the ledger's own surface. */
 .history-hydration-skeleton-tool {

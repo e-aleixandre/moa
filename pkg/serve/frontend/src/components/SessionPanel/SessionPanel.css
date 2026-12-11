@@ -361,7 +361,7 @@
 .zl-prow-dot.is-yellow { background: var(--zl-yellow); box-shadow: 0 0 0 3px rgba(249, 226, 175, 0.2); }
 .zl-prow-dot.is-blue { background: var(--blue); box-shadow: 0 0 0 3px rgba(137, 180, 250, 0.18); }
 .zl-prow-dot.is-green { background: var(--zl-green); box-shadow: 0 0 0 3px rgba(166, 227, 161, 0.16); }
-.zl-prow-dot.is-mauve { background: var(--zl-accent); box-shadow: 0 0 0 3px rgba(203, 166, 247, 0.18); }
+.zl-prow-dot.is-mauve { background: var(--zl-unseen); }
 /* A page pushed INSIDE a panel travels --motion-push, not --motion-rise: it
    is arriving from the side it came from, not surfacing. */
 @keyframes zl-push { from { opacity: 0; transform: translateX(var(--motion-push)); } }

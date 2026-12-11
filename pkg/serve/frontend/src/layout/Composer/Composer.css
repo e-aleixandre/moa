@@ -30,19 +30,19 @@
    than covering it. That is the catalogue's curve. */
 .zl-dock {
   flex: none;
-  padding: 18px 12px 8px;
-  background: linear-gradient(to bottom, transparent, rgba(16, 16, 24, 0.8) 32%);
+  padding: 10px 12px 6px;
+  background: var(--zl-canvas);
 }
 
 /* Desktop conversation column: the catalogue's `.zl-desk .zl-dock`. The dock
    is the full-width band with the fade; what stands on it -- live bar,
    composer, status line -- takes the transcript's column (Stream.css), so the
    field you type into is exactly as wide as the words it becomes. */
-.zl-desk .zl-dock { padding: 18px 22px 10px; }
+.zl-desk .zl-dock { padding: 12px 22px 8px; }
 .conversation-main .zl-dock {
   display: flex;
   flex-direction: column;
-  padding: 18px 22px 10px;
+  padding: 12px 22px 8px;
 }
 /* `:not(.is-pane)`: the lab's grid frame is `.zl-desk.zl-grid`, and a pane's
    dock is the pane's width already. */
@@ -83,10 +83,10 @@
   padding: 6px;
   border-radius: var(--zl-r-lg);
   background: var(--zl-raised);
-  box-shadow: var(--zl-rim-2);
+  box-shadow: var(--zl-rim-2), var(--zl-lift);
   transition: box-shadow var(--motion-exit-base) var(--motion-ease);
 }
-.zl-composer:focus-within { box-shadow: 0 0 0 1px var(--zl-accent-line); }
+.zl-composer:focus-within { box-shadow: 0 0 0 1px var(--zl-accent-line), var(--zl-lift); }
 
 .zl-ta {
   flex: 1 0 100%;
@@ -95,7 +95,7 @@
   min-height: 44px;
   max-height: 132px;
   margin: 0;
-  padding: 11px 6px;
+  padding: 11px 10px;
   border: 0;
   outline: 0;
   resize: none;
@@ -107,7 +107,7 @@
   line-height: 22px;
   overflow-y: auto;
 }
-.zl-ta::placeholder { color: var(--zl-t4); }
+.zl-ta::placeholder { color: var(--zl-t3); }
 
 /* The field: the textarea plus the mirror that highlights @mentions behind it.
    It takes over the textarea's seat in the slab (full row, first). The mirror
@@ -191,7 +191,8 @@
 }
 .zl-attach svg,
 .zl-send svg { width: 18px; height: 18px; }
-.zl-attach { background: transparent; color: var(--zl-t3); }
+.zl-attach { background: transparent; color: var(--zl-t2); }
+.zl-attach:active { transform: scale(0.94); }
 @media (hover: hover) {
   .zl-attach:hover { background: var(--zl-hi); color: var(--zl-t1); }
 }
@@ -199,8 +200,9 @@
 /* Send: a quiet control until there is something to send, then the accent.
    Recording and transcribing keep their own faces: they are states of the
    microphone, not of the draft. */
+.zl-controls .zl-send { border-radius: 50%; }
 .zl-send {
-  background: var(--zl-control);
+  background: color-mix(in srgb, var(--zl-t1) 9%, var(--zl-raised));
   color: var(--zl-t4);
   cursor: default;
 }
@@ -398,11 +400,11 @@
   will-change: transform;
   animation: zl-aurora-drift var(--aurora-drift) ease-in-out infinite alternate;
 }
-.zl-aurora-cloud.c0 { left: -15%; background: radial-gradient(closest-side, rgba(180, 190, 254, 0.85), transparent); animation-duration: calc(var(--aurora-drift) * 0.82); }
-.zl-aurora-cloud.c1 { left: 12%; background: radial-gradient(closest-side, rgba(203, 166, 247, 0.9), transparent); animation-name: zl-aurora-drift-b; animation-duration: calc(var(--aurora-drift) * 1.18); animation-delay: calc(var(--aurora-drift) * -0.36); }
+.zl-aurora-cloud.c0 { left: -15%; background: radial-gradient(closest-side, rgba(153, 191, 208, 0.55), transparent); animation-duration: calc(var(--aurora-drift) * 0.82); }
+.zl-aurora-cloud.c1 { left: 12%; background: radial-gradient(closest-side, rgba(108, 158, 194, 0.6), transparent); animation-name: zl-aurora-drift-b; animation-duration: calc(var(--aurora-drift) * 1.18); animation-delay: calc(var(--aurora-drift) * -0.36); }
 .zl-aurora-cloud.c2 { left: 38%; background: radial-gradient(closest-side, rgba(137, 180, 250, 0.85), transparent); animation-duration: calc(var(--aurora-drift) * 0.91); animation-delay: calc(var(--aurora-drift) * -0.64); }
 .zl-aurora-cloud.c3 { left: 60%; background: radial-gradient(closest-side, rgba(148, 226, 213, 0.7), transparent); animation-name: zl-aurora-drift-b; animation-duration: calc(var(--aurora-drift) * 1.27); animation-delay: calc(var(--aurora-drift) * -0.18); }
-.zl-aurora-cloud.c4 { left: 82%; background: radial-gradient(closest-side, rgba(203, 166, 247, 0.75), transparent); animation-duration: calc(var(--aurora-drift) * 1.09); animation-delay: calc(var(--aurora-drift) * -0.82); }
+.zl-aurora-cloud.c4 { left: 82%; background: radial-gradient(closest-side, rgba(108, 158, 194, 0.45), transparent); animation-duration: calc(var(--aurora-drift) * 1.09); animation-delay: calc(var(--aurora-drift) * -0.82); }
 @keyframes zl-aurora-drift {
   from { transform: translate3d(-18%, 6%, 0) scale(0.9, 1); }
   to { transform: translate3d(22%, -8%, 0) scale(1.15, 1.1); }
