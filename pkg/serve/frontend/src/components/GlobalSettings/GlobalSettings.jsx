@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  Cpu, Info, KeyRound, Laptop, MessagesSquare, MonitorSmartphone, Phone, QrCode, Smartphone, Tablet,
+  Copy, Cpu, Info, KeyRound, Laptop, MessagesSquare, MonitorSmartphone, Phone, Plus, QrCode, Send, Smartphone, Tablet,
 } from "lucide-preact";
 import { api } from "../../data/api.js";
 import { copyToClipboard } from "../../data/util/format.js";
@@ -40,7 +40,7 @@ import { OwnerCallsSettings } from "./OwnerCallsSettings.jsx";
 import { createCallsWriter } from "../../data/owner-calls.js";
 import { openOwnerConversation } from "../../data/owners.js";
 import { openSessionPanel } from "../../data/session-panel.js";
-import { ProvidersPage } from "./ProvidersPage.jsx";
+import { ProvidersPage, StateDot } from "./ProvidersPage.jsx";
 import { voiceValue, planOptions, paidOptions, usageLine, backendModelChoices, backendModelName, chatGPTVoiceChoices } from "./voice-settings-model.js";
 import { attentionNotice, providersGroupValue } from "./providers-model.js";
 import { useProviderStatus } from "../../data/providers.js";
@@ -1057,7 +1057,7 @@ function DevicesPage({ state, onClose }) {
   return (
     <>
       <p class="zl-set-sum">Apps that can open this moa without the server's token.</p>
-      <div role="group" aria-label="Paired devices" aria-busy={!loaded}>
+      <div role="group" aria-label="Paired devices" aria-busy={!loaded} class="zl-set-card is-list">
         {list.map((device) => (
           <DeviceRow
             key={device.id}
@@ -1105,9 +1105,19 @@ function CopyButton({ text, label }) {
         else addToast({ title: "Could not copy", type: "error" });
       })}
     >
+      <Copy size={14} strokeWidth={1.8} aria-hidden="true" />
       {done ? "Copied" : "Copy"}
     </button>
   );
+}
+
+// The dot beside a watch's last delivery: sent is fine, a failure is red, a
+// pause waits on the owner; anything else (waiting, expired) is quiet.
+function watchTone(watch, line) {
+  if (line.failed) return "bad";
+  if (watch?.state === "paused") return "warn";
+  if (watch?.last_status === "delivered" || watch?.state === "fired") return "ok";
+  return "muted";
 }
 
 function RemoteMcpSection({ active }) {
@@ -1266,7 +1276,7 @@ function RemoteMcpSection({ active }) {
           <p class="zl-set-rm-ask-d">It will act as you. It returns to <strong>{found.redirect_host || "an unknown site"}</strong>: continue only if you started this there.</p>
           <span class="zl-set-dev-ask is-block">
             <button type="button" class="zl-set-dev-cancel" onClick={cancelFound}>Cancel</button>
-            <button type="button" class="zl-set-rm-approve" disabled={approving} onClick={confirmFound}>Connect</button>
+            <button type="button" class="zl-set-rm-approve is-primary" disabled={approving} onClick={confirmFound}>Connect</button>
           </span>
         </div>
       ) : (
@@ -1285,7 +1295,7 @@ function RemoteMcpSection({ active }) {
             spellcheck={false}
             onInput={(event) => setCode(event.currentTarget.value)}
           />
-          <button type="submit" class="zl-set-rm-approve" disabled={approving || !code.trim()}>Continue</button>
+          <button type="submit" class="zl-set-rm-approve is-primary" disabled={approving || !code.trim()}>Continue</button>
         </span>
       </form>
       )}
@@ -1304,7 +1314,9 @@ function RemoteMcpSection({ active }) {
       <div class="zl-set-rm-head">
         <span class="zl-set-k">Clients</span>
         {!naming && !issued && (
-          <button type="button" class="zl-set-dev-act" onClick={() => setNaming(true)}>New token</button>
+          <button type="button" class="zl-set-rm-add" onClick={() => setNaming(true)}>
+            <Plus size={14} strokeWidth={1.9} aria-hidden="true" />New token
+          </button>
         )}
       </div>
 
@@ -1341,7 +1353,7 @@ function RemoteMcpSection({ active }) {
       {clients.length === 0 ? (
         <p class="zl-set-sum">No remote client is connected.</p>
       ) : (
-        <div role="group" aria-label="Remote clients">
+        <div role="group" aria-label="Remote clients" class="zl-set-card is-list">
           {clients.map((client) => (
             <div class="zl-set-dev" key={client.id}>
               <span class="zl-set-dev-txt">
@@ -1354,7 +1366,7 @@ function RemoteMcpSection({ active }) {
               </span>
               <button
                 type="button"
-                class="zl-set-dev-act"
+                class="zl-set-dev-act is-danger"
                 disabled={busy.includes(client.id)}
                 aria-label={`Revoke ${client.name}`}
                 onClick={() => revoke(client)}
@@ -1369,7 +1381,9 @@ function RemoteMcpSection({ active }) {
       <div class="zl-set-rm-head">
         <span class="zl-set-k">Webhooks</span>
         {!hookForm && (
-          <button type="button" class="zl-set-dev-act" onClick={() => setHookForm({ name: "", url: "", secret: "", headerName: "", headerValue: "" })}>Add webhook</button>
+          <button type="button" class="zl-set-rm-add" onClick={() => setHookForm({ name: "", url: "", secret: "", headerName: "", headerValue: "" })}>
+            <Plus size={14} strokeWidth={1.9} aria-hidden="true" />Add webhook
+          </button>
         )}
       </div>
 
@@ -1391,16 +1405,21 @@ function RemoteMcpSection({ active }) {
       {state.webhooks.length === 0 ? (
         <p class="zl-set-sum">No webhooks yet. Add one so connected apps can alert you.</p>
       ) : (
-        <div role="group" aria-label="Webhooks">
+        <div role="group" aria-label="Webhooks" class="zl-set-card is-list">
           {state.webhooks.map((hook) => {
             const line = webhookLine(hook);
             return (
-              <div class="zl-set-dev" key={hook.id}>
+              <div class="zl-set-dev is-stacked" key={hook.id}>
                 <span class="zl-set-dev-txt">
                   <span class="zl-set-dev-n">
                     {hook.name}{hook.default && <span class="zl-set-rm-kind">Default</span>}
                   </span>
-                  <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}{line.meta && line.status ? " · " : ""}<span class={line.failed ? "is-failed" : ""}>{line.status}</span></span>
+                  {line.meta && <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}</span>}
+                  {line.status && (
+                    <span class="zl-set-dev-d zl-set-rm-wrap">
+                      <StateDot tone={line.failed ? "bad" : hook.last_at ? "ok" : "muted"}>{line.status}</StateDot>
+                    </span>
+                  )}
                   {deletingHook === hook.id && (
                     <span class="zl-set-rm-ask-d">{deleteWebhookPrompt(hook)}</span>
                   )}
@@ -1408,21 +1427,23 @@ function RemoteMcpSection({ active }) {
                 {deletingHook === hook.id ? (
                   <span class="zl-set-dev-ask">
                     <button type="button" class="zl-set-dev-cancel" onClick={() => setDeletingHook(null)}>Cancel</button>
-                    <button type="button" class="zl-set-dev-act" disabled={busy.includes(hook.id)} onClick={() => deleteWebhook(hook)}>Delete</button>
+                    <button type="button" class="zl-set-dev-go" disabled={busy.includes(hook.id)} onClick={() => deleteWebhook(hook)}>Delete</button>
                   </span>
                 ) : (
-                  <>
-                    <button type="button" class="zl-set-dev-act" disabled={busy.includes(hook.id)} aria-label={`Test ${hook.name}`} onClick={() => testWebhook(hook)}>Test</button>
+                  <span class="zl-set-dev-acts">
+                    <button type="button" class="zl-set-dev-act" disabled={busy.includes(hook.id)} aria-label={`Test ${hook.name}`} onClick={() => testWebhook(hook)}>
+                      <Send size={13} strokeWidth={1.8} aria-hidden="true" />Test
+                    </button>
                     <button
                       type="button"
-                      class="zl-set-dev-act"
+                      class="zl-set-dev-act is-danger"
                       disabled={busy.includes(hook.id)}
                       aria-label={`Delete ${hook.name}`}
                       onClick={() => (hook.watches > 0 ? setDeletingHook(hook.id) : deleteWebhook(hook))}
                     >
                       Delete
                     </button>
-                  </>
+                  </span>
                 )}
               </div>
             );
@@ -1436,16 +1457,21 @@ function RemoteMcpSection({ active }) {
       {state.watches.length === 0 ? (
         <p class="zl-set-sum">No watches. A connected app creates them when you ask it to tell you about something.</p>
       ) : (
-        <div role="group" aria-label="Watches">
+        <div role="group" aria-label="Watches" class="zl-set-card is-list">
           {state.watches.map((watch) => {
             const line = watchLine(watch);
             return (
               <div class="zl-set-dev" key={watch.id}>
                 <span class="zl-set-dev-txt">
                   <span class="zl-set-dev-n">{watchTitle(watch)}</span>
-                  <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}{line.meta && line.status ? " · " : ""}<span class={line.failed ? "is-failed" : ""}>{line.status}</span></span>
+                  {line.meta && <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}</span>}
+                  {line.status && (
+                    <span class="zl-set-dev-d zl-set-rm-wrap">
+                      <StateDot tone={watchTone(watch, line)}>{line.status}</StateDot>
+                    </span>
+                  )}
                 </span>
-                <button type="button" class="zl-set-dev-act" disabled={busy.includes(watch.id)} aria-label={`Delete watch ${watchTitle(watch)}`} onClick={() => deleteWatch(watch)}>Delete</button>
+                <button type="button" class="zl-set-dev-act is-danger" disabled={busy.includes(watch.id)} aria-label={`Delete watch ${watchTitle(watch)}`} onClick={() => deleteWatch(watch)}>Delete</button>
               </div>
             );
           })}
@@ -1453,7 +1479,7 @@ function RemoteMcpSection({ active }) {
       )}
 
       {state.activity.length > 0 && (
-        <details class="zl-set-rm-log">
+        <details class="zl-set-rm-log zl-set-card">
           <summary>{activitySummary(state.activity)}</summary>
           <ul>
             {state.activity.map((entry, index) => (

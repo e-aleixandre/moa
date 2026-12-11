@@ -320,7 +320,8 @@ test("AntigravityRow renders quota bars, signed_out, not_installed, unavailable,
     },
   });
   expect(text(ready)).toContain("Antigravity (Gemini)");
-  expect(text(ready)).toContain("Signed in via agy CLI");
+  expect(text(ready)).toContain("Signed in");
+  expect(text(ready)).toContain("via agy CLI");
   expect(text(ready)).toContain("10%");
   expect(text(ready)).toContain("2%");
   expect(buttons(ready).map((b) => text(b).trim())).toEqual(["Refresh"]);

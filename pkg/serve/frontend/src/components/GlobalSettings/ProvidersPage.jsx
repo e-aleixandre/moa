@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ArrowDown, ArrowUp, Copy } from "lucide-preact";
+import { ArrowDown, ArrowUp, Copy, KeyRound, Plus, RefreshCw, UserRound } from "lucide-preact";
 import { api } from "../../data/api.js";
 import { Field } from "../../primitives/index.js";
 import { applyProviderStatus, loadProviderStatus, useProviderStatus } from "../../data/providers.js";
@@ -22,6 +22,48 @@ import "./ProvidersPage.css";
 // The owner reads GET /api/providers (rows with `actions`); a paired device
 // reads the shared /status and gets words only. Anything typed or pasted
 // lives in the row's own state and nowhere else.
+
+// The reading of a row in the sheet's state grammar: a 6px dot in the tone and
+// the words beside it. Never a filled pill: the colour is the dot's alone.
+export function StateDot({ tone = "muted", children }) {
+  return (
+    <span class={`zl-set-state is-${tone}`}>
+      <i aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
+// A short reading sits on the right of the row's head; a sentence (what to do)
+// is too long for that corner and reads under the name instead.
+const SHORT_READING = 18;
+const isShort = (text) => !!text && text.length <= SHORT_READING;
+
+const BAR_LABEL = { "5h": "5h limit", Week: "Weekly" };
+
+function QuotaBars({ bars, label }) {
+  return (
+    <span class="zl-prov-bars">
+      {bars.map((bar) => (
+        <span class="zl-prov-bar" key={bar.id || bar.label}>
+          <span class="zl-prov-bar-k">{BAR_LABEL[bar.label] || bar.label}</span>
+          <span
+            class="zl-prov-bar-track"
+            role="meter"
+            aria-label={`${label} ${bar.label}`}
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow={bar.pct}
+          >
+            <i class={`is-${usageLevel(bar.pct)}`} style={{ width: `${Math.min(100, bar.pct)}%` }} />
+          </span>
+          <span class="zl-prov-bar-v">{bar.pct}%</span>
+          <span class="zl-prov-bar-reset">{bar.resetsAt ? `Resets in ${fmtReset(bar.resetsAt)}` : ""}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
 
 export function ProvidersPage({ focusProvider = "", returnSessionId = "", onReturn }) {
   const status = useProviderStatus();
@@ -138,6 +180,8 @@ export function AntigravityRow({ focused = false, initialUsage, initialReading =
   const view = antigravityQuotaView(usage);
   const statusLine = antigravityStatusLine(view, reading);
 
+  const signedIn = view.state === "ready" && !view.stale;
+  const short = signedIn ? AG_STATE.ready : isShort(statusLine.text) ? statusLine.text : AG_STATE[view.state];
   return (
     <div
       class={`zl-prov${focused ? " is-focus" : ""}`}
@@ -151,43 +195,33 @@ export function AntigravityRow({ focused = false, initialUsage, initialReading =
         </span>
         <span class="zl-prov-txt">
           <span class="zl-prov-n">Antigravity (Gemini)</span>
-          <span class={`zl-prov-d is-${statusLine.tone}`}>
-            <span class="zl-prov-kind">CLI · </span>
-            {statusLine.text}
-          </span>
+          <span class="zl-prov-d"><span class="zl-prov-kind">via agy CLI</span></span>
         </span>
+        <StateDot tone={statusLine.tone}>{short}</StateDot>
       </div>
-
-      {view.bars.length > 0 && (
-        <div class="zl-prov-bars is-row">
-          {view.bars.map((bar) => (
-            <span class="zl-prov-bar" key={bar.id}>
-              <span class="zl-prov-bar-k">{bar.label}</span>
-              <span
-                class="zl-prov-bar-track"
-                role="meter"
-                aria-label={`Antigravity ${bar.label}`}
-                aria-valuemin="0"
-                aria-valuemax="100"
-                aria-valuenow={bar.pct}
-              >
-                <i class={`is-${usageLevel(bar.pct)}`} style={{ width: `${Math.min(100, bar.pct)}%` }} />
-              </span>
-              <span class="zl-prov-bar-v">{bar.pct}%</span>
-              {bar.resetsAt && <span class="zl-prov-bar-reset">resets in {fmtReset(bar.resetsAt)}</span>}
-            </span>
-          ))}
-        </div>
+      {!signedIn && short !== statusLine.text && (
+        <p class={`zl-prov-msg is-${statusLine.tone}`}>{statusLine.text}</p>
       )}
+
+      {view.bars.length > 0 && <QuotaBars bars={view.bars} label="Antigravity" />}
 
       <div class="zl-prov-acts">
         <button type="button" class="zl-prov-btn" disabled={reading} onClick={refresh}>
+          <RefreshCw size={14} strokeWidth={1.8} aria-hidden="true" />
           {reading ? "Reading…" : "Refresh"}
         </button>
       </div>
     </div>
   );
 }
+
+const AG_STATE = {
+  ready: "Signed in",
+  signed_out: "Signed out",
+  not_installed: "Not installed",
+  unavailable: "Unavailable",
+  idle: "On demand",
+};
 
 export function ProviderRow({ def, row, canAdmin, loading, focused, returnSessionId, onReturn, onChanged }) {
   const [state, setState] = useState(IDLE);
@@ -260,6 +294,11 @@ export function ProviderRow({ def, row, canAdmin, loading, focused, returnSessio
   const kind = row && row.source !== "env" ? rowKind(row) : "";
   const attention = !!row?.attention;
   const idle = state.step === "idle";
+  const shortReading = isShort(reading.text);
+  // The row's own action is only dressed as primary when the row needs it:
+  // a healthy provider offers its buttons, it does not push one.
+  const urgent = attention || !row || ["missing", "reconnect", "key_rejected", "save_failed"].includes(row.state);
+  const primary = urgent ? actions.primary : null;
 
   return (
     <div
@@ -277,11 +316,14 @@ export function ProviderRow({ def, row, canAdmin, loading, focused, returnSessio
             {def.name}
             {attention && <span class="zl-prov-attn" aria-label="Needs attention" />}
           </span>
-          <span class={`zl-prov-d is-${reading.tone}`}>
-            {kind && <span class="zl-prov-kind">{kind} · </span>}
-            {reading.text}
-          </span>
+          {(kind || !shortReading) && (
+            <span class={`zl-prov-d${shortReading ? "" : ` is-${reading.tone}`}`}>
+              {kind && <span class="zl-prov-kind">{kind}{shortReading ? "" : " · "}</span>}
+              {!shortReading && reading.text}
+            </span>
+          )}
         </span>
+        {shortReading && <StateDot tone={reading.tone}>{reading.text}</StateDot>}
       </div>
 
       {idle && state.message && (
@@ -301,27 +343,30 @@ export function ProviderRow({ def, row, canAdmin, loading, focused, returnSessio
       {idle && (actions.signIn || actions.addAccount || actions.apiKey || actions.retrySave) && (
         <div class="zl-prov-acts">
           {actions.retrySave && (
-            <button type="button" class={`zl-prov-btn${actions.primary === "retrySave" ? " is-primary" : ""}`} disabled={state.busy} onClick={() => ctl.retrySave()}>
+            <button type="button" class={`zl-prov-btn${primary === "retrySave" ? " is-primary" : ""}`} disabled={state.busy} onClick={() => ctl.retrySave()}>
               Retry saving
             </button>
           )}
           {actions.signIn && (
-            <button type="button" class={`zl-prov-btn${actions.primary === "signIn" ? " is-primary" : ""}`} onClick={() => ctl.startSignIn()}>
+            <button type="button" class={`zl-prov-btn${primary === "signIn" ? " is-primary" : ""}`} onClick={() => ctl.startSignIn()}>
+              <RefreshCw size={14} strokeWidth={1.8} aria-hidden="true" />
               {actions.signIn}
             </button>
           )}
           {actions.addAccount && (
             <button type="button" class="zl-prov-btn" onClick={() => ctl.startSignIn({ target: "new_account" })}>
+              <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
               {actions.addAccount}
             </button>
           )}
           {actions.apiKey && (
-            <button type="button" class={`zl-prov-btn${actions.primary === "apiKey" ? " is-primary" : ""}`} onClick={() => ctl.startApiKey()}>
+            <button type="button" class={`zl-prov-btn${primary === "apiKey" ? " is-primary" : ""}`} onClick={() => ctl.startApiKey()}>
+              <KeyRound size={14} strokeWidth={1.8} aria-hidden="true" />
               {actions.apiKey}
             </button>
           )}
           {actions.removeKey && (
-            <button type="button" class="zl-prov-btn" disabled={state.busy} onClick={() => ctl.removeKey()}>
+            <button type="button" class="zl-prov-btn is-quiet" disabled={state.busy} onClick={() => ctl.removeKey()}>
               Remove API key
             </button>
           )}
@@ -365,21 +410,12 @@ function AccountList({ accounts, state, ctl }) {
         return (
           <li class="zl-prov-acct" key={account.generation} data-generation={account.generation}>
             <span class="zl-prov-acct-txt">
-              <span class="zl-prov-acct-n" title={account.label}>{account.label}</span>
-              <span class={`zl-prov-d is-${reading.tone}`}>{reading.text}</span>
-              {bars && (
-                <span class="zl-prov-bars">
-                  {bars.map((bar) => (
-                    <span class="zl-prov-bar" key={bar.label}>
-                      <span class="zl-prov-bar-k">{bar.label}</span>
-                      <span class="zl-prov-bar-track" role="meter" aria-label={`${account.label} ${bar.label}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={bar.pct}>
-                        <i class={`is-${usageLevel(bar.pct)}`} style={{ width: `${Math.min(100, bar.pct)}%` }} />
-                      </span>
-                      <span class="zl-prov-bar-v">{bar.pct}%</span>
-                    </span>
-                  ))}
-                </span>
-              )}
+              <span class="zl-prov-acct-line">
+                <UserRound size={15} strokeWidth={1.7} aria-hidden="true" />
+                <span class="zl-prov-acct-n" title={account.label}>{account.label}</span>
+                <StateDot tone={reading.tone}>{reading.text}</StateDot>
+              </span>
+              {bars && <QuotaBars bars={bars} label={account.label} />}
               {note && <span class="zl-prov-d is-muted">{note}</span>}
             </span>
             <span class="zl-prov-acct-acts">
@@ -391,6 +427,7 @@ function AccountList({ accounts, state, ctl }) {
               <button type="button" class={`zl-prov-btn${account.state === "reconnect" ? " is-primary" : ""}`} disabled={state.busy}
                 aria-label={`Reconnect ${account.label}`}
                 onClick={() => ctl.startSignIn({ target: "account", generation: account.generation })}>
+                <RefreshCw size={14} strokeWidth={1.8} aria-hidden="true" />
                 Reconnect
               </button>
               <button type="button" class="zl-prov-btn is-icon" aria-label={`Move ${account.label} up`}
@@ -401,7 +438,7 @@ function AccountList({ accounts, state, ctl }) {
                 disabled={state.busy || index === accounts.length - 1} onClick={() => ctl.moveAccount(account.generation, 1)}>
                 <ArrowDown size={14} strokeWidth={1.8} aria-hidden="true" />
               </button>
-              <button type="button" class="zl-prov-btn" aria-label={`Remove ${account.label}`}
+              <button type="button" class="zl-prov-btn is-quiet" aria-label={`Remove ${account.label}`}
                 disabled={state.busy} onClick={() => ctl.startRemoveAccount(account)}>
                 Remove
               </button>

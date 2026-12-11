@@ -564,6 +564,15 @@ button.zl-set-row[disabled] { cursor: default; }
     padding var(--motion-fast) var(--motion-ease);
 }
 .zl-set-dev + .zl-set-dev { box-shadow: inset 0 1px 0 var(--zl-line); }
+/* In a card (devices, remote clients, webhooks, watches) the rows sit on the
+   card's own gutters and are divided by plain hairlines. */
+.zl-set-card.is-list > .zl-set-dev { padding: 12px 14px; border-radius: 0; }
+.zl-set-card.is-list > .zl-set-dev + .zl-set-dev { box-shadow: none; border-top: 1px solid var(--zl-line); }
+.zl-set-card.is-list > .zl-set-dev.is-armed { padding-inline: 14px; }
+/* A row whose actions sit under its text rather than beside it. */
+.zl-set-dev.is-stacked { flex-wrap: wrap; row-gap: 10px; }
+.zl-set-dev.is-stacked > .zl-set-dev-txt { flex: 1 1 100%; }
+.zl-set-dev-acts { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 .zl-set-dev.is-gone { opacity: 0.55; }
 .zl-set-dev-mark {
   flex: none;
@@ -607,27 +616,34 @@ button.zl-set-row[disabled] { cursor: default; }
 }
 .zl-set-dev-act {
   flex: none;
-  min-height: var(--control-sm);
-  padding: 0 var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
   border: 0;
-  border-radius: var(--zl-r-sm);
+  border-radius: 8px;
   background: transparent;
-  box-shadow: var(--zl-rim);
-  color: var(--zl-t3);
+  box-shadow: inset 0 0 0 1px var(--zl-line-2);
+  color: var(--zl-t2);
   font-family: var(--font);
-  font-size: var(--zl-fs-meta);
+  font-size: 13px;
+  font-weight: var(--weight-medium);
   cursor: pointer;
   transition:
     background var(--motion-hover) ease,
     color var(--motion-hover) ease,
     box-shadow var(--motion-hover) ease;
 }
+.zl-set-dev-act svg { flex: none; color: var(--zl-t3); }
+.zl-set-dev-act[disabled] { cursor: default; opacity: .45; }
+/* A destructive action reads as red words with no box: it is never the
+   loudest thing on the row until it is armed. */
+.zl-set-dev-act.is-danger { box-shadow: none; padding: 0 8px; color: color-mix(in srgb, var(--zl-red) 78%, var(--zl-t2)); }
 @media (hover: hover) {
-  .zl-set-dev-act:hover {
-    background: var(--red-dim);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--zl-red) 40%, transparent);
-    color: var(--zl-red);
-  }
+  .zl-set-dev-act:not([disabled]):hover { background: var(--zl-hi); color: var(--zl-t1); }
+  .zl-set-dev-act.is-danger:not([disabled]):hover { background: var(--red-dim); color: var(--zl-red); }
 }
 .zl-set-dev-ask {
   flex: none;
@@ -639,20 +655,24 @@ button.zl-set-row[disabled] { cursor: default; }
 @keyframes zl-set-arm { from { opacity: 0; transform: translateX(var(--motion-push)); } }
 .zl-set-dev-cancel,
 .zl-set-dev-go {
-  min-height: var(--control-sm);
-  padding: 0 var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
   border: 0;
-  border-radius: var(--zl-r-sm);
+  border-radius: 8px;
   font-family: var(--font);
-  font-size: var(--zl-fs-meta);
+  font-size: 13px;
+  font-weight: var(--weight-medium);
   cursor: pointer;
 }
-.zl-set-dev-cancel { background: transparent; box-shadow: var(--zl-rim); color: var(--zl-t2); }
+.zl-set-dev-cancel { background: transparent; box-shadow: inset 0 0 0 1px var(--zl-line-2); color: var(--zl-t2); }
 .zl-set-dev-go {
   background: var(--red-dim);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zl-red) 45%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zl-red) 40%, transparent);
   color: var(--zl-red);
-  font-weight: var(--weight-medium);
 }
 @media (hover: hover) {
   .zl-set-dev-cancel:hover { background: var(--zl-hi); color: var(--zl-t1); }
@@ -698,16 +718,16 @@ button.zl-set-row[disabled] { cursor: default; }
 }
 .zl-set-dev-pair.is-primary {
   margin-top: var(--space-5);
-  background: var(--zl-accent-med);
-  box-shadow: 0 0 0 1px var(--zl-accent-line);
-  color: var(--zl-accent);
+  background: var(--zl-accent);
+  box-shadow: none;
+  color: var(--zl-accent-ink);
   font-weight: var(--weight-medium);
 }
 @media (hover: hover) {
   .zl-set-dev-pair:hover { background: var(--zl-hi); color: var(--zl-t1); }
   .zl-set-dev-pair.is-primary:hover {
-    background: color-mix(in srgb, var(--zl-accent) 30%, transparent);
-    color: var(--zl-accent);
+    background: color-mix(in srgb, var(--zl-accent) 88%, white);
+    color: var(--zl-accent-ink);
   }
 }
 
@@ -745,7 +765,7 @@ button.zl-set-row[disabled] { cursor: default; }
 .zl-set.is-phone .zl-set-dev { min-height: 60px; }
 .zl-set.is-phone .zl-set-dev-act,
 .zl-set.is-phone .zl-set-dev-cancel,
-.zl-set.is-phone .zl-set-dev-go { min-height: var(--control-lg); padding-inline: var(--space-3); }
+.zl-set.is-phone .zl-set-dev-go { min-height: var(--control-lg); }
 
 @media (prefers-reduced-motion: reduce) {
   .zl-set-dev, .zl-set-dev-mark, .zl-set-dev-act, .zl-set-dev-cancel,
@@ -852,6 +872,41 @@ button.zl-set-group > svg { flex: none; color: var(--zl-t3); }
 .zl-set-group-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--zl-yellow); flex: none; }
 button.zl-set-group:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }
 
+/* A state, said as a 6px dot in its tone and plain words beside it. This is
+   the only state mark in Settings: no filled pills, no icons in badges, no
+   glow. The words stay neutral; the dot carries the colour. */
+.zl-set-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--zl-t3);
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.zl-set-dev-d .zl-set-state { white-space: normal; font-size: inherit; }
+.zl-set-state > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--zl-t4); }
+.zl-set-state.is-ok > i { background: var(--zl-green); }
+.zl-set-state.is-warn > i { background: var(--zl-yellow); }
+.zl-set-state.is-bad > i { background: var(--zl-red); }
+.zl-set-state.is-bad { color: var(--zl-t2); }
+
+/* A choice between several (Calls, models by role) is one card with its
+   options as rows, like every other list here; the current one is the check,
+   not a raised box. */
+.zl-set [role="radiogroup"] {
+  border-radius: 12px;
+  background: var(--zl-raised);
+  box-shadow: 0 0 0 1px var(--zl-line);
+  overflow: hidden;
+}
+.zl-set [role="radiogroup"] .zl-set-opt { border-radius: 0; margin: 0; padding: 10px 14px; }
+.zl-set [role="radiogroup"] > * + * { border-top: 1px solid var(--zl-line); }
+.zl-set [role="radiogroup"] .zl-set-opt.is-on { background: transparent; box-shadow: none; }
+.zl-set [role="radiogroup"] .zl-set-opt-wrap + .zl-set-opt-wrap { margin-top: 0; }
+.zl-set [role="radiogroup"] .zl-set-opt-l { font-size: 15px; font-weight: var(--weight-medium); }
+
 /* The notice: one compact amber row with the one action. */
 .zl-set-notice {
   display: flex;
@@ -904,8 +959,9 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
 .zl-set-nav button.zl-set-group { min-height: 40px; padding: 0 10px; gap: 10px; font-size: 14px; border-radius: var(--zl-r-md); }
 .zl-set-nav .zl-set-group-v, .zl-set-nav .zl-set-caret { display: none; }
 .zl-set-nav .zl-set-group-dot { margin-left: auto; }
-.zl-set-nav button.zl-set-group.is-active { background: var(--zl-hi); box-shadow: inset 2px 0 0 var(--zl-accent); }
-.zl-set-nav button.zl-set-group.is-active > svg { color: var(--zl-accent); }
+.zl-set-nav button.zl-set-group { color: var(--zl-t2); }
+.zl-set-nav button.zl-set-group.is-active { background: var(--zl-control); color: var(--zl-t1); }
+.zl-set-nav button.zl-set-group.is-active > svg { color: var(--zl-t1); }
 @media (hover: hover) { .zl-set-nav button.zl-set-group:hover { background: var(--zl-hi); } }
 .zl-set-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .zl-set-pane > .zl-set-body { padding: 8px 24px 32px; }
@@ -913,35 +969,27 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
 .zl-set-subhead { flex: none; display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 24px 0 16px; border-bottom: 1px solid var(--zl-line); }
 .zl-set.is-phone .zl-set-body { padding: 6px 16px calc(24px + env(safe-area-inset-bottom)); }
 .zl-set-sec .zl-set-sum { margin: 0 4px 10px; font-size: 13px; }
-.zl-set-sec .zl-prov-list {
-  background: var(--zl-raised);
-  box-shadow: 0 0 0 1px var(--zl-line);
-  border-radius: 12px;
-  overflow: hidden;
-}
-.zl-set-sec .zl-prov { padding-inline: 14px; border-radius: 0; }
-.zl-set-sec .zl-prov.is-open { box-shadow: none; border-radius: 0; background: var(--zl-control); }
-.zl-set-sec .zl-prov.is-focus { box-shadow: inset 0 0 0 1px var(--zl-accent-line); border-radius: 0; }
 
 /* ── Remote MCP ──────────────────────────────────────────────────────────
    Reuses the devices rows for clients; what is new is the approval card, the
    one-time token box and the activity disclosure. */
 .zl-set-rm-ask,
 .zl-set-rm-issued {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-4);
-  border-radius: var(--zl-r-md);
-  background: var(--zl-accent-med);
-  box-shadow: 0 0 0 1px var(--zl-accent-line);
+  margin: 0 0 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--zl-raised);
+  box-shadow: 0 0 0 1px var(--zl-line);
 }
-.zl-set-rm-issued { margin: var(--space-2) 0 var(--space-3); background: var(--zl-canvas); box-shadow: 0 0 0 1px var(--zl-line); }
-.zl-set-rm-ask-t { color: var(--zl-t1); font-size: var(--zl-fs-title); font-weight: var(--weight-semibold); }
-.zl-set-rm-ask-d { margin-top: var(--space-1); color: var(--zl-t3); font-size: var(--zl-fs-meta); }
+.zl-set-rm-issued { margin: 8px 0 12px; }
+.zl-set-rm-ask-t { margin: 0; color: var(--zl-t1); font-size: 15px; font-weight: var(--weight-medium); }
+.zl-set-rm-ask-d { margin: 2px 0 0; color: var(--zl-t3); font-size: 13px; line-height: 1.45; }
 .zl-set-rm-token {
-  margin: var(--space-2) 0;
-  padding: var(--space-3);
-  border-radius: var(--zl-r-sm);
-  background: var(--zl-hi);
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--zl-canvas);
+  box-shadow: inset 0 0 0 1px var(--zl-line);
   color: var(--zl-t1);
   font-family: var(--mono);
   font-size: var(--zl-fs-meta);
@@ -950,19 +998,24 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
 }
 .zl-set-rm-approve {
   flex: none;
-  min-height: var(--control-sm);
-  padding: 0 var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 14px;
   border: 0;
-  border-radius: var(--zl-r-sm);
-  background: var(--zl-accent-med);
-  box-shadow: 0 0 0 1px var(--zl-accent-line);
-  color: var(--zl-accent);
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--zl-line-2);
+  color: var(--zl-t1);
   font-family: var(--font);
-  font-size: var(--zl-fs-meta);
+  font-size: 13px;
   font-weight: var(--weight-medium);
   cursor: pointer;
 }
-.zl-set-rm-approve[disabled] { cursor: default; opacity: .6; }
+/* The section's one primary action: a flat accent fill, no glow. */
+.zl-set-rm-approve.is-primary { background: var(--zl-accent); box-shadow: none; color: var(--zl-accent-ink); }
+.zl-set-rm-approve[disabled] { cursor: default; opacity: .45; }
 .zl-set-rm-approve:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
 .zl-set-rm-url {
   display: block;
@@ -971,48 +1024,76 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
+  font-size: 12.5px;
 }
+/* A list's label with its one action on the right, as plain accent words. */
 .zl-set-rm-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: var(--space-5) 4px var(--space-1);
+  min-height: 32px;
+  margin: 22px 4px 8px;
 }
 .zl-set-rm-head .zl-set-k { margin: 0; }
-.zl-set-rm-new { margin: var(--space-2) 0 var(--space-3); }
-.zl-set-rm-ask .zl-set-rm-new { display: flex; gap: var(--space-2); align-items: stretch; margin-bottom: 0; }
+.zl-set-rm-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--zl-accent);
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.zl-set-rm-add:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
+@media (hover: hover) { .zl-set-rm-add:hover { color: var(--zl-t1); } }
+.zl-set-rm-new { display: block; margin: 0 0 12px; }
+.zl-set-rm-ask .zl-set-rm-new { display: flex; gap: 8px; align-items: stretch; margin: 12px 0 0; }
 .zl-set-rm-ask .zl-set-rm-new > :first-child { flex: 1; min-width: 0; }
-.zl-set-rm-ask .zl-set-rm-approve { flex: none; padding: 0 var(--space-4); }
+.zl-set-rm-ask .zl-set-rm-approve { flex: none; padding: 0 16px; }
+.zl-set-rm-codein .field-input { font-family: var(--mono); letter-spacing: 0.06em; }
+/* A kind or role beside a name: flat words in a hairline, never a fill. */
 .zl-set-rm-kind {
-  margin-left: var(--space-1);
-  padding: 1px 6px;
-  border-radius: var(--zl-r-sm);
-  background: var(--zl-hi);
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--zl-line-2);
+  background: transparent;
   color: var(--zl-t3);
-  font-size: var(--zl-fs-meta);
+  font-size: 11.5px;
   font-weight: var(--weight-regular);
+  vertical-align: 1px;
 }
 .zl-set-rm-form { display: flex; flex-direction: column; gap: var(--space-2); }
 .zl-set-rm-wrap { white-space: normal; overflow-wrap: anywhere; }
-.zl-set-rm-wrap .is-failed { color: var(--zl-red); }
-.zl-set-rm-log { margin-top: var(--space-4); }
+.zl-set-rm-log { margin-top: 22px; padding: 0 14px; }
 .zl-set-rm-log summary {
   min-height: 44px;
   display: flex;
   align-items: center;
   color: var(--zl-t3);
-  font-size: var(--zl-fs-meta);
+  font-size: 13px;
   cursor: pointer;
 }
-.zl-set-rm-log ul { list-style: none; margin: 0; padding: 0; }
+.zl-set-rm-log ul { list-style: none; margin: 0; padding: 0 0 10px; }
 .zl-set-rm-log li {
   display: flex;
   gap: var(--space-3);
-  padding: var(--space-1) 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--zl-line);
   color: var(--zl-t2);
   font-size: var(--zl-fs-meta);
 }
 .zl-set-rm-log li.is-failed { color: var(--zl-red); }
 .zl-set-rm-when { flex: none; width: 56px; color: var(--zl-t4); }
 .zl-set-rm-what { min-width: 0; overflow-wrap: anywhere; }
-.zl-set.is-phone .zl-set-rm-approve { min-height: var(--control-lg); padding-inline: var(--space-3); }
+.zl-set.is-phone .zl-set-rm-approve { min-height: var(--control-lg); }
+.zl-set.is-phone .zl-set-rm-add { min-height: var(--control-lg); }
