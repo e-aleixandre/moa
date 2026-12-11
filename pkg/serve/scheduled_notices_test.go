@@ -251,6 +251,21 @@ func TestScheduledNoticeSavedHoldAndWake(t *testing.T) {
 			return ok && hasAssistantAfter(s.History(), o.NoticeID)
 		})
 	})
+	t.Run("wake_beyond_automation_cap", func(t *testing.T) {
+		h := newSchedHarness(t, newMockProvider(simpleResponseHandler("ok")), "2026-09-30T08:00:00Z")
+		h.start()
+		sid := h.savedSession()
+		for i := 0; i < maxAutomationLoadedSessions+2; i++ {
+			h.session()
+		}
+		r := h.repo()
+		o := fireOnce(t, h, r, "wake", toSession(sid), tasks.Delivery{Saved: tasks.DeliverWake})
+		assignedAndDelivered(t, h, r, o.ID)
+		pollUntil(t, 5*time.Second, "turn", func() bool {
+			s, ok := h.mgr.Get(sid)
+			return ok && hasAssistantAfter(s.History(), o.NoticeID)
+		})
+	})
 	t.Run("wake_after_restart", func(t *testing.T) {
 		h := newSchedHarness(t, newMockProvider(simpleResponseHandler("ok")), "2026-09-30T08:00:00Z")
 		h.start()

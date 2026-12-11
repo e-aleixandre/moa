@@ -31,9 +31,12 @@ const (
 const reasonQuestionMissing = "question_missing"
 
 // maxNoticeLoadedSessions caps how many sessions may be resident when a notice
-// wakes a saved one; the same bound automation resumes use. A var so tests can
-// reach it without loading dozens of sessions.
-var maxNoticeLoadedSessions = maxAutomationLoadedSessions
+// wakes a saved one; 0 means no cap. Internal task and owner notices must be
+// able to wake a closed recipient however many sessions are loaded, so this
+// is deliberately not the external automation bound
+// (maxAutomationLoadedSessions). A var so tests can exercise the refusal path
+// without loading dozens of sessions.
+var maxNoticeLoadedSessions = 0
 
 // errNoticeSettled answers a manual deliver for a notice already delivered or
 // on its way.

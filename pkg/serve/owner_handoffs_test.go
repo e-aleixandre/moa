@@ -337,3 +337,33 @@ func TestOwnerHandoffSteersBusyOwnerWithoutCuttingTool(t *testing.T) {
 	}
 	t.Fatal("no model call after the tool")
 }
+
+// Internal wakes are not bound by the external automation cap: with more
+// resident sessions than that cap, a handoff still wakes a closed owner.
+func TestOwnerHandoffWakesClosedOwnerBeyondAutomationCap(t *testing.T) {
+	_, mgr, base, moa, infra := newOwnerPair(t)
+	setCanSend(t, base, moa, infra.ID)
+	closeSession(t, mgr, infra.SessionID)
+	for i := 0; i < maxAutomationLoadedSessions+2; i++ {
+		if _, err := mgr.CreateSession(CreateOpts{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mgr.mu.RLock()
+	resident := len(mgr.sessions)
+	mgr.mu.RUnlock()
+	if resident <= maxAutomationLoadedSessions {
+		t.Fatalf("only %d resident sessions", resident)
+	}
+
+	rec := ownerSends(t, mgr, moa, "Infra", "LXC for the demo")
+	n := waitNoticeState(t, mgr, rec.ID, tasks.NoticeDelivered)
+	if n.Reason == tasks.ReasonSessionLimit {
+		t.Fatalf("notice = %+v", n)
+	}
+	live, ok := mgr.Get(infra.SessionID)
+	if !ok {
+		t.Fatal("the notice did not wake the closed owner")
+	}
+	pollUntil(t, 5*time.Second, "turn after the notice", func() bool { return hasAssistantAfter(live.History(), n.ID) })
+}
