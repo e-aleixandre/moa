@@ -737,7 +737,7 @@ every client at once until it is turned back on.
 
 ### Tools
 
-Ten tools, each with an `action`:
+Eleven tools, each with an `action`:
 
 | Tool | Actions |
 |---|---|
@@ -751,6 +751,7 @@ Ten tools, each with an `action`:
 | `resolve_permission` | `allow`, `allow_always`, `deny`, `cancel_secret` |
 | `tasks` | `list`, `get`, `comments`, `create`, `update`, `assign`, `comment`, `done`, `pause`, `resume`, `run_now`, `resolve_handoff` |
 | `book` | `list`, `read`, `search`, `write`, `append` |
+| `watch` | `list`, `create`, `delete`, `test`, `add_webhook`, `delete_webhook` |
 
 Each tool runs the same server code as the web UI, so Moa's rules apply
 unchanged (for example, only `PROJECT.md` of an owner's book is editable).
@@ -761,4 +762,70 @@ do so.
 
 The audit log (`remote_mcp_audit.jsonl`, `0600`, 90 days) records the client,
 tool, action, target ids and outcome of every call, never message text,
-answers or secrets. Settings shows the latest entries.
+answers or secrets. Settings shows the latest entries. Past 5 MiB the file is
+rotated to `remote_mcp_audit.jsonl.1`, replacing the previous copy.
+
+### Watches and webhooks
+
+A remote agent is not connected between your messages, so "tell me when…"
+lives in Moa: the `watch` tool creates a rule, and when it matches Moa POSTs a
+short alert to a **webhook** (for example a Grok routine's trigger URL, or any
+receiver you run).
+
+Events:
+
+| Event | When |
+|---|---|
+| `session.done` | a run finished and the session is quiet |
+| `session.failed` | a run ended with an error |
+| `session.needs_input` | a run stopped for a question or a permission (once per run) |
+| `for_you.waiting` | something new waits for you: a question, permission, password or task request |
+| `for_you.news` | a session posted news (new, or updated in place) |
+| `task.done` | a task was completed |
+| `task.comment` | a task got a new comment |
+
+`watch create` takes `events`, and optionally `session_id` or `owner_id`
+(session and For you events), `task_id` (task events), `once` (fire one
+time), `ttl` (`30m`, `24h`, `7d`; at most 90 days), `note` (sent back in every
+alert) and `webhook_id` (the default webhook if omitted). A rule never fires
+for something that predates it, at most 60 times an hour, and only while the
+client that created it is connected and Remote control is on: revoking the
+client deletes its rules and webhooks and cuts deliveries in flight, and the
+switch pauses every rule and cuts deliveries.
+
+Webhooks are added with `watch add_webhook` or in Settings → Remote MCP (name,
+`https` URL, optional secret, optional extra headers such as the
+`Authorization` a Grok routine trigger expects). Listings never show the
+secret, header values or anything of the URL beyond its host. Rules and
+webhooks are kept in `remote_mcp_watches.json` (`0600`).
+
+Each alert is a JSON POST:
+
+```json
+{
+  "id": "evt_…",
+  "watch_id": "w_…",
+  "note": "review finished",
+  "at": "2026-12-11T10:00:00Z",
+  "event": "session.done",
+  "session_id": "…",
+  "owner_id": "…",
+  "title": "Session title",
+  "summary": "Up to 500 bytes of the final answer",
+  "url": "/?session=…"
+}
+```
+
+with `task_id`, `item_id`, `kind` and `error` when they apply, and the
+headers `X-Moa-Event`, `X-Moa-Delivery` (the `id`) and `X-Moa-Timestamp`
+(Unix seconds). With a secret, `X-Moa-Signature` is
+`sha256=` + hex HMAC-SHA256 of `<X-Moa-Timestamp>.<raw body>`: recompute it
+over the exact bytes, compare in constant time and reject old timestamps to
+refuse replays. `watch test` sends a test alert (`"test": true`).
+
+Delivery runs in the background with a 10-second timeout and up to three
+attempts (network errors, `408`, `429` and `5xx` are retried); the last result
+shows in `watch list` and in Settings. Webhook URLs must be `https`, redirects
+are never followed, and every connection is checked after DNS resolution:
+loopback, private, link-local and metadata addresses, the tailnet range
+(`100.64.0.0/10`) and other non-public ranges are refused.

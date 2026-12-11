@@ -885,6 +885,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	m.subscribeCacheClock(sess)
 	m.subscribeKeepAlive(sess, opts != nil && opts.ownerSession)
 	m.subscribeAttention(sess)
+	m.subscribeRemoteWatches(sess)
 	// A resumed automation session carries its callback target in the persisted
 	// metadata, so the loop keeps closing across a restart. Freshly created ones
 	// are wired by CreateSession, which holds the creation-time metadata.

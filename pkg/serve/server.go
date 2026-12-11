@@ -294,6 +294,10 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("POST /api/remote-mcp/tokens", handleRemoteMCPCreateToken(o.remoteMCP))
 	mux.HandleFunc("POST /api/remote-mcp/clients/{id}/revoke", handleRemoteMCPRevoke(o.remoteMCP))
 	mux.HandleFunc("POST /api/remote-mcp/authorizations/approve", handleRemoteMCPAuthorization(o.remoteMCP))
+	mux.HandleFunc("POST /api/remote-mcp/webhooks", handleRemoteMCPAddWebhook(o.remoteMCP))
+	mux.HandleFunc("DELETE /api/remote-mcp/webhooks/{id}", handleRemoteMCPDeleteWebhook(o.remoteMCP))
+	mux.HandleFunc("POST /api/remote-mcp/webhooks/{id}/test", handleRemoteMCPTestWebhook(o.remoteMCP))
+	mux.HandleFunc("DELETE /api/remote-mcp/watches/{id}", handleRemoteMCPDeleteWatch(o.remoteMCP))
 
 	mux.Handle("GET /", static.handler)
 	// The manifest needs its own content type; everything else the file server

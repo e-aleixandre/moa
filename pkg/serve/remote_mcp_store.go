@@ -503,6 +503,27 @@ func (s *remoteStore) setEnabled(enabled bool) error {
 	return s.cutDone(cb, "", err)
 }
 
+// clientLive reports whether a client may act now: it exists, the user
+// approved it, and remote control is on.
+func (s *remoteStore) clientLive(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Disabled {
+		return false
+	}
+	c, _ := s.clientLocked(id)
+	return c != nil && !c.ApprovedAt.IsZero()
+}
+
+// clientExists reports whether a client is still registered, whatever the
+// switch says.
+func (s *remoteStore) clientExists(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, _ := s.clientLocked(id)
+	return c != nil
+}
+
 func (s *remoteStore) enabled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

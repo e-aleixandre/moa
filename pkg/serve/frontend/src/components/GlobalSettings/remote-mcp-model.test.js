@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ACTIVITY_MAX, DEFAULT_TOKEN_NAME, activityLine, activitySummary, activityWhen, kindLabel,
+  deleteWebhookPrompt, eventLabel, watchLine, watchScope, watchStatusLine, watchTitle, webhookHeaders, webhookLine,
   lastUsedLine, normalize, sortClients, tokenName, withEnabled,
 } from "./remote-mcp-model.js";
 
@@ -9,7 +10,7 @@ const ago = (ms) => new Date(NOW - ms).toISOString();
 
 describe("normalize", () => {
   test("null and partial payloads get every list", () => {
-    expect(normalize(null)).toEqual({ configured: false, enabled: false, url: "", clients: [], activity: [] });
+    expect(normalize(null)).toEqual({ configured: false, enabled: false, url: "", clients: [], webhooks: [], watches: [], activity: [] });
     expect(normalize({ configured: true, clients: null }).clients).toEqual([]);
   });
   test("activity is capped", () => {
@@ -61,4 +62,54 @@ describe("activity", () => {
 
 test("withEnabled", () => {
   expect(withEnabled({ enabled: true, url: "x" }, false)).toEqual({ enabled: false, url: "x" });
+});
+
+describe("webhooks and watches", () => {
+  test("normalize keeps the lists, defaults them", () => {
+    expect(normalize({ webhooks: [{ id: "a" }], watches: [{ id: "b" }] })).toMatchObject({ webhooks: [{ id: "a" }], watches: [{ id: "b" }] });
+    expect(normalize({ webhooks: null }).watches).toEqual([]);
+  });
+  test("event labels and title", () => {
+    expect(eventLabel("session.done")).toBe("Session finished");
+    expect(eventLabel("x.y")).toBe("x.y");
+    expect(watchTitle({ events: ["session.done", "task.comment"] })).toBe("Session finished, Task comment");
+    expect(watchTitle({})).toBe("");
+  });
+  test("scope", () => {
+    expect(watchScope({ session_id: "abcdef123456" })).toBe("Session abcdef12");
+    expect(watchScope({ owner_id: "abcdef123456" })).toBe("Owner abcdef12");
+    expect(watchScope({ task_id: 7 })).toBe("Task #7");
+    expect(watchScope({})).toBe("");
+  });
+  test("watch status", () => {
+    const at = ago(5 * 60000);
+    expect(watchStatusLine({ state: "active" }, NOW)).toEqual({ text: "Waiting", failed: false });
+    expect(watchStatusLine({ state: "active", last_status: "delivered", last_fired_at: at }, NOW).text).toBe("Sent 5m ago");
+    expect(watchStatusLine({ state: "active", last_status: "failed", last_fired_at: at, last_error: "HTTP 500" }, NOW)).toEqual({ text: "Failed 5m ago: HTTP 500", failed: true });
+    expect(watchStatusLine({ state: "active", last_status: "dropped", last_fired_at: at, last_error: "queue full" }, NOW)).toEqual({ text: "Not sent 5m ago: queue full", failed: false });
+    expect(watchStatusLine({ state: "active", last_status: "sending" }, NOW).text).toBe("Sending…");
+    expect(watchStatusLine({ state: "fired", last_fired_at: at }, NOW).text).toBe("Fired 5m ago");
+    expect(watchStatusLine({ state: "expired" }, NOW).text).toBe("Expired");
+    expect(watchStatusLine({ state: "paused" }, NOW).text).toBe("Paused: Remote control is off or the app is disconnected");
+  });
+  test("watch line joins the parts", () => {
+    const w = { session_id: "abcdef123456", client: "Grok", webhook: "Routine", once: true, note: "deploy", state: "active" };
+    expect(watchLine(w, NOW).text).toBe("Session abcdef12 · by Grok · → Routine · Once · deploy · Waiting");
+  });
+  test("webhook line", () => {
+    const base = { host: "hooks.example.com", signed: true, header_names: ["Authorization"] };
+    expect(webhookLine({ ...base, last_at: null }, NOW)).toMatchObject({ text: "hooks.example.com · Signed · Authorization · Never sent", failed: false });
+    expect(webhookLine({ host: "h.io", last_at: ago(5 * 60000), last_code: 200 }, NOW).text).toBe("h.io · Last sent 5m ago · 200");
+    expect(webhookLine({ host: "h.io", last_at: ago(5 * 60000), last_error: "timeout" }, NOW)).toEqual({ text: "h.io · Failed 5m ago: timeout", meta: "h.io", status: "Failed 5m ago: timeout", failed: true });
+  });
+  test("headers", () => {
+    expect(webhookHeaders("Authorization", "Bearer x")).toEqual({ Authorization: "Bearer x" });
+    expect(webhookHeaders("Authorization", "")).toBeUndefined();
+    expect(webhookHeaders("", "v")).toBeUndefined();
+  });
+  test("delete prompt", () => {
+    expect(deleteWebhookPrompt({ name: "A", watches: 0 })).toBe("Delete A?");
+    expect(deleteWebhookPrompt({ name: "A", watches: 1 })).toBe("Delete A and its 1 watch?");
+    expect(deleteWebhookPrompt({ name: "A", watches: 3 })).toBe("Delete A and its 3 watches?");
+  });
 });

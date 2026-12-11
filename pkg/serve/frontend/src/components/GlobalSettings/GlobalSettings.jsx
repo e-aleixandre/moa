@@ -6,7 +6,8 @@ import { api } from "../../data/api.js";
 import { copyToClipboard } from "../../data/util/format.js";
 import { Field } from "../../primitives/Field/Field.jsx";
 import {
-  CONFIG_HINT, POLL_MS, activityLine, activitySummary, activityWhen, kindLabel,
+  CONFIG_HINT, POLL_MS, activityLine, activitySummary, activityWhen, deleteWebhookPrompt, kindLabel,
+  watchLine, watchTitle, webhookHeaders, webhookLine,
   lastUsedLine, normalize, sortClients, tokenName, withEnabled,
 } from "./remote-mcp-model.js";
 import { addToast } from "../../data/notifications.js";
@@ -1122,6 +1123,9 @@ function RemoteMcpSection({ active }) {
   // The request the typed code names, shown for confirmation before it is
   // approved: who asks and where it returns.
   const [found, setFound] = useState(null);
+  const [hookForm, setHookForm] = useState(null);
+  const [savingHook, setSavingHook] = useState(false);
+  const [deletingHook, setDeletingHook] = useState(null);
 
   const refetch = () => api("GET", "/api/remote-mcp", undefined, { cache: "no-store" })
     .then((payload) => { setState(normalize(payload)); setFailed(false); })
@@ -1194,6 +1198,42 @@ function RemoteMcpSection({ active }) {
       .catch(report("Could not approve"))
       .finally(() => setApproving(false));
   };
+
+  const setHookField = (key) => (event) => {
+    const value = event.currentTarget.value;
+    setHookForm((form) => ({ ...form, [key]: value }));
+  };
+  const addWebhook = (event) => {
+    event?.preventDefault?.();
+    if (savingHook || !hookForm) return;
+    setSavingHook(true);
+    const body = {
+      name: hookForm.name.trim(),
+      url: hookForm.url.trim(),
+      secret: hookForm.secret,
+      headers: webhookHeaders(hookForm.headerName, hookForm.headerValue) || {},
+      default: false,
+    };
+    api("POST", "/api/remote-mcp/webhooks", body)
+      .then(() => { setHookForm(null); return refetch(); })
+      .catch(report("Could not add the webhook"))
+      .finally(() => setSavingHook(false));
+  };
+  const testWebhook = (hook) => guard(hook.id, () => api("POST", `/api/remote-mcp/webhooks/${encodeURIComponent(hook.id)}/test`, {})
+    .then((result) => {
+      if (result?.ok) addToast({ title: `Test sent${result.status ? ` · ${result.status}` : ""}` });
+      else addToast({ title: `Test to ${hook.name} failed`, detail: result?.error || "No answer", type: "error" });
+      return refetch();
+    })
+    .catch((error) => { report(`Could not test ${hook.name}`)(error); return refetch(); }));
+  const remove = (id, path, title) => guard(id, () => api("DELETE", path)
+    .then(() => refetch())
+    .catch((error) => { report(title)(error); return refetch(); }));
+  const deleteWebhook = (hook) => {
+    setDeletingHook(null);
+    return remove(hook.id, `/api/remote-mcp/webhooks/${encodeURIComponent(hook.id)}`, `Could not delete ${hook.name}`);
+  };
+  const deleteWatch = (watch) => remove(watch.id, `/api/remote-mcp/watches/${encodeURIComponent(watch.id)}`, "Could not delete the watch");
 
   const createToken = (event) => {
     event?.preventDefault?.();
@@ -1323,6 +1363,92 @@ function RemoteMcpSection({ active }) {
               </button>
             </div>
           ))}
+        </div>
+      )}
+
+      <div class="zl-set-rm-head">
+        <span class="zl-set-k">Webhooks</span>
+        {!hookForm && (
+          <button type="button" class="zl-set-dev-act" onClick={() => setHookForm({ name: "", url: "", secret: "", headerName: "", headerValue: "" })}>Add webhook</button>
+        )}
+      </div>
+
+      {hookForm && (
+        <form class="zl-set-rm-new zl-set-rm-form" onSubmit={addWebhook} aria-label="Add a webhook">
+          <Field class="zl-set-rm-name" value={hookForm.name} placeholder="Grok routine" aria-label="Webhook name" maxLength={60} autoFocus onInput={setHookField("name")} />
+          <Field class="zl-set-rm-name" value={hookForm.url} placeholder="https://…" aria-label="Webhook URL" inputMode="url" autoComplete="off" autoCapitalize="none" spellcheck={false} onInput={setHookField("url")} />
+          <Field class="zl-set-rm-name" type="password" value={hookForm.secret} placeholder="Secret (optional)" aria-label="Signing secret" autoComplete="off" onInput={setHookField("secret")} />
+          <p class="zl-set-rm-ask-d">The secret signs each alert.</p>
+          <Field class="zl-set-rm-name" value={hookForm.headerName} placeholder="Authorization" aria-label="Header name" autoComplete="off" autoCapitalize="none" spellcheck={false} onInput={setHookField("headerName")} />
+          <Field class="zl-set-rm-name" type="password" value={hookForm.headerValue} placeholder="Bearer …" aria-label="Header value" autoComplete="off" onInput={setHookField("headerValue")} />
+          <span class="zl-set-dev-ask is-block">
+            <button type="button" class="zl-set-dev-cancel" onClick={() => setHookForm(null)}>Cancel</button>
+            <button type="submit" class="zl-set-rm-approve" disabled={savingHook || !hookForm.name.trim() || !hookForm.url.trim()}>Add</button>
+          </span>
+        </form>
+      )}
+
+      {state.webhooks.length === 0 ? (
+        <p class="zl-set-sum">No webhooks yet. Add one so connected apps can alert you.</p>
+      ) : (
+        <div role="group" aria-label="Webhooks">
+          {state.webhooks.map((hook) => {
+            const line = webhookLine(hook);
+            return (
+              <div class="zl-set-dev" key={hook.id}>
+                <span class="zl-set-dev-txt">
+                  <span class="zl-set-dev-n">
+                    {hook.name}{hook.default && <span class="zl-set-rm-kind">Default</span>}
+                  </span>
+                  <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}{line.meta && line.status ? " · " : ""}<span class={line.failed ? "is-failed" : ""}>{line.status}</span></span>
+                  {deletingHook === hook.id && (
+                    <span class="zl-set-rm-ask-d">{deleteWebhookPrompt(hook)}</span>
+                  )}
+                </span>
+                {deletingHook === hook.id ? (
+                  <span class="zl-set-dev-ask">
+                    <button type="button" class="zl-set-dev-cancel" onClick={() => setDeletingHook(null)}>Cancel</button>
+                    <button type="button" class="zl-set-dev-act" disabled={busy.includes(hook.id)} onClick={() => deleteWebhook(hook)}>Delete</button>
+                  </span>
+                ) : (
+                  <>
+                    <button type="button" class="zl-set-dev-act" disabled={busy.includes(hook.id)} aria-label={`Test ${hook.name}`} onClick={() => testWebhook(hook)}>Test</button>
+                    <button
+                      type="button"
+                      class="zl-set-dev-act"
+                      disabled={busy.includes(hook.id)}
+                      aria-label={`Delete ${hook.name}`}
+                      onClick={() => (hook.watches > 0 ? setDeletingHook(hook.id) : deleteWebhook(hook))}
+                    >
+                      Delete
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div class="zl-set-rm-head">
+        <span class="zl-set-k">Watches</span>
+      </div>
+      {state.watches.length === 0 ? (
+        <p class="zl-set-sum">No watches. A connected app creates them when you ask it to tell you about something.</p>
+      ) : (
+        <div role="group" aria-label="Watches">
+          {state.watches.map((watch) => {
+            const line = watchLine(watch);
+            return (
+              <div class="zl-set-dev" key={watch.id}>
+                <span class="zl-set-dev-txt">
+                  <span class="zl-set-dev-n">{watchTitle(watch)}</span>
+                  <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}{line.meta && line.status ? " · " : ""}<span class={line.failed ? "is-failed" : ""}>{line.status}</span></span>
+                </span>
+                <button type="button" class="zl-set-dev-act" disabled={busy.includes(watch.id)} aria-label={`Delete watch ${watchTitle(watch)}`} onClick={() => deleteWatch(watch)}>Delete</button>
+              </div>
+            );
+          })}
         </div>
       )}
 

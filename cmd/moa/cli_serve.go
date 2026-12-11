@@ -123,6 +123,14 @@ func runServe(args []string) {
 		defer recallSvc.Close()
 	}
 
+	// Remote MCP control server: only when the global config turns it on
+	// (a project config cannot), on a listener of its own. Built before the
+	// manager so the sessions it resumes at startup are wired to the watches.
+	remoteMCP, err := serve.NewRemoteMCP(moaCfg.RemoteMCP, core.ConfigDir())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "⚠️  Remote MCP disabled: %v\n", err)
+		remoteMCP = nil
+	}
 	mgr := serve.NewManager(ctx, serve.ManagerConfig{
 		ProviderFactory: func(model core.Model) (core.Provider, error) {
 			build, err := buildProvider(model, authStore)
@@ -160,6 +168,7 @@ func runServe(args []string) {
 		UpdateChecker:      release.NewChecker(release.Info{Version: version, Commit: commit, Date: date}),
 		UpdateCheckEnabled: core.IsUpdateCheckEnabled(moaCfg),
 		Recall:             recallSvc,
+		RemoteMCP:          remoteMCP,
 	})
 	// Every ACP agent (Antigravity and the ones in acp_agents) runs in the
 	// session's directory, follows its permission mode and gets moa's tools.
@@ -194,13 +203,6 @@ func runServe(args []string) {
 	preview := serve.NewPreviewController(*port, splitCSV(*allowedHosts), serve.GlobalPreviewStore())
 	if *previewPort != 0 || *previewPublicURL != "" {
 		preview.Configure(*previewPublicURL, *previewPort)
-	}
-	// Remote MCP control server: only when the global config turns it on
-	// (a project config cannot), on a listener of its own.
-	remoteMCP, err := serve.NewRemoteMCP(moaCfg.RemoteMCP, core.ConfigDir())
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "⚠️  Remote MCP disabled: %v\n", err)
-		remoteMCP = nil
 	}
 	srv := serve.NewServer(mgr,
 		serve.WithRemoteMCP(remoteMCP),

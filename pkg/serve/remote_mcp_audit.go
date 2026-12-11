@@ -17,6 +17,11 @@ const (
 	remoteAuditMaxLineLen = 4 << 10
 )
 
+// remoteAuditMaxBytes caps the log: past it, the file is rotated to one
+// ".1" copy (the previous copy is dropped), so the audit never takes more
+// than twice this. A variable for tests.
+var remoteAuditMaxBytes int64 = 5 << 20
+
 // remoteAuditEntry is one remote MCP call: who, what and on what, never the
 // content (messages, answers, book text) and never a secret.
 type remoteAuditEntry struct {
@@ -32,19 +37,28 @@ type remoteAuditEntry struct {
 
 // remoteAudit appends one JSON line per call to a 0600 file and keeps the
 // latest entries in memory for Settings. Entries older than the retention
-// are dropped when the file is opened.
+// are dropped when the file is opened, and the file is rotated by size.
 type remoteAudit struct {
 	mu     sync.Mutex
 	path   string
+	size   int64
 	recent []remoteAuditEntry
 }
 
 func openRemoteAudit(path string, now time.Time) *remoteAudit {
 	a := &remoteAudit{path: path}
+	if fi, err := os.Stat(path + ".1"); err == nil && now.Sub(fi.ModTime()) > remoteAuditRetention {
+		_ = os.Remove(path + ".1")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return a
 	}
+	defer func() {
+		if fi, err := os.Stat(path); err == nil {
+			a.size = fi.Size()
+		}
+	}()
 	var kept bytes.Buffer
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
@@ -83,13 +97,30 @@ func (a *remoteAudit) record(e remoteAuditEntry) {
 	if len(a.recent) > remoteAuditRecent {
 		a.recent = a.recent[len(a.recent)-remoteAuditRecent:]
 	}
+	if a.size > 0 && a.size+int64(len(line))+1 > remoteAuditMaxBytes {
+		if err := os.Rename(a.path, a.path+".1"); err != nil && !os.IsNotExist(err) {
+			// Without a rotation the log would grow without bound: stop
+			// writing it rather than fill the disk.
+			slog.Warn("remote mcp: audit log rotation failed; not writing it", "error", err)
+			return
+		}
+		a.size = 0
+	}
 	f, err := os.OpenFile(a.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		slog.Warn("remote mcp: audit log unavailable", "error", err)
 		return
 	}
 	defer f.Close() //nolint:errcheck // append-only log, write error checked below
-	if _, err := f.Write(append(line, '\n')); err != nil {
+	if a.size == 0 {
+		// Unknown until the file is first opened (it was unreadable at start).
+		if fi, err := f.Stat(); err == nil {
+			a.size = fi.Size()
+		}
+	}
+	n, err := f.Write(append(line, '\n'))
+	a.size += int64(n)
+	if err != nil {
 		slog.Warn("remote mcp: audit write failed", "error", err)
 	}
 }

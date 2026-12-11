@@ -49,6 +49,7 @@ type RemoteMCP struct {
 	publicURL string
 	store     *remoteStore
 	audit     *remoteAudit
+	watches   *remoteWatches
 
 	mgr *Manager
 	api http.Handler // Serve's own routes, dispatched in process
@@ -108,10 +109,15 @@ func NewRemoteMCP(cfg *core.RemoteMCPConfig, dir string) (*RemoteMCP, error) {
 	if err != nil {
 		return nil, err
 	}
+	watches, err := openRemoteWatches(remoteWatchPath(dir), store.clientLive, store.clientExists)
+	if err != nil {
+		return nil, err
+	}
 	rm := &RemoteMCP{
 		listen:    listen,
 		publicURL: publicURL,
 		store:     store,
+		watches:   watches,
 		audit:     openRemoteAudit(filepath.Join(dir, remoteMCPAuditFile), time.Now()),
 		pending:   map[string]*remoteAuthRequest{},
 		codes:     map[string]*remoteAuthCode{},
@@ -133,10 +139,32 @@ func (rm *RemoteMCP) attach(m *Manager, api http.Handler) {
 		return
 	}
 	rm.mgr = m
+	// Normally given to NewManager already (ManagerConfig.RemoteMCP), so the
+	// sessions resumed at startup are watched too; this covers an embedder
+	// that only passed WithRemoteMCP.
+	m.remoteWatches.CompareAndSwap(nil, rm.watches)
+	rm.watches.start(m)
 	// Route authorization stays in the path: an "mcp" identity is refused by
 	// every owner-admin route (credentials, devices, providers) even if a
 	// tool ever named one.
 	rm.api = routeAuthorizationMiddleware(api)
+}
+
+// watchEngine is the watch engine, nil when remote control is off.
+func (rm *RemoteMCP) watchEngine() *remoteWatches {
+	if rm == nil {
+		return nil
+	}
+	return rm.watches
+}
+
+// Close stops the watch deliveries. ListenAndServe calls it on shutdown.
+func (rm *RemoteMCP) Close() {
+	if rm == nil {
+		return
+	}
+	rm.cancelCalls("")
+	rm.watches.close()
 }
 
 // Addr is the address the listener binds.
@@ -154,7 +182,7 @@ func (rm *RemoteMCP) ListenAndServe(ctx context.Context) error {
 	rm.mu.Unlock()
 	go func() {
 		<-ctx.Done()
-		rm.cancelCalls("")
+		rm.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
@@ -721,8 +749,12 @@ func (rm *RemoteMCP) requireToken(next http.Handler) http.Handler {
 	})
 }
 
-// cancelCalls cuts the in-flight calls of one client, or of all with "".
+// cancelCalls cuts the in-flight calls of one client, or of all with "",
+// and the webhook deliveries of every client that may no longer act.
 func (rm *RemoteMCP) cancelCalls(clientID string) {
+	if rm.watches != nil {
+		defer rm.watches.cut(clientID)
+	}
 	rm.mu.Lock()
 	var cancels []context.CancelFunc
 	for c := range rm.calls {

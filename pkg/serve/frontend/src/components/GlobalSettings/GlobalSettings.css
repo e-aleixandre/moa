@@ -964,6 +964,9 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
   font-size: var(--zl-fs-meta);
   font-weight: var(--weight-regular);
 }
+.zl-set-rm-form { display: flex; flex-direction: column; gap: var(--space-2); }
+.zl-set-rm-wrap { white-space: normal; overflow-wrap: anywhere; }
+.zl-set-rm-wrap .is-failed { color: var(--zl-red); }
 .zl-set-rm-log { margin-top: var(--space-4); }
 .zl-set-rm-log summary {
   min-height: 44px;

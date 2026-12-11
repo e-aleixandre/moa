@@ -215,7 +215,7 @@ func (t remoteToolSpec) schema() json.RawMessage {
 // auditTarget names what a call acted on, never its content.
 func auditTarget(a remoteArgs) string {
 	var parts []string
-	for _, k := range []string{"session_id", "owner_id", "thread_id", "task_id", "question_id", "permission_id", "request_id", "job_id", "path", "cwd"} {
+	for _, k := range []string{"session_id", "owner_id", "thread_id", "task_id", "question_id", "permission_id", "request_id", "job_id", "watch_id", "webhook_id", "path", "cwd"} {
 		if v := a.str(k); v != "" {
 			parts = append(parts, k+"="+v)
 		}
@@ -308,7 +308,8 @@ func renderRemoteResult(out any) string {
 const remoteInstructions = "moa runs coding-agent sessions and project owners for its user. " +
 	"You act as that user: every write here is recorded as the user's, via this connection. " +
 	"Start with overview or for_you. Ids come from list results (session_id, owner_id, task_id, question id). " +
-	"Sending to a busy session queues the message by default; redirect interrupts the current step."
+	"Sending to a busy session queues the message by default; redirect interrupts the current step. " +
+	"To be told when something happens while you are not connected, use watch."
 
 // compactSessions keeps what a remote agent needs to pick a session.
 func compactSessions(raw json.RawMessage) any {
@@ -991,6 +992,7 @@ func remoteTools() []remoteToolSpec {
 				},
 			},
 		},
+		watchTool(),
 	}
 }
 

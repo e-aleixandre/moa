@@ -46,6 +46,7 @@ func newRemoteMCPEnv(t *testing.T, provider core.Provider) *remoteMCPEnv {
 	t.Cleanup(api.Close)
 	remote := httptest.NewServer(rm.Handler())
 	t.Cleanup(remote.Close)
+	t.Cleanup(rm.Close)
 	return &remoteMCPEnv{mgr: mgr, rm: rm, api: api, remote: remote, dir: dir}
 }
 
@@ -534,7 +535,7 @@ func TestRemoteMCPToolsEndToEnd(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"answer_question", "book", "for_you", "overview", "owner_threads", "owners", "resolve_permission", "session_act", "session_read", "tasks"}
+	want := []string{"answer_question", "book", "for_you", "overview", "owner_threads", "owners", "resolve_permission", "session_act", "session_read", "tasks", "watch"}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}

@@ -948,6 +948,9 @@ type Manager struct {
 
 	// recall backs the recall tool; nil leaves the tool out.
 	recall *recall.Service
+	// remoteWatches is the remote MCP watch engine; nil when remote control
+	// is off.
+	remoteWatches atomic.Pointer[remoteWatches]
 
 	// savedCache caches the result of session.ListAll to avoid
 	// re-scanning disk on every poll (frontend polls every 3s).
@@ -1155,6 +1158,10 @@ type ManagerConfig struct {
 	// Recall is the per-project transcript index behind the recall tool. nil
 	// leaves the tool out: tests and embedders that do not run the indexer.
 	Recall *recall.Service
+	// RemoteMCP, when remote control is on, is given here so every session
+	// is wired to its watches from the first one built, including those
+	// resumed at startup. NewServer's WithRemoteMCP still wires its routes.
+	RemoteMCP *RemoteMCP
 
 	// clock replaces the scheduler's (and the task repository's) time
 	// source; schedulerHooks are its test seams. Tests only.
@@ -1289,6 +1296,9 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 		attention:                   attention.New(attention.Config{Lang: core.GetSTTLanguage(cfg.MoaCfg)}),
 		conversationKey:             conversationKey,
 		version:                     release.Result{Current: cfg.ReleaseInfo.DisplayVersion()},
+	}
+	if w := cfg.RemoteMCP.watchEngine(); w != nil {
+		m.remoteWatches.Store(w)
 	}
 	// One policy for every transport: the PWA and the native app get the same
 	// notifications.

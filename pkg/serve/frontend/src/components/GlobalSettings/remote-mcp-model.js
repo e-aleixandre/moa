@@ -18,6 +18,8 @@ export function normalize(payload) {
     enabled: !!p.enabled,
     url: p.url || "",
     clients: Array.isArray(p.clients) ? p.clients : [],
+    webhooks: Array.isArray(p.webhooks) ? p.webhooks : [],
+    watches: Array.isArray(p.watches) ? p.watches : [],
     activity: Array.isArray(p.activity) ? p.activity.slice(0, ACTIVITY_MAX) : [],
   };
 }
@@ -62,4 +64,85 @@ export function activitySummary(activity) {
 // switch PATCH fails.
 export function withEnabled(state, enabled) {
   return { ...state, enabled: !!enabled };
+}
+
+const EVENT_LABELS = {
+  "session.done": "Session finished",
+  "session.failed": "Session failed",
+  "session.needs_input": "Session needs you",
+  "for_you.waiting": "Something waits for you",
+  "for_you.news": "New news",
+  "task.done": "Task done",
+  "task.comment": "Task comment",
+};
+
+export function eventLabel(id) {
+  return EVENT_LABELS[id] || String(id || "");
+}
+
+export function watchTitle(watch) {
+  return (watch?.events || []).map(eventLabel).join(", ");
+}
+
+export function watchScope(watch) {
+  if (watch?.session_id) return `Session ${String(watch.session_id).slice(0, 8)}`;
+  if (watch?.owner_id) return `Owner ${String(watch.owner_id).slice(0, 8)}`;
+  if (watch?.task_id) return `Task #${watch.task_id}`;
+  return "";
+}
+
+// The last delivery (or, without one, the watch's own state) in words.
+export function watchStatusLine(watch, now = Date.now()) {
+  const w = watch || {};
+  const age = relAge(w.last_fired_at, now);
+  const why = w.last_error ? `: ${w.last_error}` : "";
+  if (w.state === "paused") return { text: "Paused: Remote control is off or the app is disconnected", failed: false };
+  if (w.state === "expired") return { text: "Expired", failed: false };
+  if (w.last_status === "sending") return { text: "Sending…", failed: false };
+  if (w.last_status === "delivered") return { text: `Sent ${age}`.trim(), failed: false };
+  if (w.last_status === "failed") return { text: `Failed ${age}${why}`.replace(/\s+:/, ":"), failed: true };
+  if (w.last_status === "dropped") return { text: `Not sent ${age}${why}`.replace(/\s+:/, ":"), failed: false };
+  if (w.state === "fired") return { text: `Fired ${age}`.trim(), failed: false };
+  return { text: "Waiting", failed: false };
+}
+
+// A row's subline: meta is what the thing is, status how its last delivery
+// went (the part shown in red when it failed); text is both.
+function subline(parts, status) {
+  const meta = parts.filter(Boolean).join(" · ");
+  return { text: [meta, status.text].filter(Boolean).join(" · "), meta, status: status.text, failed: status.failed };
+}
+
+export function watchLine(watch, now = Date.now()) {
+  return subline([
+    watchScope(watch),
+    watch?.client ? `by ${watch.client}` : "",
+    watch?.webhook ? `→ ${watch.webhook}` : "",
+    watch?.once ? "Once" : "",
+    watch?.note || "",
+  ], watchStatusLine(watch, now));
+}
+
+export function webhookLine(hook, now = Date.now()) {
+  const h = hook || {};
+  let last = { text: "Never sent", failed: false };
+  if (h.last_at) {
+    const age = relAge(h.last_at, now);
+    if (h.last_error) last = { text: `Failed ${age}: ${h.last_error}`, failed: true };
+    else last = { text: h.last_code ? `Last sent ${age} · ${h.last_code}` : `Last sent ${age}`, failed: false };
+  }
+  return subline([h.host, h.signed ? "Signed" : "", (h.header_names || []).join(", ")], last);
+}
+
+// One optional extra header: sent only when both halves are filled.
+export function webhookHeaders(name, value) {
+  const n = String(name || "").trim();
+  const v = String(value || "").trim();
+  return n && v ? { [n]: v } : undefined;
+}
+
+export function deleteWebhookPrompt(hook) {
+  const n = hook?.watches || 0;
+  if (!n) return `Delete ${hook?.name}?`;
+  return `Delete ${hook?.name} and its ${n} ${n === 1 ? "watch" : "watches"}?`;
 }

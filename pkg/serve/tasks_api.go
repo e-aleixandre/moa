@@ -89,6 +89,8 @@ func (m *Manager) tasksChanged(rev int64) {
 	// A schedule created or moved by any writer may change the planner's
 	// next wake-up.
 	m.planner.nudge()
+	// Remote MCP watches on For you, news and tasks diff on the same signal.
+	m.remoteTasksChanged()
 }
 
 // sessionCWD returns the working directory of a live or saved session.

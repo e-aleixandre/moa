@@ -17,18 +17,25 @@ type remoteMCPStatus struct {
 	URL        string             `json:"url"`
 	Clients    []remoteClientView `json:"clients"`
 	Activity   []remoteAuditEntry `json:"activity"`
+	// Additive (F2): webhook destinations, never with a secret, and the
+	// watches remote clients created, with their last delivery.
+	Webhooks []remoteWebhookView `json:"webhooks"`
+	Watches  []remoteWatchView   `json:"watches"`
 }
 
 func (rm *RemoteMCP) status() remoteMCPStatus {
 	if rm == nil {
-		return remoteMCPStatus{Clients: []remoteClientView{}, Activity: []remoteAuditEntry{}}
+		return remoteMCPStatus{Clients: []remoteClientView{}, Activity: []remoteAuditEntry{}, Webhooks: []remoteWebhookView{}, Watches: []remoteWatchView{}}
 	}
+	hooks, watches := rm.watches.views()
 	return remoteMCPStatus{
 		Configured: true,
 		Enabled:    rm.store.enabled(),
 		URL:        rm.MCPURL(),
 		Clients:    rm.store.approvedClients(),
 		Activity:   rm.audit.latest(),
+		Webhooks:   hooks,
+		Watches:    watches,
 	}
 }
 
@@ -153,5 +160,85 @@ func handleRemoteMCPAuthorization(rm *RemoteMCP) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"client_name": req.ClientName, "redirect_host": redirectHost(req.RedirectURI), "approved": body.Confirm})
+	}
+}
+
+// handleRemoteMCPAddWebhook registers a destination for watches. The answer
+// and every later listing leave the secret and header values out.
+func handleRemoteMCPAddWebhook(rm *RemoteMCP) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if rm == nil {
+			remoteMCPOff(w)
+			return
+		}
+		limitBody(w, r, maxJSONBodySize)
+		var body remoteWebhookInput
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		hook, err := rm.watches.addWebhook(body, remoteIdentity{})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusCreated, hook)
+	}
+}
+
+func handleRemoteMCPDeleteWebhook(rm *RemoteMCP) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if rm == nil {
+			remoteMCPOff(w)
+			return
+		}
+		err := rm.watches.deleteWebhook(r.PathValue("id"))
+		switch {
+		case errors.Is(err, errRemoteWebhookNotFound):
+			http.Error(w, "not found", http.StatusNotFound)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+}
+
+// handleRemoteMCPTestWebhook sends one test alert now and says what the
+// receiver answered.
+func handleRemoteMCPTestWebhook(rm *RemoteMCP) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if rm == nil {
+			remoteMCPOff(w)
+			return
+		}
+		res, err := rm.watches.test(r.Context(), "", r.PathValue("id"), "")
+		if errors.Is(err, errRemoteWebhookNotFound) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleRemoteMCPDeleteWatch(rm *RemoteMCP) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if rm == nil {
+			remoteMCPOff(w)
+			return
+		}
+		err := rm.watches.deleteWatch(r.PathValue("id"))
+		switch {
+		case errors.Is(err, errRemoteWatchNotFound):
+			http.Error(w, "not found", http.StatusNotFound)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
 	}
 }
