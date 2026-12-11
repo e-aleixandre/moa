@@ -1905,6 +1905,12 @@ func projectLiveCustom(custom map[string]any) map[string]any {
 			projected["facts"] = int(facts)
 		}
 	}
+	// A message a remote MCP client sent names the client.
+	if source == core.SourceRemoteMCP {
+		if value, ok := custom["client_name"].(string); ok {
+			projected["client_name"] = value
+		}
+	}
 	// A message an owner sent into a session names the owner.
 	if source == "owner" {
 		for _, key := range []string{"owner_id", "owner_name"} {

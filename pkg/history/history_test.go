@@ -277,3 +277,13 @@ func TestSearchSkipsItsOwnEarlierResults(t *testing.T) {
 		t.Fatalf("around:\n%s", out)
 	}
 }
+
+func TestAuthorNamesTheRemoteMCPClient(t *testing.T) {
+	m := &core.AgentMessage{Message: core.NewUserMessage("hi"), Custom: map[string]any{"source": "remote_mcp", "client_name": "Grok Bot"}}
+	if got := author(m); got != "user (via Grok Bot)" {
+		t.Fatalf("author = %q", got)
+	}
+	if src, name := origin(m); src != "remote_mcp" || name != "Grok Bot" {
+		t.Fatalf("origin = %q %q", src, name)
+	}
+}

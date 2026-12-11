@@ -245,6 +245,9 @@ func author(m *core.AgentMessage) string {
 		case "owner":
 			name, _ := m.Custom["owner_name"].(string)
 			return fmt.Sprintf("owner agent %q", short(name, nameBytes))
+		case core.SourceRemoteMCP:
+			name, _ := m.Custom["client_name"].(string)
+			return fmt.Sprintf("user (via %s)", short(name, nameBytes))
 		}
 		return "user-role message from " + short(source, nameBytes)
 	case "assistant":
@@ -731,7 +734,7 @@ type Match struct {
 	Snippet       string
 	BeforeCompact bool
 	Source        string // Custom["source"] of a user message, "" otherwise
-	OwnerName     string // Custom["owner_name"] when Source is "owner"
+	OwnerName     string // Custom["owner_name"] for "owner", Custom["client_name"] for "remote_mcp"
 }
 
 // Query is a Search request. CompactionID is the ID of the branch's latest
@@ -766,8 +769,11 @@ func origin(m *core.AgentMessage) (source, owner string) {
 		return "", ""
 	}
 	source, _ = m.Custom["source"].(string)
-	if source == "owner" {
+	switch source {
+	case "owner":
 		owner, _ = m.Custom["owner_name"].(string)
+	case core.SourceRemoteMCP:
+		owner, _ = m.Custom["client_name"].(string)
 	}
 	return source, owner
 }

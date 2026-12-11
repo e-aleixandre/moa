@@ -316,7 +316,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		if err := startPromptRun(sctx, cmd.Text, originFromCustom(cmd.Custom), cmd.Custom, func(ctx context.Context) ([]core.AgentMessage, error) {
 			if cmd.Custom != nil {
 				switch cmd.Custom["source"] {
-				case "secret_batch", "event", "report", "owner", "heartbeat", "voice_call", "schedule", "skill", "question_answer":
+				case "secret_batch", "event", "report", "owner", core.SourceRemoteMCP, "heartbeat", "voice_call", "schedule", "skill", "question_answer":
 					// Announced: these are turns the user did not type, and the
 					// open transcript has to show them the moment they land.
 					return sctx.Agent.SendWithCustomAnnounced(ctx, cmd.Text, cmd.Custom)

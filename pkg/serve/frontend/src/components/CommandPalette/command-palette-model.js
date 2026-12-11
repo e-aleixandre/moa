@@ -129,7 +129,7 @@ export function extractSessionMilestones(session) {
       out.push({
         id: block.id,
         kind: "user",
-        label: block.fromOwner ? block.fromOwner.name : "You",
+        label: block.fromOwner ? block.fromOwner.name : block.fromRemoteMCP ? `Via ${block.fromRemoteMCP.name}` : "You",
         text,
         when,
       });

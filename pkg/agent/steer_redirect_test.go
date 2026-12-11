@@ -254,3 +254,10 @@ func TestRedirectQueuedRacesLogicalStarts(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteMCPMessageCanRedirect(t *testing.T) {
+	it := core.SteerItem{Redirect: true, Custom: map[string]any{"source": core.SourceRemoteMCP}}
+	if !withdrawsPendingTools(it) {
+		t.Fatal("a remote MCP redirect must withdraw pending tools like the user's")
+	}
+}

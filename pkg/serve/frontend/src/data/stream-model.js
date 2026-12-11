@@ -791,6 +791,9 @@ export function projectStream(session) {
       // but it is not authored by the owner steering this child from the UI.
       // Its explicit backend provenance survives resumes and reconnects.
       if (msg.custom?.source === 'subagent_parent') wp.fromParent = true;
+      // Sent through a remote MCP client; the server stamps the name from the
+      // authenticated connection.
+      if (msg.custom?.source === 'remote_mcp') wp.fromRemoteMCP = { name: msg.custom.client_name || 'Remote MCP' };
       if (msg.custom?.source === 'owner') wp.fromOwner = { name: msg.custom.owner_name || 'owner' };
       // A steered user message (injected mid-run) is labeled distinctly in the
       // transcript so it reads as a course-correction, not a fresh turn. Live

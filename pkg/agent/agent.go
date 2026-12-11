@@ -290,7 +290,7 @@ func IsInstruction(it core.SteerItem) bool {
 		return true
 	}
 	source, ok := value.(string)
-	return ok && (source == "" || source == "owner")
+	return ok && (source == "" || source == "owner" || source == core.SourceRemoteMCP)
 }
 
 // markRedirect sets Redirect on every queued instruction (see IsInstruction)

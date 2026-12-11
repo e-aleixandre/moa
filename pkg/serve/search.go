@@ -48,8 +48,11 @@ type aroundMessage struct {
 
 // author is the owner agent's name for a user message an owner sent.
 func author(source, ownerName string) string {
-	if source == "owner" {
+	switch source {
+	case "owner":
 		return ownerName
+	case core.SourceRemoteMCP:
+		return "Via " + ownerName
 	}
 	return ""
 }

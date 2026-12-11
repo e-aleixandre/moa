@@ -210,6 +210,12 @@ const CustomDurableAdmission = "durable_admission"
 // earlier ones are history. It is moa talking to the model, not the user.
 const SourceForYouSnapshot = "foryou_snapshot"
 
+// SourceRemoteMCP is the Custom "source" of a user message a remote MCP client
+// sent on the user's behalf; Custom["client_name"] names the client. The
+// server stamps it from the authenticated connection, never from a request
+// field.
+const SourceRemoteMCP = "remote_mcp"
+
 // CustomSnapshotEpoch is the Custom key of a For you snapshot holding the
 // compaction epoch it was added under, so a context rebuilt after a
 // compaction (even across a restart) knows it still owes a fresh one.

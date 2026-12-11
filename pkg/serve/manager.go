@@ -1526,7 +1526,23 @@ func (m *Manager) sendValidated(sessionID, text string, atts []Attachment, steer
 // redirect only matters while the session is busy: the queued message then
 // withdraws the run's tool calls not yet started instead of waiting for them.
 func (m *Manager) SendHuman(sessionID, text string, atts []Attachment, steerID, msgID string, mentions []string, redirect bool) (action, id string, descriptors []attachment.Descriptor, err error) {
-	action, id, descriptors, err = m.sendCore(sessionID, text, atts, steerID, msgID, nil, mentions, redirect, nil)
+	return m.SendHumanVia(sessionID, text, atts, steerID, msgID, mentions, redirect, nil)
+}
+
+// remoteMCPCustom is the authorship stamp of a message a remote MCP client
+// sent: built only from the authenticated connection's identity.
+func remoteMCPCustom(client string) map[string]any {
+	name := cleanRemoteName(client)
+	if name == "" {
+		name = "Remote MCP"
+	}
+	return map[string]any{"source": core.SourceRemoteMCP, "client_name": name}
+}
+
+// SendHumanVia is SendHuman for a message carrying an authorship stamp
+// (nil for the user's own typing).
+func (m *Manager) SendHumanVia(sessionID, text string, atts []Attachment, steerID, msgID string, mentions []string, redirect bool, custom map[string]any) (action, id string, descriptors []attachment.Descriptor, err error) {
+	action, id, descriptors, err = m.sendCore(sessionID, text, atts, steerID, msgID, custom, mentions, redirect, nil)
 	if err == nil {
 		said := userSaid{kind: owner.UserSaidMessage, text: userSaidMessageText(text, len(atts))}
 		if action == "send" {
@@ -1658,7 +1674,7 @@ retryAfterTerminalRun:
 	// action the prompt was ACTUALLY accepted under — reporting a chip ID as a
 	// msg_id makes the client reconcile the wrong rail.
 	acceptedSteer := ""
-	if custom == nil {
+	if custom == nil || custom["source"] == core.SourceRemoteMCP {
 		model, _ := bus.QueryTyped[bus.GetModel, core.Model](sess.runtime.Bus, bus.GetModel{})
 		sess.ttft.arm(model.ID)
 		// Only a send accepted as a new run keeps its measurement.

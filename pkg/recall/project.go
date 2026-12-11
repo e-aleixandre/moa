@@ -235,6 +235,9 @@ func authorOf(m *Message) string {
 	case "owner":
 		name, _ := m.Custom["owner_name"].(string)
 		return "owner agent " + quoteName(name)
+	case core.SourceRemoteMCP:
+		name, _ := m.Custom["client_name"].(string)
+		return "user (via " + short(name, sourceNameBytes) + ")"
 	case "event":
 		// Another owner wrote it, in a direct conversation; the user did not.
 		if m.Custom["kind"] == "owner_message" {

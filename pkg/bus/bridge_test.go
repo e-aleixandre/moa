@@ -3923,3 +3923,10 @@ func newTestTaskScope(t *testing.T, titles ...string) *tasks.Scope {
 	}
 	return sc
 }
+
+func TestProjectLiveCustomKeepsTheRemoteMCPClient(t *testing.T) {
+	got := projectLiveCustom(map[string]any{"source": "remote_mcp", "client_name": "Grok Bot", "internal": "x"})
+	if got["client_name"] != "Grok Bot" || got["internal"] != nil {
+		t.Fatalf("%v", got)
+	}
+}

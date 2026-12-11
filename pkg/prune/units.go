@@ -152,7 +152,7 @@ func isHuman(m core.AgentMessage) bool {
 	switch source(m) {
 	case "":
 		return strings.TrimSpace(textOf(m.Message)) != "" || hasMedia(m.Message)
-	case "question_answer", "owner":
+	case "question_answer", "owner", "remote_mcp":
 		return true
 	}
 	return false

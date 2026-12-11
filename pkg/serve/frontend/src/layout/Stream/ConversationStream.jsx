@@ -1,4 +1,5 @@
 import { Fragment } from "preact";
+import { waypointLabel, quoteAuthor } from "./waypoint-label.js";
 import { useRef, useLayoutEffect, useCallback, useEffect, useState } from "preact/hooks";
 import { ArrowDown, ListRestart, Scissors } from "lucide-preact";
 import {
@@ -236,7 +237,7 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
       return (
         <UserWaypoint
           time={block.time}
-          label={block.fromOwner ? `From the owner · ${block.fromOwner.name}` : block.fromParent ? "From the parent agent" : block.steer ? "You — steer" : undefined}
+          label={waypointLabel(block)}
           tone={block.fromOwner || block.fromParent ? "parent" : undefined}
           accent={block.fromOwner || block.fromParent ? waypointAccent : undefined}
           attachments={block.attachments}
@@ -246,7 +247,7 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
           // Quoting your message quotes what you wrote, never the quotes it
           // carried: no nesting. A message that is only quotes offers nothing.
           onQuote={quotable && sessionId && text ? () => quoteOrToast(sessionId, {
-            kind: "message", author: block.fromOwner ? block.fromOwner.name : "you", time: clockHHMM(block.time), msgId: block.msgId,
+            kind: "message", author: quoteAuthor(block), time: clockHHMM(block.time), msgId: block.msgId,
             text,
           }) : undefined}
           // The waypoint's own rewind mark, offered only when the block carries
@@ -308,7 +309,7 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
 // Who said a block, for a selection inside it to be quoted.
 function quoteSource(block) {
   if (block.kind === "waypoint") {
-    return { "data-q-author": block.fromOwner ? block.fromOwner.name : "you", "data-q-time": clockHHMM(block.time) || "", "data-q-id": block.msgId || undefined };
+    return { "data-q-author": quoteAuthor(block), "data-q-time": clockHHMM(block.time) || "", "data-q-id": block.msgId || undefined };
   }
   if (block.kind === "document") {
     return { "data-q-author": "moa", "data-q-time": clockHHMM(block.time) || ""};

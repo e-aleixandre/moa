@@ -652,7 +652,13 @@ func handleSend(mgr *Manager) http.HandlerFunc {
 			return
 		}
 		sessionID := r.PathValue("id")
-		action, acceptedID, descriptors, err := mgr.SendHuman(sessionID, body.Text, body.Attachments, body.SteerID, body.MsgID, mentions, body.Redirect)
+		// Authorship comes from the authenticated connection only: nothing in
+		// the request body can claim to be a remote MCP client.
+		var via map[string]any
+		if identity, ok := requestAuthIdentity(r); ok && identity.Kind == "mcp" {
+			via = remoteMCPCustom(identity.Client)
+		}
+		action, acceptedID, descriptors, err := mgr.SendHumanVia(sessionID, body.Text, body.Attachments, body.SteerID, body.MsgID, mentions, body.Redirect, via)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			http.Error(w, "not found", http.StatusNotFound)

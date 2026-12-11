@@ -650,7 +650,7 @@ func restartDoing(msgs []core.AgentMessage) string {
 
 func restartDoingSource(custom map[string]any) bool {
 	source, _ := custom["source"].(string)
-	return source == "" || source == "owner" || source == "schedule"
+	return source == "" || source == "owner" || source == "schedule" || source == core.SourceRemoteMCP
 }
 
 func restartToolLabel(name string, args map[string]any) string {
