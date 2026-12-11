@@ -65,7 +65,7 @@ func handleHistory(m *Manager) http.HandlerFunc {
 			return
 		}
 		var res historyResponse
-		ok := true
+		var ok bool
 		switch {
 		case around != "":
 			res, ok = historyAround(messages, around, limit)
