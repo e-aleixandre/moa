@@ -20,7 +20,7 @@ func TestBuildSystemPrompt_MemoryAndCheckpointGuidanceWithoutIndex(t *testing.T)
 		"secrets in protected config",
 		"canonical source",
 		"matching skill exists",
-		"Keep your checklist in tasks; list before creating duplicates; use ask for something you need from the owner, then continue work; claim only from your project's backlog",
+		"Keep your checklist in tasks; list before creating duplicates; use ask for something you need from the owner, then continue work",
 		"checkpoint tool as a session-local ephemeral slot",
 		"when preparing to compact",
 	} {
@@ -344,7 +344,7 @@ func TestBuildSystemPrompt_MemoryGuideline(t *testing.T) {
 	if strings.Contains(prompt, "tmp/") {
 		t.Error("prompt must not prescribe a concrete journal directory")
 	}
-	if strings.Contains(prompt, "matching skill exists") || strings.Contains(prompt, "Keep your checklist in tasks; list before creating duplicates; use ask for something you need from the owner, then continue work; claim only from your project's backlog") {
+	if strings.Contains(prompt, "matching skill exists") || strings.Contains(prompt, "Keep your checklist in tasks; list before creating duplicates; use ask for something you need from the owner, then continue work") {
 		t.Error("prompt must not recommend unavailable tools")
 	}
 	if !strings.Contains(prompt, "Use a tracker chosen by the user") {

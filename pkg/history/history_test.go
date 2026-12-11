@@ -287,3 +287,15 @@ func TestAuthorNamesTheRemoteMCPClient(t *testing.T) {
 		t.Fatalf("origin = %q %q", src, name)
 	}
 }
+
+// An async ask_user answer arrives as a question_answer message, not as the
+// tool result (which is only the acknowledgement); both are answers.
+func TestSearchTreatsAsyncQuestionAnswersAsAskUser(t *testing.T) {
+	answer := msg("qa1", "user", "usamos el puerto 9911")
+	answer.Custom = map[string]any{"source": "question_answer", askuser.CustomKey: askuser.Responder{Kind: askuser.ResponderOwner, Name: "Serena"}}
+	msgs := []core.AgentMessage{msg("u1", "user", "el puerto 9911 es el nuevo"), answer}
+	out, _ := run(t, msgs, map[string]any{"action": "search", "role": "ask_user"})
+	if !strings.Contains(out, "id=qa1") || !strings.Contains(out, `answered by the owner agent "Serena"`) || strings.Contains(out, "id=u1") {
+		t.Fatalf("async answer not found as ask_user:\n%s", out)
+	}
+}

@@ -1234,6 +1234,9 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			if canRepair {
 				if hasPartial {
 					repairPartial = mergeAssistant(repairPartial, assistantMsg)
+					// Now part of repairPartial: if the backoff is cancelled
+					// the stop path below merges it again otherwise.
+					assistantMsg = nil
 				}
 				if waitErr := waitStreamRepair(ctx, attempt+1, cfg.streamRepairBackoff); waitErr != nil {
 					streamErr = fmt.Errorf("stream: %w", waitErr)

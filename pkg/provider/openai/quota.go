@@ -35,6 +35,19 @@ func isUsageLimitBody(body []byte) bool {
 	return b.Error.Type == "usage_limit_reached"
 }
 
+// isInsufficientQuotaBody reports whether a 429 body says the API balance is
+// exhausted (error.code "insufficient_quota"). Retrying cannot fix it, but it
+// is not a usage window that resets, so it stays a plain HTTP error rather
+// than a QuotaExceededError.
+func isInsufficientQuotaBody(body []byte) bool {
+	var b struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(body, &b) == nil && b.Error.Code == "insufficient_quota"
+}
+
 // quotaErrorFrom builds a typed core.QuotaExceededError from a 429 usage-limit
 // response. It prefers the structured x-codex-* headers (which identify the 5h
 // "primary" vs weekly "secondary" window and give reset times) and falls back

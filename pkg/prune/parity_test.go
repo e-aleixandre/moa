@@ -196,6 +196,13 @@ func TestGoldenApplies(t *testing.T) {
 				}
 				valid++
 				spec := Plan(c.Msgs, us, args, res, "t1", true)
+				// Deliberate divergence from the experiment: the note of a unit
+				// with several tool results is written once, not on each.
+				for _, e := range spec.Elides {
+					if strings.Contains(e.Text, elidePointer) {
+						t.Skip("multi-result elide: arm B repeats the note on every result")
+					}
+				}
 				got := normalized(core.ApplyPrune(c.Msgs, spec))
 				want := normalized(a.ArmB)
 				if mustJSON(t, got) != mustJSON(t, want) {

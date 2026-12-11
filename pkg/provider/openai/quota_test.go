@@ -1,7 +1,10 @@
 package openai
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,5 +128,47 @@ func TestQuotaErrorFrom_BodyFallbackNoHeaders(t *testing.T) {
 	}
 	if qe.Message != "The usage limit has been reached" {
 		t.Fatalf("message = %q", qe.Message)
+	}
+}
+
+func TestIsInsufficientQuotaBody(t *testing.T) {
+	if !isInsufficientQuotaBody([]byte(`{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}`)) {
+		t.Fatal("insufficient_quota body not recognized")
+	}
+	for _, b := range []string{`{"error":{"type":"requests","code":"rate_limit_exceeded"}}`, `not json`, ``} {
+		if isInsufficientQuotaBody([]byte(b)) {
+			t.Fatalf("body should not match: %q", b)
+		}
+	}
+}
+
+// insufficient_quota is terminal (one request), rate_limit_exceeded still
+// retries.
+func TestStream_429Retries(t *testing.T) {
+	for _, c := range []struct {
+		code  string
+		calls int32
+	}{{"insufficient_quota", 1}, {"rate_limit_exceeded", 2}} {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":{"code":"` + c.code + `","message":"nope"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(sseEvent(`{"type":"response.completed","response":{"id":"resp_1","status":"completed"}}`)))
+		}))
+		_, err := NewWithBaseURL("test-key", server.URL).Stream(context.Background(), core.Request{
+			Model:    core.Model{ID: "gpt-5.6-terra"},
+			Messages: []core.Message{core.NewUserMessage("hi")},
+		})
+		server.Close()
+		if (c.code == "insufficient_quota") != (err != nil) {
+			t.Fatalf("%s: err = %v", c.code, err)
+		}
+		if got := calls.Load(); got != c.calls {
+			t.Fatalf("%s: %d requests, want %d", c.code, got, c.calls)
+		}
 	}
 }

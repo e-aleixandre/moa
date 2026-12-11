@@ -136,8 +136,8 @@ func Validate(msgs []core.AgentMessage, us []Unit, a ApplyArgs, v Variant, texts
 				fail("overlap", fmt.Sprintf("fold %d overlaps fold %d at %s", fi, p, us[k].ID))
 				break
 			}
-			if us[k].Protected == "open-turn" {
-				fail("protected", fmt.Sprintf("fold %d includes %s, which is PROTECTED (open turn)", fi, us[k].ID))
+			if us[k].Protected == "open-turn" || us[k].Protected == "human-answer" {
+				fail("protected", fmt.Sprintf("fold %d includes %s, which is PROTECTED (%s)", fi, us[k].ID, strings.Replace(us[k].Protected, "-", " ", 1)))
 				break
 			}
 			inFold[us[k].ID] = fi

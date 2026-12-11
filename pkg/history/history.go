@@ -221,11 +221,11 @@ func searchText(m *core.AgentMessage) string {
 }
 
 func kind(m *core.AgentMessage) string {
+	if isQuestionAnswer(m) {
+		return "ask_user"
+	}
 	switch m.Role {
 	case "tool_result":
-		if m.ToolName == "ask_user" {
-			return "ask_user"
-		}
 		return "tool"
 	case "session_event":
 		return "event"
@@ -233,9 +233,21 @@ func kind(m *core.AgentMessage) string {
 	return m.Role
 }
 
+// isQuestionAnswer: a human's answer to ask_user, either as the blocking
+// tool result or as the later question_answer message of an async question.
+func isQuestionAnswer(m *core.AgentMessage) bool {
+	if m.Role == "user" {
+		return m.Custom["source"] == "question_answer"
+	}
+	return m.Role == "tool_result" && m.ToolName == "ask_user"
+}
+
 // author labels who produced a message from what the session recorded. It
 // never infers an identity the record does not hold.
 func author(m *core.AgentMessage) string {
+	if isQuestionAnswer(m) {
+		return responderLabel(m)
+	}
 	switch m.Role {
 	case "user":
 		source, _ := m.Custom["source"].(string)
@@ -253,31 +265,32 @@ func author(m *core.AgentMessage) string {
 	case "assistant":
 		return "assistant"
 	case "tool_result":
-		if m.ToolName != "ask_user" {
-			return "tool " + m.ToolName
-		}
-		r, ok := askuser.ResponderFromCustom(m.Custom[askuser.CustomKey])
-		if !ok {
-			return "ask_user answer, answered by: unknown"
-		}
-		switch r.Kind {
-		case askuser.ResponderUser:
-			if r.Via != "" {
-				return "ask_user answer, answered by the user (via " + short(r.Via, nameBytes) + ")"
-			}
-			return "ask_user answer, answered by the user"
-		case askuser.ResponderOwner:
-			return fmt.Sprintf("ask_user answer, answered by the owner agent %q", short(r.Name, nameBytes))
-		case askuser.ResponderAutomation:
-			return "ask_user answer, answered by an automation"
-		case askuser.ResponderVoice:
-			return "ask_user answer, answered by voice relay (not a tap or typed confirmation)"
-		}
-		return "ask_user answer, answered by " + short(r.Kind, nameBytes)
+		return "tool " + m.ToolName
 	case "session_event":
 		return "session event"
 	}
 	return m.Role
+}
+
+func responderLabel(m *core.AgentMessage) string {
+	r, ok := askuser.ResponderFromCustom(m.Custom[askuser.CustomKey])
+	if !ok {
+		return "ask_user answer, answered by: unknown"
+	}
+	switch r.Kind {
+	case askuser.ResponderUser:
+		if r.Via != "" {
+			return "ask_user answer, answered by the user (via " + short(r.Via, nameBytes) + ")"
+		}
+		return "ask_user answer, answered by the user"
+	case askuser.ResponderOwner:
+		return fmt.Sprintf("ask_user answer, answered by the owner agent %q", short(r.Name, nameBytes))
+	case askuser.ResponderAutomation:
+		return "ask_user answer, answered by an automation"
+	case askuser.ResponderVoice:
+		return "ask_user answer, answered by voice relay (not a tap or typed confirmation)"
+	}
+	return "ask_user answer, answered by " + short(r.Kind, nameBytes)
 }
 
 func header(pos int, m *core.AgentMessage) string {

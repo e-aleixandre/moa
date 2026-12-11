@@ -2,6 +2,8 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,5 +94,56 @@ func TestChildVariantOfNonOwnerToolIsUnchanged(t *testing.T) {
 	}
 	if _, ok := ChildVariant(core.Tool{Name: "read"}); ok {
 		t.Fatal("another tool was downgraded")
+	}
+}
+
+func actionsOf(t *testing.T, tool core.Tool) []string {
+	t.Helper()
+	var schema struct {
+		Properties struct {
+			Action struct {
+				Enum []string `json:"enum"`
+			} `json:"action"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
+		t.Fatal(err)
+	}
+	return schema.Properties.Action.Enum
+}
+
+// The schema offers only the actions the caller may take: claim is the owner's,
+// and a subagent cannot stop schedules or withdraw requests.
+func TestToolSchemaOffersOnlyPermittedActions(t *testing.T) {
+	r := newRepo(t)
+	moa, infra := testOwners()
+	dir := &fakeOwners{owners: []OwnerRef{moa, infra}}
+	owner := NewTool(NewScope(r, moa.SessionID, "").WithOwners(dir, true))
+	plain := NewTool(NewScope(r, "s1", ""))
+	child := mustChild(t, owner)
+
+	for _, c := range []struct {
+		name    string
+		tool    core.Tool
+		has, no []string
+	}{
+		{"owner", owner, []string{"claim", "send", "pause", "withdraw"}, nil},
+		{"plain", plain, []string{"pause", "resume", "delete", "withdraw", "ask"}, []string{"claim", "send"}},
+		{"child", child, []string{"create", "ask", "list", "get", "update", "done", "comment"}, []string{"claim", "send", "pause", "resume", "delete", "withdraw"}},
+	} {
+		got := actionsOf(t, c.tool)
+		for _, a := range c.has {
+			if !slices.Contains(got, a) {
+				t.Errorf("%s: %q missing from %v", c.name, a, got)
+			}
+		}
+		for _, a := range c.no {
+			if slices.Contains(got, a) {
+				t.Errorf("%s: %q offered in %v", c.name, a, got)
+			}
+		}
+	}
+	if strings.Contains(child.Description, "withdraw") || strings.Contains(plain.Description, "claim") {
+		t.Errorf("descriptions advertise forbidden actions: %q / %q", child.Description, plain.Description)
 	}
 }

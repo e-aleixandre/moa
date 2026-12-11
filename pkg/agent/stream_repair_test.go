@@ -158,3 +158,32 @@ func TestIsRetryableStreamError_CredentialClassesNeverRepair(t *testing.T) {
 		}
 	}
 }
+
+// A Stop during the backoff keeps the partial once: it is already in
+// repairPartial when the wait is cancelled.
+func TestStreamRepairStopDuringBackoffKeepsPartialOnce(t *testing.T) {
+	old := streamRepairBackoff
+	streamRepairBackoff = []time.Duration{time.Minute}
+	t.Cleanup(func() { streamRepairBackoff = old })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	provider := NewMockProvider(func(core.Request) (<-chan core.AssistantEvent, error) {
+		ch := make(chan core.AssistantEvent, 2)
+		ch <- core.AssistantEvent{Type: core.ProviderEventTextDelta, Delta: "Hello"}
+		ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: errors.New("openai: unknown error")}
+		close(ch)
+		time.AfterFunc(100*time.Millisecond, cancel)
+		return ch, nil
+	})
+	msgs, _ := newTestAgent(provider).Run(ctx, "start")
+	var got []string
+	for _, m := range msgs {
+		if m.Role == "assistant" {
+			got = append(got, joinText(m.Content))
+		}
+	}
+	if len(got) != 1 || strings.Count(got[0], "Hello") != 1 {
+		t.Fatalf("assistant messages = %q, want one with Hello once", got)
+	}
+}

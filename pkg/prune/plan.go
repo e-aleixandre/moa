@@ -7,6 +7,10 @@ import (
 	"github.com/e-aleixandre/moa/pkg/core"
 )
 
+// elidePointer stands in for the note on every result of an elided unit but
+// its first.
+const elidePointer = "see the note on the first result of this step"
+
 // Plan turns a validated call into the substitutions the session stores.
 // msgs, us and a are the ones given to Validate, res its result. Every
 // message in a folded span or elided unit needs a MsgID.
@@ -64,16 +68,25 @@ func Plan(msgs []core.AgentMessage, us []Unit, a ApplyArgs, res Result, pruneID 
 			continue
 		}
 		unitTok := rawTok(msgs[u.Start:u.End])
+		// The note describes the whole unit, so only its first result carries
+		// it; the others point there instead of repeating it.
+		first := true
 		for k := u.Start; k < u.End; k++ {
 			m := msgs[k]
 			if m.Role != "tool_result" {
 				continue
 			}
 			tok := fmtK(int(float64(core.EstimateTokens(m.Message)) * float64(u.Tok) / float64(max(1, unitTok))))
-			text := fmt.Sprintf("[Output pruned by you (~%s tokens): %s", tok, note)
+			text := fmt.Sprintf("[Output pruned by you (~%s tokens): ", tok)
+			if first {
+				text += note
+			} else {
+				text += elidePointer
+			}
 			if historyAvailable {
 				text += ". Full output in history"
 			}
+			first = false
 			spec.Elides = append(spec.Elides, core.PruneElide{MsgID: m.MsgID, Text: text + "]"})
 		}
 	}

@@ -91,7 +91,7 @@ func BuildSystemPrompt(opts SystemPromptOptions) string {
 			sb.WriteString("- When a matching skill exists for a reusable workflow, load it instead of recreating the procedure.\n")
 		}
 		if toolSet["tasks"] {
-			sb.WriteString("- Backlog, task state and handoffs are not memory. Keep your checklist in tasks; list before creating duplicates; use ask for something you need from the owner, then continue work; claim only from your project's backlog.\n")
+			sb.WriteString("- Backlog, task state and handoffs are not memory. Keep your checklist in tasks; list before creating duplicates; use ask for something you need from the owner, then continue work.\n")
 		} else {
 			sb.WriteString("- Backlog, task state and handoffs are not memory. Use a tracker chosen by the user.\n")
 		}

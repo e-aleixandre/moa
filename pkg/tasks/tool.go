@@ -20,11 +20,12 @@ import (
 // session or project. The one exception is send, offered only to an owner's
 // conversation, which names another owner (never its session).
 func NewTool(scope *Scope) core.Tool {
-	return newTool(scope, scope.ownerSession)
+	return newTool(scope, scope.ownerSession, false)
 }
 
 // ChildVariant is the tasks tool as a subagent sees it: the owner's tool
-// without send, whose schema and description are those of a plain session. A
+// without send, whose schema and description are those of a plain session minus
+// the actions only the top-level conversation may take. A
 // child inherits its parent's tools but does not speak for the owner. It
 // reports false for any tool that is not an owner's tasks tool. The refusal
 // itself lives in Execute (see actsForOwner), so selecting the tool by name
@@ -33,16 +34,25 @@ func ChildVariant(t core.Tool) (core.Tool, bool) {
 	if t.Name != "tasks" || t.Execute == nil || !strings.Contains(string(t.Parameters), `"send"`) {
 		return core.Tool{}, false
 	}
-	plain := newTool(nil, false)
+	plain := newTool(nil, false, true)
 	t.Description, t.Parameters = plain.Description, plain.Parameters
 	return t, true
 }
 
-func newTool(scope *Scope, ownerSession bool) core.Tool {
-	actions := `"create", "ask", "list", "get", "update", "done", "claim", "comment", "pause", "resume", "delete", "withdraw"`
+// newTool lists only the actions the caller may take: claim is the owner's
+// (the backlog), and a child cannot pause, resume, delete or withdraw.
+func newTool(scope *Scope, ownerSession, child bool) core.Tool {
+	actions := `"create", "ask", "list", "get", "update", "done", "comment"`
+	idActions := "update/done/get/comment"
 	description := toolDescription
+	if !child {
+		actions += `, "pause", "resume", "delete", "withdraw"`
+		idActions += "/pause/resume/delete/withdraw"
+		description += toolControlDescription
+	}
 	if ownerSession {
-		actions += `, "send"`
+		actions += `, "claim", "send"`
+		idActions += "/claim"
 		description += toolOwnerDescription
 	}
 	return core.Tool{
@@ -53,7 +63,7 @@ func newTool(scope *Scope, ownerSession bool) core.Tool {
 			"type": "object",
 			"properties": {
 				"action": {"type": "string", "enum": [` + actions + `]},
-				"id": {"type": "integer", "description": "Task ID (update/done/get/claim/comment/pause/resume/delete/withdraw)"},
+				"id": {"type": "integer", "description": "Task ID (` + idActions + `)"},
 				"title": {"type": "string", "description": "Title (required for create/ask; update: empty/omitted=unchanged)"},
 				"description": {"type": "string", "description": "Description (update: empty/omitted=unchanged)"},
 				"when": {"type": ["string", "null"], "description": "create only. Omit it, or leave it empty or null, unless the user asks to schedule. Plain text (\"in 20m\", \"tomorrow at 09:00\", \"every monday at 09:00\"), session TZ (UTC fallback)"},
@@ -137,8 +147,9 @@ const toolDescription = "Your task checklist and requests to the owner (only you
 	"create+when schedules in this session only when asked (use 09:00-style hours, never bare \"at 9\"); each run arrives as a new task. " +
 	"list shows open + last-24h done (one line each); get reads one task in full. " +
 	"done requires a 1-4 line note (what is true now + evidence); tasks from another owner also take outcome. " +
-	"comment logs key milestones (decision, deploy, check), not every step. " +
-	"pause/resume/delete act on schedules only (existing runs close with done). " +
+	"comment logs key milestones (decision, deploy, check), not every step."
+
+const toolControlDescription = " pause/resume/delete act on schedules only (existing runs close with done). " +
 	"withdraw closes an unneeded request (with note; stays in Done)."
 
 const toolOwnerDescription = " send assigns a task to another owner (to, title, description, subtasks; waits for user permission if unapproved). " +

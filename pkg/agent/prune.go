@@ -133,7 +133,16 @@ func (cfg *loopConfig) preparePrune(ctx context.Context, captured []core.AgentMe
 	// even that frees less than a trim must, or there are fewer foldable
 	// ranges than a valid call needs, a call would only be paid to fail.
 	// MaxKeepOverFloor is the room the ceiling always grants over the floor.
-	best := estimate.OverheadTokens + prune.Floor(us, v) + v.MaxKeepOverFloor
+	floor := prune.Floor(us, v)
+	best := estimate.OverheadTokens + floor + v.MaxKeepOverFloor
+	// Validate rejects any result above MaxKeepRatio of the units' tokens.
+	total := 0
+	for _, u := range us {
+		total += u.Tok
+	}
+	if float64(floor) > float64(total)*v.MaxKeepRatio {
+		return fail(core.PruneFallbackInfeasible)
+	}
 	if len(prune.FoldRanges(us, v)) < v.MinFolds || !core.AcceptTrim(estimate.Tokens, estimate.Tokens-best, window, *settings) {
 		return fail(core.PruneFallbackInfeasible)
 	}

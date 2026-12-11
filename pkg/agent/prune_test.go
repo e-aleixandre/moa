@@ -452,6 +452,45 @@ func TestPrune_FallbackInfeasibleNoCall(t *testing.T) {
 	}
 }
 
+// A floor above MaxKeepRatio of the conversation cannot pass validation
+// whatever the model writes, so no call is made even when a trim would be
+// worth it.
+func TestPrune_FallbackFloorAboveKeepRatioNoCall(t *testing.T) {
+	grow := func(n int) *core.Message {
+		if n == 1 {
+			return &core.Message{Role: "assistant", StopReason: "tool_use", Usage: &core.Usage{Input: 120000, Output: 10},
+				Content: []core.Content{core.ToolCallContent("q1", "quick", map[string]any{})}}
+		}
+		return nil
+	}
+	prov := &pfProvider{normal: grow, prune: pfValidApply}
+	f := newPFWith(t, true, prov, func(c *AgentConfig) { c.Compaction.CompactAt = 100000 })
+	small := func(s string) core.AgentMessage {
+		return core.WrapMessage(core.Message{Role: "assistant", Content: []core.Content{core.TextContent(s)}, StopReason: "end_turn", Usage: &core.Usage{Input: 1000}})
+	}
+	user := func(s string) core.AgentMessage { return core.WrapMessage(core.NewUserMessage(s)) }
+	// Human units (the floor) are ~40% of the conversation, above the 35%
+	// MaxKeepRatio, yet small enough next to the window for a trim to pay off.
+	if err := f.ag.LoadState([]core.AgentMessage{
+		user(pfBigResult[:48000]), small("one " + pfBigResult[:48000]),
+		user("next"), small("two " + pfBigResult[:48000]),
+		user(pfBigResult[:48000]), small("three " + pfBigResult[:48000]),
+		user("go"),
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.send(t); err != nil {
+		t.Fatal(err)
+	}
+	if prov.pruneCalls() != 0 {
+		t.Fatal("a prune that cannot satisfy MaxKeepRatio called the model")
+	}
+	end := f.eventsOf(core.AgentEventCompactionEnd)
+	if len(end) != 1 || end[0].Compaction == nil || end[0].Compaction.PruneFallback == nil || end[0].Compaction.PruneFallback.Reason != core.PruneFallbackInfeasible {
+		t.Fatalf("compaction end %+v", end)
+	}
+}
+
 // A prune that failed is not tried again in the same epoch, even when its
 // fallback compaction fails too and the next boundary is still over.
 func TestPrune_NotRetriedSameEpoch(t *testing.T) {

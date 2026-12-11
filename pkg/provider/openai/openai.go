@@ -266,9 +266,10 @@ func (o *OpenAI) Stream(ctx context.Context, req core.Request) (<-chan core.Assi
 
 	// Don't burn retries on a usage-limit 429 — the limit won't clear for
 	// hours, and we want the response back so we can build a typed quota error.
+	// An exhausted API balance (insufficient_quota) is just as terminal.
 	policy := retry.DefaultPolicy
 	policy.Retryable = func(resp *http.Response, body []byte) bool {
-		if resp.StatusCode == http.StatusTooManyRequests && isUsageLimitBody(body) {
+		if resp.StatusCode == http.StatusTooManyRequests && (isUsageLimitBody(body) || isInsufficientQuotaBody(body)) {
 			return false // terminal — return to caller, don't retry
 		}
 		return true
