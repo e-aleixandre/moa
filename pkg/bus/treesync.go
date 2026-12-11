@@ -469,16 +469,18 @@ func (ts *TreeSyncer) commitCompaction(c core.CompactionCommit, persist func([]s
 	// entry the tree ID can differ from it, and the boundary must carry the
 	// ID of the entry that actually holds the message. Only the active path
 	// is searched; an ID match wins, otherwise the alias must be unique.
+	path := staged.Path()
+	cut := keptMessageID(path, p.FirstKeptMsgID)
 	keptEntryID, aliases := "", 0
-	for _, e := range staged.Path() {
+	for _, e := range path {
 		if e.Type != session.EntryMessage {
 			continue
 		}
-		if e.ID == p.FirstKeptMsgID {
+		if e.ID == cut {
 			keptEntryID, aliases = e.ID, 1
 			break
 		}
-		if e.Message.MsgID == p.FirstKeptMsgID {
+		if e.Message.MsgID == cut {
 			keptEntryID = e.ID
 			aliases++
 		}
@@ -507,6 +509,35 @@ func (ts *TreeSyncer) commitCompaction(c core.CompactionCommit, persist func([]s
 		adopt()
 	}
 	return nil
+}
+
+// keptMessageID is the tree message a context cut at id resumes from. A
+// cut keeps the agent's context from id on, and when that context starts
+// with a fold note (a backend that keeps its own context cuts at its first
+// message), id names no tree message: the note is rebuilt from its prune
+// entry. Cutting at the first message of the folded span instead rebuilds
+// the same context, because the prune folds that span back into the note.
+// That message is itself a note when a later prune folded an earlier one.
+// Any other id is returned as is.
+func keptMessageID(path []session.Entry, id string) string {
+	from := map[string]string{}
+	for i := range path {
+		if path[i].Type != session.EntryPrune {
+			continue
+		}
+		for _, f := range path[i].Prune.Spec.Folds {
+			from[f.NoteMsgID] = f.FromMsgID
+		}
+	}
+	// Each step follows one fold back; the bound only guards a malformed file.
+	for range len(from) {
+		next, ok := from[id]
+		if !ok {
+			break
+		}
+		id = next
+	}
+	return id
 }
 
 // handleTrim records a context trim in the tree.
@@ -609,7 +640,7 @@ func (ts *TreeSyncer) handleFresh(e ContextFreshStarted) {
 		Timestamp: at,
 		Message:   marker,
 		Fresh: session.FreshData{
-			FirstKeptEntryID: e.Payload.FirstKeptMsgID,
+			FirstKeptEntryID: keptMessageID(ts.tree.Path(), e.Payload.FirstKeptMsgID),
 			TokensBefore:     e.Payload.TokensBefore,
 			TokensAfter:      e.Payload.TokensAfter,
 		},
