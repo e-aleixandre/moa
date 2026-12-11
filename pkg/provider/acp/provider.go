@@ -446,6 +446,17 @@ func (p *Provider) relay(ctx context.Context, s *agentSession, model core.Model,
 				finishCall(ev.toolID, approval)
 				return
 			}
+		case "next":
+			// The turn ended and the prompt that waited for it started. A
+			// reply already streamed ends with "continue" so the loop asks
+			// for the next one; with nothing streamed yet, this message is
+			// the next reply.
+			if len(msg.Content) == 0 {
+				continue
+			}
+			msg.StopReason = "continue"
+			emit(core.AssistantEvent{Type: core.ProviderEventDone, Message: &msg})
+			return
 		case "done":
 			if ev.err != nil {
 				emit(core.AssistantEvent{Type: core.ProviderEventError, Error: core.NoAutoRetry(fmt.Errorf("%s: %w", p.agent.Name, ev.err))})

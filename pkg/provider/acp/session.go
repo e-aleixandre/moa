@@ -57,7 +57,7 @@ type prompt struct {
 }
 
 type turnEvent struct {
-	kind   string // text, thought, tool, permission, done
+	kind   string // text, thought, tool, permission, next, done
 	text   string
 	toolID string
 	stop   string
@@ -337,9 +337,22 @@ func (s *agentSession) startPrompt(p prompt) {
 		next := s.waiting
 		s.waiting = nil
 		if next != nil && err == nil {
+			// The turn's reply ends here: what follows answers the prompt
+			// that waited, and goes in a message of its own. Queued before
+			// that prompt is sent, so it precedes all of its output.
+			boundary := gen > s.dropGen
+			if boundary {
+				s.queue = append(s.queue, turnEvent{kind: "next"})
+			}
 			s.startPrompt(*next)
 			s.orphanOpenCalls(gen)
 			s.mu.Unlock()
+			if boundary {
+				select {
+				case s.signal <- struct{}{}:
+				default:
+				}
+			}
 			return
 		}
 		// A waiting prompt is not sent after an error: it stays after the

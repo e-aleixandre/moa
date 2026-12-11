@@ -149,6 +149,23 @@ func Serve() {
 					send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 				}()
 				continue
+			case mode == "steer" && prompts == 1:
+				// A mirrored call, then, once FAKE_GATE_DIR/reply exists, the
+				// turn's closing reply: a message queued meanwhile waits for it.
+				id := m.ID
+				go func() {
+					update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "s1", "title": "Read a.go", "kind": "read", "status": "in_progress"})
+					update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "s1", "status": "completed", "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "ok"}}}})
+					for {
+						if _, err := os.Stat(os.Getenv("FAKE_GATE_DIR") + "/reply"); err == nil {
+							break
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+					update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "first reply."}})
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+				}()
+				continue
 			case mode == "second-silent" && prompts == 2:
 				// REVIEW3: the second prompt runs until session/cancel.
 				promptID = m.ID
