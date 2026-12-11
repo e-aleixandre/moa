@@ -93,6 +93,19 @@ var knownModels = map[string]Model{
 		Name: "GPT-5.2 Codex", MaxInput: 256_000, MaxOutput: 16384,
 		Pricing: &Pricing{Input: 1.25, Output: 10, CacheRead: 0.125},
 	},
+	"gpt-6.3-astra": {
+		ID: "gpt-6.3-astra", Provider: "openai", API: "openai-chat",
+		Name: "GPT-6.3 Astra", MaxInput: 1_050_000, MaxOutput: 128_000,
+		// Short-context (up to 272K input) pricing is $8/$40 input/output.
+		// OpenAI bills the whole request at 2x input and cache rates and 1.5x
+		// output above it, so the tier starts one token past 272K.
+		Pricing: &Pricing{
+			Input: 8, Output: 40, CacheRead: 0.4, CacheWrite: 10,
+			Tiers: []PricingTier{
+				{Threshold: 272_001, Input: 16, Output: 60, CacheRead: 0.8, CacheWrite: 20},
+			},
+		},
+	},
 	"gpt-6.2-astra": {
 		ID: "gpt-6.2-astra", Provider: "openai", API: "openai-chat",
 		Name: "GPT-6.2 Astra", MaxInput: 1_050_000, MaxOutput: 128_000,
@@ -420,7 +433,7 @@ var modelAliases = map[string]string{
 	"codex":       "gpt-5.3-codex",
 	"codex-spark": "gpt-5.3-codex-spark",
 	"codex-5.2":   "gpt-5.2-codex",
-	"astra":       "gpt-6.2-astra",
+	"astra":       "gpt-6.3-astra",
 	"gpt-6":       "gpt-6-astra",
 	"sol":         "gpt-6.2-sol",
 	"terra":       "gpt-6.1-terra",
@@ -653,6 +666,7 @@ var modelDisplayOrder = []string{
 	"muse-spark-1.3-contributor",
 	"muse-ember-1.0",
 	// OpenAI
+	"gpt-6.3-astra",
 	"gpt-6.2-astra",
 	"gpt-6.2-sol",
 	"gpt-6-astra",

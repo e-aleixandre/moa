@@ -88,7 +88,7 @@ func TestStream_GPT56SendsCacheBreakpoints(t *testing.T) {
 }
 
 func TestStream_GPT6AstraOmitsTemperature(t *testing.T) {
-	for _, spec := range []string{"gpt-6-astra", "astra", "sol", "gpt-6.2-sol"} {
+	for _, spec := range []string{"gpt-6-astra", "astra", "sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		var body map[string]any
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, err := io.ReadAll(r.Body)

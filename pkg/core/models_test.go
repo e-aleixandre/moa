@@ -745,8 +745,8 @@ func TestListModels_HasAliases(t *testing.T) {
 func TestListModels_PrefersLexicalAliasOnEqualLength(t *testing.T) {
 	for range 100 {
 		for _, entry := range ListModels() {
-			if entry.Model.ID == "gpt-6.2-astra" && entry.Alias != "astra" {
-				t.Fatalf("GPT-6.2 Astra alias = %q, want astra", entry.Alias)
+			if entry.Model.ID == "gpt-6.3-astra" && entry.Alias != "astra" {
+				t.Fatalf("GPT-6.3 Astra alias = %q, want astra", entry.Alias)
 			}
 			if entry.Model.ID == "gpt-6-astra" && entry.Alias != "gpt-6" {
 				t.Fatalf("GPT-6 Astra alias = %q, want gpt-6", entry.Alias)
@@ -759,7 +759,7 @@ func TestListModels_PrefersLexicalAliasOnEqualLength(t *testing.T) {
 // GPT-6 Astra; the older models stay selectable by ID.
 func TestResolveModel_GPT6Aliases(t *testing.T) {
 	for alias, want := range map[string]string{
-		"astra": "gpt-6.2-astra", "sol": "gpt-6.2-sol", "gpt-6": "gpt-6-astra",
+		"astra": "gpt-6.3-astra", "gpt-6.2-astra": "gpt-6.2-astra", "gpt-6.3-astra": "gpt-6.3-astra", "sol": "gpt-6.2-sol", "gpt-6": "gpt-6-astra",
 		"gpt-6-astra": "gpt-6-astra", "gpt-6.1-sol": "gpt-6.1-sol", "gpt-6-sol": "gpt-6-sol",
 	} {
 		model, ok := ResolveModel(alias)
@@ -929,7 +929,7 @@ func TestResolveModel_CaseAndSpaceInsensitive(t *testing.T) {
 		"SOL":             "gpt-6.2-sol",
 		"Terra":           "gpt-6.1-terra",
 		"Luna":            "gpt-6-luna",
-		"Astra":           "gpt-6.2-astra",
+		"Astra":           "gpt-6.3-astra",
 		"Opus":            "claude-opus-5-5",
 		"Fable":           "claude-fable-5-2",
 		" sol ":           "gpt-6.2-sol",
@@ -1056,6 +1056,7 @@ func TestAnthropicMaxOutputPinnedBySource(t *testing.T) {
 	}
 }
 
+// GPT-6.3 Astra shares the 6.2 Astra figures (developers.openai.com/api/docs/models/gpt-6.3-astra, checked 2026-12-11).
 // GPT-6.2 figures: https://developers.openai.com/api/docs/models/gpt-6.2-astra
 // and .../gpt-6.2-sol (checked 2026-11-18). The long tier applies to "more
 // than 272K input tokens", so it starts at 272_001.
@@ -1066,6 +1067,8 @@ func TestGPT62PricingAndEfforts(t *testing.T) {
 		short float64 // Cost of {269_998 in, 1 cache read, 2000 cache write, 1000 out}
 		long  float64 // Cost of {272_001 in, 1 cache read, 2000 cache write, 1000 out}
 	}{
+		{"gpt-6.3-astra", Pricing{Input: 8, Output: 40, CacheRead: 0.4, CacheWrite: 10, FastMultiplier: 2, Tiers: []PricingTier{{Threshold: 272_001, Input: 16, Output: 60, CacheRead: 0.8, CacheWrite: 20}}},
+			269_998*8e-6 + 0.4e-6 + 2000*10e-6 + 1000*40e-6, 272_001*16e-6 + 0.8e-6 + 2000*20e-6 + 1000*60e-6},
 		{"gpt-6.2-astra", Pricing{Input: 8, Output: 40, CacheRead: 0.4, CacheWrite: 10, FastMultiplier: 2, Tiers: []PricingTier{{Threshold: 272_001, Input: 16, Output: 60, CacheRead: 0.8, CacheWrite: 20}}},
 			269_998*8e-6 + 0.4e-6 + 2000*10e-6 + 1000*40e-6, 272_001*16e-6 + 0.8e-6 + 2000*20e-6 + 1000*60e-6},
 		{"gpt-6.2-sol", Pricing{Input: 2, Output: 10, CacheRead: 0.1, CacheWrite: 2.5, FastMultiplier: 2, Tiers: []PricingTier{{Threshold: 272_001, Input: 4, Output: 15, CacheRead: 0.2, CacheWrite: 5}}},
