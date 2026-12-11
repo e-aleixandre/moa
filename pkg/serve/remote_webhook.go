@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -200,12 +201,117 @@ func remoteWebhookSignature(secret, timestamp string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
+// How a destination's secret authenticates a delivery. Receivers differ in
+// what they accept (Grok Bot refuses X-Moa-Signature alone), so the choice
+// is the webhook's. The empty value is "moa", which keeps every webhook saved
+// before the field existed signing exactly as it did.
+const (
+	remoteSigMoa      = "moa"
+	remoteSigGitHub   = "github"
+	remoteSigStandard = "standard"
+	remoteSigBearer   = "bearer"
+
+	remoteStandardKeyPrefix = "whsec_"
+)
+
+// normalizeRemoteSignature returns the canonical mode, "moa" for empty.
+func normalizeRemoteSignature(mode string) (string, error) {
+	switch m := strings.ToLower(strings.TrimSpace(mode)); m {
+	case "", remoteSigMoa:
+		return remoteSigMoa, nil
+	case remoteSigGitHub, remoteSigStandard, remoteSigBearer:
+		return m, nil
+	}
+	return "", errors.New(`signature must be "moa", "github", "standard" or "bearer"`)
+}
+
+// standardWebhookKey is the HMAC key of the Standard Webhooks scheme: the
+// base64 part of a whsec_ secret, or the raw secret otherwise.
+func standardWebhookKey(secret string) ([]byte, error) {
+	rest, ok := strings.CutPrefix(secret, remoteStandardKeyPrefix)
+	if !ok {
+		return []byte(secret), nil
+	}
+	key, err := base64.StdEncoding.DecodeString(rest)
+	if err != nil || len(key) == 0 {
+		return nil, errors.New("a secret starting with whsec_ must continue with base64 text, as Standard Webhooks defines")
+	}
+	return key, nil
+}
+
+// validateRemoteWebhookAuth checks that a secret can be used in the mode and
+// does not collide with the destination's own headers.
+func validateRemoteWebhookAuth(mode, secret string, headers map[string]string) error {
+	if secret == "" {
+		return nil
+	}
+	switch mode {
+	case remoteSigStandard:
+		_, err := standardWebhookKey(secret)
+		return err
+	case remoteSigBearer:
+		if strings.ContainsAny(secret, "\r\n\x00") {
+			return errors.New("a bearer secret cannot contain line breaks")
+		}
+		if _, ok := headers["Authorization"]; ok {
+			return errors.New(`signature "bearer" sends the secret as the Authorization header: remove Authorization from headers`)
+		}
+	}
+	return nil
+}
+
+// standardWebhookID is the webhook-id: the delivery id when it is plain
+// token text (moa's are), else a msg_ id derived from it.
+func standardWebhookID(deliveryID string) string {
+	for _, r := range deliveryID {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			sum := sha256.Sum256([]byte(deliveryID))
+			return "msg_" + hex.EncodeToString(sum[:12])
+		}
+	}
+	if deliveryID == "" {
+		return "msg_0"
+	}
+	return deliveryID
+}
+
+// signRemoteWebhook sets the authentication headers of one delivery. Nothing
+// is sent without a secret, whatever the mode.
+func signRemoteWebhook(h http.Header, target remoteWebhookTarget, ts, deliveryID string, body []byte) {
+	if target.Secret == "" {
+		return
+	}
+	switch mode, _ := normalizeRemoteSignature(target.Signature); mode {
+	case remoteSigGitHub:
+		mac := hmac.New(sha256.New, []byte(target.Secret))
+		mac.Write(body)
+		h.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	case remoteSigStandard:
+		key, err := standardWebhookKey(target.Secret)
+		if err != nil {
+			return // refused when the webhook was added; never sign with a wrong key
+		}
+		id := standardWebhookID(deliveryID)
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte(id + "." + ts + "."))
+		mac.Write(body)
+		h.Set("webhook-id", id)
+		h.Set("webhook-timestamp", ts)
+		h.Set("webhook-signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	case remoteSigBearer:
+		h.Set("Authorization", "Bearer "+target.Secret)
+	default:
+		h.Set("X-Moa-Signature", remoteWebhookSignature(target.Secret, ts, body))
+	}
+}
+
 // remoteWebhookTarget is what one delivery needs of a destination, copied
 // out of the store so the store's lock is never held across the network.
 type remoteWebhookTarget struct {
-	URL     string
-	Secret  string
-	Headers map[string]string
+	URL       string
+	Secret    string
+	Signature string
+	Headers   map[string]string
 }
 
 // postRemoteWebhook delivers one event with up to three attempts. Network
@@ -257,9 +363,7 @@ func deliverRemoteWebhookOnce(ctx context.Context, client *http.Client, target r
 	req.Header.Set("X-Moa-Event", event)
 	req.Header.Set("X-Moa-Delivery", deliveryID)
 	req.Header.Set("X-Moa-Timestamp", ts)
-	if target.Secret != "" {
-		req.Header.Set("X-Moa-Signature", remoteWebhookSignature(target.Secret, ts, body))
-	}
+	signRemoteWebhook(req.Header, target, ts, deliveryID, body)
 	resp, err := client.Do(req)
 	if err != nil {
 		err = plainWebhookError(err)

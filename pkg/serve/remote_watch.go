@@ -72,6 +72,7 @@ type remoteWebhook struct {
 	Name          string            `json:"name"`
 	URL           string            `json:"url"`
 	Secret        string            `json:"secret,omitempty"`
+	Signature     string            `json:"signature,omitempty"` // "" is "moa"
 	Headers       map[string]string `json:"headers,omitempty"`
 	Default       bool              `json:"default,omitempty"`
 	CreatedBy     string            `json:"created_by,omitempty"` // client id; empty: the user in Settings
@@ -519,7 +520,7 @@ func (h *remoteWebhook) target() remoteWebhookTarget {
 	for k, v := range h.Headers {
 		headers[k] = v
 	}
-	return remoteWebhookTarget{URL: h.URL, Secret: h.Secret, Headers: headers}
+	return remoteWebhookTarget{URL: h.URL, Secret: h.Secret, Signature: h.Signature, Headers: headers}
 }
 
 func (w *remoteWatches) enqueue(d remoteDelivery) {
@@ -578,11 +579,13 @@ func (w *remoteWatches) finish(d remoteDelivery, code int, err error, status str
 // ── Administration (Settings and the watch tool) ──────────────────────────
 
 type remoteWebhookInput struct {
-	Name    string            `json:"name"`
-	URL     string            `json:"url"`
-	Secret  string            `json:"secret"`
-	Headers map[string]string `json:"headers"`
-	Default bool              `json:"default"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
+	// Signature: moa (default), github, standard or bearer.
+	Signature string            `json:"signature"`
+	Headers   map[string]string `json:"headers"`
+	Default   bool              `json:"default"`
 }
 
 func (w *remoteWatches) addWebhook(in remoteWebhookInput, by remoteIdentity) (remoteWebhookView, error) {
@@ -597,6 +600,13 @@ func (w *remoteWatches) addWebhook(in remoteWebhookInput, by remoteIdentity) (re
 	if err != nil {
 		return remoteWebhookView{}, err
 	}
+	signature, err := normalizeRemoteSignature(in.Signature)
+	if err != nil {
+		return remoteWebhookView{}, err
+	}
+	if err := validateRemoteWebhookAuth(signature, in.Secret, headers); err != nil {
+		return remoteWebhookView{}, err
+	}
 	name := cleanRemoteName(in.Name)
 	if name == "" {
 		name = redirectHost(in.URL)
@@ -608,7 +618,7 @@ func (w *remoteWatches) addWebhook(in remoteWebhookInput, by remoteIdentity) (re
 	}
 	before := w.snapshotLocked()
 	h := &remoteWebhook{
-		ID: newRemoteID("wh_"), Name: name, URL: in.URL, Secret: in.Secret, Headers: headers,
+		ID: newRemoteID("wh_"), Name: name, URL: in.URL, Secret: in.Secret, Signature: signature, Headers: headers,
 		CreatedBy: by.ClientID, CreatedByName: by.Name, CreatedAt: w.now().UTC(),
 	}
 	if in.Default {
@@ -832,6 +842,7 @@ type remoteWebhookView struct {
 	Name        string     `json:"name"`
 	Host        string     `json:"host"`
 	Signed      bool       `json:"signed"`
+	Signature   string     `json:"signature"`
 	HeaderNames []string   `json:"header_names"`
 	Default     bool       `json:"default"`
 	CreatedBy   string     `json:"created_by"`
@@ -871,8 +882,9 @@ func optTime(t time.Time) *time.Time {
 }
 
 func (w *remoteWatches) webhookViewLocked(h *remoteWebhook) remoteWebhookView {
+	mode, _ := normalizeRemoteSignature(h.Signature)
 	v := remoteWebhookView{
-		ID: h.ID, Name: h.Name, Signed: h.Secret != "", HeaderNames: []string{}, Default: h.Default,
+		ID: h.ID, Name: h.Name, Signed: h.Secret != "", Signature: mode, HeaderNames: []string{}, Default: h.Default,
 		CreatedAt: h.CreatedAt, LastAt: optTime(h.LastAt), LastCode: h.LastCode, LastError: h.LastError,
 		CreatedBy: "You",
 	}
