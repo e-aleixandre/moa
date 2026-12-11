@@ -72,9 +72,12 @@ export function useEdgeSwipeBack({ onBack, ignore = "", parentRef = null }) {
   const paint = useCallback((dx) => {
     const el = screenRef.current;
     if (!el) return;
-    // An entrance animation still running would override the inline
-    // transform; once the finger has the screen it is done for good.
-    el.style.animation = "none";
+    // A stack page's entrance animation still running would override the
+    // inline transform; once the finger has the page it is done for good. A
+    // stack page is never reused as a pushed screen, so the override is safe
+    // there and only there (a reused screen, like Artifacts, keeps its own
+    // exit animation).
+    if (parentRef) el.style.animation = "none";
     el.style.transition = "none";
     el.style.transform = `translateX(${dx}px)`;
     const width = el.offsetWidth || window.innerWidth;
@@ -90,7 +93,7 @@ export function useEdgeSwipeBack({ onBack, ignore = "", parentRef = null }) {
       const reduce = prefersReducedMotion();
       const width = el ? el.offsetWidth : window.innerWidth;
       if (el) {
-        el.style.animation = "none";
+        if (parentRef) el.style.animation = "none";
         el.style.transition = reduce ? "none" : `transform ${SETTLE_MS}ms ${SETTLE_EASE}`;
         el.style.transform = toBack ? `translateX(${width}px)` : "translateX(0)";
       }
