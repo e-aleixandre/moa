@@ -164,6 +164,12 @@ export function __resetVisitsForTests() {
   visits.clear();
 }
 
+// readingPaused — a history window is open (history-window.js): the reader is
+// in the past, so scrolling and new blocks move no read cursor.
+export function readingPaused(session) {
+  return !!session?.historyWindow;
+}
+
 export function useUnreadVisit({ session, blocks, containerRef, contentRef, placeReadAnchor, stickToBottom }) {
   const sessionId = session?.id;
   const tracked = typeof session?.readThroughMsgId === "string";
@@ -205,6 +211,7 @@ export function useUnreadVisit({ session, blocks, containerRef, contentRef, plac
 
   const track = useCallback(() => {
     const current = sessionRef.current;
+    if (readingPaused(current)) return;
     if (!visit.current.landed || typeof current?.readThroughMsgId !== "string") return;
     if (typeof document !== "undefined" && document.hidden) return;
     const blockById = new Map(blocksRef.current.map((b) => [b.id, b]));
@@ -224,7 +231,7 @@ export function useUnreadVisit({ session, blocks, containerRef, contentRef, plac
   useEffect(() => () => frame.current && cancelAnimationFrame(frame.current), []);
 
   useEffect(() => {
-    if (ready) onScroll();
+    if (ready && !readingPaused(session)) onScroll();
   }, [ready, blocks, session?.messages, onScroll]);
 
   // A screen that was hidden while it followed the tail has scrolled past

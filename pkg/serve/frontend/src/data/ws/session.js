@@ -3,6 +3,7 @@
 import { triggerFailed, triggerDone, addSessionToast } from '../notifications.js';
 import { store, setState, updateSession, visibleSessionIds } from '../store.js';
 import { resetOlderHistory } from '../history-paging.js';
+import { closeHistoryWindow } from '../history-window.js';
 import { normalizeHistory } from './history.js';
 import { placeFreshMarker } from '../start-fresh.js';
 import { parseCacheUsage } from '../cache-usage.js';
@@ -285,6 +286,8 @@ export function handleWsCommandDequeued(id, data) {
 
 export function handleWsCommand(id, data) {
   if (data.command === 'clear') {
+    // A window into the old transcript would keep showing what was cleared.
+    closeHistoryWindow(id);
     resetOlderHistory(id);
     updateSession(id, { messages: [], streamingText: null, thinkingText: null });
   } else if (data.command === 'compact') {
@@ -330,7 +333,9 @@ export function handleWsCommand(id, data) {
   } else if (data.command === 'branch') {
     // Branch switched — reload messages from new branch path. The server omits
     // `messages` when the branch is empty (rewinding the first message), so
-    // absent means empty, never "unchanged".
+    // absent means empty, never "unchanged". A window into the past belongs
+    // to the abandoned branch.
+    closeHistoryWindow(id);
     resetOlderHistory(id);
     updateSession(id, { messages: normalizeHistory(data.messages || []), historyTruncated: !!data.history_truncated });
   }

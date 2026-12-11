@@ -4,6 +4,11 @@ import {
 } from './history-window.js';
 import { loadOlderHistory } from './history-paging.js';
 import { setState, store } from './store.js';
+import { advanceReadCursor, __resetReadCursorForTests } from './read-cursor.js';
+import { readingPaused } from './stream-unread.js';
+import { projectStream } from './stream-model.js';
+import { handleWsCommand } from './ws-handlers.js';
+import { branchTo, rewindToMessage } from './session-actions.js';
 
 const raw = (id, role = 'user', text = id) => ({ role, msg_id: id, content: [{ type: 'text', text }] });
 const ids = (messages) => messages.map((m) => m._msg_id);
@@ -133,4 +138,121 @@ test('a roster poll keeps the window the reader is in', async () => {
   const w = store.get().sessions.s1.historyWindow;
   await loadSessions();
   expect(store.get().sessions.s1.historyWindow).toBe(w);
+});
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const pastBody = { body: { messages: [raw('p1'), raw('p2', 'assistant')], next_before: 'p1', has_more: true, next_after: 'p2', has_newer: true } };
+
+// B1: the stream indexes the window, the cursor indexes session.messages.
+test('reading a window of the past never moves the read cursor', async () => {
+  __resetReadCursorForTests();
+  setState({ sessions: { s1: { ...live(['l1', 'l2', 'l3']), readThroughMsgId: 'l1' } } });
+  serve((path) => (path.includes('around=') ? pastBody : { body: { messages: [raw('p0')], next_before: '', has_more: false } }));
+  await openHistoryWindow('s1', 'p2');
+  const view = streamSession(store.get().sessions.s1);
+  expect(readingPaused(view)).toBe(true);
+  // Index 2 of the window is past its end; of the live array it is l3.
+  advanceReadCursor('s1', 2);
+  await loadOlderHistory('s1');
+  advanceReadCursor('s1', 1);
+  await wait(450);
+  expect(store.get().sessions.s1.readThroughMsgId).toBe('l1');
+  expect(requests.some((p) => p.includes('read-cursor') || p.includes('/read'))).toBe(false);
+  closeHistoryWindow('s1');
+  expect(readingPaused(streamSession(store.get().sessions.s1))).toBe(false);
+});
+
+// B2: a running subagent belongs to the live turn, not to the past.
+test('a running subagent or bash job never streams into the window', async () => {
+  const running = {
+    j1: { jobId: 'j1', task: 'Analyze auth', model: 'anthropic/sonnet', status: 'running', messages: [] },
+    b1: { jobId: 'b1', kind: 'bash', status: 'running', command: 'sleep 9' },
+    done: { jobId: 'done', task: 'Old', status: 'completed', accentIndex: 3 },
+  };
+  setState({ sessions: { s1: { ...live(), subagents: running } } });
+  const liveBlocks = projectStream(store.get().sessions.s1);
+  expect(liveBlocks[liveBlocks.length - 1].kind).toBe('streaming');
+  serve(() => pastBody);
+  await openHistoryWindow('s1', 'p2');
+  const view = streamSession(store.get().sessions.s1);
+  expect(Object.keys(view.subagents)).toEqual(['done']);
+  const blocks = projectStream(view);
+  const last = blocks[blocks.length - 1];
+  expect(last.kind).not.toBe('streaming');
+  expect((last.blocks || []).some((b) => b.type === 'delegation')).toBe(false);
+  expect(store.get().sessions.s1.subagents).toBe(running);
+});
+
+// B3: the window shows the old transcript; a new branch or a clear replaces it.
+for (const [name, command] of [['branch', { command: 'branch', messages: [raw('n1')] }], ['clear', { command: 'clear' }]]) {
+  test(`the WS ${name} command closes the window`, async () => {
+    serve(() => pastBody);
+    await openHistoryWindow('s1', 'p2');
+    expect(store.get().sessions.s1.historyWindow).toBeTruthy();
+    handleWsCommand('s1', command);
+    expect(store.get().sessions.s1.historyWindow).toBe(null);
+  });
+}
+
+test('rewinding from a message read in the past closes the window', async () => {
+  serve((path) => (path.includes('/branch') ? { body: {} } : pastBody));
+  await openHistoryWindow('s1', 'p2');
+  await rewindToMessage('s1', 'p1');
+  expect(requests.some((p) => p.includes('/branch'))).toBe(true);
+  expect(store.get().sessions.s1.historyWindow).toBe(null);
+  await openHistoryWindow('s1', 'p2');
+  await branchTo('s1', 'p1');
+  expect(store.get().sessions.s1.historyWindow).toBe(null);
+});
+
+// M1: a page requested by a window that was closed never lands in a later one.
+test('a page of a closed window never lands in the next one', async () => {
+  let release;
+  requests = [];
+  globalThis.fetch = async (path) => {
+    requests.push(path);
+    if (path.includes('after=')) {
+      await new Promise((r) => { release = r; });
+      return { ok: true, status: 200, text: async () => JSON.stringify({ messages: [raw('stale')], next_after: 'stale', has_newer: true }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify(pastBody.body) };
+  };
+  await openHistoryWindow('s1', 'p2');
+  const first = store.get().sessions.s1.historyWindow.epoch;
+  const pending = loadNewerHistory('s1');
+  closeHistoryWindow('s1');
+  await openHistoryWindow('s1', 'p2');
+  expect(store.get().sessions.s1.historyWindow.epoch).toBeGreaterThan(first);
+  release();
+  expect(await pending).toBe(false);
+  expect(ids(store.get().sessions.s1.historyWindow.messages)).toEqual(['p1', 'p2']);
+});
+
+// M2: only the latest jump opens a window, and a conversation left behind
+// gets none.
+test('a slow ?around= answer overtaken by a later jump or by leaving is dropped', async () => {
+  const gates = {};
+  requests = [];
+  globalThis.fetch = async (path) => {
+    requests.push(path);
+    const id = /around=([^&]+)/.exec(path)[1];
+    await new Promise((r) => { gates[id] = r; });
+    return { ok: true, status: 200, text: async () => JSON.stringify({ messages: [raw(id)], next_after: id, has_newer: true }) };
+  };
+  const a = openHistoryWindow('s1', 'a');
+  const b = openHistoryWindow('s1', 'b');
+  await wait(0);
+  gates.b();
+  expect(await b).toBe('ok');
+  gates.a();
+  expect(await a).toBe('stale');
+  expect(ids(store.get().sessions.s1.historyWindow.messages)).toEqual(['b']);
+
+  closeHistoryWindow('s1');
+  const c = openHistoryWindow('s1', 'c');
+  await wait(0);
+  closeHistoryWindow('s1');
+  gates.c();
+  expect(await c).toBe('stale');
+  expect(store.get().sessions.s1.historyWindow).toBe(null);
 });

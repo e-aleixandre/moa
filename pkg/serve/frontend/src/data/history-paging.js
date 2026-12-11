@@ -47,7 +47,7 @@ async function loadOlderWindow(id, beforePrepend) {
   const epoch = w.epoch;
   updateSession(id, { historyWindow: { ...w, loadingOlder: true } });
   try {
-    const result = await api('GET', `/api/sessions/${id}/history?before=${encodeURIComponent(w.nextBefore)}&limit=${PAGE_SIZE}`);
+    const result = await api('GET', `/api/sessions/${encodeURIComponent(id)}/history?before=${encodeURIComponent(w.nextBefore)}&limit=${PAGE_SIZE}`);
     const now = store.get().sessions[id]?.historyWindow;
     if (!now || now.epoch !== epoch) return false;
     const messages = settleFreshMarkers(prependDeduped(normalizeHistory(result.messages || []), now.messages));

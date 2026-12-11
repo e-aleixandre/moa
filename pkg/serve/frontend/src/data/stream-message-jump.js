@@ -43,9 +43,11 @@ export function findMessageNode(content, blocks, messages, msgId) {
 }
 
 // What the jump should do next, from where the stream is now.
-export function jumpStep({ found, fetching, fetched }) {
+// A message missing from cached history may still arrive with the init that
+// replaces it, so the stream waits for that before going to the server.
+export function jumpStep({ found, hydrated = true, fetching, fetched }) {
   if (found) return "land";
-  if (fetching) return "wait";
+  if (fetching || !hydrated) return "wait";
   if (fetched) return "missing";
   return "fetch";
 }
@@ -74,7 +76,12 @@ export function useMessageJump({ session, blocks, contentRef, land }) {
       return;
     }
     const node = findMessageNode(contentRef.current, blocks, session.messages, jump.msgId);
-    const step = jumpStep({ found: !!node, fetching: run.fetching, fetched: run.fetched });
+    const step = jumpStep({
+      found: !!node,
+      hydrated: !!session.historyHydrated && !session.historyPending,
+      fetching: run.fetching,
+      fetched: run.fetched,
+    });
     if (step === "land") {
       finish();
       land(node, { smooth: !run.fetched, terms: jump.terms, center: true });
@@ -91,6 +98,10 @@ export function useMessageJump({ session, blocks, contentRef, land }) {
       if (progress.current !== run || run.done) return;
       run.fetching = false;
       run.fetched = true;
+      if (outcome === "stale") {
+        finish();
+        return;
+      }
       if (outcome !== "ok") {
         finish();
         addToast({ title: JUMP_FAILED[outcome] || JUMP_FAILED.error, type: "error" });

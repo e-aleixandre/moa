@@ -23,8 +23,23 @@ export const NEWER_PAGE_SIZE = 100;
 
 const msgIdOf = (record) => record?._msg_id || record?.msg_id || '';
 
-export function historyWindowOf(session) {
-  return session?.historyWindow || null;
+// Per session, never reset: a window's epoch tells its own pages from those of
+// a window opened and closed before it, and an open request from a later one.
+const epochs = new Map();
+function nextEpoch(id) {
+  const n = (epochs.get(id) || 0) + 1;
+  epochs.set(id, n);
+  return n;
+}
+
+// The window is history only: no live run may draw into it. Finished
+// subagents stay (their cards keep their colour), running ones and the
+// questions waiting on the live turn belong to the tail.
+function finishedSubagents(subagents) {
+  if (!subagents) return subagents;
+  const settled = (s) => s && s.status !== 'running' && s.status !== 'cancelling';
+  if (Array.isArray(subagents)) return subagents.filter(settled);
+  return Object.fromEntries(Object.entries(subagents).filter(([, s]) => settled(s)));
 }
 
 // streamSession — the session as the conversation stream draws it. While a
@@ -44,6 +59,9 @@ export function streamSession(session) {
     streamingText: '',
     thinkingText: '',
     pendingSteers: [],
+    pendingAsk: null,
+    pendingSecrets: [],
+    subagents: finishedSubagents(session.subagents),
     historyTruncated: false,
     historyPending: false,
     historyHydrated: true,
@@ -131,14 +149,17 @@ function outcomeOf(error) {
 
 // openHistoryWindow loads the transcript around msgId in one request and puts
 // the stream there. Resolves 'ok', 'gone' (the message is not on this branch
-// any more) or 'error'.
+// any more), 'error', or 'stale' when a later jump, or leaving the
+// conversation, overtook it before it answered.
 export async function openHistoryWindow(id, msgId) {
+  const epoch = nextEpoch(id);
   let res;
   try {
     res = await api('GET', `/api/sessions/${encodeURIComponent(id)}/history?around=${encodeURIComponent(msgId)}&limit=${AROUND_LIMIT}`);
   } catch (error) {
-    return outcomeOf(error);
+    return epochs.get(id) === epoch ? outcomeOf(error) : 'stale';
   }
+  if (epochs.get(id) !== epoch) return 'stale';
   const current = store.get().sessions[id];
   if (!current) return 'error';
   const previous = current.historyWindow;
@@ -150,7 +171,7 @@ export async function openHistoryWindow(id, msgId) {
     hasNewer: !!res?.has_newer,
     loadingOlder: false,
     loadingNewer: false,
-    epoch: (previous?.epoch || 0) + 1,
+    epoch,
     // Continues the live counter so opening the window is not read as an
     // older page arriving (the stream restores its scroll on every bump).
     prependVersion: previous ? previous.prependVersion : (current.olderHistory?.prependVersion || 0),
@@ -194,7 +215,9 @@ export async function loadNewerHistory(id) {
   }
 }
 
-// closeHistoryWindow goes back to the live conversation.
+// closeHistoryWindow goes back to the live conversation. It also retires any
+// window still on its way, so a late answer cannot reopen the past.
 export function closeHistoryWindow(id) {
+  nextEpoch(id);
   if (store.get().sessions[id]?.historyWindow) updateSession(id, { historyWindow: null });
 }

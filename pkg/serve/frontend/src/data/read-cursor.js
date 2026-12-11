@@ -110,6 +110,9 @@ export function advanceReadCursor(sessionId, index) {
   if (typeof document !== 'undefined' && document.hidden) return;
   const session = store.get().sessions[sessionId];
   if (!session || typeof session.readThroughMsgId !== 'string') return;
+  // While the reader is in the past (history-window.js) the stream's indexes
+  // are the window's, not session.messages': nothing on screen is news.
+  if (session.historyWindow) return;
   const target = readableIdAt(session.messages, index);
   if (!target) return;
   const current = session.readThroughMsgId ? recordIndex(session.messages, session.readThroughMsgId) : -1;

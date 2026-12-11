@@ -25,6 +25,7 @@ import { normalizeErrorDetail, sameErrorDetail } from './provider-error.js';
 import { claimProviderToast, loadProviderStatus } from './providers.js';
 import { newerProviderExecution } from './provider-wait.js';
 import { secretIdsOf, withoutSecret } from './secret-action.js';
+import { closeHistoryWindow } from './history-window.js';
 
 let nextRosterRequest = 0;
 let lastAppliedRosterRequest = 0;
@@ -1497,7 +1498,11 @@ export async function fetchBranchPoints(id) {
 // point. The server publishes a CommandExecuted event that reloads the message
 // list over the WebSocket, so callers don't need to apply the result manually.
 export async function branchTo(id, entryId, { before = false } = {}) {
-  return api('POST', `/api/sessions/${id}/branch`, before ? { entry_id: entryId, before: true } : { entry_id: entryId });
+  const res = await api('POST', `/api/sessions/${id}/branch`, before ? { entry_id: entryId, before: true } : { entry_id: entryId });
+  // Rewinding from a message read in the past leaves that past: the new branch
+  // is live (the WS 'branch' command closes it too; this does not wait for it).
+  closeHistoryWindow(id);
+  return res;
 }
 
 // rewindBeforeMessage — Rewind on one of YOUR messages: the conversation goes

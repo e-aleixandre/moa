@@ -25,3 +25,9 @@ test('an ask_user answer is found through the row that folds its result', () => 
   expect(jumpRecordIndex(messages, 'r1')).toBe(1);
   expect(jumpRecordIndex(messages, 'nope')).toBe(-1);
 });
+
+test('a jump waits for the init before treating cached history as missing', () => {
+  expect(jumpStep({ found: false, hydrated: false, fetching: false, fetched: false })).toBe('wait');
+  expect(jumpStep({ found: true, hydrated: false, fetching: false, fetched: false })).toBe('land');
+  expect(jumpStep({ found: false, hydrated: true, fetching: false, fetched: false })).toBe('fetch');
+});
