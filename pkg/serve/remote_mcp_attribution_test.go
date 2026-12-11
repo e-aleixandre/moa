@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"context"
+	"github.com/e-aleixandre/moa/pkg/session"
 	"strings"
 	"testing"
 	"time"
@@ -83,5 +85,34 @@ func TestRemoteMCPCustomFallsBackToAGenericName(t *testing.T) {
 func TestRemoteMCPAuthorInSearch(t *testing.T) {
 	if got := author(core.SourceRemoteMCP, "Grok Bot"); got != "Via Grok Bot" {
 		t.Fatalf("author = %q", got)
+	}
+}
+
+// A first message sent through a remote MCP client still names the session:
+// its Custom is an authorship stamp, not an internal-prompt marker.
+func TestRemoteMCPFirstMessageAutoTitlesTheSession(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	prov := newEarlyAutoTitleProvider("Auth module refactor")
+	mgr := newTestManagerWithConfig(t, ctx, prov, t.TempDir(), core.MoaConfig{DisableSandbox: true, AutoTitleModel: "haiku", SessionBriefModel: "off"})
+	sess, err := mgr.CreateSession(CreateOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := mgr.SendHumanVia(sess.ID, "Refactoriza el módulo de auth", nil, "", "", nil, false, remoteMCPCustom("Grok Bot")); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 5*time.Second, "auto-title persisted", func() bool {
+		saved, _, err := session.FindSession(mgr.sessionBaseDir, sess.ID)
+		return err == nil && saved.Title == "Auth module refactor" && saved.TitleSource == session.TitleSourceAuto
+	})
+	close(prov.mainRelease)
+}
+
+func TestInternalCustomStillDoesNotTitle(t *testing.T) {
+	for _, c := range []map[string]any{{"source": "owner"}, {"source": "goal"}, {}} {
+		if titlesSession(c) {
+			t.Fatalf("%v must not title", c)
+		}
 	}
 }

@@ -30,16 +30,23 @@ func (m *Manager) subscribeAutoTitle(sess *ManagedSession) {
 			case bus.UserMessageAppended:
 				// Custom marks an internal prompt (goal loop, auto-verify,
 				// notifications): it is not what the user asked for.
-				if e.Custom == nil {
+				if titlesSession(e.Custom) {
 					m.requestAutoTitle(sess, autoTitleInput(e.Text, e.Content))
 				}
 			case bus.Steered:
-				if e.Custom == nil {
+				if titlesSession(e.Custom) {
 					m.requestAutoTitle(sess, autoTitleInput(e.Text, e.Content))
 				}
 			}
 		}),
 	)
+}
+
+// titlesSession reports whether a prompt may name its session: the user's own
+// words, including those a remote MCP client sent for them. Any other Custom
+// is an internal prompt.
+func titlesSession(custom map[string]any) bool {
+	return custom == nil || custom["source"] == core.SourceRemoteMCP
 }
 
 // autoTitleInput builds the immutable prompt the title is generated from: the
