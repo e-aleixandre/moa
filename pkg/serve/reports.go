@@ -1096,6 +1096,11 @@ func reportFrom(sess *ManagedSession, out runOutcome) owner.Report {
 	if !out.EndedAt.IsZero() {
 		rep.EndedAtMs = out.EndedAt.UnixMilli()
 	}
+	info := sess.info()
+	rep.Model, rep.ContextTokens = info.Model, info.contextTokens()
+	if !info.CacheExpiresAt.IsZero() {
+		rep.CacheExpiresAtMs = info.CacheExpiresAt.UnixMilli()
+	}
 	pos := gitPosition(sess.CWD)
 	rep.GitAvailable, rep.Branch, rep.Head, rep.Dirty = pos.Available, pos.Branch, pos.Head, pos.Dirty
 	if out.Status == callbackStatusFailed && out.Err != "" {
@@ -1349,6 +1354,9 @@ func reportsMessage(own owner.Owner, pending []owner.Report) string {
 		if rep.CWD != "" {
 			fmt.Fprintf(&b, "  directory: %s\n", rep.CWD)
 		}
+		if note := reportContextNote(rep, time.Now()); note != "" {
+			fmt.Fprintf(&b, "  conversation: %s\n", note)
+		}
 		if rep.Pending != nil {
 			switch rep.Pending.Kind {
 			case pendingKindQuestion:
@@ -1499,4 +1507,15 @@ func canonicalRefLabel(own owner.Owner) string {
 // indentReportText keeps a multi-line tail inside its bullet.
 func indentReportText(text string) string {
 	return strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n    ")
+}
+
+// reportContextNote is what a report says about the weight of the session's
+// conversation: model, context size and whether its prompt cache is still
+// warm now. "" when none of it is known.
+func reportContextNote(rep owner.Report, now time.Time) string {
+	var expires time.Time
+	if rep.CacheExpiresAtMs > 0 {
+		expires = time.UnixMilli(rep.CacheExpiresAtMs)
+	}
+	return core.ContextNote(rep.Model, rep.ContextTokens, core.CacheWarmth(expires, now))
 }

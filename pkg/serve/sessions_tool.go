@@ -88,7 +88,7 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 		Name:  SessionsToolName,
 		Label: "Sessions",
 		Description: "Inspect and direct this project's moa sessions. list: active/waiting roster. read: abridged recent messages (message_id reads one whole; tools=true adds tool calls). " +
-			"send: message/steer a session (with task links it as executor). new: start a session in a project dir (requires task ID or \"none\" for questions/exploration). " +
+			"send: message/steer a session (with task links it as executor); when a session's cache is cold and its context large (over 60k tokens), prefer new with a short handoff unless it needs the full history. new: start a session in a project dir (requires task ID or \"none\" for questions/exploration). " +
 			"stop: halt current work (prefer over sending 'stop'). close: close session. answer: answer a session's question when the book or your instructions let you decide it. You cannot approve permissions.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
@@ -280,6 +280,9 @@ func (m *Manager) ownerListSessions(own owner.Owner) core.Result {
 		}
 		if !info.Updated.IsZero() {
 			fmt.Fprintf(&sb, " — updated %s", book.RelativeAge(now.Sub(info.Updated)))
+		}
+		if note := info.contextNote(now); note != "" {
+			fmt.Fprintf(&sb, " · %s", note)
 		}
 		sb.WriteString("\n")
 		for _, t := range linked[info.ID] {

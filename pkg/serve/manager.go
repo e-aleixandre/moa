@@ -575,6 +575,22 @@ func (s *ManagedSession) saveSubagentTranscript(jobID, status, result, resultErr
 	return s.persister.saveSubagentTranscript(s.ID, t)
 }
 
+// contextTokens is the context size in tokens, derived from how full the
+// window is: an approximation ("~Nk"), and 0 when the percentage or the window
+// is unknown.
+func (i SessionInfo) contextTokens() int {
+	if i.ContextPercent <= 0 || i.ContextWindow <= 0 {
+		return 0
+	}
+	return i.ContextWindow / 100 * i.ContextPercent
+}
+
+// contextNote is "model · ~Nk ctx · cache warm|cold" for rosters; parts that
+// are unknown are left out.
+func (i SessionInfo) contextNote(now time.Time) string {
+	return core.ContextNote(i.Model, i.contextTokens(), core.CacheWarmth(i.CacheExpiresAt, now))
+}
+
 // info returns the session info via bus queries.
 func (s *ManagedSession) info() SessionInfo {
 	b := s.runtime.Bus

@@ -90,6 +90,14 @@ type Report struct {
 	// question of the session answered after it is something the text does
 	// not know. Zero for an outbox written before the field.
 	EndedAtMs int64 `json:"ended_at_ms,omitempty"`
+	// Model, ContextTokens and CacheExpiresAtMs describe the session's
+	// conversation when it stopped, so the owner can weigh resuming it against
+	// a fresh session with a short handoff. Each is absent when unknown; the
+	// expiry (UTC ms) is judged against the clock when the report is painted,
+	// not when it was written.
+	Model            string `json:"model,omitempty"`
+	ContextTokens    int    `json:"context_tokens,omitempty"`
+	CacheExpiresAtMs int64  `json:"cache_expires_at_ms,omitempty"`
 	// Answered and WorkingNow are painted at delivery, never stored: the
 	// questions answered since the report was written and whether the session
 	// is working right now.

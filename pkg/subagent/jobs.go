@@ -74,6 +74,11 @@ type job struct {
 	// and often run different models, so a UI zoomed into the child has to
 	// read this one.
 	contextPct int
+	// ctxTokens and cacheExpires describe the child's conversation for a
+	// resume decision: its context size and when its prompt cache goes cold.
+	// Zero when unknown (no request yet, or a provider with no known window).
+	ctxTokens    int
+	cacheExpires time.Time
 	// accentIndex is a per-session creation ordinal (0, 1, 2, ...) assigned
 	// when the job is created, monotonically increasing and never reused
 	// (even once earlier subagents finish). It lets clients derive a stable
@@ -105,6 +110,8 @@ type jobSnapshot struct {
 	Usage            *core.Usage
 	CostUSD          float64
 	ContextPercent   int
+	ContextTokens    int
+	CacheExpiresAt   time.Time
 	AccentIndex      int
 	Daybreak         bool
 }
@@ -265,6 +272,8 @@ func snapshotLocked(j *job) jobSnapshot {
 		Usage:            j.usage,
 		CostUSD:          j.costUSD,
 		ContextPercent:   j.contextPct,
+		ContextTokens:    j.ctxTokens,
+		CacheExpiresAt:   j.cacheExpires,
 		AccentIndex:      j.accentIndex,
 		Daybreak:         j.daybreak,
 	}
@@ -408,6 +417,18 @@ func (s *jobStore) setUsage(id string, usage *core.Usage, costUSD float64, conte
 	j.usage = usage
 	j.costUSD = costUSD
 	j.contextPct = contextPct
+	j.mu.Unlock()
+}
+
+// setCache records the child's context size and cache expiry (see job.ctxTokens).
+func (s *jobStore) setCache(id string, tokens int, expires time.Time) {
+	j, ok := s.get(id)
+	if !ok {
+		return
+	}
+	j.mu.Lock()
+	j.ctxTokens = tokens
+	j.cacheExpires = expires
 	j.mu.Unlock()
 }
 

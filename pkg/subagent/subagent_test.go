@@ -3487,3 +3487,47 @@ func TestSubagentSteerRedirectOption(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatStatusContextLine(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	snap := jobSnapshot{Status: statusCompleted, Result: "done", ContextTokens: 120_400, CacheExpiresAt: now.Add(-time.Minute)}
+	if out := formatStatusAt(snap, now); !strings.Contains(out, "\nContext: ~120k ctx · cache cold\n") {
+		t.Errorf("completed cold:\n%s", out)
+	}
+	snap.CacheExpiresAt = now.Add(time.Minute)
+	if out := formatStatusAt(snap, now); !strings.Contains(out, "Context: ~120k ctx · cache warm") {
+		t.Errorf("completed warm:\n%s", out)
+	}
+	running := jobSnapshot{Status: statusRunning, Task: "t", Model: "m", ContextTokens: 5_000, CacheExpiresAt: now.Add(time.Minute)}
+	if out := formatStatusAt(running, now); !strings.Contains(out, "Context: ~5k ctx · cache warm") {
+		t.Errorf("running:\n%s", out)
+	}
+	// No data: no line, no invented zero.
+	if out := formatStatusAt(jobSnapshot{Status: statusCompleted, Result: "x"}, now); strings.Contains(out, "Context:") {
+		t.Errorf("no-data status invented a context line:\n%s", out)
+	}
+}
+
+func TestChildCache(t *testing.T) {
+	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	usage := &core.Usage{Input: 90_000, Output: 100, TotalTokens: 90_100}
+	mk := func(provider, model string) []core.AgentMessage {
+		return []core.AgentMessage{
+			{Message: core.Message{Role: "user", Content: []core.Content{core.TextContent("hi")}}},
+			{Message: core.Message{Role: "assistant", Content: []core.Content{core.TextContent("ok")}, Usage: usage, Provider: provider, Model: model, Timestamp: at.Unix()}},
+		}
+	}
+	tokens, exp := childCache(mk("anthropic", "claude-opus-5-5"), 0)
+	if tokens < 90_000 || !exp.Equal(at.Add(5*time.Minute)) {
+		t.Errorf("anthropic child: tokens=%d expiry=%v, want >=90000 and +5m", tokens, exp)
+	}
+	if _, exp := childCache(mk("openai", "gpt-6.3-astra"), 0); !exp.Equal(at.Add(30*time.Minute)) {
+		t.Errorf("openai child expiry = %v, want +30m", exp)
+	}
+	if tokens, exp := childCache(mk("xai", "grok-4.6"), 0); tokens == 0 || !exp.IsZero() {
+		t.Errorf("unknown-window child: tokens=%d expiry=%v, want tokens and no expiry", tokens, exp)
+	}
+	if _, exp := childCache(nil, 0); !exp.IsZero() {
+		t.Errorf("empty transcript expiry = %v, want zero", exp)
+	}
+}

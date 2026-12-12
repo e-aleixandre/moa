@@ -396,7 +396,7 @@ func newSubagent(cfg Config, jobs *jobStore) core.Tool {
 				"model": {"type": "string", "description": ` + modelParamDescription(currentAllowedModels(cfg)) + `},
 				"thinking": {"type": "string", "description": "off|low|medium|high|xhigh (default: parent level, or resumed job's level)"},
 				"max_duration": {"type": "string", "description": "Go duration wall-clock cap (e.g. \"20m\", \"1h\"; default 10m)"},
-				"resume": {"type": "string", "description": "Previous job ID to resume (reloads transcript and sends task; keeps model/thinking unless overridden)"},
+				"resume": {"type": "string", "description": "Previous job ID to resume (reloads transcript and sends task; keeps model/thinking unless overridden). If its status shows cache cold and a large context (>60k tokens), prefer a new subagent with a short handoff unless it needs the full history"},
 				"async": {"type": "boolean", "description": "Run in background and return job ID (use subagent_wait/status/cancel)"}
 			},
 			"required": ["task"]
@@ -1038,6 +1038,7 @@ func runJob(jobCtx context.Context, cfg Config, jobs *jobStore, j *job, provider
 			usage, cost := childUsage(msgs), childCost(model, msgs)
 			ctxPct := childContextPercent(msgs, child.Model(), child.CompactionEpoch())
 			jobs.setUsage(j.id, usage, cost, ctxPct)
+			recordChildCache(jobs, j.id, msgs, child.CompactionEpoch())
 			if cfg.OnChildUsage != nil {
 				cfg.OnChildUsage(j.id, usage, cost, ctxPct)
 			}
@@ -1054,6 +1055,7 @@ func runJob(jobCtx context.Context, cfg Config, jobs *jobStore, j *job, provider
 	finalMsgs = msgs
 	jobs.setMessages(j.id, msgs)
 	jobs.setUsage(j.id, childUsage(msgs), childCost(model, msgs), childContextPercent(msgs, child.Model(), child.CompactionEpoch()))
+	recordChildCache(jobs, j.id, msgs, child.CompactionEpoch())
 	if err != nil {
 		// Classify from authoritative signals, not the returned error's chain
 		// (a provider may wrap a context error while the context is still live).
@@ -1319,6 +1321,26 @@ func childContextPercent(msgs []core.AgentMessage, model core.Model, epoch int) 
 		pct = 100
 	}
 	return pct
+}
+
+func recordChildCache(jobs *jobStore, id string, msgs []core.AgentMessage, epoch int) {
+	tokens, expires := childCache(msgs, epoch)
+	jobs.setCache(id, tokens, expires)
+}
+
+// childCache is the child's context size in tokens and when its prompt cache
+// goes cold: its last request plus the provider's window. A child runs on the
+// provider's default (5-minute) retention. The expiry is zero when no request
+// is dated or the provider has no known window, so nothing is claimed.
+func childCache(msgs []core.AgentMessage, epoch int) (int, time.Time) {
+	tokens := core.EstimateContextTokens(msgs, "", nil, epoch).Tokens
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role == "assistant" && m.Timestamp > 0 && m.Provider != "" {
+			return tokens, core.CacheExpiry(m.Provider, m.Model, false, time.Unix(m.Timestamp, 0))
+		}
+	}
+	return tokens, time.Time{}
 }
 
 // childCost computes the USD cost of a child's usage using the CHILD's model
@@ -2028,6 +2050,10 @@ func forwardAsyncEvent(jobs *jobStore, jobID string, e core.AgentEvent) {
 }
 
 func formatStatus(snap jobSnapshot) string {
+	return formatStatusAt(snap, time.Now())
+}
+
+func formatStatusAt(snap jobSnapshot, now time.Time) string {
 	var sb strings.Builder
 	sb.WriteString("Status: ")
 	sb.WriteString(snap.Status)
@@ -2042,6 +2068,7 @@ func formatStatus(snap jobSnapshot) string {
 			sb.WriteString("\n")
 			sb.WriteString(line)
 		}
+		writeContextLine(&sb, snap, now)
 		if len(snap.Progress) > 0 {
 			sb.WriteString("\nRecent activity:")
 			for _, line := range snap.Progress {
@@ -2054,6 +2081,7 @@ func formatStatus(snap jobSnapshot) string {
 			sb.WriteString("\n")
 			sb.WriteString(line)
 		}
+		writeContextLine(&sb, snap, now)
 		sb.WriteString("\n\nResult:\n")
 		sb.WriteString(snap.Result)
 	case statusFailed:
@@ -2062,6 +2090,15 @@ func formatStatus(snap jobSnapshot) string {
 	}
 
 	return sb.String()
+}
+
+// writeContextLine adds "Context: ~Nk ctx · cache warm|cold" when known, so
+// the parent can weigh resuming the child against a fresh one with a handoff.
+func writeContextLine(sb *strings.Builder, snap jobSnapshot, now time.Time) {
+	if note := core.ContextNote("", snap.ContextTokens, core.CacheWarmth(snap.CacheExpiresAt, now)); note != "" {
+		sb.WriteString("\nContext: ")
+		sb.WriteString(note)
+	}
 }
 
 // formatUsageLine renders "Tokens: <in>/<out>  Cost: $X.XXXX" for a job
