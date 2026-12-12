@@ -12,6 +12,8 @@ const defaultMaxOutput = 25 * 1024 // 25KB per stream
 // ShellConfig configures a shell command execution.
 type ShellConfig struct {
 	Command   string
+	Env       []string // nil inherits the caller environment
+	NoSpill   bool     // keep even large outputs entirely in memory
 	Dir       string
 	Timeout   time.Duration // 0 = no timeout (uses parent ctx deadline only)
 	MaxOutput int           // per-stream max bytes (head+tail), default 25KB
@@ -19,11 +21,12 @@ type ShellConfig struct {
 
 // ShellResult holds the output of a shell command execution.
 type ShellResult struct {
-	Stdout   string
-	Stderr   string
-	ExitCode int
-	TimedOut bool
-	Elapsed  time.Duration
+	Stdout    string
+	Stderr    string
+	ExitCode  int
+	TimedOut  bool
+	Truncated bool
+	Elapsed   time.Duration
 }
 
 // RunShell executes a bash command with process group handling, WaitDelay,
@@ -45,6 +48,7 @@ func RunShell(ctx context.Context, cfg ShellConfig) ShellResult {
 	half := maxOutput / 2
 
 	cmd := exec.CommandContext(ctx, "bash", "-c", cfg.Command)
+	cmd.Env = cfg.Env
 	if cfg.Dir != "" {
 		cmd.Dir = cfg.Dir
 	}
@@ -56,7 +60,7 @@ func RunShell(ctx context.Context, cfg ShellConfig) ShellResult {
 	stdout.tailMax = half
 	stderr.headMax = half
 	stderr.tailMax = half
-	// No SpillDir — verify checks don't need disk spill.
+	stdout.NoSpill, stderr.NoSpill = cfg.NoSpill, cfg.NoSpill
 
 	// Assign the buffers as io.Writers so os/exec owns the output copiers and
 	// Wait() waits for them to drain before closing the pipes. Reading a
@@ -74,6 +78,7 @@ func RunShell(ctx context.Context, cfg ShellConfig) ShellResult {
 	err := cmd.Wait()
 
 	elapsed := time.Since(start)
+	truncated := stdout.totalBytes > 2*half || stderr.totalBytes > 2*half
 
 	// Check context first — on timeout cmd.Wait may return an ExitError
 	// (SIGTERM exit) masking the real cause.
@@ -82,11 +87,12 @@ func RunShell(ctx context.Context, cfg ShellConfig) ShellResult {
 		stdout.Close()
 		stderr.Close()
 		return ShellResult{
-			Stdout:   stdout.String(),
-			Stderr:   stderr.String(),
-			ExitCode: -1,
-			TimedOut: true,
-			Elapsed:  elapsed,
+			Truncated: truncated,
+			Stdout:    stdout.String(),
+			Stderr:    stderr.String(),
+			ExitCode:  -1,
+			TimedOut:  true,
+			Elapsed:   elapsed,
 		}
 	}
 
@@ -110,9 +116,10 @@ func RunShell(ctx context.Context, cfg ShellConfig) ShellResult {
 	stderr.Close()
 
 	return ShellResult{
-		Stdout:   stdout.String(),
-		Stderr:   stderr.String(),
-		ExitCode: exitCode,
-		Elapsed:  elapsed,
+		Truncated: truncated,
+		Stdout:    stdout.String(),
+		Stderr:    stderr.String(),
+		ExitCode:  exitCode,
+		Elapsed:   elapsed,
 	}
 }

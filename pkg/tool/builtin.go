@@ -704,6 +704,9 @@ func (b *headTailBuffer) String() string {
 	if !b.truncated {
 		return b.head.String()
 	}
+	if b.NoSpill && b.totalBytes <= b.headMax+b.tailMax {
+		return b.head.String() + b.tailString()
+	}
 	var sb strings.Builder
 	// The head may end mid-rune (filled up to headMax bytes) — trim the partial
 	// trailing rune so we don't emit a broken rune at the head/notice boundary.

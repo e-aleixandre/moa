@@ -40,6 +40,9 @@ func (w *streamWriter) Write(p []byte) (int, error) {
 // context, and both read "\x1b[33m" as garbage.
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)`)
 
+// StripANSI removes terminal formatting from captured command output.
+func StripANSI(s string) string { return string(stripANSI([]byte(s))) }
+
 func stripANSI(p []byte) []byte {
 	if !bytes.Contains(p, []byte{0x1b}) {
 		return p
