@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" width="140" alt="Moa logo: a moa bird, the mascot of the Moa self-hosted coding agent" />
+  <img src="docs/assets/moa.svg" width="140" alt="Moa logo: a moa bird, the mascot of the Moa self-hosted coding agent" />
 </p>
 
 <h1 align="center">Moa — Self-Hosted Coding Agent for Desktop &amp; Mobile</h1>
@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="https://letmoa.run">Website</a> ·
+  <a href="https://letmoa.run/tour/">Tour</a> ·
   <a href="https://github.com/e-aleixandre/moa/releases/latest">Download</a> ·
   <a href="https://apps.apple.com/app/id6811558229">iOS app</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -61,11 +62,29 @@ real work has to continue while you are not at it:
   ([docs](docs/owners.md)).
 - **Desktop and mobile, same workspace.** A browser UI with a multi-pane grid, plus a
   native app: [iOS on the App Store](https://apps.apple.com/app/id6811558229) and [Android APK](https://github.com/e-aleixandre/moa/releases/latest) ([docs](docs/mobile.md)).
+- **For you.** One inbox for everything waiting on you: questions, permission
+  prompts and finished work, answered from desktop or phone.
 - **Live Preview with Inspect.** Look at the dev server the agent is running, tap an
   element, and tell it what to change.
 - **Voice calls.** Talk 1-to-1 with your owners when typing is not an option.
-- **Your provider, your keys.** Anthropic, OpenAI, Gemini (via Antigravity), xAI, Meta and
-  any MCP server — with your subscription or API keys.
+- **Secrets that stay out of the chat.** When a command or a page needs a password, you
+  type it on a card; the agent never sees it ([docs](docs/tools.md#passwords-for-one-action)).
+- **Remote MCP.** Let Claude, Grok or any MCP client act in Moa as you — read, answer,
+  redirect, `watch` sessions and receive webhooks. Answers record the client
+  (`Via <client>`) ([docs](docs/automation.md#remote-mcp-control)).
+- **Your provider, your keys.** Claude, ChatGPT, Gemini (via Antigravity), SuperGrok, Meta
+  and any MCP server — with your subscription or API keys — plus other agents such as
+  OpenCode through ACP.
+
+<p align="center">
+  <img
+    src="docs/assets/readme-for-you.png"
+    alt="Moa For you inbox on desktop: three questions from different project owners waiting for an answer"
+    width="1050"
+  />
+  <br/>
+  <em>For you: everything that is waiting on you, from every owner, in one place.</em>
+</p>
 
 <p align="center">
   <img
@@ -75,6 +94,16 @@ real work has to continue while you are not at it:
   />
   <br/>
   <em>Owners ask each other before changing a contract — and you can read the whole exchange.</em>
+</p>
+
+<p align="center">
+  <img
+    src="docs/assets/readme-owner-book.png"
+    alt="Moa owner Book: a decision file the owners wrote together, shown read-only beside the conversation"
+    width="1050"
+  />
+  <br/>
+  <em>What the owners agree on lands in their Book, where you can read it.</em>
 </p>
 
 ## Where it comes from

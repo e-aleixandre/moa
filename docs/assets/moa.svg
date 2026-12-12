@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>moa</title>
+  <defs>
+    <linearGradient id="plumage" gradientUnits="userSpaceOnUse" x1="351" y1="130" x2="402" y2="685">
+      <stop stop-color="#be8052"/>
+      <stop offset=".35" stop-color="#ab6d46"/>
+      <stop offset=".65" stop-color="#9f603d"/>
+      <stop offset=".86" stop-color="#8d5235"/>
+      <stop offset="1" stop-color="#844b33"/>
+    </linearGradient>
+    <linearGradient id="breast" gradientUnits="userSpaceOnUse" x1="372" y1="490" x2="440" y2="701">
+      <stop stop-color="#945839"/>
+      <stop offset=".46" stop-color="#7a4631"/>
+      <stop offset="1" stop-color="#542e29"/>
+    </linearGradient>
+    <linearGradient id="feathers" gradientUnits="userSpaceOnUse" x1="315" y1="537" x2="440" y2="523">
+      <stop stop-color="#8d5338"/>
+      <stop offset=".6" stop-color="#8d5437"/>
+      <stop offset="1" stop-color="#9a5c3a"/>
+    </linearGradient>
+    <linearGradient id="belly" x2="0" y2="1">
+      <stop stop-color="#65392d"/>
+      <stop offset="1" stop-color="#402628"/>
+    </linearGradient>
+    <linearGradient id="leg" x2="0" y2="1">
+      <stop stop-color="#57312c"/>
+      <stop offset=".6" stop-color="#714231"/>
+      <stop offset="1" stop-color="#653c30"/>
+    </linearGradient>
+    <linearGradient id="throat" x2="0" y2="1">
+      <stop stop-color="#74442f"/>
+      <stop offset="1" stop-color="#9e613e"/>
+    </linearGradient>
+    <linearGradient id="bill" x2="1" y2="0">
+      <stop stop-color="#ebc598"/>
+      <stop offset="1" stop-color="#d7a375"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="1024" fill="#19162b"/>
+
+  <path fill="#643b30" d="M426 674Q459 720 464 751Q456 788 435 855C431 865 400 856 384 861Q364 866 360 891Q416 893 469 891C472 873 460 876 464 858Q479 816 508 740L507 684Z"/>
+  <path fill="#352128" d="M426 674Q451 709 459 733Q481 737 508 738L507 684Z"/>
+  <path fill="#975a3b" d="M464 751Q456 788 435 855C431 865 400 856 384 861Q364 866 360 891H377Q381 873 401 870Q388 877 385 891H408C413 870 431 873 450 868L486 767Z"/>
+
+  <path fill="url(#belly)" d="M297 482C303 607 404 718 570 727L643 687Q661 695 670 681C682 695 704 676 705 654Q726 662 737 631L692 516 437 477Z"/>
+  <path fill="url(#leg)" d="M452 566C482 640 523 646 570 727C580 740 587 744 585 757Q574 809 559 857C553 869 517 856 500 872Q491 880 489 896Q548 896 597 893C598 873 586 880 591 857Q605 808 624 755Q627 749 637 745C626 724 628 704 642 696Q661 700 670 681Q662 631 633 615Z"/>
+  <path fill="#985b3b" d="M585 754Q574 809 559 857C553 869 517 856 500 872Q491 880 489 896H506Q508 878 529 874Q517 879 514 896L537 895C539 874 560 875 577 870L607 770Z"/>
+  <path fill="#714331" d="M580 740Q585 747 585 754L607 770 624 755Q611 747 580 740Z"/>
+
+  <path fill="url(#breast)" d="M295 462C295 536 323 600 369 641Q387 640 399 627C411 646 432 636 430 616Q451 630 467 607L443 520 341 475Z"/>
+  <path fill="url(#plumage)" d="M294 161C314 121 375 117 402 158C415 178 420 201 418 232C415 280 388 326 388 373C388 403 397 425 416 431C450 441 498 416 559 419C662 424 749 509 760 606C765 648 749 647 722 611C722 638 701 638 677 619C687 641 668 660 639 644C655 676 624 687 601 658C602 687 574 676 557 655Q549 677 527 657C476 615 467 594 443 540L326 541 299 510Q295 486 295 462C295 395 316 346 340 291Q355 251 347 214C321 210 303 201 278 200Q315 199 338 194L285 188Z"/>
+  <path fill="url(#feathers)" d="M299 509Q317 516 315 487C329 514 349 511 346 487Q359 520 386 502Q401 523 412 503Q426 516 443 540Q426 571 405 544C407 564 381 573 367 548C371 568 350 571 339 554Q343 579 320 574Q304 543 299 509Z"/>
+  <path fill="url(#throat)" d="M347 214Q355 251 340 291Q363 252 370 215Q358 216 347 214Z"/>
+
+  <path fill="url(#bill)" d="M266 199C266 178 277 168 294 161Q312 169 318 194Q282 192 266 199Z"/>
+  <path fill="#251a26" d="M266 199C282 190 312 191 338 194Q324 198 266 199Z"/>
+  <circle cx="291" cy="181" r="5.6" fill="#251b28"/>
+  <circle cx="348.5" cy="170" r="13.6" fill="#100f23"/>
+  <circle cx="353.5" cy="165.5" r="2.9" fill="#e2b581"/>
+</svg>
