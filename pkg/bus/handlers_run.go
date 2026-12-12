@@ -116,7 +116,7 @@ func registerRunControlHandlers(sctx *SessionContext) {
 		if cmd.ID == "" {
 			cmd.ID = core.NewSteerID()
 		}
-		if err := trySteer(sctx.Agent, core.SteerItem{ID: cmd.ID, Text: cmd.Text, Custom: cmd.Custom, Content: cmd.Content, Internal: cmd.Internal, Redirect: cmd.Redirect}); err != nil {
+		if err := trySteer(sctx.Agent, core.SteerItem{ID: cmd.ID, Text: cmd.Text, Custom: cmd.Custom, MsgID: cmd.MsgID, Content: cmd.Content, Internal: cmd.Internal, Redirect: cmd.Redirect}); err != nil {
 			return err
 		}
 		// Kick the pump after enqueuing. While a run is in flight this is a
@@ -221,7 +221,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 					if id == "" {
 						id = core.NewSteerID()
 					}
-					accepted, err := sctx.Agent.TrySteerIfWaiting(core.SteerItem{ID: id, Text: cmd.Text, Custom: cmd.Custom, Internal: true})
+					accepted, err := sctx.Agent.TrySteerIfWaiting(core.SteerItem{ID: id, Text: cmd.Text, Custom: cmd.Custom, MsgID: customMsgID(cmd), Internal: true})
 					if err != nil {
 						return err
 					}
@@ -261,7 +261,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 			if custom == nil {
 				custom = core.HumanSessionMentionsCustom(cmd.HumanMentions)
 			}
-			if err := trySteer(sctx.Agent, core.SteerItem{ID: id, Text: cmd.Text, Custom: custom, Redirect: cmd.Redirect}); err != nil {
+			if err := trySteer(sctx.Agent, core.SteerItem{ID: id, Text: cmd.Text, Custom: custom, MsgID: customMsgID(cmd), Redirect: cmd.Redirect}); err != nil {
 				return err
 			}
 			// Report the identity on the STEER rail: a chip ID must never be
@@ -307,7 +307,10 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		// the same client-supplied ID from both landing under it (see
 		// reserveMsgID). The effective ID goes back through AcceptedMsgID.
 		msgID := cmd.MsgID
-		if cmd.Custom == nil {
+		// An event prompt carrying its own ID claims it too: it is announced, and
+		// the announcement is what releases the claim once it is in history.
+		claimed := cmd.Custom == nil || customMsgID(cmd) != ""
+		if claimed {
 			msgID = sctx.reserveMsgID(msgID)
 			if cmd.AcceptedMsgID != nil {
 				*cmd.AcceptedMsgID = msgID
@@ -315,10 +318,12 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		}
 		if err := startPromptRun(sctx, cmd.Text, originFromCustom(cmd.Custom), cmd.Custom, func(ctx context.Context) ([]core.AgentMessage, error) {
 			if cmd.Custom != nil {
-				switch cmd.Custom["source"] {
-				case "secret_batch", "event", "report", "owner", core.SourceRemoteMCP, "heartbeat", "voice_call", "schedule", "skill", "question_answer":
+				if announcedPromptSource(cmd.Custom) {
 					// Announced: these are turns the user did not type, and the
 					// open transcript has to show them the moment they land.
+					if claimed {
+						return sctx.Agent.SendWithMsgIDCustom(ctx, cmd.Text, msgID, cmd.Custom)
+					}
 					return sctx.Agent.SendWithCustomAnnounced(ctx, cmd.Text, cmd.Custom)
 				}
 				return sctx.Agent.SendWithCustom(ctx, cmd.Text, cmd.Custom)
@@ -333,7 +338,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		}); err != nil {
 			// The prompt never ran, so its ID was never shown as delivered:
 			// give it back rather than burning it for the session.
-			if cmd.Custom == nil {
+			if claimed {
 				sctx.releaseMsgID(msgID)
 			}
 			return err
@@ -919,4 +924,25 @@ func promptCustom(custom map[string]any, mentions []string) map[string]any {
 		return custom
 	}
 	return core.HumanSessionMentionsCustom(mentions)
+}
+
+// customMsgID is the caller-chosen ID a custom prompt lands under. Only inbox
+// events use it: the event records the transcript message it became, so the
+// ID must hold on every rail, including a prompt converted into a queued
+// steer. Any other custom prompt keeps minting its own, as before.
+func customMsgID(cmd SendPrompt) string {
+	if cmd.Custom != nil && cmd.Custom["source"] == "event" {
+		return cmd.MsgID
+	}
+	return ""
+}
+
+// announcedPromptSource reports a custom prompt source the transcript shows the
+// moment it lands: a turn the user did not type but has to see.
+func announcedPromptSource(custom map[string]any) bool {
+	switch custom["source"] {
+	case "secret_batch", "event", "report", "owner", core.SourceRemoteMCP, "heartbeat", "voice_call", "schedule", "skill", "question_answer":
+		return true
+	}
+	return false
 }

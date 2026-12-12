@@ -4,7 +4,7 @@
 // event, and an arrival can only be announced when it is really news, so both
 // are decided here — in the projection, not in a component — and pinned.
 import { afterEach, expect, test } from "bun:test";
-import { __resetEventAnnouncementsForTests, announceArrivals, dismissSource, eventCreateActionLabel, eventCreateSpec, inboxCards, inboxGroups, inboxHealth, inboxHealthSig, inboxPendingCount, inboxSig, inboxStatus, isOpenEventCandidate, loadEvents, pendingReasonLabel, retryEvents, routeEvent, routeEventToOwner } from "./events.js";
+import { __resetEventAnnouncementsForTests, announceArrivals, dismissSource, eventCreateActionLabel, eventCreateSpec, inboxCards, inboxGroups, inboxHealth, inboxHealthSig, inboxPendingCount, inboxSig, inboxStatus, isOpenEventCandidate, loadEvents, loadEventDetail, openEventSession, pendingReasonLabel, retryEvents, routeEvent, routeEventToOwner } from "./events.js";
 import { getToasts, removeToast } from "./notifications.js";
 import { setState, store } from "./store.js";
 import { allSessionIds, createTile, initIds } from "./tileTree.js";
@@ -455,3 +455,46 @@ test("inboxHealth carries what a failed inbox has to state", async () => {
   expect(health.error).toContain("502");
   expect(inboxHealthSig(health)).not.toBe(inboxHealthSig({ status: "ready", error: "", checkedAt: null }));
 });
+
+test("event details load the full stored body and opaque payload on demand", async () => {
+  const previous = globalThis.fetch;
+  const full = event({ body: "x".repeat(20000), payload: { id: 123 } });
+  try {
+    globalThis.fetch = async (path, opts) => {
+      expect(path).toBe("/api/events/ev_1");
+      expect(opts.method).toBe("GET");
+      return Response.json(full);
+    };
+    expect(await loadEventDetail(full.id)).toEqual(full);
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
+test("a routed owner's event uses the actual owner destination, not a suggested project session", () => {
+  const [card] = inboxCards({ ...sessions, "own-sess": { id: "own-sess", kind: "owner" } }, [
+    event({ state: "routed", routed_to: "own-sess", suggested: "a" }),
+  ], [owner()]);
+  expect(card).toMatchObject({ routedToTitle: "Tienda", routedToOwner: true, routedToAvailable: true });
+});
+
+for (const isMobile of [true, false]) {
+  test(`openEventSession uses the search jump only for a known message (mobile: ${isMobile})`, async () => {
+    const prev = store.get();
+    const tile = createTile();
+    initIds(tile);
+    try {
+      setState({ sessions, tileTree: tile, focusedTile: tile.id, isMobile, inboxOpen: true, messageJump: null });
+      await openEventSession("a");
+      expect(store.get().messageJump).toBeNull();
+      expect(store.get().inboxOpen).toBe(false);
+      setState({ inboxOpen: true });
+      await openEventSession("b", "m1");
+      expect(store.get().inboxOpen).toBe(false);
+      expect(isMobile ? store.get().activeSession : allSessionIds(store.get().tileTree)[0]).toBe("b");
+      expect(store.get().messageJump).toMatchObject({ sessionId: "b", msgId: "m1" });
+    } finally {
+      setState(prev);
+    }
+  });
+}

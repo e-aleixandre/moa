@@ -1635,6 +1635,7 @@ func deliverSteers(cfg *loopConfig, steered []core.SteerItem) {
 	for _, item := range steered {
 		um := core.WrapMessage(steerMessage(item))
 		um.Custom = item.Custom
+		um.MsgID = item.MsgID
 		um.EnsureMsgID()
 		cfg.appendState(um)
 		// Carry the message's MsgID so serve can publish it on the Steered

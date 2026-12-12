@@ -282,6 +282,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	// owner's call, so these sit on the normal browser auth, not the automation
 	// token — that token may write events and nothing else.
 	mux.HandleFunc("GET /api/events", withGzip(handleListEvents(manager)))
+	mux.HandleFunc("GET /api/events/{id}", withGzip(handleGetEvent(manager)))
 	mux.HandleFunc("POST /api/events/dismiss", handleDismissEventSource(manager))
 	mux.HandleFunc("POST /api/events/{id}/route", handleRouteEvent(manager))
 	mux.HandleFunc("POST /api/events/{id}/dismiss", handleDismissEvent(manager))

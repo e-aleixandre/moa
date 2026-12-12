@@ -869,9 +869,11 @@ func TestRouteEventNewOmitsModelWhenUnknown(t *testing.T) {
 	if routed.State != events.StateRouted || routed.RoutedTo == "" {
 		t.Fatalf("routed = %+v", routed)
 	}
-	if _, ok := mgr.Get(routed.RoutedTo); !ok {
+	sess, ok := mgr.Get(routed.RoutedTo)
+	if !ok {
 		t.Fatal("created session is missing")
 	}
+	assertRoutedToMessage(t, mgr, sess, routed)
 }
 
 func eventReached(sess *ManagedSession) bool {
