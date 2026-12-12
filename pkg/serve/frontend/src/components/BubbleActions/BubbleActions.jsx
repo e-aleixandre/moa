@@ -15,7 +15,8 @@ import "./BubbleActions.css";
 //                      "Quote selection"; Done or a tap outside ends it.
 // Delegated from the transcript frame so no bubble carries its own handlers.
 
-const INTERACTIVE = "a, button, input, textarea, select, summary, label, [role=button], .qt-msg, .wp-image";
+const EDITABLE = 'input, textarea, [contenteditable="true"]';
+const INTERACTIVE = `a, button, ${EDITABLE}, select, summary, label, [role=button], .qt-msg, .wp-image`;
 const BUBBLE_BODY = ".zl-prose[data-q-id], .zl-user";
 const MENU_W = 244;
 const MENU_H = 196;
@@ -126,7 +127,7 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
     setSelecting((s) => {
       if (s) {
         s.classList.remove("is-select-target");
-        document.getSelection()?.removeAllRanges();
+        window.getSelection()?.removeAllRanges();
       }
       return null;
     });
@@ -177,6 +178,7 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
         if (!anchor) return;
         tap("impact");
         eatClick = Date.now();
+        window.getSelection()?.removeAllRanges();
         openAt(anchor, last.x, last.y);
       },
       onSwipe: (dx, isArmed) => {
@@ -229,10 +231,11 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
     const onClickCapture = (e) => {
       if (e.target.closest?.("[data-bubble]") && eatClick && Date.now() - eatClick < 600) { e.preventDefault(); e.stopPropagation(); eatClick = 0; }
     };
-    const onContext = (e) => {
-      const el = e.target instanceof Element ? e.target : null;
-      const a = el?.closest("[data-bubble]");
-      if (a && !a.classList.contains("is-select-target") && el.closest(BUBBLE_BODY) && window.matchMedia?.("(pointer: coarse)").matches) e.preventDefault();
+    // selectstart can originate on a text node or the enclosing scroller.
+    const blockNativeSelection = (e) => {
+      if (!window.matchMedia?.("(pointer: coarse)").matches) return;
+      const el = e.target instanceof Element ? e.target : e.target.parentElement;
+      if (!el?.closest(`.is-select-target, ${EDITABLE}`)) e.preventDefault();
     };
 
     frame.addEventListener("touchstart", onStart, { passive: true });
@@ -240,7 +243,8 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
     frame.addEventListener("touchend", onEnd, { passive: true });
     frame.addEventListener("touchcancel", onCancel, { passive: true });
     frame.addEventListener("click", onClickCapture, true);
-    frame.addEventListener("contextmenu", onContext);
+    frame.addEventListener("selectstart", blockNativeSelection, true);
+    frame.addEventListener("contextmenu", blockNativeSelection, true);
     return () => {
       gesture.cancel();
       frame.removeEventListener("touchstart", onStart);
@@ -248,7 +252,8 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
       frame.removeEventListener("touchend", onEnd);
       frame.removeEventListener("touchcancel", onCancel);
       frame.removeEventListener("click", onClickCapture, true);
-      frame.removeEventListener("contextmenu", onContext);
+      frame.removeEventListener("selectstart", blockNativeSelection, true);
+      frame.removeEventListener("contextmenu", blockNativeSelection, true);
     };
   }, [frameRef.current, enabled, sessionId]);
 
@@ -285,7 +290,7 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
     // Start with the answer selected, handles ready to trim it.
     const proses = anchor.querySelectorAll(".zl-prose[data-q-id], .zl-user-body");
     const body = proses[proses.length - 1];
-    const sel = document.getSelection();
+    const sel = window.getSelection();
     if (body && sel) {
       const range = document.createRange();
       range.selectNodeContents(body);

@@ -33,9 +33,20 @@ test("a pill names moa when only moa reacted, counts when several did, and marks
   expect(texts(heart)).toEqual(["❤️"]);
 });
 
-test("touch screens cannot select a bubble's words until Select text, and swipes keep vertical scroll", () => {
-  expect(css).toMatch(/@media \(pointer: coarse\)[\s\S]*user-select: none/);
-  expect(css).toMatch(/\.is-select-target[\s\S]*user-select: text/);
+test("coarse pointers lock selection and the iOS callout up to the document root", () => {
+  const touch = css.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)[1];
+  const [locked, allowed] = touch.split("}");
+  expect(locked).toContain(":is(html, body, #root, .mconv):has(.zl-transcript-frame)");
+  expect(locked).toContain(".zl-transcript,");
+  expect(locked).toContain("[data-bubble]");
+  expect(locked).toContain("-webkit-user-select: none;");
+  expect(locked).toMatch(/\suser-select: none;/);
+  expect(locked).toContain("-webkit-touch-callout: none;");
+  expect(allowed).toContain(':is(input, textarea, [contenteditable="true"])');
+  expect(allowed).toContain("[data-bubble].is-select-target :is(.zl-prose[data-q-id], .zl-user-body)");
+  expect(allowed).toContain("-webkit-user-select: text;");
+  expect(allowed).toMatch(/\suser-select: text;/);
+  expect(allowed).toContain("-webkit-touch-callout: default;");
   expect(css).toContain("touch-action: pan-y");
 });
 

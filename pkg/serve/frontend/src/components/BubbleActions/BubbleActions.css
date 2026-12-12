@@ -25,14 +25,18 @@
 }
 .ba-swipe-icon.is-armed { background: var(--zl-t1); color: var(--zl-accent-ink); }
 
-/* On a touch screen words are not selectable until "Select text": a long press
-   is the menu's, and iOS must not start a selection or its callout under it. */
+/* WebKit can select the enclosing stream when just the message is locked.
+   Keep the whole ancestor chain non-selectable while a touch chat is mounted. */
 @media (pointer: coarse) {
-  [data-bubble] :is(.zl-prose[data-q-id], .zl-user-body) {
+  :is(html, body, #root, .mconv):has(.zl-transcript-frame),
+  .zl-transcript-frame,
+  .zl-transcript,
+  [data-bubble] {
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
   }
+  html:has(.zl-transcript-frame) :is(input, textarea, [contenteditable="true"]),
   [data-bubble].is-select-target :is(.zl-prose[data-q-id], .zl-user-body) {
     -webkit-user-select: text;
     user-select: text;
