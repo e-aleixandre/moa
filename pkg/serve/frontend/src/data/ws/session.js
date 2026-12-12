@@ -1,5 +1,6 @@
 // WebSocket session-level event handling.
 
+import { mergeReactions } from './reactions.js';
 import { triggerFailed, triggerDone, addSessionToast } from '../notifications.js';
 import { store, setState, updateSession, visibleSessionIds } from '../store.js';
 import { resetOlderHistory } from '../history-paging.js';
@@ -337,7 +338,8 @@ export function handleWsCommand(id, data) {
     // to the abandoned branch.
     closeHistoryWindow(id);
     resetOlderHistory(id);
-    updateSession(id, { messages: normalizeHistory(data.messages || []), historyTruncated: !!data.history_truncated });
+    const reactions = (data.messages || []).filter(m => !m.is_error && m.custom?.source === 'reaction').map(m => m.custom);
+    updateSession(id, { messages: normalizeHistory(data.messages || []), reactions: mergeReactions([], reactions), historyTruncated: !!data.history_truncated });
   }
 }
 

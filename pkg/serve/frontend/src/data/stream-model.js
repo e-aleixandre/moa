@@ -345,6 +345,12 @@ export function projectStream(session) {
   for (let i = 0; i < messages.length; i++) {
     if (i > 0) spanMessage(blocks, i - 1);
     const msg = messages[i];
+    if (msg?._type === 'reaction') {
+      currentDoc = currentLedger = currentDelegation = currentVoiceCall = null;
+      continue;
+    }
+    // The reaction itself is the visible result, not a work ledger.
+    if (msg?._type === 'tool_start' && msg.tool_name === 'react' && msg.status !== 'error' && msg.status !== 'rejected') continue;
     if (msg && msg._type === 'system') {
       // System line breaks the turn: emit at top level, start fresh doc after.
       blocks.push({ kind: 'system', id: blockID('sys', msg, i), text: msg.text || '', systemType: msg.systemType });

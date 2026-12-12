@@ -18,6 +18,7 @@ const (
 )
 
 type historyResponse struct {
+	Reactions  []core.Reaction     `json:"reactions,omitempty"`
 	Messages   []core.AgentMessage `json:"messages"`
 	NextBefore string              `json:"next_before,omitempty"`
 	HasMore    bool                `json:"has_more"`
@@ -80,6 +81,16 @@ func handleHistory(m *Manager) http.HandlerFunc {
 		}
 		if res.Messages == nil {
 			res.Messages = []core.AgentMessage{}
+		}
+		// A reaction can be much newer than the page containing its target.
+		targets := make(map[string]bool, len(res.Messages))
+		for _, msg := range res.Messages {
+			targets[msg.MsgID] = true
+		}
+		for _, msg := range messages {
+			if reaction := core.ReactionFromCustom(msg.Custom); reaction != nil && !msg.IsError && targets[reaction.Target] {
+				res.Reactions = append(res.Reactions, *reaction)
+			}
 		}
 		writeJSON(w, http.StatusOK, res)
 	}

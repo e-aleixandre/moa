@@ -151,6 +151,7 @@ type ToolExecUpdate struct {
 
 // ToolExecEnded is published when a tool call finishes.
 type ToolExecEnded struct {
+	Reaction   *core.Reaction
 	SessionID  string
 	RunGen     uint64
 	ToolCallID string
