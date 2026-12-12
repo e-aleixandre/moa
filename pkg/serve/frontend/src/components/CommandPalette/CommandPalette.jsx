@@ -3,7 +3,7 @@ import {
   Search, Plus, LayoutGrid, MessageSquare, CornerDownLeft,
   ArrowLeft, Folder, FolderOpen, ChevronRight, Smartphone, Check,
   Paperclip, Link2, BookOpen, CheckSquare, Copy, Cpu, Flag, Inbox,
-  Layers, Pencil, Settings, Sparkles,
+  Layers, Pencil, Settings, Sparkles, Terminal,
 } from "lucide-preact";
 import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
@@ -16,6 +16,7 @@ import { openDrawer } from "../../data/drawer.js";
 import { chooseShareSession } from "../../data/share.js";
 import { shareComposerText } from "../../data/share-target.js";
 import { openPulsePairing } from "../../data/pulse-pairing-panel.js";
+import { openQuickShell } from "../../data/quick-shell.js";
 import { openSessionPanel, ownerOverviewVerdict } from "../../data/session-panel.js";
 import { openForYouView, forYouCount } from "../../data/for-you.js";
 import { openTasksView } from "../../data/tasks-view.js";
@@ -591,6 +592,11 @@ export function CommandPalette({
       id: "__settings", label: "Settings", sublabel: "Providers, voice, compaction",
       icon: <Settings size={14} />, accent: "", shortcut: null,
       run: () => { onClose(); openGlobalSettings(); },
+    });
+    list.push({
+      id: "__quick-terminal", label: "Quick terminal", sublabel: "run a command or ask in plain words",
+      icon: <Terminal size={14} />, accent: "", shortcut: null,
+      run: () => { onClose(); openQuickShell(); },
     });
     list.push({
       id: "__pair-pulse", label: "Pair Pulse…", sublabel: "connect a phone via QR",
