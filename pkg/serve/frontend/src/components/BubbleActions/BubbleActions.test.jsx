@@ -33,8 +33,9 @@ test("a pill names moa when only moa reacted, counts when several did, and marks
   expect(texts(heart)).toEqual(["❤️"]);
 });
 
+const touch = css.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)[1];
+
 test("coarse pointers lock selection and the iOS callout up to the document root", () => {
-  const touch = css.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)[1];
   const [locked, allowed] = touch.split("}");
   expect(locked).toContain(":is(html, body, #root, .mconv):has(.zl-transcript-frame)");
   expect(locked).toContain(".zl-transcript,");
@@ -48,6 +49,14 @@ test("coarse pointers lock selection and the iOS callout up to the document root
   expect(allowed).toMatch(/\suser-select: text;/);
   expect(allowed).toContain("-webkit-touch-callout: default;");
   expect(css).toContain("touch-action: pan-y");
+});
+
+test("the Artifacts reader keeps native selection while the touch chat locks the document", () => {
+  const reader = touch.match(/html:has\(\.zl-transcript-frame\) \.af-document-body\b[^{]*\{([^}]*)\}/)?.[1];
+  expect(reader).toBeDefined();
+  expect(reader).toContain("-webkit-user-select: text;");
+  expect(reader).toMatch(/\suser-select: text;/);
+  expect(reader).toContain("-webkit-touch-callout: default;");
 });
 
 test("the desktop button only exists for a fine hovering pointer", () => {

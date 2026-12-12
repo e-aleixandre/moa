@@ -36,6 +36,7 @@
     user-select: none;
     -webkit-touch-callout: none;
   }
+  html:has(.zl-transcript-frame) .af-document-body,
   html:has(.zl-transcript-frame) :is(input, textarea, [contenteditable="true"]),
   [data-bubble].is-select-target :is(.zl-prose[data-q-id], .zl-user-body) {
     -webkit-user-select: text;
