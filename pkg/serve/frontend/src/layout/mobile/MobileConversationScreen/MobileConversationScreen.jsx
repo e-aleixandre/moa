@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "preact/hooks";
 import { RememberedSheet } from "../../../components/RememberedSecrets/RememberedSecrets.jsx";
-import { Plus } from "lucide-preact";
 import { updateSession, store } from "../../../data/store.js";
 import { ownersSlice } from "../../../data/owners.js";
 import { useStore } from "../../../hooks/useStore.js";
@@ -18,8 +17,7 @@ import { addToast } from "../../../data/notifications.js";
 import { dismissEvent, dismissSource, inboxPendingCount, openEventSession, openInbox, retryEvents, routeEvent, routeEventToNewSession, routeEventToOwner } from "../../../data/events.js";
 import { pendingPromptsTail } from "../../Stream/pending-prompts.jsx";
 import { PermissionPrompt, McpBanner, GlobalSettings } from "../../../components/index.js";
-import { SessionRow } from "../../../components/SessionRow/SessionRow.jsx";
-import { OwnerAvatarFor } from "../../../components/Owners/OwnerAvatar.jsx";
+import { MobileEmptyState } from "./MobileEmptyState.jsx";
 import { LivePreview } from "../../../components/LivePreview/LivePreview.jsx";
 import { MobileComposer } from "../MobileComposer/MobileComposer.jsx";
 import { MobileChrome } from "../MobileChrome/MobileChrome.jsx";
@@ -211,116 +209,19 @@ function MobileConversationBody({ forceMobile = false }) {
   useEffect(() => { setRewindOpen(false); }, [activeId]);
   useEffect(() => { setSecretAliases(null); }, [activeId]);
 
-  const { recentSaved, recentOwners, activeCount, savedCount } = chrome;
-
-  // The owners as faces: the empty state is where you pick up what you were
-  // last on, and an owner is one of those things. Each face wears its owner's
-  // real state (ownerState, as the sidebar row does), so it behaves here the
-  // way it does there. The grid itself prints no word for that state — only
-  // the name — so the words live in the drawer's owner rows.
-  const ownerFaces = recentOwners.length > 0 && (
-    <>
-      <p class="mconv-empty-label">Owners</p>
-      <div class="mconv-owners">
-        {recentOwners.map((own) => (
-          <button
-            key={own.id}
-            type="button"
-            class="mconv-owner"
-            aria-label={`${own.name}, project owner`}
-            onClick={() => openOwnerConversation(own)}
-          >
-            <OwnerAvatarFor owner={own} state={own.state} size={40} />
-            <span class="mconv-owner-name" aria-hidden="true">{own.name}</span>
-          </button>
-        ))}
-      </div>
-    </>
-  );
-
   let body;
   if (!loaded) {
     body = <div class="mconv-placeholder">Loading sessions…</div>;
   } else if (!session) {
-    const recents = recentSaved;
-    const totalCount = activeCount + savedCount;
-    if (totalCount === 0) {
-      // First run — no sessions at all (EMPTY-STATE-SPEC §2.4). New is primary.
-      body = (
-        <div class={`mconv-empty mconv-empty-firstrun${ownerFaces ? " has-owners" : ""}`}>
-          {ownerFaces}
-          <p class="mconv-empty-title">No sessions yet</p>
-          <p class="mconv-empty-sub">Start one to begin working with moa.</p>
-          <div class="mconv-empty-actions">
-            <button
-              type="button"
-              class="mconv-empty-new mconv-empty-new-primary"
-              onClick={onNew}
-            >
-              <Plus size={15} aria-hidden="true" /> New session
-            </button>
-            <button type="button" class="mconv-empty-browse" onClick={openQuickShell}>
-              Quick terminal
-            </button>
-          </div>
-        </div>
-      );
-    } else {
-      // A session is drawn HERE the way it is drawn in the drawer: the same
-      // SessionRow the Sidebar mounts, with the same props (state, age, path).
-      // This screen used to carry its own card for the same object — two
-      // drawings of a session one tap apart — which is exactly the drift the
-      // migration exists to end. Nothing is passed that the sidebar does not
-      // pass, so the `~` a home-directory session shows is the one the list
-      // shows too.
-      //
-      // The rows replaced the labels above them: "N saved" is in the button
-      // that opens the full list, and "Recent" headed the only list on the
-      // screen. A group heading separates lists; there is one.
-      body = (
-        <div class="mconv-empty">
-          {ownerFaces}
-          <p class={`mconv-empty-title${ownerFaces ? " is-after-owners" : ""}`}>No open sessions</p>
-          {recents.length > 0 && (
-            <div class="mconv-empty-recents">
-              {recents.map((r) => (
-                <SessionRow
-                  key={r.id}
-                  title={r.title}
-                  state="saved"
-                  when={r.when}
-                  path={r.path}
-                  onClick={() => onSelectFromDrawer(r.id)}
-                />
-              ))}
-            </div>
-          )}
-          <div class="mconv-empty-actions">
-            {/* One dominant action, and it is the same New session button the
-                first-run screen draws. Browsing is the quiet one: the rows
-                above already are the sessions, so the door to the full list
-                does not need to compete with starting work. */}
-            <button
-              type="button"
-              class="mconv-empty-new mconv-empty-new-primary"
-              onClick={onNew}
-            >
-              <Plus size={15} aria-hidden="true" /> New session
-            </button>
-            <button
-              type="button"
-              class="mconv-empty-browse"
-              onClick={() => openDrawer("list")}
-            >
-              All sessions · {activeCount + savedCount}
-            </button>
-            <button type="button" class="mconv-empty-browse" onClick={openQuickShell}>
-              Quick terminal
-            </button>
-          </div>
-        </div>
-      );
-    }
+    body = (
+      <MobileEmptyState
+        chrome={chrome}
+        onOwner={openOwnerConversation}
+        onSelect={onSelectFromDrawer}
+        onNew={onNew}
+        onQuick={openQuickShell}
+      />
+    );
   } else {
     // While the reader is in the past, the stream draws the window, not the live tail.
     const streamView = streamSession(session);
