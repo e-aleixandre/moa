@@ -992,6 +992,7 @@ func runJob(jobCtx context.Context, cfg Config, jobs *jobStore, j *job, provider
 	}
 	if cfg.ChildKeepAlive != nil {
 		if keepAlive := cfg.ChildKeepAlive(j.id); keepAlive != nil {
+			watchChildKeepAlive(jobs, j.id, keepAlive)
 			child.SetKeepAlive(keepAlive)
 			defer child.SetKeepAlive(nil)
 		}
@@ -1326,6 +1327,20 @@ func childContextPercent(msgs []core.AgentMessage, model core.Model, epoch int) 
 func recordChildCache(jobs *jobStore, id string, msgs []core.AgentMessage, epoch int) {
 	tokens, expires := childCache(msgs, epoch)
 	jobs.setCache(id, tokens, expires)
+}
+
+// watchChildKeepAlive lets the job's cache expiry follow the child's own
+// keep-alive pings, which refresh the cache without adding a message.
+func watchChildKeepAlive(jobs *jobStore, id string, cfg *agent.KeepAliveConfig) {
+	inner := cfg.OnEvent
+	cfg.OnEvent = func(e agent.KeepAliveEvent) {
+		if e.Kind == agent.KeepAlivePing {
+			jobs.touchCache(id, e.Model.Provider, e.Model.ID, e.At)
+		}
+		if inner != nil {
+			inner(e)
+		}
+	}
 }
 
 // childCache is the child's context size in tokens and when its prompt cache
@@ -2087,6 +2102,7 @@ func formatStatusAt(snap jobSnapshot, now time.Time) string {
 	case statusFailed:
 		sb.WriteString("\nError: ")
 		sb.WriteString(snap.Error)
+		writeContextLine(&sb, snap, now)
 	}
 
 	return sb.String()

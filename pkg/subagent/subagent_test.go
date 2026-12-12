@@ -3531,3 +3531,41 @@ func TestChildCache(t *testing.T) {
 		t.Errorf("empty transcript expiry = %v, want zero", exp)
 	}
 }
+
+func TestChildKeepAlivePingExtendsJobCacheExpiry(t *testing.T) {
+	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	jobs := newJobStore()
+	j := jobs.create("task", "m", func() {})
+	jobs.setCache(j.id, 90_000, at.Add(5*time.Minute)) // last message at 12:00
+
+	var inner int
+	cfg := &agent.KeepAliveConfig{OnEvent: func(agent.KeepAliveEvent) { inner++ }}
+	watchChildKeepAlive(jobs, j.id, cfg)
+	ping := agent.KeepAliveEvent{Kind: agent.KeepAlivePing, At: at.Add(4 * time.Minute), Model: core.Model{Provider: "anthropic", ID: "claude-opus-5-5"}}
+	cfg.OnEvent(ping)
+	cfg.OnEvent(agent.KeepAliveEvent{Kind: agent.KeepAlivePingError, At: at.Add(time.Hour), Model: ping.Model})
+
+	snap, _ := jobs.snapshot(j.id)
+	if want := at.Add(9 * time.Minute); !snap.CacheExpiresAt.Equal(want) {
+		t.Errorf("expiry = %v, want %v (ping +5m)", snap.CacheExpiresAt, want)
+	}
+	if inner != 2 {
+		t.Errorf("wrapped handler saw %d events, want 2", inner)
+	}
+	// A later message-derived value never moves the expiry back.
+	jobs.setCache(j.id, 91_000, at.Add(5*time.Minute))
+	if snap, _ = jobs.snapshot(j.id); !snap.CacheExpiresAt.Equal(at.Add(9 * time.Minute)) {
+		t.Errorf("expiry moved backwards: %v", snap.CacheExpiresAt)
+	}
+}
+
+func TestFormatStatusFailedShowsContext(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	snap := jobSnapshot{Status: statusFailed, Error: "boom; resume it", ContextTokens: 150_000, CacheExpiresAt: now.Add(-time.Minute)}
+	if out := formatStatusAt(snap, now); !strings.Contains(out, "Error: boom; resume it\nContext: ~150k ctx · cache cold") {
+		t.Errorf("failed status lacks the context line:\n%s", out)
+	}
+	if out := formatStatusAt(jobSnapshot{Status: statusFailed, Error: "boom"}, now); strings.Contains(out, "Context:") {
+		t.Errorf("no-data failed status invented a context line:\n%s", out)
+	}
+}

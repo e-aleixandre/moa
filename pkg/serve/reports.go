@@ -883,7 +883,7 @@ func (m *Manager) deliverReportsIfIdle(own owner.Owner, pending []owner.Report) 
 		return sess.runtime.Flush()
 	}
 	batchID := reportBatchID(pending)
-	text := reportsMessage(own, m.withAnsweredQuestions(m.currentTaskNotices(own, pending)))
+	text := reportsMessage(own, m.withAnsweredQuestions(m.currentTaskNotices(own, m.withLiveCache(pending))))
 	sessions := make([]map[string]string, 0, len(pending))
 	restart := false
 	for _, rep := range pending {
@@ -1518,4 +1518,26 @@ func reportContextNote(rep owner.Report, now time.Time) string {
 		expires = time.UnixMilli(rep.CacheExpiresAtMs)
 	}
 	return core.ContextNote(rep.Model, rep.ContextTokens, core.CacheWarmth(expires, now))
+}
+
+// withLiveCache refreshes, as a batch is painted, the cache expiry a queued
+// report recorded when it was written: a keep-alive ping since then may have
+// pushed it later, and the owner would otherwise read "cold" for a session
+// the roster calls warm. Only a later live expiry replaces the saved one.
+func (m *Manager) withLiveCache(pending []owner.Report) []owner.Report {
+	out := make([]owner.Report, len(pending))
+	copy(out, pending)
+	for i, rep := range out {
+		if rep.SessionID == "" {
+			continue
+		}
+		sess, ok := m.Get(rep.SessionID)
+		if !ok {
+			continue
+		}
+		if live := sess.info().CacheExpiresAt; !live.IsZero() && live.UnixMilli() > rep.CacheExpiresAtMs {
+			out[i].CacheExpiresAtMs = live.UnixMilli()
+		}
+	}
+	return out
 }

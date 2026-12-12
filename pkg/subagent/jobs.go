@@ -428,7 +428,26 @@ func (s *jobStore) setCache(id string, tokens int, expires time.Time) {
 	}
 	j.mu.Lock()
 	j.ctxTokens = tokens
-	j.cacheExpires = expires
+	// A keep-alive ping may have refreshed the cache after the last message;
+	// the expiry never moves backwards.
+	if expires.After(j.cacheExpires) {
+		j.cacheExpires = expires
+	}
+	j.mu.Unlock()
+}
+
+// touchCache records that a keep-alive ping refreshed the child's cache at
+// the given time, which no message in its transcript shows.
+func (s *jobStore) touchCache(id, provider, model string, at time.Time) {
+	j, ok := s.get(id)
+	if !ok {
+		return
+	}
+	expires := core.CacheExpiry(provider, model, false, at)
+	j.mu.Lock()
+	if expires.After(j.cacheExpires) {
+		j.cacheExpires = expires
+	}
 	j.mu.Unlock()
 }
 

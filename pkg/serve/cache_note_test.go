@@ -75,3 +75,41 @@ func TestRosterShowsCacheNote(t *testing.T) {
 		t.Fatalf("roster lacks cache cold:\n%s", out)
 	}
 }
+
+// A report queued while the owner was busy keeps the expiry it was written
+// with; a keep-alive ping since then must win when it is delivered.
+func TestQueuedReportFollowsLiveCacheExpiry(t *testing.T) {
+	ctx := context.Background()
+	mgr := newOwnerTestManager(t, ctx)
+	root := t.TempDir()
+	child, err := mgr.CreateSession(CreateOpts{CWD: root, Title: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := findInfo(t, mgr, child.ID).Provider
+	if cacheWindow(provider, time.Hour) == 0 {
+		t.Skipf("test provider %q has no known cache window", provider)
+	}
+	child.mu.Lock()
+	child.lastRunAt, child.lastRunProvider = time.Now(), provider // a ping just refreshed it
+	child.mu.Unlock()
+
+	stale := owner.Report{ID: "r1", SessionID: child.ID, Status: callbackStatusDone, Model: "m", ContextTokens: 100_000,
+		CacheExpiresAtMs: time.Now().Add(-time.Minute).UnixMilli()}
+	if out := reportsMessage(owner.Owner{}, []owner.Report{stale}); !strings.Contains(out, "cache cold") {
+		t.Fatalf("precondition: the stored expiry reads cold:\n%s", out)
+	}
+	got := mgr.withLiveCache([]owner.Report{stale})
+	if out := reportsMessage(owner.Owner{}, got); !strings.Contains(out, "cache warm") {
+		t.Errorf("delivered report ignores the live expiry:\n%s", out)
+	}
+	if stale.CacheExpiresAtMs > time.Now().UnixMilli() {
+		t.Error("withLiveCache mutated the queued report")
+	}
+	// A session that is gone keeps the stored value.
+	gone := stale
+	gone.SessionID = "no-such-session"
+	if got := mgr.withLiveCache([]owner.Report{gone}); got[0].CacheExpiresAtMs != gone.CacheExpiresAtMs {
+		t.Error("unknown session changed the stored expiry")
+	}
+}
