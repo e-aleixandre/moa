@@ -219,7 +219,7 @@ test('loadSessions ignores a stale namespace and atomically resets for a newer i
   setState({ sessions: { s3: {
     id: 's3', state: 'idle', provider: 'openai', cwd: '/z', subagents: {},
     attentionNamespace: 'server-a:2', unseen: true, unseenSeq: 9,
-    ackedThroughSeq: 5, readCandidateSeq: 5,
+    ackedThroughSeq: 5, readCandidateSeq: 5, readThroughMsgId: 'reply',
   } } });
   apiResponse = [{
     id: 's3', title: 'S3', state: 'idle', provider: 'openai', cwd: '/z',
@@ -229,6 +229,7 @@ test('loadSessions ignores a stale namespace and atomically resets for a newer i
   expect(store.get().sessions.s3).toMatchObject({
     attentionNamespace: 'server-a:2', unseen: true, unseenSeq: 9, ackedThroughSeq: 5, readCandidateSeq: 5,
   });
+  expect(store.get().sessions.s3.readThroughMsgId).toBe('reply');
 
   apiResponse = [{
     id: 's3', title: 'S3', state: 'idle', provider: 'openai', cwd: '/z',
@@ -238,6 +239,7 @@ test('loadSessions ignores a stale namespace and atomically resets for a newer i
   expect(store.get().sessions.s3).toMatchObject({
     attentionNamespace: 'server-a:3', unseen: false, unseenSeq: 0, ackedThroughSeq: 0, readCandidateSeq: 0,
   });
+  expect(store.get().sessions.s3.readThroughMsgId).toBeUndefined();
 });
 
 test('loadSessions accepts a namespace from a different server process', async () => {

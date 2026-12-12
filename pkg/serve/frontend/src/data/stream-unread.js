@@ -10,6 +10,8 @@
 // viewport is ever marked read.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { shownSessionIds } from "./presence.js";
+import { store } from "./store.js";
 import { isAtBottom } from "./stream-scroll-policy.js";
 import { advanceReadCursor, countNewFrom, recordIndex, unreadAfter } from "./read-cursor.js";
 import { consumeReadAnchor } from "./stream-read-anchor.js";
@@ -152,7 +154,13 @@ function holdVisit(v) {
   }
   return () => {
     v.holders--;
-    if (v.holders > 0) return;
+    if (v.holders > 0 || visits.get(v.key) !== v) return;
+    // Only a layout remount gets the grace period. After switching away,
+    // even an immediate return must land from the updated cursor.
+    if (!shownSessionIds(store.get()).includes(v.key)) {
+      visits.delete(v.key);
+      return;
+    }
     v.timer = setTimeout(() => {
       if (v.holders === 0 && visits.get(v.key) === v) visits.delete(v.key);
     }, VISIT_GRACE_MS);
@@ -186,7 +194,7 @@ export function useUnreadVisit({ session, blocks, containerRef, contentRef, plac
     visit.current.landed = !visit.current.anchor;
   }
   const current = visit.current;
-  useEffect(() => holdVisit(current), [current]);
+  useLayoutEffect(() => holdVisit(current), [current]);
   const divider = dividerFor(visit.current.anchor, session, blocks);
 
   const blocksRef = useRef(blocks);

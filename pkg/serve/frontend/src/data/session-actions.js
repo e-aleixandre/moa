@@ -164,6 +164,9 @@ function normalizeSessionInfo(info, existing, visible) {
     // it reflects the manager's live state, refreshed on each poll.
     mcp: info.mcp || null,
     messages: existing ? existing.messages : [],
+    // The roster has no read cursor. Dropping it while the user is reading
+    // disables scroll tracking until the next socket init.
+    readThroughMsgId: transcriptReset ? undefined : existing?.readThroughMsgId,
     // A socket's init snapshot is the authority for retained cached
     // messages. Polling has no history, so it must never clear this visual
     // boundary while that snapshot is still in flight.
