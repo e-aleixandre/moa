@@ -32,7 +32,7 @@ import "./TurnFoot.css";
 //   · replace the `copy` in a code block's header. That one copies the code
 //     alone. Two units, two scopes, and they look nothing alike.
 
-export function TurnFoot({ time, text = "", reactionButton, onQuote }) {
+export function TurnFoot({ time, text = "", reactionButton, reactionPills, onQuote }) {
   const [done, setDone] = useState(false);
   const hhmm = typeof time === "string" && !/^\d+$/.test(time) ? time : clockHHMM(time);
   // Nothing to stamp and nothing to copy is not a foot.
@@ -65,6 +65,7 @@ export function TurnFoot({ time, text = "", reactionButton, onQuote }) {
           {reactionButton}
         </span>
       )}
+      {reactionPills}
     </div>
   );
 }

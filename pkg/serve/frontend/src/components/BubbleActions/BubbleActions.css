@@ -72,8 +72,11 @@
 /* --- the menu --- */
 
 .ba-scrim { position: fixed; inset: 0; z-index: 60; -webkit-touch-callout: none; }
+.ba-spotlight { display: none; }
 .ba-menu {
   position: fixed;
+  left: var(--ba-left);
+  top: var(--ba-top);
   z-index: 61;
   width: 244px;
   display: flex;
@@ -131,6 +134,43 @@
 }
 .ba-react:focus-visible, .ba-act:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: -2px; }
 
+/* Dock both rows over the composer, never at the finger. The transcript's
+   mask traps its stacking context, so cut a window in the scrim rather than
+   trying to raise the held message above it. */
+@media (pointer: coarse) {
+  .ba-scrim {
+    overflow: hidden;
+    /* Fade out the composer behind the dock, including between its rows. */
+    background: linear-gradient(to top, var(--base) calc(var(--shell-bottom) + 130px), transparent calc(var(--shell-bottom) + 172px));
+  }
+  [data-bubble].ba-held { background: transparent; }
+  .ba-spotlight {
+    display: block;
+    position: absolute;
+    top: max(calc(var(--shell-top) + 62px), calc(var(--top) - 6px));
+    bottom: max(calc(var(--shell-bottom) + 130px), calc(var(--bottom) - 6px));
+    margin-inline: -8px;
+    padding-inline: 8px;
+    box-sizing: content-box;
+    border-radius: var(--zl-r-lg);
+    background: var(--zl-hi);
+    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45), var(--zl-rim);
+  }
+  .ba-menu {
+    inset: auto var(--shell-right) calc(var(--shell-bottom) + 12px) var(--shell-left);
+    margin-inline: auto;
+    width: min(354px, calc(100% - var(--shell-left) - var(--shell-right) - 32px));
+    max-height: calc(100dvh - var(--shell-top) - var(--shell-bottom) - 24px);
+    overflow-y: auto;
+    border-radius: var(--zl-r-xl);
+    gap: 8px;
+  }
+  .ba-react-row { justify-content: space-around; padding: 4px; }
+  .ba-react { font-size: 24px; }
+  .ba-acts { flex-direction: row; justify-content: space-evenly; }
+  .ba-act { flex: auto; justify-content: center; padding-inline: 4px; gap: 6px; }
+}
+
 /* --- selection mode --- */
 
 .ba-done {
@@ -156,7 +196,9 @@
 
 /* --- reaction pills --- */
 
-.ba-pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
+/* Outside the hover-only action rail: reactions stay visible at rest. */
+:is(.zl-foot, .zl-user-foot):has(.ba-pills) { height: auto; min-height: 22px; }
+.ba-pills { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 [data-bubble="user"] .ba-pills { justify-content: flex-end; }
 .ba-pill {
   display: inline-flex;

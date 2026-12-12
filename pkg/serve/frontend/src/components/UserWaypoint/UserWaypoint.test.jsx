@@ -112,10 +112,11 @@ test("the foot is always present, so a message without an hour keeps its rhythm"
   expect(byClass(waypoint, "zl-user-gutter")).toBeUndefined();
 });
 
-test("the user foot ends at the right edge with actions, separator, then time", () => {
-  const waypoint = UserWaypoint({ time: "09:12", onQuote() {}, onRewind() {} });
+test("the user foot places reactions before the right-aligned actions, separator and time", () => {
+  const waypoint = UserWaypoint({ reactionPills: "👀", time: "09:12", onQuote() {}, onRewind() {} });
   const foot = byClass(waypoint, "zl-user-foot");
-  const [rail, separator, time] = foot.props.children;
+  const [pills, rail, separator, time] = foot.props.children;
+  expect(pills).toBe("👀");
   expect(rail.props.class).toBe("zl-user-rail");
   expect(rail.props.children.filter(Boolean).map((button) => button.props.title)).toEqual(["Quote", "Rewind here"]);
   expect(separator.props.class).toBe("zl-user-sep");

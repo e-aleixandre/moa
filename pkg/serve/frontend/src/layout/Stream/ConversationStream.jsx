@@ -191,7 +191,7 @@ const bubbleHelpers = {
   ids: (blocks, finalId) => [...new Set([finalId, ...blocks.filter((b) => b.type === "prose" && b.msgId).map((b) => b.msgId)])],
 };
 
-function StreamBlock({ reactionButton, block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable, divider }) {
+function StreamBlock({ reactionPills, reactionButton, block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable, divider }) {
   switch (block.kind) {
     case "system":
       if (block.systemType === "trim_marker") {
@@ -254,6 +254,7 @@ function StreamBlock({ reactionButton, block, onOpenSubagent, sessionId, rewind,
       return (
         <UserWaypoint
           reactionButton={reactionButton}
+          reactionPills={reactionPills}
           time={block.time}
           label={waypointLabel(block)}
           tone={block.fromOwner || block.fromParent ? "parent" : undefined}
@@ -310,6 +311,7 @@ function StreamBlock({ reactionButton, block, onOpenSubagent, sessionId, rewind,
           {block.kind === "document" && (
             <TurnFoot
               reactionButton={reactionButton}
+              reactionPills={reactionPills}
               time={block.time}
               text={turnFinalResponse(block.blocks)}
               onQuote={quotable && sessionId ? () => quoteOrToast(sessionId, {
@@ -539,8 +541,13 @@ export function ConversationStream({
               data-bubble={bubble ? (block.kind === "waypoint" ? "user" : "assistant") : undefined}
               {...(quotable ? quoteSource(block) : {})}
             >
-              <StreamBlock reactionButton={bubble && <BubbleMoreButton onOpen={bubbles.openFromButton} />} block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id} rewind={rewind} waypointAccent={waypointAccent} visibleDone={visibleDone} onExpandBlock={placeOpenedBlock} quotable={quotable} divider={divider?.insideBlockId === block.id ? { msgId: divider.beforeProseMsgId, node: dividerNode } : null} />
-              {bubble && <ReactionPills reactions={session?.reactions} ids={bubble.ids} />}
+              <StreamBlock
+                reactionPills={bubble && <ReactionPills reactions={session?.reactions} ids={bubble.ids} />}
+                reactionButton={bubble && <BubbleMoreButton onOpen={bubbles.openFromButton} />}
+                block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id} rewind={rewind}
+                waypointAccent={waypointAccent} visibleDone={visibleDone} onExpandBlock={placeOpenedBlock} quotable={quotable}
+                divider={divider?.insideBlockId === block.id ? { msgId: divider.beforeProseMsgId, node: dividerNode } : null}
+              />
             </div>
             </Fragment>
             );

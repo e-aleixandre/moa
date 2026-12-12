@@ -97,8 +97,10 @@ function BubbleMenu({ menu, mine, onReact, onReply, onCopy, onSelect, onClose })
   const top = Math.max(8, Math.min(vh - MENU_H - 8, y));
   return (
     <>
-      <div class="ba-scrim" onPointerDown={(e) => { e.preventDefault(); onClose(); }} onContextMenu={(e) => e.preventDefault()} />
-      <div class="ba-menu" ref={ref} style={{ left: `${left}px`, top: `${top}px` }} role="menu" aria-label="Message actions">
+      <div class="ba-scrim" onPointerDown={(e) => { e.preventDefault(); onClose(); }} onContextMenu={(e) => e.preventDefault()}>
+        <div class="ba-spotlight" style={{ left: rect.left, width: rect.width, "--top": `${rect.top}px`, "--bottom": `${vh - rect.bottom}px` }} />
+      </div>
+      <div class="ba-menu" ref={ref} style={{ "--ba-left": `${left}px`, "--ba-top": `${top}px` }} role="menu" aria-label="Message actions">
         <MenuActions {...{ mine, onReact, onReply, onCopy, onSelect }} />
       </div>
     </>

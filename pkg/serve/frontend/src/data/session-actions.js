@@ -164,6 +164,8 @@ function normalizeSessionInfo(info, existing, visible) {
     // it reflects the manager's live state, refreshed on each poll.
     mcp: info.mcp || null,
     messages: existing ? existing.messages : [],
+    // Reactions travel with the transcript over WS, never in SessionInfo.
+    reactions: existing?.reactions,
     // The roster has no read cursor. Dropping it while the user is reading
     // disables scroll tracking until the next socket init.
     readThroughMsgId: transcriptReset ? undefined : existing?.readThroughMsgId,

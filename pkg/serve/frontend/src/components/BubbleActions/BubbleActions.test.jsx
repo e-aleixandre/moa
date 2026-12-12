@@ -68,3 +68,10 @@ test("the long-press menu offers the five reactions, Reply, Copy and native sele
   for (const b of [...quick.props.children, ...rows.props.children]) b.props.onClick();
   expect(actions).toEqual(["👍", "✅", "❤️", "👀", "👎", "reply", "copy", "select"]);
 });
+
+test("the touch menu docks above the home indicator, not over the pressed line", () => {
+  const dock = css.match(/@media \(pointer: coarse\)\s*\{\s*\.ba-scrim[\s\S]*?\n\}/)[0];
+  expect(dock).toContain(".ba-spotlight");
+  expect(dock).toMatch(/\.ba-menu\s*\{[^}]*inset: auto [^;]*var\(--shell-bottom\)/);
+  expect(dock).toMatch(/\.ba-acts\s*\{[^}]*flex-direction: row/);
+});

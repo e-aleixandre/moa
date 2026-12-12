@@ -139,6 +139,7 @@ export function UserWaypoint({
   onRewind,
   onQuote,
   reactionButton,
+  reactionPills,
   quotes,
   // Rewinding this message returns it to the composer (your own messages), and
   // whether it was sent mid-turn (so the way back also drops unfinished work).
@@ -230,6 +231,7 @@ export function UserWaypoint({
           )}
         </div>
         <div class="zl-user-foot">
+          {reactionPills}
           {(onRewind || onQuote) && (
             <span class="zl-user-rail">
               {reactionButton}

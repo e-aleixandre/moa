@@ -1,8 +1,10 @@
 import { test, expect } from 'bun:test';
 import { setState, store } from '../store.js';
-import { handleWsInit, handleWsToolEnd, handleWsCommand } from '../ws-handlers.js';
+import { handleWsInit, handleWsToolEnd, handleWsCommand, handleWsMessageEnd, handleWsRunEnd } from '../ws-handlers.js';
 import { receiveReactions, cancelReactions, receiveReactionTurn } from './reactions.js';
-import { projectStream } from '../stream-model.js';
+import { loadSessions } from '../session-actions.js';
+import { groupReactions } from '../bubble-gesture.js';
+import { projectStream, turnFinalMessageId } from '../stream-model.js';
 
 const id = 'react-test';
 const session = () => store.get().sessions[id];
@@ -50,4 +52,35 @@ test('a full reconnect keeps reactions in the open history window but replaces t
   handleWsInit(id, { messages: [answer], reactions: [current] });
   expect(session().historyWindow).toBe(historyWindow);
   expect(session().reactions).toEqual([older, current]);
+});
+
+test('eyes on an earlier assistant reply survive turn end, roster refresh and reconnect', async () => {
+  const messages = [answer, { role: 'user', msg_id: 'u', content: [{ type: 'text', text: 'next' }] },
+    { ...answer, msg_id: 'b' }];
+  const eyes = { target_msg_id: 'a', from: 'user', emoji: '👀' };
+  const pills = () => projectStream(session()).filter(b => b.kind === 'document').map(b => {
+    const target = turnFinalMessageId(b.blocks);
+    return [target, groupReactions(session().reactions, [target]).map(g => g.emoji)];
+  });
+  setState({ sessions: { [id]: { id, messages: [] } } });
+  handleWsInit(id, { messages });
+  receiveReactionTurn(id, { ...eyes, msg_id: 'r' });
+  expect(pills()).toEqual([['a', ['👀']], ['b', []]]);
+  handleWsMessageEnd(id, 'reply to eyes', 'c', 1700000000);
+  handleWsRunEnd(id, { text: 'reply to eyes' }, 10);
+  const expected = [['a', ['👀']], ['b', []], ['c', []]];
+  expect(pills()).toEqual(expected);
+  // The global roster_changed event fetches SessionInfo, not a transcript.
+  const savedFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => Response.json([{ id, title: 'Updated', kind: 'owner', state: 'idle' }]);
+    await loadSessions();
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
+  expect(session().title).toBe('Updated');
+  expect(pills()).toEqual(expected);
+  handleWsInit(id, { messages: [...messages, { role: 'session_event', msg_id: 'r', custom: { ...eyes, source: 'reaction' } },
+    { ...answer, msg_id: 'c' }], reactions: [eyes] });
+  expect(pills()).toEqual(expected);
 });
