@@ -2,7 +2,29 @@
    Graphite and quiet: no accent bars, no coloured glows. */
 
 [data-bubble] { position: relative; touch-action: pan-y pinch-zoom; }
-[data-bubble].ba-held { background: var(--zl-hi); border-radius: var(--zl-r-md); }
+
+/* The positioned cell, not the row, owns the padding and asymmetric corners.
+   Let the body's wash fill it without changing the selectable text's box. */
+[data-bubble="user"]:is(.ba-held, .is-select-target) .zl-user-body { border-radius: inherit; }
+[data-bubble="user"]:is(.ba-held, .is-select-target) .zl-user-body::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--zl-hi);
+  box-shadow: var(--zl-rim-2);
+  pointer-events: none;
+}
+
+/* Give unboxed prose breathing room without reflowing a single line. */
+[data-bubble="assistant"]:is(.ba-held, .is-select-target)::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: var(--zl-r-lg);
+  background: var(--zl-hi);
+  pointer-events: none;
+}
 
 /* The swipe's reply mark: it lives in the bubble's own box so it needs no
    layout, and is shifted back in script so it stays put while the bubble moves. */
@@ -44,7 +66,6 @@
     -webkit-touch-callout: default;
   }
 }
-[data-bubble].is-select-target { background: var(--zl-hi); border-radius: var(--zl-r-md); }
 
 /* Keep the hover control in the foot, away from selectable text. */
 .ba-more {
@@ -92,11 +113,12 @@
 .ba-react-row,
 .ba-acts {
   background: var(--zl-raised);
-  border-radius: var(--zl-r-xl);
   box-shadow: var(--zl-rim-2), var(--zl-shadow-pop);
 }
-.ba-react-row { display: flex; justify-content: space-between; padding: 2px 4px; }
+.ba-react-row { border-radius: var(--radius-full); display: flex; justify-content: space-between; padding: 2px 4px; }
 .ba-react {
+  display: grid;
+  place-items: center;
   width: 44px;
   height: 44px;
   padding: 0;
@@ -110,8 +132,8 @@
   transition: transform 120ms var(--motion-ease), background 120ms;
 }
 .ba-react:active { transform: scale(1.18); }
-.ba-react.is-mine { background: var(--zl-line); }
-.ba-acts { display: flex; flex-direction: column; padding: 4px; }
+.ba-react.is-mine { background: var(--zl-line); box-shadow: inset 0 0 0 1px var(--zl-line-2); }
+.ba-acts { display: flex; flex-direction: column; padding: 4px; border-radius: var(--zl-r-lg); }
 .ba-act {
   display: flex;
   align-items: center;
@@ -128,7 +150,7 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.ba-act .lucide { color: var(--zl-t3); flex: none; }
+.ba-act .lucide { color: var(--zl-t2); flex: none; }
 .ba-act:active { background: var(--zl-line); }
 @media (hover: hover) {
   .ba-act:hover, .ba-react:hover { background: var(--zl-line); }
@@ -141,44 +163,60 @@
 @media (pointer: coarse) {
   .ba-scrim {
     overflow: hidden;
-    /* Fade out the composer behind the dock, including between its rows. */
-    background: linear-gradient(to top, var(--base) calc(var(--shell-bottom) + 130px), transparent calc(var(--shell-bottom) + 172px));
+    /* Hide the composer even in the gap between the two rows. */
+    background: linear-gradient(to top, var(--base) calc(var(--shell-bottom) + 156px), transparent calc(var(--shell-bottom) + 192px));
   }
-  [data-bubble].ba-held { background: transparent; }
   .ba-spotlight {
     display: block;
     position: absolute;
-    top: max(calc(var(--shell-top) + 62px), calc(var(--top) - 6px));
-    bottom: max(calc(var(--shell-bottom) + 130px), calc(var(--bottom) - 6px));
-    margin-inline: -8px;
-    padding-inline: 8px;
+    top: var(--top);
+    /* Keep a scrolled answer continuous under the floating header. */
+    --shade: rgba(0, 0, 0, 0.45);
+    --fade: calc(var(--shell-top) + 62px - var(--top));
+    background: linear-gradient(var(--shade) var(--fade), transparent calc(var(--fade) + 24px));
+    box-shadow: 0 0 0 100vmax var(--shade);
+  }
+  .ba-spotlight.is-prose {
+    margin: -8px;
+    padding: 8px;
     box-sizing: content-box;
     border-radius: var(--zl-r-lg);
-    background: var(--zl-hi);
-    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45), var(--zl-rim);
   }
   .ba-menu {
     inset: auto var(--shell-right) calc(var(--shell-bottom) + 12px) var(--shell-left);
     margin-inline: auto;
     width: min(354px, calc(100% - var(--shell-left) - var(--shell-right) - 32px));
     max-height: calc(100dvh - var(--shell-top) - var(--shell-bottom) - 24px);
+    /* Leave room for both 1px rims inside the scrollable dock. */
+    padding: 1px;
     overflow-y: auto;
-    border-radius: var(--zl-r-xl);
     gap: 8px;
   }
   .ba-react-row { justify-content: space-around; padding: 4px; }
   .ba-react { font-size: 24px; }
-  .ba-acts { flex-direction: row; justify-content: space-evenly; }
-  .ba-act { flex: auto; justify-content: center; padding-inline: 4px; gap: 6px; }
+  .ba-acts { flex-direction: row; border-radius: var(--zl-r-xl); }
+  .ba-act { flex: auto; justify-content: center; padding-inline: 4px; gap: 6px; border-radius: var(--radius-full); }
 }
 
 /* --- selection mode --- */
 
-.ba-done {
+/* Keep both controls together for Select text, clear of the first line.
+   Ordinary desktop selection still floats Quote next to the selected words. */
+.ba-controls { display: contents; }
+.ba-controls:has(> .ba-done) {
   position: absolute;
   z-index: 20;
-  right: 12px;
-  bottom: 12px;
+  bottom: 8px;
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ba-controls:has(> .ba-done) > .qt-pill { position: static; transform: none; }
+.ba-done {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -195,24 +233,51 @@
   cursor: pointer;
 }
 
+[data-bubble].is-select-target :is(.zl-user-body, .zl-prose) ::selection {
+  background: color-mix(in srgb, var(--zl-accent) 32%, transparent);
+  color: var(--zl-t1);
+}
+/* Use the last turn's existing clearance, without pushing up the scroller. */
+@media (pointer: coarse) {
+  .ba-controls:has(> .ba-done) { bottom: 0; }
+}
+/* Split the mobile composer gutter with the last reaction. On very short
+   screens the frame clips at its edge, so stay inside it. */
+@media (pointer: coarse) and (min-height: 521px) {
+  .mconv .ba-controls:has(> .ba-done) { bottom: -4px; }
+}
+@media (pointer: fine) {
+  .ba-done { height: 32px; padding: 0 12px; font-size: var(--zl-fs-meta); }
+  .ba-done:hover { background: var(--zl-raised); }
+}
+
 /* --- reaction pills --- */
 
 /* Outside the hover-only action rail: reactions stay visible at rest. */
 :is(.zl-foot, .zl-user-foot):has(.ba-pills) { height: auto; min-height: 22px; }
-.ba-pills { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ba-pills { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 [data-bubble="user"] .ba-pills { justify-content: flex-end; }
+/* On desktop keep the two persistent marks together. Reveal tools on the
+   outside, so neither the time nor the reaction moves on hover. */
+@media (hover: hover) and (pointer: fine) {
+  .zl-foot:has(.ba-pills) .zl-foot-time { order: -2; }
+  .zl-foot .ba-pills { order: -1; }
+  .zl-user-foot .ba-pills { order: 1; }
+  .zl-user-foot:has(.ba-pills) .zl-user-hhmm { order: 2; }
+}
 .ba-pill {
   display: inline-flex;
   align-items: center;
+  flex: none;
   gap: 4px;
   height: 22px;
   padding: 0 7px;
   border-radius: var(--radius-full);
   background: var(--zl-hi);
   box-shadow: var(--zl-rim);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
-  color: var(--zl-t3);
+  color: var(--zl-t2);
   -webkit-user-select: none;
   user-select: none;
 }

@@ -10,7 +10,7 @@ test("long press owns selection until Select text; Done restores the guard", asy
   const real = await import("../../../node_modules/preact/hooks/dist/hooks.module.js");
   mock.module("preact/hooks", () => ({ ...real }));
   const restore = installMiniDom();
-  const saved = ["window", "Element"].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  const saved = ["window", "Element", "getComputedStyle"].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   const frame = document.createElement("div");
   const root = document.createElement("div");
   try {
@@ -46,8 +46,10 @@ test("long press owns selection until Select text; Done restores the guard", asy
       return null;
     };
     const frameRef = { current: frame };
+    let actions;
     function Host() {
-      return useBubbleActions({ frameRef, sessionId: "s", targetFor: () => ({ ids: ["answer"] }) }).overlay;
+      actions = useBubbleActions({ frameRef, sessionId: "s", targetFor: () => ({ ids: ["answer"] }) });
+      return actions.overlay;
     }
     act(() => render(h(Host), root));
     function blocked(target) {
@@ -76,6 +78,24 @@ test("long press owns selection until Select text; Done restores the guard", asy
     act(() => root.byClass("ba-done")[0].dispatch("click"));
     expect(selected).toBeNull();
     expect(blocked(text)).toEqual([1, 1]);
+    // A short user bubble has a much wider anchor, which includes the foot.
+    const cell = document.createElement("div");
+    cell.getBoundingClientRect = () => ({ left: 250, top: 100, width: 122, height: 47 });
+    globalThis.getComputedStyle = el => ({ borderRadius: el === cell ? "16px 16px 6px" : "0px" });
+    bubble.dataset.bubble = "user";
+    bubble.getBoundingClientRect = () => ({ left: 18, top: 100, width: 354, height: 75, bottom: 175 });
+    bubble.querySelector = s => s === ".zl-user-cell" ? cell : null;
+    act(() => actions.openFromButton(bubble, { left: 228, width: 28, bottom: 172 }));
+    expect(classes.has("ba-held")).toBe(true);
+    expect(root.byClass("ba-spotlight")[0].style).toMatchObject({
+      left: "250px", width: "122px", height: "47px", borderRadius: "16px 16px 6px",
+    });
+    expect(root.byClass("ba-react")).toHaveLength(5);
+    act(() => root.byClass("ba-act").find(b => b.textContent === "Select text").dispatch("click"));
+    expect(classes.has("ba-held")).toBe(false);
+    expect(classes.has("is-select-target")).toBe(true);
+    act(() => root.byClass("ba-done")[0].dispatch("click"));
+    expect(classes.has("is-select-target")).toBe(false);
     coarse = false;
     expect(blocked(text)).toEqual([0, 0]);
   } finally {

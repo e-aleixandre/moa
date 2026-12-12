@@ -517,8 +517,10 @@ export function ConversationStream({
 
   return (
     <div class="zl-transcript-frame" ref={frameRef} role={landmark ? "main" : undefined}>
-      {quotable && <SelectionQuote frameRef={frameRef} sessionId={session?.id} phone={phone} onQuoted={bubbles.endSelect} />}
-      {bubbles.overlay}
+      <div class="ba-controls">
+        {quotable && <SelectionQuote frameRef={frameRef} sessionId={session?.id} phone={phone} onQuoted={bubbles.endSelect} />}
+        {bubbles.overlay}
+      </div>
       <div
         class={`zl-transcript${dense ? " is-dense" : ""}`}
         ref={setScrollEl}

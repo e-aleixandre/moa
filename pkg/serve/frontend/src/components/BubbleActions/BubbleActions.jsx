@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "preact/hooks";
 import { Reply, Copy, TextSelect, SmilePlus, Check } from "lucide-preact";
 import { createBubbleGesture, pullOffset, groupReactions, QUICK_REACTIONS, SWIPE_COMMIT } from "../../data/bubble-gesture.js";
 import { sendReaction } from "../../data/reactions.js";
@@ -19,7 +19,7 @@ const EDITABLE = 'input, textarea, [contenteditable="true"]';
 const INTERACTIVE = `a, button, ${EDITABLE}, select, summary, label, [role=button], .qt-msg, .wp-image`;
 const BUBBLE_BODY = ".zl-prose[data-q-id], .zl-user";
 const MENU_W = 244;
-const MENU_H = 196;
+const MENU_H = 194;
 
 // A code block or table that scrolls sideways keeps the finger.
 function scrollsSideways(el, stop) {
@@ -82,7 +82,7 @@ export function MenuActions({ mine, onReact, onReply, onCopy, onSelect }) {
 
 function BubbleMenu({ menu, mine, onReact, onReply, onCopy, onSelect, onClose }) {
   const ref = useRef(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     ref.current?.querySelector("button")?.focus({ preventScroll: true });
     const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
     document.addEventListener("keydown", key, true);
@@ -91,14 +91,21 @@ function BubbleMenu({ menu, mine, onReact, onReply, onCopy, onSelect, onClose })
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const left = Math.max(8, Math.min(vw - MENU_W - 8, menu.x - MENU_W / 2));
-  const rect = menu.anchor.getBoundingClientRect();
-  const y = rect.bottom + MENU_H + 12 <= vh ? rect.bottom + 4
-    : rect.top > MENU_H + 12 ? rect.top - MENU_H - 4 : menu.y + 10;
+  // The user row spans the transcript, but only its cell is a bubble.
+  const cell = menu.anchor.dataset.bubble === "user" && menu.anchor.querySelector(".zl-user-cell");
+  const row = menu.anchor.getBoundingClientRect();
+  const rect = cell ? cell.getBoundingClientRect() : row;
+  // Leave the footer that opened the desktop menu clear of its first button.
+  const y = row.bottom + MENU_H + 24 <= vh ? row.bottom + 16
+    : row.top > MENU_H + 24 ? row.top - MENU_H - 16 : menu.y + 10;
   const top = Math.max(8, Math.min(vh - MENU_H - 8, y));
   return (
     <>
       <div class="ba-scrim" onPointerDown={(e) => { e.preventDefault(); onClose(); }} onContextMenu={(e) => e.preventDefault()}>
-        <div class="ba-spotlight" style={{ left: rect.left, width: rect.width, "--top": `${rect.top}px`, "--bottom": `${vh - rect.bottom}px` }} />
+        <div class={`ba-spotlight${cell ? "" : " is-prose"}`} style={{
+          left: rect.left, width: rect.width, height: rect.height, "--top": `${rect.top}px`,
+          borderRadius: cell ? getComputedStyle(cell).borderRadius : undefined,
+        }} />
       </div>
       <div class="ba-menu" ref={ref} style={{ "--ba-left": `${left}px`, "--ba-top": `${top}px` }} role="menu" aria-label="Message actions">
         <MenuActions {...{ mine, onReact, onReply, onCopy, onSelect }} />

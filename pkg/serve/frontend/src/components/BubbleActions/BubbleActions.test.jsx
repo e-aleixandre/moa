@@ -84,3 +84,20 @@ test("the touch menu docks above the home indicator, not over the pressed line",
   expect(dock).toMatch(/\.ba-menu\s*\{[^}]*inset: auto [^;]*var\(--shell-bottom\)/);
   expect(dock).toMatch(/\.ba-acts\s*\{[^}]*flex-direction: row/);
 });
+
+for (const state of ["ba-held", "is-select-target"]) {
+  test(`${state} lifts only the user body, never the full-width row`, () => {
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, selector]) => selector.includes(`.${state}`));
+    const body = rules.find(([, selector]) =>
+      selector.includes('[data-bubble="user"]') && selector.trim().endsWith(".zl-user-body::before"));
+    expect(body).toBeDefined();
+    expect(body[2]).toContain("background: var(--zl-hi)");
+    expect(body[2]).toContain("box-shadow: var(--zl-rim-2)");
+    expect(body[2]).toContain("border-radius: inherit");
+    for (const [, selector, declarations] of rules) {
+      if (selector.includes('[data-bubble="assistant"]') || selector.includes('.zl-user-body')) continue;
+      expect(declarations).not.toMatch(/background(?:-color)?:|box-shadow:/);
+    }
+  });
+}
