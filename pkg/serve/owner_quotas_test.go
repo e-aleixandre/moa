@@ -203,3 +203,56 @@ func TestQuotasConcurrentReads(t *testing.T) {
 		t.Fatalf("line = %q", got)
 	}
 }
+
+func TestQuotasLineNamesUnlabelledWindows(t *testing.T) {
+	var reads int
+	var mu sync.Mutex
+	// Antigravity leaves Label empty and sets only PeriodKind.
+	snap := quotaSnap("antigravity", time.Now(),
+		usage.Quota{ID: "a", PeriodKind: "five_hour", Utilization: f64(42)},
+		usage.Quota{ID: "b", PeriodKind: "week", Utilization: f64(17)})
+	mgr := &Manager{usagePoller: &usage.MultiPoller{Pollers: map[string]*usage.Poller{
+		"antigravity": primedPoller(t, snap, &reads, &mu),
+	}}}
+	if got, want := mgr.quotasLine(), "Quotas: antigravity 5h 42% · wk 17%"; got != want {
+		t.Fatalf("line = %q, want %q", got, want)
+	}
+}
+
+func TestQuotasLineKeepsGeneralAnthropicWhenEnvOAuthRules(t *testing.T) {
+	var reads int
+	var mu sync.Mutex
+	// Saved accounts exist, but no serving account (environment OAuth): the
+	// general poller's reading is the one that applies.
+	mgr := &Manager{usagePoller: &usage.MultiPoller{Pollers: map[string]*usage.Poller{
+		"anthropic": primedPoller(t, quotaSnap("anthropic", time.Now(), usage.Quota{ID: "five_hour", Label: "5h", PeriodKind: "five_hour", Utilization: f64(9)}), &reads, &mu),
+	}}}
+	mgr.quotaAccounts = func() []providerAccount {
+		return []providerAccount{{Generation: "g1", Position: 1}, {Generation: "g2", Position: 2}}
+	}
+	if got, want := mgr.quotasLine(), "Quotas: anthropic 5h 9%"; got != want {
+		t.Fatalf("line = %q, want %q", got, want)
+	}
+}
+
+func TestOwnerQuotasReturnsAtTheDeadlineWhenAPollerIsStuck(t *testing.T) {
+	old := quotasRefreshTimeout
+	quotasRefreshTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { quotasRefreshTimeout = old })
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	stuck := usage.NewProviderPoller(
+		func(context.Context) (string, bool, error) { return "tok", true, nil },
+		func(context.Context, *http.Client, string) (*usage.Snapshot, error) { <-release; return nil, nil })
+	mp := &usage.MultiPoller{Pollers: map[string]*usage.Poller{"anthropic": stuck}}
+	mp.ObserveRateLimit("openai", "oauth", 0.1, 0.2)
+	mgr := &Manager{usagePoller: mp}
+	start := time.Now()
+	res := mgr.ownerQuotas(context.Background())
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("quotas took %v with a stuck poller", d)
+	}
+	if got := toolText(res); !strings.Contains(got, "- openai") || !strings.Contains(got, "wk") && !strings.Contains(got, "week 20%") {
+		t.Fatalf("cached data missing:\n%s", got)
+	}
+}

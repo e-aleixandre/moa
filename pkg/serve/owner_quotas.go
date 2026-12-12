@@ -17,7 +17,7 @@ import (
 
 // quotasRefreshTimeout bounds the one place an owner's quota read may touch
 // the network: the explicit quotas action. list and new never do.
-const quotasRefreshTimeout = 5 * time.Second
+var quotasRefreshTimeout = 5 * time.Second
 
 // quotaEntry is one provider (or one account of a multi-account chain) with a
 // reading to show.
@@ -41,14 +41,18 @@ func (m *Manager) quotaEntries(includeMissing bool) []quotaEntry {
 	if m.quotaAccounts != nil {
 		accounts = m.quotaAccounts()
 	}
+	// Per-account lines only when the chain is what serves Anthropic; with an
+	// environment-managed OAuth the general poller is the one that applies.
+	_, _, perAccount := m.servingAccountKey()
+	perAccount = perAccount && len(accounts) > 1
 	var out []quotaEntry
 	for name, snap := range cached {
-		if name == "anthropic" && len(accounts) > 1 {
+		if name == "anthropic" && perAccount {
 			continue // expanded per account below
 		}
 		out = append(out, quotaEntry{name: name, snap: snap})
 	}
-	if len(accounts) > 1 {
+	if perAccount {
 		byKey := m.usagePoller.Accounts.PeekAll()
 		for _, a := range accounts {
 			e := quotaEntry{name: fmt.Sprintf("anthropic#%d", a.Position), snap: byKey[a.Generation]}
@@ -78,14 +82,27 @@ func (m *Manager) servingAccountKey() (string, int, bool) {
 	return m.usagePoller.ServingAccount()
 }
 
-func quotaLabel(q usage.Quota) string {
-	switch q.Label {
-	case "5h":
-		return "5h"
-	case "week":
-		return "wk"
+// quotaLabel names a window. Providers that leave Label empty (Gemini's
+// Antigravity) are named by their period kind instead.
+func quotaLabel(q usage.Quota, short bool) string {
+	label := q.Label
+	if label == "" {
+		switch q.PeriodKind {
+		case "five_hour":
+			label = "5h"
+		case "week":
+			label = "week"
+		default:
+			label = strings.ReplaceAll(q.PeriodKind, "_", " ")
+		}
 	}
-	return strings.ToLower(q.Label)
+	if short {
+		if label == "week" {
+			return "wk"
+		}
+		return strings.ToLower(label)
+	}
+	return label
 }
 
 func fmtReset(t time.Time) string {
@@ -101,7 +118,7 @@ func quotaParts(s *usage.Snapshot, withReset func(usage.Quota) bool) []string {
 		if q.Utilization == nil {
 			continue
 		}
-		p := fmt.Sprintf("%s %d%%", quotaLabel(q), int(math.Round(*q.Utilization)))
+		p := fmt.Sprintf("%s %d%%", quotaLabel(q, true), int(math.Round(*q.Utilization)))
 		if withReset(q) && q.PeriodEnd != nil && !q.PeriodEnd.IsZero() {
 			p += " (resets " + fmtReset(*q.PeriodEnd) + ")"
 		}
@@ -168,7 +185,14 @@ func (m *Manager) ownerQuotas(ctx context.Context) core.Result {
 			go func() { defer wg.Done(); _, _ = m.usagePoller.Accounts.Get(rctx, a.Generation) }()
 		}
 	}
-	wg.Wait()
+	// A slow poller must not hold the answer past the deadline: return what
+	// the cache has. The stragglers finish (or fail) on their own.
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-rctx.Done():
+	}
 
 	entries := m.quotaEntries(true)
 	if len(entries) == 0 {
@@ -205,7 +229,7 @@ func (m *Manager) ownerQuotas(ctx context.Context) core.Result {
 			if q.Utilization == nil {
 				continue
 			}
-			fmt.Fprintf(&sb, "    %s %d%%", q.Label, int(math.Round(*q.Utilization)))
+			fmt.Fprintf(&sb, "    %s %d%%", quotaLabel(q, false), int(math.Round(*q.Utilization)))
 			if q.PeriodEnd != nil && !q.PeriodEnd.IsZero() {
 				fmt.Fprintf(&sb, " — resets %s", fmtReset(*q.PeriodEnd))
 			}
