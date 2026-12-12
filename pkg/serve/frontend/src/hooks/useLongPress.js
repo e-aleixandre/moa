@@ -110,6 +110,8 @@ export function useLongPress(onLong, { enabled = true } = {}) {
         e.stopPropagation();
         e.preventDefault();
       },
+      // Cancel native selection, not pointerdown: a drag must still scroll.
+      onSelectStart: (e) => e.preventDefault(),
       onContextMenu: (e) => {
         e.preventDefault();
         if (!lp.justFired()) lp.trigger(key);

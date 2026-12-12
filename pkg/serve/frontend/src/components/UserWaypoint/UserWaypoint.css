@@ -175,8 +175,7 @@
 }
 .zl-transcript.is-dense .zl-user-cell { padding: 8px 12px; }
 
-/* The actions share the foot's flex cluster with the hour — identical geometry
-   to TurnFoot so Quote and the secondary action line up vertically across turns. */
+/* Mirror TurnFoot: the actions sit to the left of the right-aligned hour. */
 .zl-user-rail {
   display: flex;
   gap: 6px;

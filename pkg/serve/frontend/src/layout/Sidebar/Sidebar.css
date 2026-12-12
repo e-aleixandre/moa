@@ -427,7 +427,9 @@ button.zl-group.is-proj:focus-visible {
   padding: 9px 12px;
   min-height: 56px;
 }
-.zl-side-body.is-phone .zl-session {
+/* Apply directly to the button and its text, not just the press wrapper. */
+.zl-side-body.is-phone .zl-session,
+.zl-side-body.is-phone .zl-session * {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;

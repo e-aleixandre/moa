@@ -112,6 +112,26 @@ test("the foot is always present, so a message without an hour keeps its rhythm"
   expect(byClass(waypoint, "zl-user-gutter")).toBeUndefined();
 });
 
+test("the user foot ends at the right edge with actions, separator, then time", () => {
+  const waypoint = UserWaypoint({ time: "09:12", onQuote() {}, onRewind() {} });
+  const foot = byClass(waypoint, "zl-user-foot");
+  const [rail, separator, time] = foot.props.children;
+  expect(rail.props.class).toBe("zl-user-rail");
+  expect(rail.props.children.map((button) => button.props.title)).toEqual(["Quote", "Rewind here"]);
+  expect(separator.props.class).toBe("zl-user-sep");
+  expect(time.type).toBe("time");
+  expect(textContent(time)).toBe("09:12");
+  expect(css).toMatch(/\.zl-user-foot\s*\{[^}]*justify-content:\s*flex-end;/);
+});
+
+test("the user foot has no dangling separator with just the time or just actions", () => {
+  for (const props of [{ time: "09:12" }, { onQuote() {} }, { onRewind() {} }]) {
+    const foot = byClass(UserWaypoint(props), "zl-user-foot");
+    expect(byClass(foot, "zl-user-sep")).toBeUndefined();
+    expect(foot.props.children.filter(Boolean)).toHaveLength(1);
+  }
+});
+
 test("an image attachment with data renders a data URL thumbnail", () => {
   let opened = null;
   const attachment = { type: "image", data: "aGVsbG8=", mime_type: "image/png", filename: "proof.png" };

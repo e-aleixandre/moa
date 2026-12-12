@@ -104,6 +104,16 @@ test("the phone has no ⋯ and opens a row's actions from a long press", () => {
   expect(source).toContain('class="rs-sheet"');
 });
 
+test("phone session and owner rows suppress selection on the actual long-press target", () => {
+  const css = readFileSync(new URL("./Sidebar.css", import.meta.url), "utf8");
+  // Both row types wrap a button with nested text inside .zl-session.
+  const rule = css.match(/\.zl-side-body\.is-phone \.zl-session \*\s*\{([^}]*)\}/)?.[1];
+  expect(rule).toContain("-webkit-touch-callout: none;");
+  expect(rule).toContain("-webkit-user-select: none;");
+  expect(rule).toMatch(/\suser-select: none;/);
+  expect(rule).not.toContain("touch-action: none");
+});
+
 test("the search door names the chord as a chip on desktop and not on the phone", () => {
   expect(source).toMatch(/\{!phone && <kbd class="zl-search-kbd"[^>]*>\{paletteShortcut\}<\/kbd>\}/);
   expect(source).toMatch(/title=\{`Search \$\{paletteShortcut\}`\}/);

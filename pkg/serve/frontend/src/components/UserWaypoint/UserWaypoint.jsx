@@ -229,12 +229,6 @@ export function UserWaypoint({
           )}
         </div>
         <div class="zl-user-foot">
-          {hhmm && (
-            <time class="zl-user-hhmm zl-data" title={full || undefined} aria-label={full || undefined} tabIndex={full ? 0 : undefined}>
-              {hhmm}
-            </time>
-          )}
-          {hhmm && (onRewind || onQuote) && <span class="zl-user-sep" aria-hidden="true" />}
           {(onRewind || onQuote) && (
             <span class="zl-user-rail">
               {onQuote && (
@@ -255,6 +249,12 @@ export function UserWaypoint({
               </button>
               )}
             </span>
+          )}
+          {hhmm && (onRewind || onQuote) && <span class="zl-user-sep" aria-hidden="true" />}
+          {hhmm && (
+            <time class="zl-user-hhmm zl-data" title={full || undefined} aria-label={full || undefined} tabIndex={full ? 0 : undefined}>
+              {hhmm}
+            </time>
           )}
         </div>
       </div>
