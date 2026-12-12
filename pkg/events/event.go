@@ -49,6 +49,10 @@ type Event struct {
 	State    string          `json:"state"`
 	RoutedTo string          `json:"routed_to,omitempty"`
 	RoutedAt time.Time       `json:"routed_at,omitzero"`
+	// MessageID is the transcript message (core MsgID) the event became in
+	// RoutedTo, so the inbox can open the conversation at it. Empty for events
+	// routed before it was recorded.
+	MessageID string `json:"message_id,omitempty"`
 	// Suggested is the session the inbox would send this event to, computed at
 	// ingress so the card can name it. Empty when the project had no candidate.
 	Suggested string `json:"suggested,omitempty"`
@@ -68,6 +72,7 @@ type Event struct {
 // PendingReason values. Stable API tokens; the client maps them to copy.
 const (
 	PendingInbox              = "inbox"
+	PendingDeliveryFailed     = "delivery_failed"
 	PendingNoSession          = "no_session"
 	PendingManySessions       = "many_sessions"
 	PendingSessionUnavailable = "session_unavailable"

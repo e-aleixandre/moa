@@ -3930,3 +3930,36 @@ func TestProjectLiveCustomKeepsTheRemoteMCPClient(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// An inbox event prompt that races into a non-empty queue keeps its requested
+// MsgID on the steer, so the event can record the message it will become. A
+// typed prompt converted the same way keeps minting at delivery.
+func TestHandler_SendPrompt_QueuedEventKeepsMsgID(t *testing.T) {
+	b := NewLocalBus()
+	defer b.Close()
+	fa := &fakeAgent{steerQueue: []core.SteerItem{{ID: "ahead", Text: "first"}}}
+	sctx := newTestSessionContextWithState(b, fa)
+	sctx.State.ForceState(StateRunning) // keep the pump from draining the rail
+	RegisterHandlers(sctx)
+
+	var acceptedSteer string
+	if err := b.Execute(SendPrompt{
+		Text: "event", Custom: map[string]any{"source": "event", "id": "ev_1"},
+		MsgID: "m-event", SteerID: "s-event", AcceptedSteerID: &acceptedSteer,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Execute(SendPrompt{Text: "typed", MsgID: "m-typed", SteerID: "s-typed"}); err != nil {
+		t.Fatal(err)
+	}
+	q := fa.PendingSteers()
+	if acceptedSteer != "s-event" || len(q) != 3 {
+		t.Fatalf("accepted steer %q, queue %+v", acceptedSteer, q)
+	}
+	if q[1].MsgID != "m-event" {
+		t.Fatalf("event steer MsgID = %q, want m-event", q[1].MsgID)
+	}
+	if q[2].MsgID != "" {
+		t.Fatalf("typed steer MsgID = %q, want empty", q[2].MsgID)
+	}
+}

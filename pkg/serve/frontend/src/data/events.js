@@ -11,7 +11,8 @@
 
 import { api } from './api.js';
 import { store, setState, visibleSessionIds } from './store.js';
-import { loadSessions } from './session-actions.js';
+import { requestMessageJump } from './message-search.js';
+import { loadSessions, resumeSession } from './session-actions.js';
 import { openSession } from './tile-actions.js';
 import { navigate } from './router.js';
 import { isPlaceView } from './places.js';
@@ -46,6 +47,9 @@ function sameEvents(prev, next) {
   return prev.every((event, i) => event.id === next[i].id
     && event.state === next[i].state
     && event.routed_to === next[i].routed_to
+    && event.session_id === next[i].session_id
+    && event.message_id === next[i].message_id
+    && event.queued === next[i].queued
     && event.pending_reason === next[i].pending_reason);
 }
 
@@ -71,6 +75,8 @@ export const PENDING_REASON_COPY = {
   no_session: 'no session open in this project',
   many_sessions: 'several sessions are open',
   session_unavailable: 'the target session is missing or unavailable',
+  owner_unavailable: 'the target owner is unavailable',
+  delivery_failed: 'delivery failed; choose a destination to retry',
   session_busy: 'the session is busy and autorun is off',
   rate_limited: 'this source is sending too many events',
 };
@@ -254,6 +260,23 @@ export function retryEvents() {
   return loadEvents().finally(() => setState({ eventsRetrying: false }));
 }
 
+export function loadEventDetail(id) {
+  return api('GET', `/api/events/${encodeURIComponent(id)}`);
+}
+
+// Like a palette result, let the stream land locally or load ?around=.
+export async function openEventSession(id, messageId) {
+  if (store.get().sessions[id]?.state === 'saved') {
+    try {
+      await resumeSession(id);
+    } catch {
+      return; // resumeSession already showed the error.
+    }
+    closeInbox();
+  } else if (!openSession(id)) return;
+  if (messageId) requestMessageJump(id, messageId);
+}
+
 // settleEvent marks an event as decided locally the moment it is acted on, so
 // it cannot be acted on twice while the next poll is on its way. The row stays
 // in the list: the inbox keeps its history, it does not empty itself.
@@ -337,8 +360,8 @@ export async function routeEventToOwner(id, ownerId) {
 }
 
 export async function dismissEvent(id) {
-  settleEvent(id, { state: 'dismissed' });
   await api('POST', `/api/events/${encodeURIComponent(id)}/dismiss`);
+  settleEvent(id, { state: 'dismissed', pending_reason: undefined });
 }
 
 // dismissSource is the bulk case: a source that fires all night is ignored in
@@ -352,7 +375,7 @@ export async function dismissSource(source) {
   setState({
     events: store.get().events.map((event) => (
       event.source === source && (event.state || 'new') === 'new'
-        ? { ...event, state: 'dismissed' }
+        ? { ...event, state: 'dismissed', pending_reason: undefined }
         : event
     )),
   });
@@ -391,7 +414,9 @@ export function inboxCards(sessions, events, owners = []) {
       }));
     // A settled event names where it went; if that session is gone from the
     // roster the row falls back to a generic phrase rather than an empty name.
-    const routedTo = event.routed_to ? sessions?.[event.routed_to] : null;
+    const sessionId = event.session_id || event.routed_to;
+    const routedTo = sessionId ? sessions?.[sessionId] : null;
+    const routedOwner = sessionId && owners.find((o) => o.session_id === sessionId);
     // The project's owner, offered as a destination only once it has a
     // conversation of its own to receive the event (resolveEventOwner on the
     // server requires the same thing).
@@ -417,7 +442,8 @@ export function inboxCards(sessions, events, owners = []) {
       // Last path segment: the row's meta line, so "moa/main" in a 272px
       // column does not eat the age. The decision head keeps projectLabel.
       projectName: event.project ? basename(event.project) : '',
-      routedToTitle: routedTo ? sessionTitle(routedTo) : '',
+      routedToTitle: routedOwner?.name || (routedTo ? sessionTitle(routedTo) : ''),
+      routedToOwner: Boolean(routedOwner || routedTo?.kind === 'owner'),
       routedToAvailable: Boolean(routedTo),
     };
   });
@@ -453,6 +479,10 @@ export function inboxSig(cards) {
       c.event.state || 'new',
       c.event.pending_reason || '',
       c.age || '',
+      c.event.session_id || c.event.routed_to || '',
+      c.event.message_id || '',
+      c.event.queued ? 'queued' : '',
+      c.routedToOwner ? 'owner' : '',
       c.routedToTitle || '',
       c.routedToAvailable ? 'available' : 'unavailable',
       c.sessions.map((s) => `${s.id}:${s.state}:${s.when}:${s.brief || ''}:${s.path || ''}:${s.origin || ''}`).join(','),

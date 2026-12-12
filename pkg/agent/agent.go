@@ -2583,6 +2583,7 @@ func (a *Agent) executeWithOptions(ctx context.Context, prepare, announce func()
 			a.mu.Lock()
 			um := core.WrapMessage(steerMessage(item))
 			um.Custom = item.Custom
+			um.MsgID = item.MsgID
 			um.EnsureMsgID()
 			mid := um.MsgID
 			a.state.Messages = append(a.state.Messages, um)

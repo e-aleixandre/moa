@@ -9,22 +9,10 @@ import "./MobileInboxView.css";
 // The list itself is the shared InboxView (variant="sheet"), so the phone and
 // the desktop cannot drift about what a row says. The head lives inside that
 // component; this wrapper is only the screen.
-export function MobileInboxView({ cards, health, onRetry, onSend, onSendOwner, onNewSession, onIgnore, onIgnoreSource, onOpenSession }) {
+export function MobileInboxView(props) {
   return (
     <div class="minbox is-place">
-      <InboxView
-        variant="sheet"
-        cards={cards}
-        health={health}
-        onRetry={onRetry}
-        onSend={onSend}
-        onSendOwner={onSendOwner}
-        onNewSession={onNewSession}
-        onIgnore={onIgnore}
-        onIgnoreSource={onIgnoreSource}
-        onOpenSession={onOpenSession}
-        menu
-      />
+      <InboxView {...props} variant="sheet" menu />
     </div>
   );
 }

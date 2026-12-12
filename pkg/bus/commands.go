@@ -74,7 +74,9 @@ type SendPrompt struct {
 	// MsgID, when set, is used as the user message's stable identifier instead
 	// of an auto-minted one, so a caller that later announces this prompt can
 	// reference it by a shared MsgID for reconnect dedup. Ignored when Custom is
-	// set. It is honored only if free: the handler claims the identity atomically
+	// set, except for an inbox event (source "event"), which records where its
+	// message landed and so also keeps it when converted into a queued steer.
+	// It is honored only if free: the handler claims the identity atomically
 	// and re-mints a taken one, reporting the effective ID in AcceptedMsgID.
 	MsgID string
 	// AcceptedMsgID, when non-nil, receives the message ID the prompt was
@@ -164,6 +166,9 @@ type SteerAgent struct {
 	// Custom is retained on the eventual user message when this steer is
 	// delivered from the queue rail.
 	Custom map[string]any
+	// MsgID, when set, is the ID the delivered user message lands under (see
+	// core.SteerItem.MsgID). Empty mints one at delivery.
+	MsgID string
 	// Content, when non-nil, carries the full payload of the steer (text plus
 	// image/content blocks) so a mid-run message can include attachments. When
 	// nil the steer is plain text carried in Text.

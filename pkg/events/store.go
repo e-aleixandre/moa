@@ -121,12 +121,14 @@ func (s *Store) MarkRouting(id string) (Event, error) {
 	})
 }
 
-// MarkRouted settles a claimed event onto a session. Only `routing` can
-// become `routed`; a `new` event must be claimed first.
-func (s *Store) MarkRouted(id, sessionID string) (Event, error) {
+// MarkRouted settles a claimed event onto a session, recording the transcript
+// message it became. Only `routing` can become `routed`; a `new` event must be
+// claimed first.
+func (s *Store) MarkRouted(id, sessionID, messageID string) (Event, error) {
 	return s.settleFrom(id, StateRouting, func(ev *Event) {
 		ev.State = StateRouted
 		ev.RoutedTo = sessionID
+		ev.MessageID = messageID
 		ev.RoutedAt = time.Now()
 		ev.PendingReason = ""
 	})

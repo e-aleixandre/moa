@@ -251,6 +251,10 @@ type SteerItem struct {
 	// internal ingress retain its rendering/source metadata when it has to wait
 	// on the queue rail instead of starting a direct run.
 	Custom map[string]any `json:"-"`
+	// MsgID, when set, is the identity the eventual conversation message lands
+	// under, so a producer that must record where its message is (an inbox
+	// event) knows it before the queue delivers it. Empty mints one at delivery.
+	MsgID string `json:"-"`
 	// Content, when non-nil, is the full payload of a steer (text plus image or
 	// other content blocks). It is injected with NewUserMessageWithContent. A
 	// nil Content means a plain-text steer carried in Text.

@@ -20,7 +20,7 @@ import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
 import { api } from "../../data/api.js";
 import { deriveModelSpecs } from "../../data/selectors.js";
 import { defaultModelSpec } from "../CommandPalette/command-palette-model.js";
-import { eventCreateSpec, inboxGroups, pendingReasonLabel } from "../../data/events.js";
+import { eventCreateSpec, inboxGroups, loadEventDetail, pendingReasonLabel } from "../../data/events.js";
 import { ownerState } from "../../data/owners-model.js";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
 import { modelCodename } from "../../data/util/format.js";
@@ -155,7 +155,7 @@ function InboxRow({ card, onOpen }) {
   const label = pending
     ? `${event.source}, ${card.age}, ${event.title} — choose where to send it`
     : routed && !unavailable
-      ? `${event.source}, ${card.age}, ${event.title} — delivered to ${card.routedToTitle}, open it`
+      ? `${event.source}, ${card.age}, ${event.title} — delivered to ${card.routedToTitle}, view details`
       : `${event.source}, ${card.age}, ${event.title} — view details`;
   return (
     <button type="button" class={`zi-row${pending ? "" : " is-settled"}`} aria-label={label} onClick={() => onOpen(card)}>
@@ -259,20 +259,101 @@ function EventList({ items, source, onSource, onOpen, stale, health, onRetry }) 
   );
 }
 
-function EventHead({ card }) {
+function EventContent({ event }) {
+  const [detail, setDetail] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!event.has_more) return;
+    let live = true;
+    loadEventDetail(event.id).then(
+      (full) => { if (live) setDetail(full); },
+      () => { if (live) setDetail(false); },
+    );
+    return () => { live = false; };
+  }, [event.id, event.has_more, attempt]);
+
+  // Only take immutable content from the detail request. A newer poll may
+  // already have changed the state or destination while it was in flight.
+  if (event.has_more && !detail) {
+    if (detail === null) return <span role="status">Loading content…</span>;
+    return (
+      <div class="zi-stale" role="alert">
+        <span class="zi-stale-t">Couldn't load the full event.</span>
+        <button type="button" class="zi-btn" onClick={() => { setDetail(null); setAttempt(attempt + 1); }}>Retry</button>
+      </div>
+    );
+  }
+  const { body, payload } = detail || event;
+  return (
+    <>
+      {body && <pre class="zi-payload" dir="auto">{body}</pre>}
+      {payload !== undefined && (
+        <>
+          {body && <span class="zi-ev-label">Payload</span>}
+          <pre class="zi-payload">{JSON.stringify(payload, null, 2)}</pre>
+        </>
+      )}
+      {!body && payload === undefined && <span class="zi-ev-reason">No content</span>}
+    </>
+  );
+}
+
+const EVENT_STATUS = { new: "Pending", routing: "Delivering", routed: "Routed", dismissed: "Ignored", failed: "Failed" };
+
+function EventHead({ card, onOpenSession }) {
   const { event } = card;
+  const sessionId = event.session_id || event.routed_to;
+  const delivered = event.state === "routed";
+  const failed = card.pending && event.pending_reason === "delivery_failed";
+  const date = new Date(event.created);
   return (
     <div class="zi-ev">
-      <span class="zi-ev-from zi-data">{event.source}{card.projectLabel && event.project && ` · ${card.projectLabel}`}</span>
-      <span class="zi-ev-title">{event.title}</span>
+      <div class="zi-ev-from">
+        <span>{event.source}</span>
+        <span>{event.queued ? "Queued" : failed ? "Failed" : EVENT_STATUS[event.state || "new"]}</span>
+      </div>
+      <h2 class="zi-ev-title">{event.title}</h2>
+      <div class="zi-ev-meta">
+        {Number.isFinite(date.getTime())
+          ? <time dateTime={date.toISOString()}>{date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}</time>
+          : `Arrived ${card.age} ago`}
+        {card.projectLabel && event.project && ` · ${card.projectLabel}`}
+      </div>
       {card.pending && destinationReason(card) && <span class="zi-ev-reason">{destinationReason(card)}</span>}
-      {!card.pending && <span class="zi-ev-reason">Arrived {card.age} ago</span>}
-      {event.body && <pre class="zi-payload zi-data">{event.body}</pre>}
+      {event.state === "routing" && <span class="zi-ev-reason">Delivery is in progress.</span>}
+      {event.state === "dismissed" && <span class="zi-ev-reason">This event was ignored. Nothing was sent.</span>}
+      {delivered && (
+        <div class="zi-delivery">
+          <div>
+            <div class="zi-ev-label">{card.routedToOwner ? "Owner" : "Session"}</div>
+            {card.routedToAvailable ? card.routedToTitle : "Destination unavailable"}
+          </div>
+          {sessionId && card.routedToAvailable && (
+            <button type="button" class="zi-btn" disabled={event.queued} onClick={() => onOpenSession(sessionId, event.message_id)}>
+              {event.message_id ? "Go to message" : "Open session"} <ArrowRight size={15} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+      <EventContent event={event} />
     </div>
   );
 }
 
 function Decide({ card, sameSource, models, defaultModel, override, onChange, onAct }) {
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState(null);
+  const act = async (...args) => {
+    setBusy(true);
+    setRetry(null);
+    try {
+      await onAct(...args);
+    } catch {
+      setRetry(args);
+    } finally {
+      setBusy(false);
+    }
+  };
   const { event } = card;
   const hasProject = Boolean(event.project);
   const createEvent = override
@@ -281,12 +362,17 @@ function Decide({ card, sameSource, models, defaultModel, override, onChange, on
   const model = modelNameOf(createEvent.create_model || defaultModel, models);
   const thinking = createEvent.create_thinking || "low";
   return (
-    <div class="zi-decide">
-      <EventHead card={card} />
+    <fieldset class="zi-actions" disabled={busy}>
+      {retry && (
+        <div class="zi-stale" role="alert">
+          <span class="zi-stale-t">{retry[0].startsWith("ignore") ? "Couldn't ignore event." : "Delivery failed."}</span>
+          <button type="button" class="zi-btn" onClick={() => act(...retry)}>Retry</button>
+        </div>
+      )}
       <Group label="Send it to" n={card.sessions.length + (hasProject ? 1 : 0) + (card.owner ? 1 : 0)} />
       <div class="zi-dests">
         {card.owner && (
-          <button type="button" class="zi-dest is-owner" onClick={() => onAct("owner")}>
+          <button type="button" class="zi-dest is-owner" onClick={() => act("owner")}>
             <OwnerAvatarFor owner={card.owner} state={ownerState(card.owner)} size={28} />
             <span class="zi-dest-main">
               <span class="zi-dest-l1">
@@ -297,7 +383,7 @@ function Decide({ card, sameSource, models, defaultModel, override, onChange, on
           </button>
         )}
         {card.sessions.map((s) => (
-          <button type="button" class="zi-dest" key={s.id} onClick={() => onAct("send", s.id)}>
+          <button type="button" class="zi-dest" key={s.id} onClick={() => act("send", s.id)}>
             <span class={`zi-dot is-${s.state}`} aria-hidden="true" />
             <span class="zi-dest-main">
               <span class="zi-dest-l1">
@@ -314,7 +400,7 @@ function Decide({ card, sameSource, models, defaultModel, override, onChange, on
         )}
         {hasProject && (
           <div class="zi-dest-pair">
-            <button type="button" class="zi-dest is-new" onClick={() => onAct("new")}>
+            <button type="button" class="zi-dest is-new" onClick={() => act("new")}>
               <PlusIcon />
               <span class="zi-dest-main">
                 <span class="zi-dest-t">New session</span>
@@ -326,14 +412,14 @@ function Decide({ card, sameSource, models, defaultModel, override, onChange, on
         )}
       </div>
       <div class="zi-foot">
-        <button type="button" class="zi-btn is-quiet is-wide" onClick={() => onAct("ignore")}>Ignore</button>
+        <button type="button" class="zi-btn is-quiet is-wide" onClick={() => act("ignore")}>Ignore</button>
         {sameSource > 1 && (
-          <button type="button" class="zi-btn is-quiet is-wide" onClick={() => onAct("ignore-source")}>
+          <button type="button" class="zi-btn is-quiet is-wide" onClick={() => act("ignore-source")}>
             Ignore all from {event.source}<span class="zi-group-n zi-data"> {sameSource}</span>
           </button>
         )}
       </div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -366,33 +452,12 @@ function ModelStep({ card, models, defaultModel, override, onPick }) {
   );
 }
 
-const DETAIL_TITLE = { routing: "Delivering", dismissed: "Ignored", routed: "Destination unavailable" };
-
-function Detail({ card }) {
-  const state = card.event.state;
-  const msg = state === "routing"
-    ? "Delivery is in progress. This will update when it finishes."
-    : state === "dismissed"
-      ? "This event was ignored. Nothing was sent."
-      : "The session it went to is no longer available.";
-  return (
-    <div class="zi-decide">
-      <p class="zi-detail-p">{msg}</p>
-      <EventHead card={card} />
-    </div>
-  );
-}
-
 function decideTitle(card, step) {
-  if (!card) return "";
-  if (!card.pending) return DETAIL_TITLE[card.event.state] || "Event";
-  return step === "model" ? "Model & thinking" : "Send event to";
+  return card.pending && step === "model" ? "Model & thinking" : "Event details";
 }
 
-function DecideBody({ card, step, items, models, defaultModel, override, setOverride, setStep, onAct }) {
-  if (!card) return null;
-  if (!card.pending) return <Detail card={card} />;
-  if (step === "model") {
+function DecideBody({ card, step, items, models, defaultModel, override, setOverride, setStep, onAct, onOpenSession }) {
+  if (card.pending && step === "model") {
     return (
       <ModelStep
         card={card}
@@ -405,15 +470,20 @@ function DecideBody({ card, step, items, models, defaultModel, override, setOver
   }
   const sameSource = items.filter((c) => c.pending && c.event.source === card.event.source).length;
   return (
-    <Decide
-      card={card}
-      sameSource={sameSource}
-      models={models}
-      defaultModel={defaultModel}
-      override={override}
-      onChange={() => setStep("model")}
-      onAct={onAct}
-    />
+    <div class="zi-decide">
+      <EventHead card={card} onOpenSession={onOpenSession} />
+      {card.pending && (
+        <Decide
+          card={card}
+          sameSource={sameSource}
+          models={models}
+          defaultModel={defaultModel}
+          override={override}
+          onChange={() => setStep("model")}
+          onAct={onAct}
+        />
+      )}
+    </div>
   );
 }
 
@@ -455,10 +525,6 @@ export function InboxView({
   const dismiss = useSheetDismiss({ onClose: close });
 
   const open = (c) => {
-    if (!c.pending && c.event.state === "routed" && c.routedToAvailable) {
-      onOpenSession?.(c.event.routed_to);
-      return;
-    }
     setSelected(c.event.id);
     setStep("route");
     setOverride(null);
@@ -474,7 +540,7 @@ export function InboxView({
           : event))
           : kind === "ignore" ? onIgnore?.(event.id)
             : onIgnoreSource?.(event.source);
-    Promise.resolve(run).then(() => close()).catch(() => {});
+    return Promise.resolve(run).then(close);
   };
 
   const headBack = card && variant === "column"
@@ -518,6 +584,7 @@ export function InboxView({
           setOverride={setOverride}
           setStep={setStep}
           onAct={act}
+          onOpenSession={onOpenSession}
         />
       </div>
     );
@@ -572,6 +639,7 @@ export function InboxView({
                 setOverride={setOverride}
                 setStep={setStep}
                 onAct={act}
+                onOpenSession={onOpenSession}
               />
             </div>
           </div>

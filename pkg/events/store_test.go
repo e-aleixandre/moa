@@ -108,14 +108,14 @@ func TestMarkRoutedSettlesOnce(t *testing.T) {
 	if _, err := store.MarkRouting(ev.ID); err != nil {
 		t.Fatalf("MarkRouting: %v", err)
 	}
-	routed, err := store.MarkRouted(ev.ID, "sess-1")
+	routed, err := store.MarkRouted(ev.ID, "sess-1", "msg-1")
 	if err != nil {
 		t.Fatalf("MarkRouted: %v", err)
 	}
-	if routed.State != StateRouted || routed.RoutedTo != "sess-1" || routed.RoutedAt.IsZero() {
+	if routed.State != StateRouted || routed.RoutedTo != "sess-1" || routed.MessageID != "msg-1" || routed.RoutedAt.IsZero() {
 		t.Fatalf("MarkRouted produced %+v", routed)
 	}
-	if _, err := store.MarkRouted(ev.ID, "sess-2"); err != ErrSettled {
+	if _, err := store.MarkRouted(ev.ID, "sess-2", "msg-2"); err != ErrSettled {
 		t.Fatalf("second MarkRouted err = %v, want ErrSettled", err)
 	}
 	if _, err := store.MarkDismissed(ev.ID); err != ErrSettled {
@@ -304,7 +304,7 @@ func TestSetPendingReasonOnlyTouchesPendingEvents(t *testing.T) {
 	if _, err := store.MarkRouting(ev.ID); err != nil {
 		t.Fatalf("MarkRouting: %v", err)
 	}
-	if _, err := store.MarkRouted(ev.ID, "sess-1"); err != nil {
+	if _, err := store.MarkRouted(ev.ID, "sess-1", "msg-1"); err != nil {
 		t.Fatalf("MarkRouted: %v", err)
 	}
 	if _, err := store.SetPendingReason(ev.ID, PendingInbox); err != ErrNotFound {
@@ -327,7 +327,7 @@ func TestSetSuggestedOnlyTouchesPendingEvents(t *testing.T) {
 	if _, err := store.MarkRouting(ev.ID); err != nil {
 		t.Fatalf("MarkRouting: %v", err)
 	}
-	if _, err := store.MarkRouted(ev.ID, "sess-1"); err != nil {
+	if _, err := store.MarkRouted(ev.ID, "sess-1", "msg-1"); err != nil {
 		t.Fatalf("MarkRouted: %v", err)
 	}
 	if err := store.SetSuggested(ev.ID, "sess-2"); err != nil {
@@ -375,7 +375,7 @@ func TestDismissSourceOnlyTouchesPending(t *testing.T) {
 	if _, err := store.MarkRouting(routed.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.MarkRouted(routed.ID, "s1"); err != nil {
+	if _, err := store.MarkRouted(routed.ID, "s1", "m1"); err != nil {
 		t.Fatal(err)
 	}
 	n, err := store.DismissSource("ci")
@@ -387,5 +387,70 @@ func TestDismissSourceOnlyTouchesPending(t *testing.T) {
 	}
 	if got, _ := store.Get(routed.ID); got.State != StateRouted {
 		t.Fatalf("history was rewritten: %+v", got)
+	}
+}
+
+func TestMessageIDSurvivesReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.json")
+	store, err := NewStore(path)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	ev, _, err := store.Add(Event{Source: "ci", Title: "build failed"})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if _, err := store.MarkRouting(ev.ID); err != nil {
+		t.Fatalf("MarkRouting: %v", err)
+	}
+	if _, err := store.MarkRouted(ev.ID, "sess-1", "msg-1"); err != nil {
+		t.Fatalf("MarkRouted: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw[0]["message_id"] != "msg-1" {
+		t.Fatalf("stored message_id = %v, want msg-1", raw[0]["message_id"])
+	}
+	reopened, err := NewStore(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if got, _ := reopened.Get(ev.ID); got.MessageID != "msg-1" {
+		t.Fatalf("reopened MessageID = %q, want msg-1", got.MessageID)
+	}
+}
+
+// An events file written before message_id existed still loads, and a routed
+// event without it is not given an invented one.
+func TestOldEventsWithoutMessageIDLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.json")
+	old := `[{"id":"ev_old","source":"ci","project":"/p","title":"t","created":"2026-12-01T10:00:00Z","state":"routed","routed_to":"sess-1","routed_at":"2026-12-01T10:01:00Z"}]`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(path)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	ev, ok := store.Get("ev_old")
+	if !ok || ev.State != StateRouted || ev.RoutedTo != "sess-1" || ev.MessageID != "" {
+		t.Fatalf("old event = %+v, %v", ev, ok)
+	}
+	out, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(out, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := raw["message_id"]; present {
+		t.Fatalf("empty message_id is serialized: %s", out)
 	}
 }

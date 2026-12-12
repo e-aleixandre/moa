@@ -195,12 +195,12 @@ overflow stays in the inbox and a single push says the source is rate-limited.
 
 **When it waits, it says why.** An event left in the inbox records a
 `pending_reason` — `inbox`, `no_session`, `many_sessions`, `session_unavailable`,
-`session_busy`, `rate_limited` or `owner_unavailable` — so the row explains
+`session_busy`, `delivery_failed`, `rate_limited` or `owner_unavailable` — so the row explains
 itself instead of leaving you to guess whether the project had no session or
 too many. Those are stable API tokens; the web client turns them into readable
 copy.
 
-**Deciding by hand** is yours: `GET /api/events`,
+**Deciding by hand** is yours: `GET /api/events`, `GET /api/events/{id}`,
 `POST /api/events/{id}/route` (`{session_id}`, `{owner_id}` or
 `{new:true, model, thinking}`),
 `POST /api/events/{id}/dismiss`, and `POST /api/events/dismiss` (`{source}`) sit
@@ -217,11 +217,12 @@ answers `409` and leaves the event in the inbox. Delivery claims
 the event (`new` → `routing`) before sending, so two concurrent decisions cannot
 deliver it twice.
 
-The **Events** view (formerly Inbox) keeps settled events as read-only details:
-an ignored event says **Ignored**, a delivery in progress says **Delivering**,
-and a routed event
-whose destination session is no longer available says so alongside its source,
-arrival time and payload. Only events still in state `new` can be routed again.
+In **Events** (formerly Inbox), select a row to read the full event. The list
+flags previews with `has_more`; the detail endpoint returns the full stored
+body and payload. A routed event names the destination `session_id` (also
+`routed_to`), including for owners. **Go to message** opens the conversation
+at `message_id`; older deliveries without one offer **Open session** instead.
+If the destination has gone away, the event is still readable.
 This is separate from [For you](./serve.md#for-you), which collects questions,
 news and task requests. The rename does not change the `inbox` routing token,
 `pending_reason` values or `/api/events` routes.
