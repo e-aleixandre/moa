@@ -5,6 +5,84 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.51.0] - 2026-12-12
+
+### Added
+
+- **Pick up where you left off.** Conversations remember how far you read
+  across devices and mark the first unread reply. Choose **Summarize** for
+  an on-demand summary of what you missed. Each line takes you to the
+  message it cites.
+- **Search messages.** Use `Cmd/Ctrl+F` in a conversation to search the
+  full transcript, including messages from before compaction, or look under
+  **Messages** in the command palette to search across projects. A match
+  opens right in the conversation. Scroll in either direction without losing
+  your place as new replies arrive, or choose **Latest** to catch up.
+- **Remote MCP control.** Connect an MCP client to act as you: read and
+  steer sessions, manage tasks and books, answer questions (including those
+  that require a tap) and grant or deny permissions. A client can decline a
+  password request but cannot fill it. The opt-in server runs on a separate
+  listener and supports OAuth 2.1 and personal tokens. Messages name the
+  client that sent them, and you can review calls and revoke connections in
+  **Settings**. See [Remote MCP control](docs/automation.md#remote-mcp-control).
+- **Watches and webhooks.** A remote client can ask moa to send an HTTPS
+  alert when a session finishes, fails or needs input, when something shows
+  up in **For you**, or when a task gets a comment or is completed. Webhooks
+  support moa, GitHub and Standard Webhooks signatures or a bearer token.
+- **ACP agents as providers.** Add a coding agent that speaks the Agent
+  Client Protocol over stdio to `acp_agents` in the global configuration.
+  Its models appear in the picker for sessions and owners. The agent keeps
+  its own tools and history and gets access to moa's session tools over MCP.
+  See [ACP agents](docs/configuration.md#acp-agents).
+- **GPT-6.3 Astra** with Fast mode. The `astra` alias now selects it;
+  `gpt-6.2-astra` stays available by ID.
+- **Separate conversations between the same two owners.** Give a topic a
+  subject to start a new thread with its own turn limit. Owners can reply
+  in a specific thread, and you can follow or stop each one separately.
+- **Context and quota reporting.** Owners and parent sessions can see how
+  large a session or subagent's context is and whether its cache is warm
+  before deciding to resume it. The owner's `sessions` tool also shows
+  cached provider quotas and can request a breakdown with `quotas`.
+
+### Changed
+
+- **Calls with an owner** start with more of the project's decisions and
+  recent reports. The owner can look up open sessions and past conversations
+  during the call. You can answer any of the owner's open ordinary questions
+  by voice, not just the oldest. The minutes now include the reasons behind
+  decisions and flag unanswered requests for information.
+- **Desktop and phone** share a graphite palette and locally hosted fonts,
+  with clearer distinctions between speakers, tool output and code. Filter
+  **Events** by source and the view remembers your selection when you return.
+- **Settings** groups accounts, quotas and reset times by provider. On the
+  phone, swiping back from a settings page returns you to the list without
+  revealing the conversation underneath.
+- The iOS microphone prompt now mentions voice calls as well as voice
+  messages. The [mobile guide](docs/mobile.md) links to the App Store.
+
+### Fixed
+
+- A final message between owners now wakes the recipient without counting
+  against the thread's turn limit. Task notices, handoffs and scheduled runs
+  can wake closed sessions even when the external automation limit is full.
+- **ACP sessions** reopen with the saved model and keep replies to queued
+  messages separate. **Compact** and **Start fresh** now handle a context
+  that begins with a folded group of messages.
+- **Pruning** preserves your answers to `ask_user`, and history search
+  recognizes answers to asynchronous questions.
+- Stopping while moa waits to repair a stream keeps the partial reply just
+  once. The OpenAI provider no longer retries `insufficient_quota` responses.
+- Sidebar menus stay above neighboring rows, and system reminders appear as
+  **System** messages without the XML tags.
+
+### Security
+
+- Remote MCP sign-in asks you to check the app and its return address after
+  entering the code, before you approve the connection. Revoking a client
+  cancels its calls in progress and removes its watches and webhooks.
+- Updated Go to 1.26.12, `golang.org/x/net` to 0.64.0 and `pion/dtls` to
+  3.1.14 to address security advisories.
+
 ## [0.50.0] - 2026-12-09
 
 ### Added
