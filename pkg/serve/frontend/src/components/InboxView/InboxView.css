@@ -286,26 +286,41 @@
 
 /* ── The decision ────────────────────────────────────────────────────── */
 .zi-decide { padding: 0 8px 16px; }
-.zi-ev { display: flex; flex-direction: column; gap: 2px; padding: 4px 12px 8px; }
-.zi-ev-from { color: var(--zl-t3); }
-.zi-ev-title { font-size: var(--zl-fs-title); font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; color: var(--zl-t1); overflow-wrap: anywhere; }
-.zi-ev-reason { font-size: var(--zl-fs-meta); line-height: 16px; color: var(--zl-t3); }
+.zi-actions { min-width: 0; padding: 0; margin: 0; border: 0; }
+.zi-ev { display: flex; flex-direction: column; gap: 8px; padding: 24px 12px 12px; overflow-wrap: anywhere; }
+.zi-ev-from { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: var(--zl-t2); }
+.zi-ev-from span:first-child { font-weight: 500; }
+.zi-ev-title { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; letter-spacing: -0.02em; color: var(--zl-t1); }
+.zi-ev-label, .zi-ev-meta { font-size: var(--zl-fs-meta); line-height: 1.5; color: var(--zl-t3); }
+.zi-ev-reason { color: var(--zl-t2); margin-top: 6px; }
+.zi-delivery {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 16px 0 8px;
+  border-top: 1px solid var(--zl-line);
+}
+.zi-delivery > div { flex: 1 1 120px; }
+.zi-delivery .zi-btn { flex: none; }
 .zi-payload {
-  margin: 8px 0 0;
-  max-height: 128px;
-  padding: 8px 10px;
-  overflow: auto;
-  border-radius: var(--zl-r-sm);
-  background: var(--zl-canvas);
-  box-shadow: var(--zl-rim);
+  margin: 8px 0;
+  padding: 16px;
+  border-radius: var(--zl-r-md);
+  background: var(--zl-raised);
   color: var(--zl-t2);
-  line-height: 1.5;
+  font: 13px/1.6 var(--mono);
+  letter-spacing: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  scrollbar-width: thin;
-  scrollbar-color: var(--zl-line-2) transparent;
+  user-select: text;
 }
-.zi-detail-p { margin: 4px 12px 8px; line-height: 1.5; color: var(--zl-t2); }
+.zi-sheet .zi-ev { padding-top: 8px; }
+.zi-sheet .zi-ev-title { font-size: 19px; }
+.zi-sheet .zi-payload { padding: 12px; }
+.zi-sheet-body { overscroll-behavior: contain; }
 
 .zi-dests { display: flex; flex-direction: column; border-radius: var(--zl-r-md); background: var(--zl-raised); box-shadow: var(--zl-rim); overflow: hidden; }
 .zi-dests .zi-quiet { margin: 12px; }

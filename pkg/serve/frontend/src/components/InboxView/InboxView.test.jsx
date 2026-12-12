@@ -99,7 +99,7 @@ function byClasses(nodes, ...need) {
 }
 
 // useState call order under the vnode walk:
-//   0 selected · 1 step · 2 override · 3 models · 4 defaultModel · 5 source
+//   0 selected · 1 step · 2 override · 3 models · 4 defaultModel · 5 source · 6 dragging · 7 detail
 function render(states, props = {}) {
   calls = 0;
   setters.length = 0;
@@ -325,4 +325,53 @@ test("the source filter covers waiting and settled, without hiding new sources a
   const refreshed = render({ 5: EVENT.source }, { cards: [other] });
   expect(byClass(refreshed, "zi-source")).toHaveLength(0);
   expect(text(refreshed)).toContain("Build failed");
+});
+
+for (const variant of ["column", "sheet"]) {
+  test(`${variant}: a routed row opens the full event before an explicit message jump`, () => {
+    const onOpenSession = mock(() => {});
+    const event = {
+      ...EVENT, state: "routed", session_id: "s1", message_id: "m1",
+      created: "2026-10-17T09:08:07Z", has_more: true, body: "preview",
+    };
+    const card = { ...SETTLED_CARD, event, routedToTitle: "Checkout", routedToAvailable: true };
+    const props = { cards: [card], variant, onOpenSession };
+    byClass(render({}, props), "zi-row")[0].props.onClick();
+    expect(setters[0]).toHaveBeenCalledWith(event.id);
+    expect(onOpenSession).not.toHaveBeenCalled();
+
+    const full = { body: "line\n".repeat(4100) + "last line", payload: { path: "<script>" } };
+    const detail = render({ ...OPEN, 7: full }, props);
+    expect(byClass(detail, "zi-payload").map(text)).toEqual([full.body, JSON.stringify(full.payload, null, 2)]);
+    expect(detail.find((n) => n.type === "time").props.dateTime).toBe("2026-10-17T09:08:07.000Z");
+    expect(text(byClass(detail, "zi-delivery"))).toContain("Checkout");
+    const jump = byClass(detail, "zi-btn").find((n) => text(n).trim() === "Go to message");
+    jump.props.onClick();
+    expect(onOpenSession).toHaveBeenCalledWith("s1", "m1");
+  });
+
+  test(`${variant}: old deliveries offer Open session without inventing a message`, () => {
+    const onOpenSession = mock(() => {});
+    const card = { ...settledCard("routed"), routedToAvailable: true, routedToTitle: "Recovered" };
+    const detail = render(OPEN, { cards: [card], variant, onOpenSession });
+    expect(text(detail)).not.toContain("Go to message");
+    byClass(detail, "zi-btn").find((n) => text(n).trim() === "Open session").props.onClick();
+    expect(onOpenSession).toHaveBeenCalledWith(card.event.routed_to, undefined);
+  });
+}
+
+test("a queued event cannot jump until its message reaches history", () => {
+  const card = { ...settledCard("routed"), routedToAvailable: true };
+  card.event = { ...card.event, queued: true, message_id: "m1" };
+  const detail = render(OPEN, { cards: [card] });
+  expect(text(detail)).toContain("Queued");
+  expect(byClass(detail, "zi-btn")[0].props.disabled).toBe(true);
+});
+
+test("ignoring a failed delivery takes precedence over a stale pending reason", () => {
+  const card = settledCard("dismissed");
+  card.event.pending_reason = "delivery_failed";
+  const detail = render(OPEN, { cards: [card] });
+  expect(text(detail)).toContain("Ignored");
+  expect(text(detail)).not.toContain("Failed");
 });

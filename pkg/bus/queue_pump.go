@@ -195,8 +195,11 @@ func launchQueuedSteers(sctx *SessionContext, items []core.SteerItem) {
 	// reconnecting client snapshots history without the item while its sequence
 	// cut already covers the event — the steer would vanish until a reload.
 	msgIDs := make([]string, len(items))
-	for i := range items {
-		msgIDs[i] = core.NewMsgID()
+	for i, it := range items {
+		msgIDs[i] = it.MsgID
+		if msgIDs[i] == "" {
+			msgIDs[i] = core.NewMsgID()
+		}
 	}
 	announce := func(messages []core.AgentMessage) {
 		gen := sctx.RunGenAtomic.Load()

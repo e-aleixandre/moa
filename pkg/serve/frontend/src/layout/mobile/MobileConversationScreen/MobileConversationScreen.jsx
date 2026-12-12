@@ -15,7 +15,7 @@ import { callOwner } from "../../../data/voice-call-session.js";
 import { openPalette } from "../../../data/palette.js";
 import { openPersistedSubagent, openBashJob, closeSession, deleteSession, resumeSession, rewindToMessage, stopRun } from "../../../data/session-actions.js";
 import { addToast } from "../../../data/notifications.js";
-import { dismissEvent, dismissSource, inboxPendingCount, openInbox, retryEvents, routeEvent, routeEventToNewSession, routeEventToOwner } from "../../../data/events.js";
+import { dismissEvent, dismissSource, inboxPendingCount, openEventSession, openInbox, retryEvents, routeEvent, routeEventToNewSession, routeEventToOwner } from "../../../data/events.js";
 import { pendingPromptsTail } from "../../Stream/pending-prompts.jsx";
 import { PermissionPrompt, McpBanner, GlobalSettings } from "../../../components/index.js";
 import { SessionRow } from "../../../components/SessionRow/SessionRow.jsx";
@@ -591,13 +591,13 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
         <MobileInboxView
           cards={chrome.inbox}
           health={chrome.inboxHealth}
-          onRetry={() => { retryEvents().catch(() => {}); }}
-          onSend={(id, sessionId) => { routeEvent(id, sessionId).catch(() => {}); }}
-          onSendOwner={(id, ownerId) => { routeEventToOwner(id, ownerId).catch(() => {}); }}
-          onNewSession={(id, spec) => { routeEventToNewSession(id, spec).catch(() => {}); }}
-          onIgnore={(id) => { dismissEvent(id).catch(() => {}); }}
-          onIgnoreSource={(source) => { dismissSource(source).catch(() => {}); }}
-          onOpenSession={(id) => { openSession(id); }}
+          onRetry={retryEvents}
+          onSend={routeEvent}
+          onSendOwner={routeEventToOwner}
+          onNewSession={routeEventToNewSession}
+          onIgnore={dismissEvent}
+          onIgnoreSource={dismissSource}
+          onOpenSession={openEventSession}
         />
       )}
       {tasksOpen && !chrome.inboxOpen && <MobileTasksView onBack={closeTasksView} />}

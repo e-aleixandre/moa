@@ -1,6 +1,5 @@
 import { InboxView } from "./InboxView.jsx";
-import { openSession } from "../../data/tile-actions.js";
-import { dismissEvent, dismissSource, retryEvents, routeEvent, routeEventToNewSession, routeEventToOwner } from "../../data/events.js";
+import { dismissEvent, dismissSource, openEventSession, retryEvents, routeEvent, routeEventToNewSession, routeEventToOwner } from "../../data/events.js";
 import "./EventsScreen.css";
 
 // EventsScreen — the desktop's Events place: the main area, like For you and
@@ -14,13 +13,13 @@ export function EventsScreen({ cards, health }) {
         className="ev-col"
         cards={cards}
         health={health}
-        onRetry={() => { retryEvents().catch(() => {}); }}
-        onSend={(id, sessionId) => { routeEvent(id, sessionId).catch(() => {}); }}
-        onSendOwner={(id, ownerId) => { routeEventToOwner(id, ownerId).catch(() => {}); }}
-        onNewSession={(id, spec) => { routeEventToNewSession(id, spec).catch(() => {}); }}
-        onIgnore={(id) => { dismissEvent(id).catch(() => {}); }}
-        onIgnoreSource={(source) => { dismissSource(source).catch(() => {}); }}
-        onOpenSession={(id) => { openSession(id); }}
+        onRetry={retryEvents}
+        onSend={routeEvent}
+        onSendOwner={routeEventToOwner}
+        onNewSession={routeEventToNewSession}
+        onIgnore={dismissEvent}
+        onIgnoreSource={dismissSource}
+        onOpenSession={openEventSession}
       />
     </main>
   );

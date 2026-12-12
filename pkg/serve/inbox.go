@@ -103,21 +103,67 @@ func (m *Manager) eventSource(name string) (core.EventSourceConfig, bool) {
 	return cfg.Events.Source(name)
 }
 
-// handleListEvents serves the inbox history: pending, routed and dismissed.
+// Keep routed_to for existing clients. session_id and message_id address
+// the transcript in the same terms as a message search result.
+type inboxEvent struct {
+	events.Event
+	SessionID string `json:"session_id,omitempty"`
+	HasMore   bool   `json:"has_more,omitempty"`
+	Queued    bool   `json:"queued,omitempty"`
+}
+
+func (m *Manager) eventResponse(ev events.Event) inboxEvent {
+	item := inboxEvent{Event: ev, SessionID: ev.RoutedTo}
+	// Routing settles on acceptance, but a steer waiting behind a running
+	// turn is not a history anchor yet. The next poll enables the jump.
+	if ev.MessageID != "" {
+		if sess, ok := m.Get(ev.RoutedTo); ok {
+			pending, _ := bus.QueryTyped[bus.GetPendingSteers, []core.SteerItem](sess.runtime.Bus, bus.GetPendingSteers{})
+			for _, steer := range pending {
+				if steer.MsgID == ev.MessageID {
+					item.Queued = true
+					break
+				}
+			}
+		}
+	}
+	return item
+}
+
+// The list is polled even when Events is closed. Keep previews bounded.
 func handleListEvents(mgr *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if mgr.events == nil {
-			writeJSONConditional(w, r, []events.Event{})
-			return
-		}
-		list := mgr.events.List("")
-		for i := range list {
-			if len(list[i].Body) > 2<<10 {
-				list[i].Body = list[i].Body[:2<<10]
+		list := []inboxEvent{}
+		if mgr.events != nil {
+			for _, ev := range mgr.events.List("") {
+				item := mgr.eventResponse(ev)
+				item.HasMore = len(item.Payload) > 0
+				item.Payload = nil
+				if len(item.Body) > 2<<10 {
+					item.Body = item.Body[:2<<10]
+					item.HasMore = true
+				}
+				list = append(list, item)
 			}
-			list[i].Payload = nil
 		}
 		writeJSONConditional(w, r, list)
+	}
+}
+
+func handleGetEvent(mgr *Manager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if mgr.events == nil {
+			writeEventError(w, ErrEventsUnavailable)
+			return
+		}
+		// Only the transcript is truncated. The store retains the original,
+		// so neither a request ID nor an event-bodies symlink is a read path.
+		ev, ok := mgr.events.Get(r.PathValue("id"))
+		if !ok {
+			writeEventError(w, events.ErrNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, mgr.eventResponse(ev))
 	}
 }
 
@@ -154,7 +200,7 @@ func handleRouteEvent(mgr *Manager) http.HandlerFunc {
 			writeEventError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, ev)
+		writeJSON(w, http.StatusOK, mgr.eventResponse(ev))
 	}
 }
 
@@ -169,7 +215,7 @@ func handleDismissEvent(mgr *Manager) http.HandlerFunc {
 			writeEventError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, ev)
+		writeJSON(w, http.StatusOK, mgr.eventResponse(ev))
 	}
 }
 
@@ -268,7 +314,7 @@ func (m *Manager) IngestHook(name string, src core.EventSourceConfig, raw []byte
 	if routeErr != nil {
 		slog.Warn("wake-on-event: auto-routing failed; the event stays in the inbox",
 			"event", ev.ID, "error", routeErr)
-		ev, _ = m.events.Get(ev.ID)
+		ev = m.notePending(ev.ID, events.PendingDeliveryFailed)
 		m.notifyEvent(ev)
 		return ev, created, nil
 	}
@@ -584,14 +630,15 @@ func (m *Manager) routeEventToOwner(ev events.Event, sessionID string, run bool)
 			return events.Event{}, err
 		}
 	}
-	if err := m.deliverEvent(sessionID, claimed, run); err != nil {
+	msgID, err := m.deliverEvent(sessionID, claimed, run)
+	if err != nil {
 		m.releaseRouting(ev.ID)
 		if errors.Is(err, errEventSessionBusy) {
 			return m.notePending(ev.ID, events.PendingSessionBusy), nil
 		}
 		return events.Event{}, err
 	}
-	return m.events.MarkRouted(ev.ID, sessionID)
+	return m.events.MarkRouted(ev.ID, sessionID, msgID)
 }
 
 // run tells delivery whether to start a turn. It is the source's autorun for an
@@ -608,14 +655,15 @@ func (m *Manager) deliverAndSettle(ev events.Event, sessionID string, run bool) 
 			return events.Event{}, err
 		}
 	}
-	if err := m.deliverEvent(sessionID, ev, run); err != nil {
+	msgID, err := m.deliverEvent(sessionID, ev, run)
+	if err != nil {
 		m.releaseRouting(ev.ID)
 		if errors.Is(err, errEventSessionBusy) {
 			return m.notePending(ev.ID, events.PendingSessionBusy), nil
 		}
 		return events.Event{}, err
 	}
-	settled, err := m.events.MarkRouted(ev.ID, sessionID)
+	settled, err := m.events.MarkRouted(ev.ID, sessionID, msgID)
 	if err != nil {
 		slog.Error("wake-on-event: event delivered but could not be marked routed; not re-delivering",
 			"event", ev.ID, "session", sessionID, "error", err)
@@ -632,14 +680,22 @@ func (m *Manager) releaseRouting(id string) {
 
 // deliverEvent puts the event in the session transcript. Idle+autorun starts a
 // turn; idle+!autorun only appends; busy/queued + !autorun leaves the event
-// in the inbox.
-func (m *Manager) deliverEvent(sessionID string, ev events.Event, autorun bool) error {
+// in the inbox. It returns the ID of the transcript message the event became:
+// minted here so it holds whichever rail takes it, even a steer the queue
+// delivers after this returns.
+func (m *Manager) deliverEvent(sessionID string, ev events.Event, autorun bool) (string, error) {
+	var msgID string
 	_, err := m.injectEvent(sessionID, eventInjection{
-		Text:    func() string { return m.eventMessage(ev) },
-		Custom:  func(steer bool) map[string]any { return eventCustom(ev, autorun, steer) },
-		Autorun: autorun,
+		Text:          func() string { return m.eventMessage(ev) },
+		Custom:        func(steer bool) map[string]any { return eventCustom(ev, autorun, steer) },
+		Autorun:       autorun,
+		MsgID:         core.NewMsgID(),
+		AcceptedMsgID: &msgID,
 	})
-	return err
+	if err != nil {
+		return "", err
+	}
+	return msgID, nil
 }
 
 // eventInjection is one event-like message for a session: an inbox event or a
@@ -651,6 +707,12 @@ type eventInjection struct {
 	Autorun bool
 	// SteerID names the steer when the message has to queue; "" mints one.
 	SteerID string
+	// MsgID, when set, is the ID the transcript message lands under on every
+	// rail (append, prompt, steer). Only inbox events set it.
+	MsgID string
+	// AcceptedMsgID, when non-nil, receives the ID the message landed (or will
+	// land, for a queued steer) under.
+	AcceptedMsgID *string
 	// RefuseQuestion refuses a session blocked on a permission prompt or an
 	// ask_user question instead of queueing behind the owner's answer.
 	RefuseQuestion bool
@@ -736,12 +798,13 @@ func (m *Manager) injectEvent(sessionID string, in eventInjection) (steered bool
 		if id == "" {
 			id = core.NewSteerID()
 		}
-		err := sess.runtime.Bus.Execute(bus.SteerAgent{ID: id, Text: text, Custom: custom, RefuseQuestion: in.RefuseQuestion})
+		err := sess.runtime.Bus.Execute(bus.SteerAgent{ID: id, Text: text, Custom: custom, MsgID: in.MsgID, RefuseQuestion: in.RefuseQuestion})
 		if errors.Is(err, bus.ErrSessionQuestion) {
 			return false, errEventSessionQuestion
 		}
 		if err == nil {
 			sess.sendGeneration.Add(1)
+			in.accept(in.MsgID)
 		}
 		return true, err
 	}
@@ -757,10 +820,14 @@ func (m *Manager) injectEvent(sessionID string, in eventInjection) (steered bool
 			// A retry of this admission is the same message.
 			msg.MsgID = "msg_" + id
 		}
+		if in.MsgID != "" {
+			msg.MsgID = in.MsgID
+		}
 		msg.EnsureMsgID()
 		if err := sess.runtime.Bus.Execute(bus.AppendToConversation{SessionID: sess.ID, Message: msg}); err != nil {
 			return false, err
 		}
+		in.accept(msg.MsgID)
 		var published []core.AgentMessage
 		if isAdmissionReceipt(custom) {
 			published = []core.AgentMessage{msg}
@@ -776,15 +843,28 @@ func (m *Manager) injectEvent(sessionID string, in eventInjection) (steered bool
 	}
 	// A queue that appeared since the check turns the prompt into a steer;
 	// AcceptedSteerID says so.
-	var acceptedSteer string
-	err = sess.runtime.Bus.Execute(bus.SendPrompt{Text: text, Custom: custom, SteerID: in.SteerID, AcceptedSteerID: &acceptedSteer, RefuseQuestion: in.RefuseQuestion})
+	var acceptedSteer, acceptedMsg string
+	err = sess.runtime.Bus.Execute(bus.SendPrompt{Text: text, Custom: custom, MsgID: in.MsgID, AcceptedMsgID: &acceptedMsg, SteerID: in.SteerID, AcceptedSteerID: &acceptedSteer, RefuseQuestion: in.RefuseQuestion})
 	if errors.Is(err, bus.ErrSessionQuestion) {
 		return false, errEventSessionQuestion
 	}
 	if err == nil {
 		sess.sendGeneration.Add(1)
+		// A prompt converted into a queued steer keeps the requested ID; a
+		// direct run reports the one it claimed.
+		if acceptedSteer != "" {
+			in.accept(in.MsgID)
+		} else {
+			in.accept(acceptedMsg)
+		}
 	}
 	return acceptedSteer != "", err
+}
+
+func (in eventInjection) accept(msgID string) {
+	if in.AcceptedMsgID != nil {
+		*in.AcceptedMsgID = msgID
+	}
 }
 
 func eventCustom(ev events.Event, autorun, steer bool) map[string]any {
