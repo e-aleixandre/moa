@@ -59,13 +59,42 @@ test("Shift+Enter does not run", () => {
   expect(calls).toHaveLength(0);
 });
 
-test("a dictated transcript switches to Ask, fills it and does not run", () => {
+test("one prompt, no segmented modes, and touch never focuses the textarea, even on a proposal", async () => {
+  const original = globalThis.matchMedia;
+  const focus = mock(() => {});
+  const create = document.createElementNS;
+  document.createElementNS = (...args) => Object.assign(create(...args), { focus });
+  globalThis.matchMedia = (query) => ({ matches: !query.includes("fine") });
+  try {
+    q = createQuickShell({ post: async () => ({ pending: "mkdir foo" }) });
+    mount();
+    await act(() => voiceOptions.onTranscript("create foo"));
+    const fields = byClass(root, "field-input");
+    expect(fields).toHaveLength(1);
+    expect(fields[0].getAttribute("autofocus")).toBeNull();
+    expect(focus).not.toHaveBeenCalled();
+    expect(byClass(root, "field-leading")[0].textContent).toBe("$");
+    expect(byClass(root, "segmented-item")).toHaveLength(0);
+    expect(root.textContent).not.toMatch(/Command|Ask/);
+    expect(byClass(root, "qs-go")[0].textContent).toBe("Run");
+  } finally { globalThis.matchMedia = original; }
+});
+
+test("mic submits natural automatically, Run appends a direct command to the same log", async () => {
+  q = createQuickShell({ post: async (body) => {
+    calls.push(body);
+    return { steps: [{ command: body.text, stdout: body.text === "ls" ? "dev" : "Mem: 10G", exitCode: 0 }] };
+  } });
   mount();
-  act(() => q.setDraft("git status"));
-  act(() => voiceOptions.onTranscript("show the log"));
-  expect(q.get().mode).toBe("natural");
-  expect(val(byClass(root, "field-input")[0])).toBe("show the log");
-  expect(calls).toHaveLength(0);
+  await act(() => voiceOptions.onTranscript("free -h"));
+  expect(calls).toEqual([{ cwd: "", mode: "natural", text: "free -h" }]);
+  const log = byClass(root, "qs-log")[0];
+  act(() => q.setDraft("ls"));
+  await act(async () => byClass(root, "qs-form")[0].dispatch("submit"));
+  expect(calls[1]).toEqual({ cwd: "", mode: "command", text: "ls" });
+  expect(byClass(log, "qs-cmd").map((el) => el.textContent)).toEqual(["~ $ free -h", "~ $ ls"]);
+  expect(byClass(log, "qs-out").map((el) => el.textContent)).toEqual(["Mem: 10G", "dev"]);
+  expect(log.textContent).not.toContain("exit 0");
 });
 
 test("the mic is offered only when transcription is available", () => {
@@ -80,7 +109,7 @@ test("the mic is offered only when transcription is available", () => {
 test("a proposed multi-line command is fully visible in an editable field and its note says so", async () => {
   q = createQuickShell({ post: async () => ({ cwd: "", steps: [], pending: "ls\nrm x" }) });
   mount();
-  act(() => { q.setMode("natural"); q.setDraft("tidy"); });
+  act(() => q.setDraft("tidy"));
   await act(() => q.submit());
   const field = byClass(root, "field-input")[0];
   expect(field.nodeName).toBe("textarea");
@@ -112,7 +141,7 @@ test("reset returns to home with an empty transcript", async () => {
 test("in direct mode the command is printed once, by its step", async () => {
   q = createQuickShell({ post: async () => ({ cwd: "", steps: [{ command: "uniq-cmd", stdout: "", stderr: "", exitCode: 0 }] }) });
   mount();
-  q.setDraft("uniq-cmd");
+  q.setDraft("$ uniq-cmd");
   await act(() => q.submit());
   expect(root.textContent.split("uniq-cmd").length - 1).toBe(1);
 });
@@ -123,9 +152,9 @@ test("the next Enter confirms an editable pending command, never the natural req
     return body.mode === "natural" ? { steps: [], pending: "mkdir foo" } : { steps: [] };
   } });
   mount();
-  act(() => q.insertTranscript("create foo"));
+  await act(() => voiceOptions.onTranscript("create foo"));
   const field = byClass(root, "field-input")[0];
-  await act(async () => { key(field, { key: "Enter" }); });
+  await act(async () => { key(field, { key: "Enter", repeat: true }); });
   expect(val(field)).toBe("mkdir foo");
   expect(calls).toHaveLength(1);
   act(() => q.setDraft("mkdir bar"));

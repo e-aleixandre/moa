@@ -14,11 +14,11 @@ function shell(reply, opts) {
   const q = createQuickShell({ post, ...opts });
   return { q, calls };
 }
-const type = (q, text, mode) => { if (mode) q.setMode(mode); q.setDraft(text); };
+const type = (q, text) => q.setDraft(text);
 
-test("a fresh sheet is home, empty, in direct mode", () => {
+test("a fresh sheet is home with one empty prompt", () => {
   const { q } = shell({});
-  expect(q.get()).toMatchObject({ cwd: "", mode: "command", entries: [], history: [], busy: false });
+  expect(q.get()).toMatchObject({ cwd: "", draft: "", entries: [], history: [], busy: false });
   expect(cwdLabel("")).toBe("~");
   expect(cwdLabel("/srv")).toBe("/srv");
 });
@@ -31,7 +31,7 @@ test("a direct command posts cwd/mode/text and shows steps and the new cwd", asy
   const s = q.get();
   expect(s.cwd).toBe("/tmp");
   expect(s.busy).toBe(false);
-  expect(s.drafts.command).toBe("");
+  expect(s.draft).toBe("");
   expect(s.entries[0].steps[0]).toEqual({ command: "pwd", stdout: "/tmp\n", stderr: "w", exitCode: 2, timedOut: true, truncated: true });
   type(q, "ls");
   await q.submit();
@@ -40,7 +40,7 @@ test("a direct command posts cwd/mode/text and shows steps and the new cwd", asy
 
 test("natural mode sends the text and shows several steps", async () => {
   const { q, calls } = shell({ cwd: "", steps: [step(), step({ command: "ls" })] });
-  type(q, "what is here", "natural");
+  type(q, "what is here");
   await q.submit();
   expect(calls[0].body).toEqual({ cwd: "", mode: "natural", text: "what is here" });
   expect(q.get().entries[0].steps).toHaveLength(2);
@@ -61,7 +61,7 @@ test("a failed request keeps the text for a retry", async () => {
   type(q, "ls");
   await q.submit();
   expect(q.get().entries[0].error).toBe("boom");
-  expect(q.get().drafts.command).toBe("ls");
+  expect(q.get().draft).toBe("ls");
   expect(q.get().busy).toBe(false);
 });
 
@@ -79,63 +79,113 @@ test("postQuickShell keeps steps of a refused request and surfaces plain errors"
 
 test("pending fills the direct field, and only the next explicit submit runs it", async () => {
   const { q, calls } = shell({ cwd: "", steps: [], pending: "rm -rf build" });
-  type(q, "clean up", "natural");
+  type(q, "clean up");
   await q.submit();
   const s = q.get();
   expect(calls).toHaveLength(1);
-  expect(s.mode).toBe("command");
-  expect(s.drafts.command).toBe("rm -rf build");
-  expect(s.note).toContain("Review");
+  expect(s.pending).toBe("rm -rf build");
+  expect(s.draft).toBe("rm -rf build");
+
   await q.submit();
   expect(calls).toHaveLength(2);
   expect(calls[1].body).toEqual({ cwd: "", mode: "command", text: "rm -rf build" });
 });
 
-test("a multi-line pending command says so", async () => {
+test("preserve all lines of a pending proposal", async () => {
   const { q } = shell({ cwd: "", steps: [], pending: "ls\nrm x" });
-  type(q, "go", "natural");
+  type(q, "do this");
   await q.submit();
-  expect(q.get().note).toContain("2 lines");
-  expect(q.get().drafts.command).toBe("ls\nrm x");
+  expect(q.get().pending).toBe("ls\nrm x");
+  expect(q.get().draft).toBe("ls\nrm x");
 });
 
-test("a transcript always goes to Ask, never runs and never touches the direct field", async () => {
-  const { q, calls } = shell({});
+test("dictation always submits independently as natural, even literal-looking speech", async () => {
+  const { q, calls } = shell({ steps: [step()] });
   type(q, "git status");
-  q.insertTranscript(" list the files ");
-  q.insertTranscript("please");
-  const s = q.get();
-  expect(s.mode).toBe("natural");
-  expect(s.drafts.natural).toBe("list the files please");
-  expect(s.drafts.command).toBe("git status");
-  expect(calls).toHaveLength(0);
-  q.insertTranscript("   ");
-  expect(q.get().drafts.natural).toBe("list the files please");
+  for (const text of ["ls", "mkdir foo", "$ rm tmp", "show files"]) {
+    await q.submitVoice(` ${text} `);
+    expect(calls.at(-1).body).toEqual({ mode: "natural", cwd: "", text });
+  }
+  await q.submitVoice("  ");
+  expect(calls).toHaveLength(4);
+  expect(q.get()).toMatchObject({ draft: "git status", history: [] });
+});
+
+test("a failed or cancelled voice request cannot turn speech into a command", async () => {
+  const { q, calls } = shell(() => { throw new Error("offline"); });
+  await q.submitVoice("rm foo");
+  await q.submit();
+  expect(calls).toHaveLength(1);
+  expect(q.get().draft).toBe("");
+  const slow = shell((_body, signal) => new Promise((_res, reject) => signal.addEventListener("abort", reject)));
+  const request = slow.q.submitVoice("rm foo");
+  slow.q.stop();
+  await request;
+  expect(slow.q.get().draft).toBe("");
+});
+
+test("keyboard recognizes commands, defaults ambiguous prose to natural and supports explicit prefixes", async () => {
+  const { q, calls } = shell({ steps: [] });
+  for (const text of ["ls -la", "free -h", "git status", "mkdir -p ~/dev/foo", "df -h", "cd ~/dev", "./custom -v", "ls | wc -l"]) {
+    type(q, text); await q.submit();
+    expect(calls.at(-1).body).toEqual({ mode: "command", cwd: "", text });
+  }
+  for (const text of [
+    "cuánta RAM queda", "crea ~/dev/foo", "borra foo; luego sal", "show disk usage", "what's in /tmp?",
+    "free up disk space", "make a directory", "find large files", "go home", "which files?",
+    "touch the file named report", "git status please", "rm all files",
+  ]) {
+    type(q, text); await q.submit();
+    expect(calls.at(-1).body).toEqual({ mode: "natural", cwd: "", text });
+  }
+  type(q, "? git status"); await q.submit();
+  expect(calls.at(-1).body).toMatchObject({ mode: "natural", text: "git status" });
+  type(q, "$ custom foo"); await q.submit();
+  expect(calls.at(-1).body).toMatchObject({ mode: "command", text: "custom foo" });
+  q.recall(-1);
+  await q.submit();
+  expect(calls.at(-1).body).toMatchObject({ mode: "command", text: "custom foo" });
+});
+
+test("replacing a pending command with a sentence goes back through the guard", async () => {
+  const { q, calls } = shell({ pending: "custom foo" });
+  await q.submitVoice("do it");
+  await q.submit();
+  expect(calls[1].body).toMatchObject({ mode: "command", text: "custom foo" });
+  type(q, "custom bar");
+  await q.submit();
+  expect(calls[2].body).toMatchObject({ mode: "command", text: "custom bar" });
+  type(q, "custom what changed today");
+  expect(q.get().pending).toBe("");
+  await q.submit();
+  expect(calls[3].body.mode).toBe("natural");
+  type(q, "show my files");
+  expect(q.get().pending).toBe("");
+  await q.submit();
+  expect(calls[4].body.mode).toBe("natural");
 });
 
 test("history is short, skips repeats and recalls with up/down in direct mode", async () => {
   const { q } = shell({ cwd: "", steps: [] });
-  for (let i = 0; i < HISTORY_LIMIT + 5; i++) { type(q, `c${i}`); await q.submit(); }
-  type(q, `c${HISTORY_LIMIT + 4}`); await q.submit();
+  for (let i = 0; i < HISTORY_LIMIT + 5; i++) { type(q, `echo c${i}`); await q.submit(); }
+  type(q, `echo c${HISTORY_LIMIT + 4}`); await q.submit();
   const h = q.get().history;
   expect(h).toHaveLength(HISTORY_LIMIT);
-  expect(h[h.length - 1]).toBe(`c${HISTORY_LIMIT + 4}`);
+  expect(h[h.length - 1]).toBe(`echo c${HISTORY_LIMIT + 4}`);
   q.recall(-1);
-  expect(q.get().drafts.command).toBe(h[h.length - 1]);
+  expect(q.get().draft).toBe(h[h.length - 1]);
   q.recall(-1);
-  expect(q.get().drafts.command).toBe(h[h.length - 2]);
+  expect(q.get().draft).toBe(h[h.length - 2]);
   q.recall(1); q.recall(1);
-  expect(q.get().drafts.command).toBe("");
-  q.setMode("natural"); q.recall(-1);
-  expect(q.get().drafts.natural).toBe("");
+  expect(q.get().draft).toBe("");
 });
 
 test("the transcript is bounded", async () => {
   const { q } = shell({ cwd: "", steps: [] });
-  for (let i = 0; i < ENTRY_LIMIT + 5; i++) { type(q, `c${i}`); await q.submit(); }
+  for (let i = 0; i < ENTRY_LIMIT + 5; i++) { type(q, `echo c${i}`); await q.submit(); }
   const e = q.get().entries;
   expect(e).toHaveLength(ENTRY_LIMIT);
-  expect(e[e.length - 1].text).toBe(`c${ENTRY_LIMIT + 4}`);
+  expect(e[e.length - 1].text).toBe(`echo c${ENTRY_LIMIT + 4}`);
 });
 
 test("reset clears cwd, output, drafts and history", async () => {
@@ -143,7 +193,7 @@ test("reset clears cwd, output, drafts and history", async () => {
   type(q, "cd /tmp"); await q.submit();
   type(q, "draft");
   q.reset();
-  expect(q.get()).toMatchObject({ cwd: "", entries: [], history: [], drafts: { command: "", natural: "" }, mode: "command" });
+  expect(q.get()).toMatchObject({ cwd: "", entries: [], history: [], draft: "", pending: "" });
 });
 
 test("close aborts the request in flight and ignores its late answer", async () => {
@@ -164,7 +214,7 @@ test("a request that never answers times out with a message and gives the text b
   type(q, "hang");
   await q.submit();
   expect(q.get().entries[0].error).toBe("The request timed out.");
-  expect(q.get().drafts.command).toBe("hang");
+  expect(q.get().draft).toBe("hang");
 });
 
 test("stop abandons the request and returns the text", async () => {
@@ -174,7 +224,7 @@ test("stop abandons the request and returns the text", async () => {
   q.stop();
   await run;
   expect(q.get()).toMatchObject({ busy: false });
-  expect(q.get().drafts.command).toBe("sleep 9");
+  expect(q.get().draft).toBe("sleep 9");
   expect(q.get().entries[0].error).toBe("Stopped.");
 });
 
@@ -191,10 +241,10 @@ test("opening again after dismissal starts with no transcript, draft or history"
   try {
     openQuickShell();
     expect(isQuickShellOpen()).toBe(true);
-    quickShell.insertTranscript("list my files");
+    quickShell.setDraft("list my files");
     closeQuickShell();
     expect(isQuickShellOpen()).toBe(false);
     openQuickShell();
-    expect(quickShell.get()).toMatchObject({ cwd: "", entries: [], history: [], drafts: { command: "", natural: "" } });
+    expect(quickShell.get()).toMatchObject({ cwd: "", entries: [], history: [], draft: "", pending: "" });
   } finally { closeQuickShell(); }
 });

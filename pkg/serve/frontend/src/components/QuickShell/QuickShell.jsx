@@ -1,19 +1,13 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { Play, RotateCcw, Send, Square } from "lucide-preact";
+import { RotateCcw, Square, X } from "lucide-preact";
 import { Field } from "../../primitives/Field/Field.jsx";
 import { Sheet } from "../Sheet/Sheet.jsx";
-import { Segmented } from "../Segmented/Segmented.jsx";
 import { MicButton } from "../MicButton/MicButton.jsx";
 import { useVoiceGesture } from "../../hooks/useVoiceGesture.js";
 import { useCanTranscribe } from "../../hooks/useCanTranscribe.js";
 import { addToast } from "../../data/notifications.js";
 import { cwdLabel, quickShell, closeQuickShell } from "../../data/quick-shell.js";
 import "./QuickShell.css";
-
-const MODES = [
-  { value: "command", label: "Command" },
-  { value: "natural", label: "Ask" },
-];
 
 function useShellState(controller) {
   const [state, setState] = useState(controller.get());
@@ -24,134 +18,125 @@ function useShellState(controller) {
   return state;
 }
 
-export function StepView({ step }) {
-  const failed = step.exitCode !== 0 || step.timedOut;
+function CommandLine({ cwd, command }) {
   return (
-    <div class="qs-step">
-      <div class="qs-cmd"><span class="qs-prompt" aria-hidden="true">$</span> {step.command}</div>
-      {step.stdout && <pre class="qs-out" aria-label="stdout">{step.stdout}</pre>}
-      {step.stderr && <pre class="qs-out is-err" aria-label="stderr">{step.stderr}</pre>}
-      <div class="qs-meta">
-        <span class={`qs-exit${failed ? " is-fail" : ""}`}>exit {step.exitCode}</span>
-        {step.timedOut && <span class="qs-flag is-fail">timed out</span>}
-        {step.truncated && <span class="qs-flag">output truncated</span>}
-      </div>
+    <div class="qs-cmd">
+      <span class="qs-path">{cwdLabel(cwd)}</span> <span class="qs-prompt">$</span> {command}
     </div>
   );
 }
 
-export function EntryView({ entry }) {
-  // In direct mode a step repeats the command, so the line above shows it only
-  // while there is no step yet (running, or failed before running).
-  const showText = entry.mode !== "command" || entry.steps.length === 0;
+function StepView({ step, cwd }) {
   return (
-    <section class="qs-entry" aria-label={entry.text}>
-      <div class="qs-ask">
-        <span class="qs-ask-cwd zl-data">{cwdLabel(entry.cwd)}</span>
-        {showText && <span class="qs-ask-text">{entry.mode === "command" ? `$ ${entry.text}` : entry.text}</span>}
-      </div>
-      {entry.steps.map((s, i) => <StepView key={i} step={s} />)}
-      {entry.running && <div class="qs-running" role="status">Running…</div>}
+    <div class="qs-step">
+      <CommandLine cwd={cwd} command={step.command} />
+      {step.stdout && <pre class="qs-out" aria-label="stdout">{step.stdout}</pre>}
+      {step.stderr && <pre class="qs-out is-err" aria-label="stderr">{step.stderr}</pre>}
+      {step.exitCode !== 0 && <div class="qs-error">exit {step.exitCode}</div>}
+      {step.timedOut && <div class="qs-error">timed out</div>}
+      {step.truncated && <div class="qs-flag">output truncated</div>}
+    </div>
+  );
+}
+
+function EntryView({ entry }) {
+  return (
+    <section class="qs-entry">
+      {entry.mode === "natural" ? <div class="qs-request">{entry.text}</div>
+        : !entry.steps.length && <CommandLine cwd={entry.cwd} command={entry.text} />}
+      {entry.steps.map((step, i) => <StepView key={i} step={step} cwd={entry.cwd} />)}
+      {entry.running && <div role="status">Running…</div>}
       {entry.error && <div class="qs-error" role="alert">{entry.error}</div>}
     </section>
   );
 }
 
-// QuickShellPanel — the sheet's content. Mounted only while the sheet is open
-// (Sheet unmounts it), and the controller forgets everything on close.
-export function QuickShellPanel({ controller = quickShell }) {
+export function QuickShellPanel({ controller = quickShell, onClose }) {
   const s = useShellState(controller);
   const canTranscribe = useCanTranscribe();
   const fieldRef = useRef(null);
   const logRef = useRef(null);
-  const natural = s.mode === "natural";
-  const text = s.drafts[s.mode];
-
+  const panelRef = useRef(null);
+  const lines = s.draft.split("\n").length;
   const voice = useVoiceGesture({
-    onTranscript: (t) => controller.insertTranscript(t),
+    onTranscript: (text) => controller.submitVoice(text),
     onError: (msg) => addToast({ title: "Voice input", detail: msg, type: "error" }),
   });
+  const dictating = voice.recording || voice.transcribing;
 
-  useEffect(() => { fieldRef.current?.focus?.({ preventScroll: true }); }, [s.focusSeq, s.mode]);
+  useEffect(() => {
+    if (globalThis.matchMedia?.("(pointer: fine) and (min-width: 769px)").matches) {
+      // Let the Sheet put focus inside its trap first.
+      const frame = requestAnimationFrame(() => fieldRef.current?.focus({ preventScroll: true }));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, []);
+  useEffect(() => {
+    // iOS shrinks only the visual viewport when the user taps the prompt.
+    const viewport = globalThis.visualViewport;
+    if (!viewport) return;
+    const sheet = panelRef.current.closest(".qs-sheet");
+    if (!sheet) return;
+    const sync = () => {
+      if (viewport.scale !== 1) return;
+      sheet.style.setProperty("--qs-height", `${viewport.height}px`);
+      sheet.style.setProperty("--qs-top", `${viewport.offsetTop}px`);
+    };
+    sync();
+    viewport.addEventListener("resize", sync);
+    viewport.addEventListener("scroll", sync);
+    return () => {
+      viewport.removeEventListener("resize", sync);
+      viewport.removeEventListener("scroll", sync);
+    };
+  }, []);
   useEffect(() => {
     const el = logRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [s.entries]);
 
   const onKeyDown = (e) => {
-    if (e.isComposing) return;
+    if (e.isComposing || dictating) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      // A held Enter repeats: only a fresh press may run or send.
+      // A held Enter must not confirm a proposal that just arrived.
       if (!e.repeat) controller.submit();
-    } else if (!natural && e.key === "ArrowUp") {
+    } else if ((!s.draft || s.histPos >= 0) && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
-      controller.recall(-1);
-    } else if (!natural && e.key === "ArrowDown") {
-      e.preventDefault();
-      controller.recall(1);
+      controller.recall(e.key === "ArrowUp" ? -1 : 1);
     }
   };
 
-  const fieldProps = {
-    inputRef: fieldRef,
-    class: "qs-field",
-    value: text,
-    readOnly: s.busy,
-    onInput: (e) => controller.setDraft(e.currentTarget.value),
-    onKeyDown,
-    "aria-label": natural ? "Ask in your own words" : "Command",
-    placeholder: natural ? "Describe what you want to check" : "Command",
-    autocapitalize: "off",
-    autocomplete: "off",
-    autocorrect: "off",
-    spellcheck: false,
-  };
-
   return (
-    <div class="qs">
-      <div class="qs-bar">
-        <span class="qs-cwd zl-data" title={s.cwd || "Home"}>{cwdLabel(s.cwd)}</span>
-        <Segmented
-          disabled={s.busy}
-          className="qs-modes"
-          options={MODES}
-          value={s.mode}
-          onChange={(m) => controller.setMode(m)}
-          aria-label="Mode"
-        />
-        <button
-          type="button"
-          class="qs-reset"
-          onClick={() => controller.reset()}
-          disabled={s.entries.length === 0 && !s.cwd}
-          aria-label="Reset"
-          title="Back to home, clear output"
-        >
-          <RotateCcw size={15} />
+    <div class="qs" ref={panelRef}>
+      <header class="qs-bar">
+        <h3>Quick terminal</h3>
+        <span class="qs-cwd" title={s.cwd || "Home"}>{cwdLabel(s.cwd)}</span>
+        <button type="button" class="qs-reset" aria-label="Reset" title="Back to home, clear output"
+          disabled={dictating || (!s.entries.length && !s.cwd && !s.draft)} onClick={() => controller.reset()}>
+          <RotateCcw size={16} />
         </button>
+        <button type="button" class="zl-x" aria-label="Close" onClick={onClose}><X size={18} /></button>
+      </header>
+      <div class="qs-log" ref={logRef} role="log" aria-label="Terminal output">
+        {s.entries.map((entry) => <EntryView key={entry.id} entry={entry} />)}
       </div>
-      <div class="qs-log" ref={logRef} aria-live="polite">
-        {s.entries.length === 0
-          ? <p class="qs-empty">{natural ? "Ask what you want to look at." : "Run a command in your home directory."}</p>
-          : s.entries.map((e) => <EntryView key={e.id} entry={e} />)}
-      </div>
-      {s.note && <div class="qs-note" role="status">{s.note}</div>}
-      <form
-        class="qs-form"
-        onSubmit={(e) => { e.preventDefault(); controller.submit(); }}
-      >
-        <Field as="textarea" mono size="lg" rows={Math.min(8, Math.max(natural ? 2 : 1, text.split("\n").length))} {...fieldProps} />
-        {canTranscribe && voice.supported && <MicButton voice={voice} disabled={s.busy} />}
+      {s.pending && <div class="qs-note" role="status">{lines > 1
+        ? `This command has ${lines} lines. Read all of them, then press Run.`
+        : "Review the command, then press Run."}</div>}
+      <form class="qs-form" onSubmit={(e) => { e.preventDefault(); if (!dictating) controller.submit(); }}>
+        <Field as="textarea" mono size="lg" rows={Math.min(8, lines)} leading="$"
+          inputRef={fieldRef} class="qs-field" value={s.draft} readOnly={s.busy || dictating}
+          onInput={(e) => controller.setDraft(e.currentTarget.value)} onKeyDown={onKeyDown}
+          aria-label="Command or request" placeholder="Type or ask…"
+          autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false} />
+        {canTranscribe && voice.supported && <MicButton voice={voice} disabled={s.busy} idleTitle="Ask by voice" />}
         {s.busy ? (
           <button type="button" class="qs-go" onClick={() => controller.stop()} aria-label="Stop">
             <Square size={15} />
           </button>
         ) : (
-          <button type="submit" class="qs-go" disabled={!text.trim()} aria-label={natural ? "Send" : "Run"}>
-            {natural ? <Send size={15} /> : <Play size={15} />}
-            <span>{natural ? "Send" : "Run"}</span>
-          </button>
+          <button type="submit" class="qs-go" disabled={dictating || !s.draft.trim()}>Run</button>
         )}
       </form>
     </div>
@@ -160,8 +145,8 @@ export function QuickShellPanel({ controller = quickShell }) {
 
 export function QuickShell({ open, onClose = closeQuickShell }) {
   return (
-    <Sheet open={open} onClose={onClose} title="Quick terminal" class="qs-sheet">
-      <QuickShellPanel />
+    <Sheet viewer open={open} onClose={onClose} ariaLabel="Quick terminal" class="qs-sheet">
+      {open && <QuickShellPanel onClose={onClose} />}
     </Sheet>
   );
 }

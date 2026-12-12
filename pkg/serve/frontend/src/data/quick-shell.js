@@ -1,9 +1,4 @@
-// quick-shell.js — controller for the Quick terminal sheet. Everything the
-// sheet shows (cwd, transcript, drafts, history) lives in memory here and dies
-// with the sheet: closing it aborts any request in flight and forgets the lot.
-// The sheet never runs anything it did not get from the user's own Run/Enter:
-// a command the server proposes (`pending`) and a voice transcript only fill a
-// field.
+// Quick terminal keeps the prompt, cwd and scrollback only until close.
 import { REQUEST_HEADERS } from "./api.js";
 
 export const HISTORY_LIMIT = 20;
@@ -43,11 +38,54 @@ export function cwdLabel(cwd) {
   return cwd || "~";
 }
 
+// Recognize shell input positively. Unknown words (even next to shell
+// punctuation) go through the planner. A pasted "$ " prompt is an explicit
+// literal command, including for custom executables. Never classify speech.
+const commands = new Set(`
+  ls pwd cd mkdir rmdir rm mv cp ln chmod chown stat du df ps uname uptime whoami
+  cat head tail wc seq grep rg sed awk cut sort uniq tee less tar gzip zip unzip diff
+  git gh npm npx bun node python python3 pip cargo docker kubectl systemctl journalctl
+  bash sh zsh sudo env export echo printf which hostname id ssh scp curl wget ping
+`.trim().split(/\s+/));
+
+function looksLikeProse(text) {
+  if (text.endsWith("?")) return true;
+  // Two bare words after a command are ambiguous ("git status please").
+  // Keep familiar multi-word subcommands literal; prefer the planner otherwise.
+  const [name, arg, next] = text.split(/\s+/);
+  if (!next || !/^\p{L}+$/u.test(arg) || !/^\p{L}+$/u.test(next)) return false;
+  return !/^(?:npm run|bun run|git (?:add|checkout|switch|push|pull|remote)|docker compose|kubectl get|systemctl (?:status|restart))$/.test(`${name} ${arg}`);
+}
+
+function looksLikeCommand(text) {
+  const [name, arg] = text.split(/\s+/);
+  if (/^(?:\.{0,2}|~)\/\S/.test(name)) return true;
+  // Ordinary verbs need stronger evidence than a matching executable name.
+  switch (name) {
+    case "free": return !arg || arg.startsWith("-");
+    case "find": return !arg || /^[.~/\-]/.test(arg);
+    case "touch": return !arg || /[./~'"_-]/.test(arg);
+    case "make": return !arg || /^(?:-|all$|build$|test$|clean$|install$)/.test(arg);
+    case "go": return /^(build|run|vet|test|mod|fmt|version|install|get)$/.test(arg);
+    case "sleep": return /^\d/.test(arg);
+  }
+  return commands.has(name);
+}
+
+function typedRequest({ draft, pending, histPos }) {
+  const text = draft.trim();
+  // Edits to proposal arguments keep their origin; replacing the executable
+  // or editing a history item re-enables normal detection in setDraft().
+  if (pending || histPos >= 0) return { mode: "command", text };
+  if (/^\$\s+/.test(text)) return { mode: "command", text: text.slice(1).trim() };
+  if (/^\?\s+/.test(text)) return { mode: "natural", text: text.slice(1).trim() };
+  return { mode: !looksLikeProse(text) && looksLikeCommand(text) ? "command" : "natural", text };
+}
+
 function initial() {
   return {
-    cwd: "", mode: "command", drafts: { command: "", natural: "" },
+    cwd: "", draft: "", pending: "",
     entries: [], busy: false, history: [], histPos: -1,
-    note: "", focusSeq: 0,
   };
 }
 
@@ -57,6 +95,7 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
   let timer = null;
   let gen = 0;
   let nextId = 1;
+  let retry = null;
   const listeners = new Set();
 
   const emit = () => listeners.forEach((fn) => fn(state));
@@ -70,12 +109,14 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
     timer = null;
     if (controller) controller.abort();
     controller = null;
+    retry = null;
   };
 
-  async function submit() {
-    const mode = state.mode;
-    const text = state.drafts[mode].trim();
+  async function run({ mode, text }, voice = false) {
     if (!text || state.busy) return;
+    // Only the typed draft can be restored. Stopping or retrying dictation
+    // must never put the transcript into a potentially executable prompt.
+    retry = { draft: state.draft, pending: state.pending, histPos: state.histPos };
     const id = nextId++;
     const mine = ++gen;
     controller = new AbortController();
@@ -86,8 +127,8 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
       ? [...state.history, text].slice(-HISTORY_LIMIT)
       : state.history;
     set({
-      busy: true, note: "", history, histPos: -1,
-      drafts: { ...state.drafts, [mode]: "" },
+      busy: true, history, histPos: -1,
+      ...(voice ? {} : { draft: "", pending: "" }),
       entries: [...state.entries, { id, mode, text, cwd: state.cwd, steps: [], error: "", running: true }].slice(-ENTRY_LIMIT),
     });
     try {
@@ -96,15 +137,7 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
       const patch = { busy: false };
       if (typeof reply?.cwd === "string") patch.cwd = reply.cwd;
       const pending = typeof reply?.pending === "string" ? reply.pending.trim() : "";
-      if (pending) {
-        patch.mode = "command";
-        patch.drafts = { ...state.drafts, command: pending };
-        const lines = pending.split("\n").length;
-        patch.note = lines > 1
-          ? `This command has ${lines} lines. Read all of them, then press Run.`
-          : "Review the command, then press Run.";
-        patch.focusSeq = state.focusSeq + 1;
-      }
+      if (pending) Object.assign(patch, { draft: pending, pending });
       state = { ...state, ...patch };
       patchEntry(id, {
         running: false,
@@ -114,53 +147,42 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
     } catch (e) {
       if (mine !== gen) return;
       const message = timedOut ? "The request timed out." : (e?.message || "Request failed.");
-      // Give the text back so a failed attempt can be retried without retyping.
-      const drafts = state.drafts[mode] ? state.drafts : { ...state.drafts, [mode]: text };
-      state = { ...state, busy: false, drafts };
+      state = { ...state, busy: false, ...retry };
       patchEntry(id, { running: false, error: message });
     } finally {
-      if (mine === gen) { clearTimeout(timer); timer = null; controller = null; }
+      if (mine === gen) { clearTimeout(timer); timer = null; controller = null; retry = null; }
     }
   }
 
   return {
     get: () => state,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    setMode(mode) { if (mode === "command" || mode === "natural") set({ mode, note: "", histPos: -1 }); },
-    setDraft(text) { set({ drafts: { ...state.drafts, [state.mode]: text }, histPos: -1 }); },
-    // A transcript always lands in the Ask field, whatever mode the sheet was
-    // in, and never submits: speech is never taken for a literal command.
-    insertTranscript(text) {
-      const t = String(text || "").trim();
-      if (!t) return;
-      const cur = state.drafts.natural;
-      const sep = cur && !/\s$/.test(cur) ? " " : "";
-      set({ mode: "natural", note: "", drafts: { ...state.drafts, natural: cur + sep + t }, focusSeq: state.focusSeq + 1 });
+    setDraft(draft) {
+      if (state.busy) return;
+      // Do not leave a sticky command mode behind when replacing a proposal.
+      const original = state.pending || state.history[state.histPos];
+      const sameCommand = original && draft.trim().split(/\s+/)[0] === original.split(/\s+/)[0];
+      const keep = sameCommand && (draft === original || !looksLikeProse(draft.trim()));
+      set({ draft, pending: keep ? state.pending : "", histPos: keep ? state.histPos : -1 });
     },
+    submit() { return run(typedRequest(state)); },
+    submitVoice(text) { return run({ mode: "natural", text: text.trim() }, true); },
     // Up/down through the commands run in this sheet (direct mode only).
     recall(dir) {
-      if (state.mode !== "command" || state.history.length === 0) return;
+      if (state.busy || state.history.length === 0) return;
       let pos = state.histPos;
       if (dir < 0) pos = pos < 0 ? state.history.length - 1 : Math.max(0, pos - 1);
       else if (pos < 0) return;
       else pos += 1;
-      if (pos >= state.history.length) {
-        set({ histPos: -1, drafts: { ...state.drafts, command: "" } });
-        return;
-      }
-      set({ histPos: pos, drafts: { ...state.drafts, command: state.history[pos] } });
+      const command = state.history[pos];
+      set({ histPos: command ? pos : -1, draft: command || "", pending: "" });
     },
-    submit,
-    // Stop: abandon the request in flight and give the text back.
     stop() {
       if (!state.busy) return;
       const last = state.entries[state.entries.length - 1];
+      state = { ...state, busy: false, ...retry };
       abort();
-      const drafts = last && !state.drafts[last.mode]
-        ? { ...state.drafts, [last.mode]: last.text } : state.drafts;
-      state = { ...state, busy: false, drafts };
-      if (last) patchEntry(last.id, { running: false, error: "Stopped." });
-      else emit();
+      patchEntry(last.id, { running: false, error: "Stopped." });
     },
     // Reset and close forget everything: cwd, output, drafts and history.
     reset() { abort(); state = initial(); emit(); },

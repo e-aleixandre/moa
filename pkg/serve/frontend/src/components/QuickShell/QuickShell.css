@@ -1,51 +1,111 @@
-/* QuickShell — Quick terminal content inside the shared Sheet. Tokens only. */
-.sheet.qs-sheet { max-width: 680px; }
-.qs { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; }
-.qs-bar { display: flex; align-items: center; gap: var(--space-3); }
+/* The sheet itself is the terminal. Only scrollback scrolls vertically. */
+.sheet.qs-sheet {
+  max-width: 880px;
+  height: min(680px, 85dvh);
+  overflow: hidden;
+  background: var(--zl-canvas);
+}
+.qs-sheet .sheet-body { height: 100%; padding: 0; }
+.qs { display: flex; flex-direction: column; height: 100%; }
+.qs-bar, .qs-form {
+  display: flex;
+  flex: none;
+  align-items: center;
+  background: var(--zl-sheet);
+}
+.qs-bar {
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
+  border-bottom: 1px solid var(--zl-line);
+}
+.qs-bar h3 { font-size: var(--text-base); font-weight: var(--weight-semibold); }
 .qs-cwd {
-  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--subtext0); font-size: var(--text-sm);
+  flex: 1;
+  min-width: 0;
+  margin-left: var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--subtext0);
+  font: var(--text-base) var(--mono);
 }
-.qs-modes { min-width: 154px; }
-.qs-modes .segmented-item { min-height: 38px; font-size: var(--text-sm); }
-.qs-reset {
-  display: grid; place-items: center; width: var(--control-touch, 44px); height: var(--control-touch, 44px);
-  border: 0; border-radius: var(--radius-md); background: transparent; color: var(--subtext0); cursor: pointer;
+.qs-bar button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--subtext1);
+  cursor: pointer;
 }
-.qs-reset:disabled { opacity: 0.4; cursor: default; }
+.qs-bar button:disabled { opacity: 0.4; cursor: default; }
+@media (hover: hover) {
+  .qs-bar button:hover:not(:disabled) { background: var(--zl-hi); color: var(--text); }
+}
 .qs-log {
-  display: flex; flex-direction: column; gap: var(--space-4);
-  min-height: 140px; max-height: 50vh; overflow: auto;
-  padding: var(--space-4); border-radius: var(--radius-md);
-  background: var(--mantle); border: 1px solid var(--zl-line);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4);
+  color: var(--subtext1);
+  font: var(--text-base)/1.55 var(--mono);
+  overflow-wrap: anywhere;
+  user-select: text;
 }
-.qs-empty { margin: auto; color: var(--overlay1); font-size: var(--text-sm); text-align: center; }
-.qs-entry { display: flex; flex-direction: column; gap: var(--space-3); }
-.qs-entry + .qs-entry { padding-top: var(--space-4); border-top: 1px solid var(--zl-line); }
-.qs-ask { display: flex; flex-direction: column; gap: var(--space-1); }
-.qs-ask-cwd { overflow-wrap: anywhere; color: var(--overlay1); font-size: var(--text-xs); }
-.qs-ask-text { color: var(--text); font-size: var(--text-sm); font-family: var(--mono); overflow-wrap: anywhere; }
-.qs-step { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding-left: var(--space-3); border-left: 2px solid var(--zl-line-2, var(--surface1)); }
-.qs-cmd { font-family: var(--mono); font-size: var(--text-code); color: var(--subtext1); overflow-wrap: anywhere; }
-.qs-prompt { color: var(--overlay1); }
+.qs-entry + .qs-entry, .qs-step + .qs-step { margin-top: var(--space-3); }
+.qs-request, .qs-path { color: var(--subtext0); }
+.qs-cmd { color: var(--text); white-space: pre-wrap; }
+.qs-prompt, .qs-field .field-leading { color: var(--green); }
 .qs-out {
-  margin: 0; font-family: var(--mono); font-size: var(--text-code); color: var(--text);
-  white-space: pre; overflow: auto; max-height: 220px; /* columns stay aligned: scroll, do not wrap */
+  margin: 0;
+  font: inherit;
+  white-space: pre;
+  overflow-x: auto; /* wide tables keep their columns without shifting the prompts */
 }
-.qs-out.is-err { color: var(--red); }
-.qs-meta { display: flex; gap: var(--space-3); font-size: var(--text-xs); color: var(--overlay1); }
-.qs-exit.is-fail, .qs-flag.is-fail { color: var(--red); }
-.qs-flag { color: var(--yellow); }
-.qs-running { color: var(--overlay1); font-size: var(--text-sm); }
-.qs-error { color: var(--red); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.qs-note { color: var(--peach); font-size: var(--text-sm); }
-.qs-form { display: flex; gap: var(--space-2); align-items: flex-end; }
-.qs-field.field { flex: 1; min-height: 44px; padding-block: 8px; }
-.qs-field .field-input { max-height: 160px; resize: none; field-sizing: content; }
+.qs-out.is-err, .qs-error { color: var(--red); }
+.qs-note, .qs-flag { color: var(--yellow); }
+.qs-note { padding: var(--space-2) var(--space-4); font-size: var(--text-sm); }
+.qs-form {
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-top: 1px solid var(--zl-line);
+}
+.qs-field.field {
+  flex: 1;
+  align-items: baseline;
+  padding: 10px 0;
+  background: transparent;
+  border: none;
+  font: var(--text-input)/1.5 var(--mono);
+}
+.qs-field .field-input { max-height: min(192px, 30dvh); resize: none; field-sizing: content; line-height: 1.5; }
 .qs-go {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-width: 44px; height: 44px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-md);
-  background: var(--peach); color: var(--crust); font-weight: var(--weight-semibold); cursor: pointer;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--peach);
+  color: var(--crust);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
 }
-.qs-go:disabled { opacity: 0.4; cursor: default; }
-@media (max-width: 640px) { .qs-log { max-height: 42vh; } }
+.qs-go:disabled { color: var(--subtext0); background: var(--surface0); cursor: default; }
+@media (max-width: 768px), (pointer: coarse) {
+  .sheet.qs-sheet {
+    position: absolute;
+    inset: var(--qs-top, 0px) 0 auto;
+    height: var(--qs-height, 100dvh);
+    max-height: none;
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    padding: var(--shell-top) var(--shell-right) var(--shell-bottom) var(--shell-left);
+    background: var(--zl-sheet);
+  }
+  .qs-log, .qs-note { background: var(--zl-canvas); }
+  .qs-log { font-size: 13px; }
+}
