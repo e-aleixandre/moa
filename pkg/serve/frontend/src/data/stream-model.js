@@ -148,6 +148,14 @@
 //     waypoint gutter carry the time where it is read, and a `tick` row between
 //     turns would be a third place saying the same thing.
 
+const SYSTEM_REMINDER = /^\s*<system-reminder>([\s\S]*)<\/system-reminder>\s*$/;
+// The text inside a message that is wholly a <system-reminder>, else null.
+export function systemReminderBody(text) {
+  const m = SYSTEM_REMINDER.exec(text || '');
+  if (!m || m[1].includes('<system-reminder>')) return null;
+  return m[1].trim();
+}
+
 import { unwrapMoaMcpRow } from './util/mirror-mcp.js';
 import { callBlockModel } from './call-requests-model.js';
 import {
@@ -778,6 +786,14 @@ export function projectStream(session) {
         time: msg.timestamp,
         text: joinText(msg.content),
       };
+      // moa's own <system-reminder> (doom loop, ...) rides as a user message.
+      // Newer ones are stamped; older transcripts carry only the wrapper, and
+      // only a message that is entirely the wrapper counts.
+      const reminder = systemReminderBody(wp.text);
+      if (msg.custom?.source === 'doom_loop_nudge' || msg.custom?.source === 'system' || (!msg.custom?.source && reminder !== null)) {
+        wp.fromSystem = true;
+        wp.text = reminder ?? wp.text;
+      }
       if (attachments.length > 0) wp.attachments = attachments;
       // Sent while moa was working: what precedes it is a tool, not a finished
       // answer. Rewinding it has to go back past that unfinished work.

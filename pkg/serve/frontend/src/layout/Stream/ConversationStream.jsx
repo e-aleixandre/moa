@@ -233,7 +233,7 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
       const text = docNotes ? "" : parsed ? parsed.comment : body;
       // Your own messages rewind to just before them and come back to the
       // composer; the owner's and the parent agent's are not yours to edit.
-      const rewindEditable = !block.fromOwner && !block.fromParent;
+      const rewindEditable = !block.fromOwner && !block.fromParent && !block.fromSystem;
       return (
         <UserWaypoint
           time={block.time}

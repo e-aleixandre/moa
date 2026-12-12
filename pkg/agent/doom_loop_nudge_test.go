@@ -225,3 +225,14 @@ func TestResultSignature_HashesAttachmentContentNotOccurrenceID(t *testing.T) {
 		t.Error("without a resolver the occurrence ID must still be ignored")
 	}
 }
+
+func TestDoomLoopNudge_IsAWrappedInternalSystemMessage(t *testing.T) {
+	msg := doomLoopNudge(3)
+	text := msg.Content[0].Text
+	if !strings.HasPrefix(text, "<system-reminder>") || !strings.HasSuffix(text, "</system-reminder>") {
+		t.Fatalf("nudge must keep the wrapper the model expects: %q", text)
+	}
+	if msg.Custom["source"] != "doom_loop_nudge" || msg.Custom["internal"] != true {
+		t.Fatalf("nudge not stamped as internal: %v", msg.Custom)
+	}
+}
