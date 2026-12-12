@@ -47,10 +47,11 @@ func TestChatGPTPlan_ConfirmOnlyDelegationPassesTheReadBackOnce(t *testing.T) {
 	vpStable(t, func() bool { return len(f.records("relay")) == 1 }, "the confirmed request was passed more than once")
 }
 
-// The backend knows the called session: read_session with an id it does not
-// recognise reads the called session, while another real session stays out
-// of a plain session's scope.
-func TestChatGPTPlan_BackendReadsCalledSessionWhenIDUnknown(t *testing.T) {
+// The backend knows the called session: read_session with the documented
+// "current" reads it, while another real session stays out of a plain
+// session's scope. (An id that is neither is an error, not the called
+// session: TestVoiceDepth_ReadSessionUnknownIDIsAnError.)
+func TestChatGPTPlan_BackendReadsCalledSessionForCurrent(t *testing.T) {
 	f := vpNewFixture(t, "chatgpt-plan")
 	other, err := f.mgr.CreateSession(CreateOpts{Title: "not called"})
 	if err != nil {

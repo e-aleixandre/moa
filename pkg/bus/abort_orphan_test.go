@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -271,5 +272,33 @@ func TestAbortOrphanRecoveryWaitsForCompactionTail(t *testing.T) {
 	rt := &SessionRuntime{sctx: sctx, State: sctx.State}
 	if rt.AdmitCloseIfQuiescent(func() {}) {
 		t.Error("close admitted while compaction tail still executing")
+	}
+}
+
+// OpenAsks lists every unresolved question, blocking or asynchronous, oldest
+// first; AsyncAsks keeps listing only the asynchronous ones.
+func TestOpenAsksListsBlockingAndAsyncQuestionsOldestFirst(t *testing.T) {
+	b := NewLocalBus()
+	defer b.Close()
+	am := NewApprovalManager(b, nil, "s")
+	now := time.Now()
+	am.AddAsync(PendingAskInfo{ID: "async-new", RequestedAt: now})
+	am.AddAsync(PendingAskInfo{ID: "async-old", RequestedAt: now.Add(-time.Hour)})
+	am.mu.Lock()
+	am.asks["blocking"] = &PendingAsk{ID: "blocking", RequestedAt: now.Add(-time.Minute), Questions: []AskQuestion{{Text: "q", Context: "why"}}}
+	am.asks["done"] = &PendingAsk{ID: "done", RequestedAt: now.Add(-2 * time.Hour), resolved: true}
+	am.mu.Unlock()
+	var got []string
+	for _, a := range am.OpenAsks() {
+		got = append(got, a.ID)
+		if a.ID == "blocking" && a.Questions[0].Context != "why" {
+			t.Errorf("context lost: %+v", a)
+		}
+	}
+	if want := "async-old,blocking,async-new"; strings.Join(got, ",") != want {
+		t.Errorf("OpenAsks = %v, want %s", got, want)
+	}
+	if asks := am.AsyncAsks(); len(asks) != 2 || asks[0].ID != "async-old" || asks[1].ID != "async-new" {
+		t.Errorf("AsyncAsks = %+v", asks)
 	}
 }

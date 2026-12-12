@@ -7,11 +7,13 @@ import (
 	"mime"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	htmltomd "github.com/JohannesKaufmann/html-to-markdown/v2"
+	"github.com/e-aleixandre/moa/pkg/book"
 	"github.com/e-aleixandre/moa/pkg/owner"
 	"github.com/e-aleixandre/moa/pkg/session"
 )
@@ -45,6 +47,7 @@ type voicePack struct {
 	sessionID, title string
 	project          string // the owner's PROJECT.md, owner sessions only
 	pending          string // voicePendingSummary
+	work             string // voiceActiveWork, owner sessions only
 	report           *voicePackMessage
 	messages         []voicePackMessage // oldest first, report excluded
 	extracts         []voicePackExtract
@@ -74,6 +77,9 @@ func (m *Manager) voiceContextPack(sessionID string) voicePack {
 	}
 	p.title = sess.title()
 	if sess.Kind == session.KindOwner {
+		if own, err := m.voiceCalledOwner(sessionID); err == nil {
+			p.work = m.voiceActiveWork(own)
+		}
 		if ownerID, err := m.voiceBookOwner(sessionID); err == nil {
 			if data, err := m.OwnerBookFile(ownerID, owner.ProjectFile); err == nil {
 				p.project = voiceHead(string(data), voicePackProjectChars, "")
@@ -147,6 +153,57 @@ func (m *Manager) voiceContextPack(sessionID string) voicePack {
 	return p
 }
 
+// Bounds of the active-work summary.
+const (
+	voiceWorkSessions = 8
+	voiceWorkTasks    = 2
+	voiceWorkLine     = 160
+)
+
+// voiceActiveWork is a compact roster of what the owner's project has open
+// right now (its sessions that are not saved away, newest first, with their
+// linked tasks), so the call knows what else is moving without asking. The
+// sessions the user detached from the owner are not named: the owner itself
+// does not see them. Empty when nothing is open.
+func (m *Manager) voiceActiveWork(own owner.Owner) string {
+	var open []SessionInfo
+	for _, info := range m.List() {
+		if info.Kind == session.KindOwner || info.ownerDetached || info.State == StateSaved || info.ID == own.SessionID || !inCodebase(own, info.CWD) {
+			continue
+		}
+		open = append(open, info)
+	}
+	if len(open) == 0 {
+		return ""
+	}
+	sort.Slice(open, func(i, j int) bool { return open[i].Updated.After(open[j].Updated) })
+	linked := m.linkedTasksBySession(own)
+	now := time.Now()
+	var b strings.Builder
+	b.WriteString("Open work of the project right now (sessions, newest first; list_sessions and recall read more):\n")
+	for i, info := range open {
+		if i == voiceWorkSessions {
+			fmt.Fprintf(&b, "- (and %d more open sessions)\n", len(open)-i)
+			break
+		}
+		fmt.Fprintf(&b, "- %s [%s] %s", info.ID, rosterState(info), voiceHead(info.Title, voiceWorkLine, ""))
+		if !info.Updated.IsZero() {
+			fmt.Fprintf(&b, " — updated %s", book.RelativeAge(now.Sub(info.Updated)))
+		}
+		b.WriteString("\n")
+		for k, t := range linked[info.ID] {
+			if k == voiceWorkTasks {
+				break
+			}
+			fmt.Fprintf(&b, "    task #%d: %s\n", t.ID, voiceHead(t.Title, voiceWorkLine, ""))
+		}
+		if info.BriefProgress != "" {
+			fmt.Fprintf(&b, "    progress: %s\n", voiceHead(info.BriefProgress, voiceWorkLine, ""))
+		}
+	}
+	return b.String() + "\n"
+}
+
 // header names the called session for the backend.
 func (p voicePack) header() string {
 	return fmt.Sprintf("Called session: %q (session_id %s). Every tool acts on it; read_session reads it when session_id is omitted.\n", p.title, p.sessionID)
@@ -154,7 +211,7 @@ func (p voicePack) header() string {
 
 // sections renders the pack's parts in the order the voice needs them most:
 // what waits for the owner, the latest report, the files just sent, the
-// recent conversation, then the project's index.
+// recent conversation, the project's active work, then its index.
 func (p voicePack) sections() []string {
 	var out []string
 	if p.pending != "" {
@@ -173,6 +230,9 @@ func (p voicePack) sections() []string {
 			fmt.Fprintf(&b, "[%s] %s: %s\n\n", msg.id, msg.role, msg.text)
 		}
 		out = append(out, b.String())
+	}
+	if p.work != "" {
+		out = append(out, p.work)
 	}
 	if len(p.index) > 0 {
 		var b strings.Builder

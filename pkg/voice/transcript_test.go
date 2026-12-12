@@ -36,3 +36,20 @@ func TestVoiceTranscript_TailKeepsNewestWithinBudget(t *testing.T) {
 		t.Fatal("empty transcript rendered text")
 	}
 }
+
+func TestVoiceTranscript_LastIsTheNewestCaptionOfARole(t *testing.T) {
+	var tr Transcript
+	if tr.Last("user") != "" {
+		t.Fatal("empty record has a last caption")
+	}
+	_ = tr.Add(Event{Kind: EventTranscript, Role: "user", ItemID: "u1", Text: "first", Final: true})
+	_ = tr.Add(Event{Kind: EventTranscript, Role: "assistant", ItemID: "a1", Text: "reply", Final: true})
+	_ = tr.Add(Event{Kind: EventTranscript, Role: "user", ItemID: "u2", Text: "second ", Final: false})
+	_ = tr.Add(Event{Kind: EventTranscript, Role: "user", ItemID: "u2", Text: "part", Final: false})
+	if got := tr.Last("user"); got != "second part" {
+		t.Errorf("Last(user) = %q, want the caption still growing", got)
+	}
+	if got := tr.Last("assistant"); got != "reply" {
+		t.Errorf("Last(assistant) = %q", got)
+	}
+}

@@ -510,14 +510,18 @@ owner's row in the sidebar. The call runs over your ChatGPT or Grok plan
 Moa carries the audio, so the browser never talks to the provider.
 
 - During the call you can ask about the session, pass it work, and answer what
-  waits for you. You can answer ordinary questions by voice. A question marked
+  waits for you. You can answer any open ordinary question by voice, not only
+  the oldest. On an owner's call the voice also sees the project's open
+  sessions and past conversations, read only. A question marked
   tap-only and every permission need a tap on their own card, and a secret is
   never given by voice: the call points you to the card.
 - If the plan cannot take the call, you get the reason and, when one is set up,
   a button to call with a paid API instead. Nothing paid starts without that
   tap.
 - **End call** hangs up. The conversation gets the minutes — Decided, Passed to
-  this session, Still open — with `transcript.md` to download. Your draft is
+  this session, Still open — with `transcript.md` to download. Decisions come with
+  their reason and any limitation you accepted, and a question the call put to
+  the session that nobody answered is listed as still open. Your draft is
   left as it was. If the call drops, the minutes say so and the transcript
   remains.
 - In a browser, keep the page open and the screen on during a call; it can

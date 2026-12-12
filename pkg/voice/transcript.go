@@ -140,6 +140,17 @@ func (t *Transcript) Since(from, maxChars int) (text string, next int) {
 	return part.Tail(maxChars), next
 }
 
+// Last is the newest non-empty caption of role, whole as the record holds it
+// (a caption still growing is returned as far as it has grown).
+func (t *Transcript) Last(role string) string {
+	for i := len(t.entries) - 1; i >= 0; i-- {
+		if e := t.entries[i]; e.Role == role && strings.TrimSpace(e.Text) != "" {
+			return e.Text
+		}
+	}
+	return ""
+}
+
 // Spoke reports whether role said anything in the call.
 func (t *Transcript) Spoke(role string) bool {
 	for _, e := range t.entries {

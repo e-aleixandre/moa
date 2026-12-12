@@ -50,6 +50,9 @@ type voiceJob struct {
 	// worker already answered (or is about to, as jobs run in order).
 	handoffKey string
 	replay     bool
+	// heard is the owner's turn count when the handoff arrived, to tell at
+	// its answer whether they spoke again meanwhile.
+	heard int
 }
 
 // claimHandoff registers a delegation item and reports whether it is a repeat.
@@ -156,11 +159,17 @@ type voiceCall struct {
 	handoffs   map[string]*string
 	asks       int // ask_session requests accepted (budget)
 	askPending bool
-	askLatency []time.Duration // ask_session asked → answered, per answered ask
-	speechLat  []time.Duration // speech_stopped → first provider audio, per turn (only providers that emit speech_stopped)
-	turnLat    []time.Duration // user turn.done → first provider audio, per turn (ChatGPT plan only)
-	costStart  float64         // the session's text spend when the call opened
-	unsubs     []func()        // bus subscriptions binding asks/brief to their run
+	// consults are the questions the call put to the session; the ones still
+	// unanswered when it ends are minuted as pending.
+	consults []*voiceConsult
+	// pendingSeen is the pending summary the backend last had (its seed, or
+	// the last handoff that carried a change).
+	pendingSeen string
+	askLatency  []time.Duration // ask_session asked → answered, per answered ask
+	speechLat   []time.Duration // speech_stopped → first provider audio, per turn (only providers that emit speech_stopped)
+	turnLat     []time.Duration // user turn.done → first provider audio, per turn (ChatGPT plan only)
+	costStart   float64         // the session's text spend when the call opened
+	unsubs      []func()        // bus subscriptions binding asks/brief to their run
 	// backend owns the persistent, serialized ChatGPT-plan conversation.
 	backend *voiceBackend
 	// learned carries asynchronous session answers and direct reads to the
@@ -178,6 +187,10 @@ type voiceCall struct {
 	// lateUser is set when the owner finished a turn after the minutes
 	// were accepted: the minutes do not cover it.
 	lateUser bool
+
+	// turns mirrors, for the goroutines that deliver answers, the turn
+	// signals the controller sees.
+	turns voiceTurns
 
 	// Controller-owned.
 	transcript voice.Transcript
@@ -481,11 +494,14 @@ func (c *voiceCall) handle(ev voice.Event, client *voiceClient) {
 		}
 	case voice.EventSpeechStopped:
 		c.speechStopped = time.Now()
+		c.turns.speechEnded()
 	case voice.EventUserTurnEnded:
+		c.turns.speechEnded()
 		if !c.answered && time.Since(c.lastVoiced) >= voiceReplyAudioGap {
 			c.turnEnded = time.Now()
 		}
 	case voice.EventSpeechStarted:
+		c.turns.speechStarted()
 		c.turnEnded = time.Time{}
 		c.speechStopped = time.Time{} // the user kept talking: not a turn end
 		// Every provider's barge-in empties the client's playback the same way:
@@ -505,6 +521,9 @@ func (c *voiceCall) handle(ev voice.Event, client *voiceClient) {
 			c.journalEnd(err)
 			return
 		}
+		if ev.Role == "user" {
+			c.turns.said(c.transcript.Last("user"))
+		}
 		c.toClient(client, map[string]any{"type": "transcript", "role": ev.Role, "text": ev.Text, "final": ev.Final})
 	case voice.EventToolBatch:
 		c.submit(voiceJob{tools: ev.Tools})
@@ -513,7 +532,7 @@ func (c *voiceCall) handle(ev voice.Event, client *voiceClient) {
 		c.mu.Lock()
 		from := c.handoffFrom
 		c.mu.Unlock()
-		job := voiceJob{handoff: &h}
+		job := voiceJob{handoff: &h, heard: c.turns.mark()}
 		job.transcript, job.transcriptNext = c.transcript.Since(from, voiceHandoffTranscriptChars)
 		job.handoffKey, job.replay = c.claimHandoff(ev.ItemID)
 		c.submit(job)
@@ -590,6 +609,11 @@ func (c *voiceCall) runJob(job voiceJob) {
 			return
 		}
 		if r, ok := c.up.(voice.HandoffResponder); ok {
+			// The answer is returned untouched; if the owner spoke again while
+			// it was prepared, the voice is told so first, in its own context.
+			if note := c.turns.since(job.heard); note != "" {
+				_ = c.up.InjectContext(ctx, note)
+			}
 			if err := r.SendHandoffResult(ctx, job.handoff.ItemID, text); err != nil {
 				slog.Warn("voice handoff return failed", "call", c.id, "provider", c.provider, "reason", "append_send_failed")
 			}

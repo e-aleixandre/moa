@@ -403,6 +403,7 @@ func (r *voiceCallRegistry) openCallWith(scope context.Context, principal, provi
 	}
 	c := newVoiceCall(r, id, principal, sess.ID, provider, adapter.Billing(), up)
 	c.backendConversation().setSeed(prepared.seed)
+	c.pendingSeen = prepared.pending
 	c.audioDiagnostics = audioDiagnostics
 	c.costStart = sessionCostUSD(sess)
 	c.slot = slot

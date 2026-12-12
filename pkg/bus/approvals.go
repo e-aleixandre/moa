@@ -464,11 +464,22 @@ func (am *ApprovalManager) DropAsync(id string) bool {
 
 // AsyncAsks lists the open asynchronous questions, oldest first.
 func (am *ApprovalManager) AsyncAsks() []PendingAskInfo {
+	return am.openAsks(true)
+}
+
+// OpenAsks lists every open question, asynchronous or blocking, oldest first.
+// PendingInfo shows only the oldest one; a reader that must see them all
+// (a voice call answering by ID) lists them here.
+func (am *ApprovalManager) OpenAsks() []PendingAskInfo {
+	return am.openAsks(false)
+}
+
+func (am *ApprovalManager) openAsks(asyncOnly bool) []PendingAskInfo {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 	var out []PendingAskInfo
 	for _, a := range am.asks {
-		if a.Async && !a.resolved {
+		if !a.resolved && (a.Async || !asyncOnly) {
 			out = append(out, askInfo(a))
 		}
 	}

@@ -77,15 +77,30 @@ const HandoffInstructions = backendIdentity +
 	InstructionTopicRecovery + "\n" +
 	"You are the backend of a live voice call. Use only the tools you are given. Your reply is spoken aloud by the voice partner: answer in clear spoken language, usually 3 to 6 sentences with real content (the facts, the reasons, the trade-off and your recommendation), without lists, markdown or paths read out character by character. " +
 	"If a call context pack opens this conversation, it is what the session showed before the call; each later request brings only what was said in the call since your previous answer. " +
-	"Read before guessing: book_search and book_read for the book, read_session (message_id and offset page one message whole) for the session, read_attachment for files it sent, ask_session for what only the session's agent knows.\n" +
+	"Read before guessing: book_search (it returns the matching sheets with their key sections and the decisions that bind them) and book_read for the book, read_session (message_id and offset page one message whole) for the session, read_attachment for files it sent, list_sessions and recall for what the project's other sessions are doing or did (read only). " +
+	"When the book is not enough, use ask_session for what only the session's agent knows, and make the question a concrete check: name the file, function, behaviour or figure to verify and ask for the evidence (path:line, command output, measured value) instead of a summary. You cannot read the repository yourself.\n" +
 	"The voice model's request may be only the owner's last words (\"yes, pass it\"): resolve what it refers to from the observed call transcript you are given, where the voice model read the action back to the owner. A request to pass something that the owner made explicitly arrives without a read-back: relay it as stated. If the voice model asks you to pass something the owner only explained or said for the voice model to understand, and the transcript shows no request to pass it, do not call pass_to_session: answer that nothing was passed."
 
 // ToolNames is the single allowlist of voice tools.
 var ToolNames = []string{"book_search", "book_list", "book_read", "read_session", "read_attachment", "ask_session", "pass_to_session", "answer_question", "request_tap", "end_call"}
 
+// BackendToolNames are read-only tools only the backend model has (Live never
+// sees them): the project's open sessions and its past conversations.
+var BackendToolNames = []string{"list_sessions", "recall"}
+
 // Allowed reports whether name is in the voice allowlist.
 func Allowed(name string) bool {
 	for _, n := range ToolNames {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// BackendAllowed reports whether name is one of the backend-only tools.
+func BackendAllowed(name string) bool {
+	for _, n := range BackendToolNames {
 		if n == name {
 			return true
 		}
@@ -111,7 +126,7 @@ func ToolSpecs() []core.ToolSpec {
 		{Name: "book_search", Description: "Search the project book of this session's owner (ranked; titles weigh most). Returns paths to read with book_read.", Parameters: obj(map[string]any{"query": str, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 20}}, "query")},
 		{Name: "book_list", Description: "List the files of the project book of this session's owner.", Parameters: obj(map[string]any{"path": str})},
 		{Name: "book_read", Description: "Read one file of the project book.", Parameters: obj(map[string]any{"path": str}, "path")},
-		{Name: "read_session", Description: "Read the recent conversation of the called session (default) or, for an owner, of one of its own sessions. message_id reads one message whole (\"last\" = latest assistant message), offset pages it; tools=true adds tool calls.", Parameters: obj(map[string]any{
+		{Name: "read_session", Description: "Read the recent conversation of the called session (session_id omitted or \"current\") or, for an owner, of one of its own sessions (an id that is neither is an error: list_sessions gives the ids). message_id reads one message whole (\"last\" = latest assistant message), offset pages it; tools=true adds tool calls.", Parameters: obj(map[string]any{
 			"session_id": str, "message_id": str,
 			"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 60}, "tools": map[string]any{"type": "boolean"},
 		})},
@@ -122,7 +137,7 @@ func ToolSpecs() []core.ToolSpec {
 		{Name: "pass_to_session", Description: "Pass something to the called session ONLY when the owner has asked to pass it (\"tell it\", \"pass this on\"), or after they confirmed an inferred action. Never use it for context or explanations the owner gives you to understand.", Parameters: obj(map[string]any{"summary": str}, "summary")},
 		{Name: "answer_question", Description: "Answer a pending question of the called session that does not require a tap. Use answers for a request with several questions.", Parameters: obj(map[string]any{"ask_id": str, "answer": str, "answers": strList}, "ask_id")},
 		{Name: "request_tap", Description: "Highlight an existing pending item of the called session that needs the owner's tap.", Parameters: obj(map[string]any{"item_id": str}, "item_id")},
-		{Name: "end_call", Description: "End the call with its minutes: topics discussed, decisions, what was passed, what is still open and the next steps.", Parameters: obj(map[string]any{"topics": strList, "decided": strList, "passed": strList, "open": strList, "next_steps": strList}, "decided", "passed", "open")},
+		{Name: "end_call", Description: "End the call with its minutes: topics discussed, decisions (each with its reason and any limitation the owner accepted), what was passed, what is still open (each with what would close it) and the next steps.", Parameters: obj(map[string]any{"topics": strList, "decided": strList, "passed": strList, "open": strList, "next_steps": strList}, "decided", "passed", "open")},
 	}
 }
 

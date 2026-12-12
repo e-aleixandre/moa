@@ -133,6 +133,23 @@ func TestVoiceAbruptAuditAdapters_RequestMinutesUsesProviderDialect(t *testing.T
 				t.Fatal(err)
 			}
 			p.await(t, "minutes instruction on provider control", func(v map[string]any) bool {
+				if provider == "chatgpt-plan" {
+					// The plan takes context in 500-byte appends: the request
+					// arrives whole as the concatenation of its chunks.
+					var text strings.Builder
+					for _, fr := range p.snapshot() {
+						if fr["type"] != "session.context.append" {
+							continue
+						}
+						content, _ := fr["content"].([]any)
+						for _, raw := range content {
+							part, _ := raw.(map[string]any)
+							s, _ := part["text"].(string)
+							text.WriteString(s)
+						}
+					}
+					return v["type"] == "session.context.append" && strings.Contains(text.String(), voice.MinutesRequest)
+				}
 				if !strings.Contains(vpJSON(v), voice.MinutesRequest) {
 					return false
 				}
