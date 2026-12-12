@@ -30,7 +30,7 @@ const (
 )
 
 // voiceDecisionRef finds the decisions a sheet cites by path.
-var voiceDecisionRef = regexp.MustCompile("decisions/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\\.md")
+var voiceDecisionRef = regexp.MustCompile(`decisions/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.md`)
 
 // voiceKeyHeading marks the sections that say where a feature stands and what
 // binds it: the ones worth quoting from a sheet.

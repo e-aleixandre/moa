@@ -63,7 +63,7 @@ func (c *voiceCall) execute(ctx context.Context, tc voice.ToolCall) voice.ToolRe
 }
 
 func (c *voiceCall) executeOnce(ctx context.Context, tc voice.ToolCall) voice.ToolResult {
-	if !voice.Allowed(tc.Name) && !(voice.BackendAllowed(tc.Name) && ctx.Value(voiceBackendKey{}) != nil) {
+	if !voice.Allowed(tc.Name) && (!voice.BackendAllowed(tc.Name) || ctx.Value(voiceBackendKey{}) == nil) {
 		return voiceErrorResult(tc.ID, "this tool is not available in a voice call")
 	}
 	// Once the call is ending only its minutes and reads may still run: the
