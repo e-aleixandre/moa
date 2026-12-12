@@ -102,6 +102,10 @@ export function handleWsInit(id, data) {
     ? { [viewingBash]: prev.subagents[viewingBash] }
     : null;
   const canAppendDelta = !!data.delta_base && canAppendHistoryDelta(prev.messages || [], data.delta_base);
+  // A full init replaces the live tail, not an open /history?around window.
+  // Pending reactions always come from the authoritative queue snapshot.
+  const windowIds = new Set(prev.historyWindow?.messages?.map(m => m._msg_id || m.msg_id));
+  const keptReactions = prev.reactions?.filter(r => !r.steer_id && (canAppendDelta || windowIds.has(r.target_msg_id)));
   let messages = canAppendDelta
     ? withLiveToolsInPlace(settleFreshMarkers(appendNormalizedHistoryDelta(prev.messages, data.messages || [], data.subagents)), data.live_tools)
     : withLiveTools(normalizeHistory(data.messages || [], data.subagents), data.live_tools);
@@ -118,7 +122,7 @@ export function handleWsInit(id, data) {
     // survives a reconnect (unlike historyHydrated), so a view can tell "empty
     // transcript" from "snapshot not here yet".
     initReceived: true,
-    reactions: mergeReactions(canAppendDelta ? prev.reactions?.filter(r => !r.steer_id) : [],
+    reactions: mergeReactions(keptReactions,
       [...(data.reactions || []), ...(data.pending_reactions || [])]),
 	providerExecution: data.provider_execution || null,
     serverInstance,

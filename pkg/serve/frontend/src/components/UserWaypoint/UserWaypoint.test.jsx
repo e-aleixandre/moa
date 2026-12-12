@@ -117,7 +117,7 @@ test("the user foot ends at the right edge with actions, separator, then time", 
   const foot = byClass(waypoint, "zl-user-foot");
   const [rail, separator, time] = foot.props.children;
   expect(rail.props.class).toBe("zl-user-rail");
-  expect(rail.props.children.map((button) => button.props.title)).toEqual(["Quote", "Rewind here"]);
+  expect(rail.props.children.filter(Boolean).map((button) => button.props.title)).toEqual(["Quote", "Rewind here"]);
   expect(separator.props.class).toBe("zl-user-sep");
   expect(time.type).toBe("time");
   expect(textContent(time)).toBe("09:12");
