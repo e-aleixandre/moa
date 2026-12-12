@@ -129,16 +129,13 @@ export function SelectionQuote({ frameRef, sessionId, phone = false, onQuoted })
   const [sel, setSel] = useState(null);
   const last = useRef(null);
   const hideTimer = useRef(0);
-  // Between pressing the pill and its click: the selection may vanish now, the
-  // pill must not.
-  const pressed = useRef(false);
 
   useEffect(() => {
     const hideLater = () => {
       if (hideTimer.current) return;
       hideTimer.current = setTimeout(() => {
         hideTimer.current = 0;
-        if (!pressed.current) setSel(null);
+        setSel(null);
       }, GRACE_MS);
     };
     const read = (event) => {
@@ -187,12 +184,11 @@ export function SelectionQuote({ frameRef, sessionId, phone = false, onQuoted })
   if (!sel) return null;
   const take = () => {
     const q = last.current;
-    if (!q || pressed.current) return;
-    pressed.current = true;
+    if (!q) return;
+    // Adding the quote can move the composer under the pointer. Finish now:
+    // the release may never click this button. Consume the selection once.
+    last.current = null;
     quoteOrToast(sessionId, { kind: "selection", author: q.author, time: q.time, msgId: q.msgId, text: q.text });
-  };
-  const finish = () => {
-    pressed.current = false;
     document.getSelection()?.removeAllRanges();
     setSel(null);
     onQuoted?.();
@@ -206,14 +202,16 @@ export function SelectionQuote({ frameRef, sessionId, phone = false, onQuoted })
       type="button"
       class={`qt-pill${phone ? " is-phone" : ""}`}
       style={style}
-      // The quote is taken on press, from the last selection seen: whether the
-      // engine collapses the selection before or after the click is no longer
-      // a matter. The click only closes the pill (and serves the keyboard).
-      onPointerDown={(e) => { e.preventDefault(); take(); }}
+      // Cancel the touch itself before removing the pill, or the synthetic
+      // click can jump to the quote chip that just appeared beneath it.
+      onTouchStart={(e) => { e.preventDefault(); take(); }}
+      onPointerDown={(e) => {
+        if (e.pointerType === "touch") return;
+        e.preventDefault();
+        take();
+      }}
       onMouseDown={(e) => e.preventDefault()}
-      onPointerLeave={() => { pressed.current = false; }}
-      onPointerCancel={() => { pressed.current = false; }}
-      onClick={() => { take(); finish(); }}
+      onClick={take} // Keyboard and assistive activation without pointerdown.
     >
       <QuoteIcon size={14} aria-hidden="true" />
       {phone ? "Quote selection" : "Quote"}

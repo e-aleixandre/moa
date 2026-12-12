@@ -2,19 +2,25 @@ import { expect, mock, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { installMiniDom } from "../../testing/mini-dom.js";
+import { store, setState } from "../../data/store.js";
 import { LONG_PRESS_MS } from "../../data/bubble-gesture.js";
 
-test("long press owns selection until Select text; Done restores the guard", async () => {
+async function withBubble(run) {
   // Other suites stub the hooks module. Mount the actual gesture and menu.
   const found = { ...(await import("preact/hooks")) };
   const real = await import("../../../node_modules/preact/hooks/dist/hooks.module.js");
   mock.module("preact/hooks", () => ({ ...real }));
   const restore = installMiniDom();
+  const drafts = store.get().quoteDrafts;
+  const sessionId = "selection-test";
   const saved = ["window", "Element", "getComputedStyle"].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   const frame = document.createElement("div");
   const root = document.createElement("div");
   try {
     const { useBubbleActions } = await import("./BubbleActions.jsx?real-hooks");
+    const { SelectionQuote } = await import("../Quote/Quote.jsx?real-hooks");
+    let readSelection;
+    document.addEventListener = (name, fn) => { if (name === "selectionchange") readSelection = fn; };
     let coarse = true;
     let selected = "residual stream selection";
     const selection = {
@@ -45,11 +51,12 @@ test("long press owns selection until Select text; Done restores the guard", asy
       if (selector.includes(".is-select-target") && classes.has("is-select-target")) return bubble;
       return null;
     };
+    document.getSelection = () => selection;
     const frameRef = { current: frame };
     let actions;
     function Host() {
-      actions = useBubbleActions({ frameRef, sessionId: "s", targetFor: () => ({ ids: ["answer"] }) });
-      return actions.overlay;
+      actions = useBubbleActions({ frameRef, sessionId, targetFor: () => ({ ids: ["answer"] }) });
+      return [h(SelectionQuote, { frameRef, sessionId, onQuoted: actions.endSelect }), actions.overlay];
     }
     act(() => render(h(Host), root));
     function blocked(target) {
@@ -59,6 +66,25 @@ test("long press owns selection until Select text; Done restores the guard", asy
         return preventDefault.mock.calls.length;
       });
     }
+    await run({
+      root, frame, bubble, prose, classes, actions, blocked, selection, sessionId,
+      selected: () => selected, useMouse: () => { coarse = false; },
+      selectionChanged: () => readSelection({ type: "selectionchange" }),
+    });
+  } finally {
+    act(() => render(null, root));
+    for (const [k, desc] of saved) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+    setState({ quoteDrafts: drafts });
+    restore();
+    mock.module("preact/hooks", () => found);
+  }
+}
+
+test("long press owns selection until Select text; Done restores the guard", () =>
+  withBubble(async ({ root, frame, prose, blocked, selected, useMouse }) => {
     const text = { parentElement: prose };
     expect(blocked(text)).toEqual([1, 1]);
     const input = document.createElement("textarea");
@@ -70,14 +96,21 @@ test("long press owns selection until Select text; Done restores the guard", asy
       frame.listeners.touchend[0]();
     });
     expect(root.byClass("ba-menu")).toHaveLength(1);
-    expect(selected).toBeNull();
+    expect(selected()).toBeNull();
     act(() => root.byClass("ba-act").find(b => b.textContent === "Select text").dispatch("click"));
-    expect(selected).toBe(prose);
+    expect(selected()).toBe(prose);
     expect(blocked(text)).toEqual([0, 0]);
     expect(blocked(frame)).toEqual([1, 1]);
     act(() => root.byClass("ba-done")[0].dispatch("click"));
-    expect(selected).toBeNull();
+    expect(selected()).toBeNull();
     expect(blocked(text)).toEqual([1, 1]);
+    useMouse();
+    expect(blocked(text)).toEqual([0, 0]);
+  }));
+
+test("Quote exits Select text on press even when the growing composer moves the button before click", () =>
+  withBubble(({ root, frame, bubble, prose, classes, actions, selection, selected, sessionId, selectionChanged, useMouse }) => {
+    useMouse();
     // A short user bubble has a much wider anchor, which includes the foot.
     const cell = document.createElement("div");
     cell.getBoundingClientRect = () => ({ left: 250, top: 100, width: 122, height: 47 });
@@ -94,17 +127,24 @@ test("long press owns selection until Select text; Done restores the guard", asy
     act(() => root.byClass("ba-act").find(b => b.textContent === "Select text").dispatch("click"));
     expect(classes.has("ba-held")).toBe(false);
     expect(classes.has("is-select-target")).toBe(true);
-    act(() => root.byClass("ba-done")[0].dispatch("click"));
+    expect(root.byClass("ba-done")).toHaveLength(1);
+    expect(selected()).toBe(prose);
+    bubble.dataset.qAuthor = "you";
+    bubble.dataset.qId = "user-id";
+    prose.closest = s => s === "[data-q-author]" ? bubble : s.includes(".zl-user-body") ? prose : null;
+    frame.getBoundingClientRect = () => ({ top: 0, left: 0, width: 728, height: 650 });
+    Object.assign(selection, {
+      anchorNode: prose, focusNode: prose, rangeCount: 1, toString: () => "lab temporal",
+      getRangeAt: () => ({ startContainer: prose, getBoundingClientRect: cell.getBoundingClientRect }),
+    });
+    act(selectionChanged);
+    // Mouse-up lands elsewhere: no click or pointerleave reaches the pill.
+    act(() => root.byClass("qt-pill")[0].dispatch("pointerdown"));
+    expect(store.get().quoteDrafts[sessionId]).toMatchObject([
+      { kind: "selection", author: "you", msgId: "user-id", text: "lab temporal" },
+    ]);
+    expect(selected()).toBeNull();
     expect(classes.has("is-select-target")).toBe(false);
-    coarse = false;
-    expect(blocked(text)).toEqual([0, 0]);
-  } finally {
-    act(() => render(null, root));
-    for (const [k, desc] of saved) {
-      if (desc) Object.defineProperty(globalThis, k, desc);
-      else delete globalThis[k];
-    }
-    restore();
-    mock.module("preact/hooks", () => found);
-  }
-});
+    expect(root.byClass("ba-done")).toHaveLength(0);
+    expect(root.byClass("qt-pill")).toHaveLength(0);
+  }));
