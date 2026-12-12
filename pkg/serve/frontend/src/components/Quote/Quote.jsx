@@ -110,7 +110,10 @@ const idAt = (node) => elementOf(node)?.closest?.("[data-q-id]")?.dataset.qId ||
 // the composer. How far the transcript must scroll so a selection that reaches
 // into that band ends above it (0 when it already does).
 const PILL_BAND = 12 + 44 + 8;
-export function scrollToClearPill(selectionBottom, frameHeight) {
+export function scrollToClearPill(selectionBottom, frameHeight, selectionHeight = 0, eventType = "selectionchange") {
+  // Reposition the pill on scroll, never the reader. A whole long answer
+  // cannot fit above the pill, so don't jump to its end on selection either.
+  if (eventType === "scroll" || selectionHeight > frameHeight - PILL_BAND) return 0;
   return Math.max(0, Math.ceil(selectionBottom - (frameHeight - PILL_BAND)));
 }
 
@@ -138,7 +141,7 @@ export function SelectionQuote({ frameRef, sessionId, phone = false, onQuoted })
         if (!pressed.current) setSel(null);
       }, GRACE_MS);
     };
-    const read = () => {
+    const read = (event) => {
       const s = document.getSelection();
       const frame = frameRef.current;
       if (!s || s.isCollapsed || !s.rangeCount || !frame) return hideLater();
@@ -167,7 +170,7 @@ export function SelectionQuote({ frameRef, sessionId, phone = false, onQuoted })
       last.current = next;
       setSel(next);
       // The pill must not cover what it quotes: bring the selection up.
-      const over = phone ? scrollToClearPill((r.bottom - f.top) / k, f.height / k) : 0;
+      const over = phone ? scrollToClearPill((r.bottom - f.top) / k, f.height / k, r.height / k, event.type) : 0;
       if (over > 0) frame.querySelector(".zl-transcript")?.scrollBy({ top: over });
     };
     document.addEventListener("selectionchange", read);

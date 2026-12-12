@@ -40,3 +40,14 @@ test('the silent tool paints only the pill, live and on reload', () => {
   handleWsInit(id, { messages: [...messages, { role: 'tool_result', tool_call_id: 'c', content: [] }], reactions: [reaction] });
   expect(projectStream(session()).map(b => b.kind)).toEqual(['waypoint']);
 });
+
+test('a full reconnect keeps reactions in the open history window but replaces the live tail', () => {
+  const older = { ...r, target_msg_id: 'older', from: 'assistant' };
+  const current = { ...r, emoji: '✅' };
+  const historyWindow = { messages: [{ role: 'user', _msg_id: 'older' }], hasNewer: true };
+  setState({ sessions: { [id]: { id, historyWindow, messages: [], reactions: [older, r,
+    { ...older, emoji: '👀', steer_id: 'stale' }] } } });
+  handleWsInit(id, { messages: [answer], reactions: [current] });
+  expect(session().historyWindow).toBe(historyWindow);
+  expect(session().reactions).toEqual([older, current]);
+});

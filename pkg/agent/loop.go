@@ -1224,7 +1224,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			var emptyErr *core.EmptyResponseError
 			if errors.As(consumeErr, &emptyErr) {
 				addRunCost(cfg, emptyErr.Usage)
-				if reactionAck && !hasPartial && repairPartial == nil && ctx.Err() == nil {
+				if reactionAck && repairPartial == nil && ctx.Err() == nil && silentReactionClose(assistantMsg) {
 					// Nothing to say after a bare acknowledgement: a clean
 					// close, not a failure to retry.
 					silentEmpty = true
@@ -1327,7 +1327,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 		emptyRetries = 0
 
 		// An empty reply to a bare reaction is neither stored nor shown.
-		if !silentEmpty && reactionAck && !hasSubstantiveText(assistantMsg) && len(extractToolCalls(assistantMsg)) == 0 {
+		if !silentEmpty && reactionAck && silentReactionClose(assistantMsg) {
 			switch assistantMsg.StopReason {
 			case "max_tokens", "pause_turn", "continue", "refusal", "sensitive":
 			default:
@@ -1918,6 +1918,12 @@ func extractToolCalls(msg *core.Message) []core.Content {
 		}
 	}
 	return calls
+}
+
+// A provider may stream reasoning or whitespace before reporting an empty
+// response. Judge both that partial and a normal final by visible output.
+func silentReactionClose(msg *core.Message) bool {
+	return msg == nil || (!hasSubstantiveText(msg) && !hasStreamedToolCalls(msg))
 }
 
 // hasSubstantiveText reports whether an assistant message carries visible text

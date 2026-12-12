@@ -42,3 +42,11 @@ test("an excerpt flattens line breaks so a 3-line clamp shows words, not blank l
   expect(excerpt("a\n\n\n  b\tc", 100)).toBe("a b c");
   expect(excerpt("x".repeat(700), 600)).toHaveLength(600);
 });
+
+test("Select text on a long answer leaves upward scrolling to the reader", () => {
+  // The selection extends below the frame, initially and as the reader moves up.
+  expect(scrollToClearPill(1400, 600, 1800, "selectionchange")).toBe(0);
+  expect(scrollToClearPill(1600, 600, 1800, "scroll")).toBe(0);
+  // Even a short selection must not snap back under a manual scroll.
+  expect(scrollToClearPill(590, 600, 20, "scroll")).toBe(0);
+});

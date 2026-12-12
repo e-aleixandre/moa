@@ -53,13 +53,25 @@ func countAssistant(msgs []core.AgentMessage) int {
 }
 
 func TestReactionAck_SilentClose(t *testing.T) {
-	cases := map[string]func() func(core.Request) (<-chan core.AssistantEvent, error){
-		"empty_error": func() func(core.Request) (<-chan core.AssistantEvent, error) { return emptyResponseProvider(nil) },
-		"empty_final": emptyEndTurn,
+	partialEmpty := func(delta core.AssistantEvent) func(core.Request) (<-chan core.AssistantEvent, error) {
+		return func(core.Request) (<-chan core.AssistantEvent, error) {
+			ch := make(chan core.AssistantEvent, 3)
+			ch <- core.AssistantEvent{Type: core.ProviderEventStart}
+			ch <- delta
+			ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: &core.EmptyResponseError{Provider: "mock"}}
+			close(ch)
+			return ch, nil
+		}
+	}
+	cases := map[string]func(core.Request) (<-chan core.AssistantEvent, error){
+		"empty_error":     emptyResponseProvider(nil),
+		"empty_final":     emptyEndTurn(),
+		"thinking_only":   partialEmpty(core.AssistantEvent{Type: core.ProviderEventThinkingDelta, Delta: "Acknowledged"}),
+		"whitespace_only": partialEmpty(core.AssistantEvent{Type: core.ProviderEventTextDelta, Delta: " "}),
 	}
 	for name, empty := range cases {
 		t.Run(name, func(t *testing.T) {
-			prov := NewMockProvider(toolCallResponse("r1", "react", nil), empty())
+			prov := NewMockProvider(toolCallResponse("r1", "react", nil), empty)
 			ag := newTestAgent(prov, reactionTool("react", false, "reaction"))
 			events := collectEvents(ag)
 			msgs, err := ag.Run(context.Background(), "hi")
