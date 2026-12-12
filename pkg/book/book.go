@@ -105,7 +105,7 @@ func newTool(dir string, writable, hideReserved bool, repoDir string) core.Tool 
 			"path": {"type": "string", "description": "Relative book path without \"..\" (required for read/outline/write/append; optional dir for list)"},
 			"query": {"type": "string", "description": "search: query words (ranked; titles/aliases weigh most; accent/stopword-insensitive)"},
 			"limit": {"type": "integer", "description": "search: max files (default 10, max 25)"},
-			"offset": {"type": "integer", "description": "read: byte offset instead of lines"},
+			"offset": {"type": "integer", "description": "read/outline: byte offset instead of lines"},
 			"start_line": {"type": "integer", "minimum": 1, "description": "read: first line (1-based, default 1)"},
 			"end_line": {"type": "integer", "minimum": 1, "description": "read: last line (inclusive, default EOF)"},
 			"include_archive": {"type": "boolean", "description": "search: include archivo/ (default false)"},
@@ -462,15 +462,12 @@ func read(ctx context.Context, dir, repoDir, rel string, params map[string]any) 
 		return core.ErrorResult(fmt.Sprintf("cannot read %s: %v", rel, err)), nil
 	}
 	text := string(data)
-	if params["action"] == "outline" {
-		return core.TextResult(Outline(text)), nil
-	}
 	page, err := ReadPage(rel, text, params)
 	if err != nil {
 		return core.ErrorResult(err.Error()), nil
 	}
 	// Explicit line selections return source lines only, like continuation pages.
-	if repoDir != "" && toInt(params["offset"]) == 0 && params["start_line"] == nil && params["end_line"] == nil {
+	if repoDir != "" && params["action"] == "read" && toInt(params["offset"]) == 0 && params["start_line"] == nil && params["end_line"] == nil {
 		if stale, ok := CheckFreshness(ctx, repoDir, text); ok {
 			page = stale.Banner() + "\n\n" + page
 		}

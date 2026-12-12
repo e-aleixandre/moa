@@ -609,9 +609,14 @@ func TestRemoteMCPToolsEndToEnd(t *testing.T) {
 		t.Fatalf("book outline: %s", out)
 	}
 	ranged := mustTool(t, cs, "book", map[string]any{"action": "read", "owner_id": ownerInfo.ID, "path": "PROJECT.md", "start_line": 3, "end_line": 3})
-	var rr bookFileBody
-	if err := json.Unmarshal([]byte(ranged), &rr); err != nil || rr.Content != "Release on Fridays.\n" {
-		t.Fatalf("book range read: %v %s", err, ranged)
+	if ranged != "Release on Fridays.\n" {
+		t.Fatalf("book range read: %q", ranged)
+	}
+	// JSON-escaping this line would exceed the generic remote result limit.
+	large := strings.Repeat("&", 64<<10)
+	mustTool(t, cs, "book", map[string]any{"action": "write", "owner_id": ownerInfo.ID, "path": "PROJECT.md", "content": large})
+	if got := mustTool(t, cs, "book", map[string]any{"action": "read", "owner_id": ownerInfo.ID, "path": "PROJECT.md", "end_line": 1}); got != large {
+		t.Fatalf("remote range lost or expanded content: got %d bytes", len(got))
 	}
 	if text, isErr := callTool(t, cs, "book", map[string]any{"action": "read", "owner_id": ownerInfo.ID, "path": "PROJECT.md", "offset": 5, "start_line": 1}); !isErr {
 		t.Fatalf("offset with start_line should conflict: %s", text)

@@ -36,7 +36,7 @@ func TestOutlineNoHeadings(t *testing.T) {
 		{"plain\r\n\r\n", "2 lines, 9 bytes"},
 		{"~~~~\n~~~\n# code\n", "3 lines, 16 bytes"},
 	} {
-		if got := Outline(tc.text); got != tc.want+"\nNo headings.\n" {
+		if got := outline(tc.text); got != tc.want+"\nNo headings.\n" {
 			t.Errorf("outline(%q) = %q", tc.text, got)
 		}
 	}
@@ -112,5 +112,39 @@ func TestBookSectionsBeyondFirstPage(t *testing.T) {
 	page, notice, ok := strings.Cut(got, "\n\n[truncated; continues at offset ")
 	if !ok || len(got) > maxFileBytes || !utf8.ValidString(got) || notice != fmt.Sprintf("%d]", len("# Start\n")+len(page)) {
 		t.Fatalf("invalid range page (%d bytes), continuation %q", len(got), notice)
+	}
+}
+
+func TestOutlineContinuation(t *testing.T) {
+	dir := t.TempDir()
+	writeSheet(t, dir, "dense.md", strings.Repeat("# A\n", 7000))
+	tool := NewTool(dir, false)
+	offset, next := 0, 1
+	for {
+		res := run(t, tool, map[string]any{"action": "outline", "path": "dense.md", "offset": offset})
+		got := resultText(res)
+		if res.IsError || len(got) > maxFileBytes {
+			t.Fatalf("bad page at offset %d (%d bytes)", offset, len(got))
+		}
+		page, notice, more := strings.Cut(got, "\n\n[truncated; continues at offset ")
+		offset += len(page)
+		if next == 1 {
+			page = strings.TrimPrefix(page, "7000 lines, 28000 bytes\n")
+		}
+		for line := range strings.Lines(page) {
+			if line != fmt.Sprintf("L%d-L%d # A\n", next, next) {
+				t.Fatalf("entry %d: %q", next, line)
+			}
+			next++
+		}
+		if !more {
+			break
+		}
+		if page == "" || notice != fmt.Sprintf("%d]", offset) {
+			t.Fatalf("bad continuation at %d: %s", offset, notice)
+		}
+	}
+	if next != 7001 {
+		t.Fatalf("got %d headings", next-1)
 	}
 }

@@ -530,11 +530,9 @@ func bookRead(c *remoteCall, a remoteArgs) (any, error) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return nil, err
 	}
-	if a.str("action") == "outline" {
-		return book.Outline(file.Content), nil
-	}
-	file.Content, err = book.ReadPage(file.Path, file.Content, a)
-	return file, err
+	// Like ACP, return pages as text: wrapping them in JSON can expand
+	// escaped content beyond the remote limit and cut it mid-string.
+	return book.ReadPage(file.Path, file.Content, a)
 }
 
 func bookFilePath(a remoteArgs) (string, error) {
@@ -956,10 +954,10 @@ func remoteTools() []remoteToolSpec {
 		},
 		{
 			name: "book", title: "Owner books", destructive: true,
-			description: "An owner's book (its curated project knowledge). list: files. outline: heading ranges (path). read: file or lines (path). search: ranked search (query, limit). write: replace a file with content. append: add content to the end of a file. Writes follow moa's rules: only PROJECT.md is editable by the user.",
+			description: "An owner's book (its curated project knowledge). list: files. outline: heading ranges (path). read: file (path); pages and line ranges return text. search: ranked search (query, limit). write: replace a file with content. append: add content to the end of a file. Writes follow moa's rules: only PROJECT.md is editable by the user.",
 			props: `"owner_id": {"type": "string"},
 "path": {"type": "string", "description": "file path inside the book, e.g. PROJECT.md"},
-"offset": {"type": "integer", "description": "read: byte offset instead of lines"},
+"offset": {"type": "integer", "description": "read/outline: byte offset instead of lines"},
 "start_line": {"type": "integer", "minimum": 1, "description": "read: first line (1-based, default 1)"},
 "end_line": {"type": "integer", "minimum": 1, "description": "read: last line (inclusive, default EOF)"},
 "query": {"type": "string"},

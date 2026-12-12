@@ -348,7 +348,8 @@ For a long sheet, `book action=outline path=…` lists Markdown headings with
 line ranges (including subsections), ignoring fenced code. To read `L12-L29`,
 use `book action=read path=… start_line=12 end_line=29`. Both bounds are
 inclusive and optional (first line through EOF by default). Use a byte
-`offset` instead of line numbers to continue a truncated page.
+`offset` instead of line numbers to continue a truncated page. For `outline`,
+the offset refers to the rendered index, not the source file.
 
 Truth in `areas/` is the **canonical branch**, recorded once at creation as
 `canonical_ref` in `owner.json` (`origin/HEAD`, else `master` or `main` if one

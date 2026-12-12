@@ -42,9 +42,9 @@ func (f *fence) heading(line string) (int, string) {
 	return level, strings.TrimSpace(title)
 }
 
-// Outline returns inclusive section ranges in source order. A parent stays
+// outline returns inclusive section ranges in source order. A parent stays
 // open across all its children; at most six sections can be open at once.
-func Outline(text string) string {
+func outline(text string) string {
 	type section struct {
 		level, start, end int
 		title             string
@@ -80,10 +80,6 @@ func Outline(text string) string {
 	}
 	for _, h := range sections {
 		fmt.Fprintf(&out, "L%d-L%d %s %s\n", h.start, h.end, strings.Repeat("#", h.level), h.title)
-		if out.Len() > maxFileBytes {
-			const notice = "\n[outline truncated]"
-			return truncateUTF8(out.String(), maxFileBytes-len(notice)) + notice
-		}
 	}
 	return out.String()
 }

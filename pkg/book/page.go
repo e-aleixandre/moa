@@ -9,7 +9,10 @@ import (
 // file, so the session and remote MCP tools use the same source coordinates.
 func ReadPage(rel, text string, params map[string]any) (string, error) {
 	offset := toInt(params["offset"])
-	if params["start_line"] != nil || params["end_line"] != nil {
+	isOutline := params["action"] == "outline"
+	if isOutline {
+		text = outline(text)
+	} else if params["start_line"] != nil || params["end_line"] != nil {
 		if offset != 0 {
 			return "", fmt.Errorf("offset cannot be combined with start_line or end_line")
 		}
@@ -22,6 +25,9 @@ func ReadPage(rel, text string, params map[string]any) (string, error) {
 	// than starting a page with a broken character.
 	for offset < len(text) && text[offset]&0xC0 == 0x80 {
 		offset++
+	}
+	if isOutline {
+		return boundedPage(text, offset, len(text)), nil
 	}
 	rest := text[offset:]
 	if len(rest) > maxFileBytes {
@@ -61,12 +67,20 @@ func readLines(text string, params map[string]any) (string, error) {
 	if n < start {
 		return "", fmt.Errorf("start_line %d is outside the file (%d lines)", start, n)
 	}
+	return boundedPage(text, lo, hi), nil
+}
+
+// Keep complete lines (including outline entries) whenever one fits. The
+// continuation is relative to the file for reads, the index for outlines.
+func boundedPage(text string, lo, hi int) string {
 	selected := text[lo:hi]
-	if len(selected) > maxFileBytes {
-		// Reserve space for the notice, including when a single line is huge.
-		const notice = "\n\n[truncated; continues at offset %d]"
-		page := truncateUTF8(selected, maxFileBytes-len(fmt.Sprintf(notice, hi)))
-		return page + fmt.Sprintf(notice, lo+len(page)), nil
+	if len(selected) <= maxFileBytes {
+		return selected
 	}
-	return selected, nil
+	const notice = "\n\n[truncated; continues at offset %d]"
+	page := truncateUTF8(selected, maxFileBytes-len(fmt.Sprintf(notice, hi)))
+	if i := strings.LastIndexByte(page, '\n'); i >= 0 {
+		page = page[:i+1]
+	}
+	return page + fmt.Sprintf(notice, lo+len(page))
 }
