@@ -67,8 +67,10 @@ real work has to continue while you are not at it:
 - **Live Preview with Inspect.** Look at the dev server the agent is running, tap an
   element, and tell it what to change.
 - **Voice calls.** Talk 1-to-1 with your owners when typing is not an option.
-- **Secrets that stay out of the chat.** When a command or a page needs a password, you
-  type it on a card; the agent never sees it ([docs](docs/tools.md#passwords-for-one-action)).
+- **Passwords kept out of the chat.** When a command or a page needs a password, you
+  type it on a card; it goes straight to the terminal (or the page) and is redacted as
+  `[secret]` in the output and transcript. Read the command on the card first: it still
+  receives the value ([docs](docs/tools.md#passwords-for-one-action)).
 - **Remote MCP.** Let Claude, Grok or any MCP client act in Moa as you — read, answer,
   redirect, `watch` sessions and receive webhooks. Answers record the client
   (`Via <client>`) ([docs](docs/automation.md#remote-mcp-control)).
