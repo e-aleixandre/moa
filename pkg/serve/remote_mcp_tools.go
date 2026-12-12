@@ -513,6 +513,30 @@ func runNow(c *remoteCall, a remoteArgs) (any, error) {
 	return c.post(p+"/run-now", map[string]any{"revision": t.Revision, "due_at": t.Next})
 }
 
+func bookRead(c *remoteCall, a remoteArgs) (any, error) {
+	p, err := bookFilePath(a)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.get(p, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Keep the original, unpaged GET response for existing clients.
+	if a.str("action") == "read" && a["start_line"] == nil && a["end_line"] == nil && a["offset"] == nil {
+		return raw, nil
+	}
+	var file bookFileBody
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, err
+	}
+	if a.str("action") == "outline" {
+		return book.Outline(file.Content), nil
+	}
+	file.Content, err = book.ReadPage(file.Path, file.Content, a)
+	return file, err
+}
+
 func bookFilePath(a remoteArgs) (string, error) {
 	id, err := a.need("owner_id")
 	if err != nil {
@@ -932,9 +956,12 @@ func remoteTools() []remoteToolSpec {
 		},
 		{
 			name: "book", title: "Owner books", destructive: true,
-			description: "An owner's book (its curated project knowledge). list: the files. read: one file (path). search: ranked search (query, limit). write: replace a file with content. append: add content to the end of a file. Writes follow moa's rules: only PROJECT.md is editable by the user.",
+			description: "An owner's book (its curated project knowledge). list: files. outline: heading ranges (path). read: file or lines (path). search: ranked search (query, limit). write: replace a file with content. append: add content to the end of a file. Writes follow moa's rules: only PROJECT.md is editable by the user.",
 			props: `"owner_id": {"type": "string"},
 "path": {"type": "string", "description": "file path inside the book, e.g. PROJECT.md"},
+"offset": {"type": "integer", "description": "read: byte offset instead of lines"},
+"start_line": {"type": "integer", "minimum": 1, "description": "read: first line (1-based, default 1)"},
+"end_line": {"type": "integer", "minimum": 1, "description": "read: last line (inclusive, default EOF)"},
 "query": {"type": "string"},
 "limit": {"type": "integer"},
 "content": {"type": "string"}`,
@@ -946,14 +973,9 @@ func remoteTools() []remoteToolSpec {
 					}
 					return c.get(pathOf("api", "owners", id, "book"), nil)
 				},
-				"read": func(c *remoteCall, a remoteArgs) (any, error) {
-					p, err := bookFilePath(a)
-					if err != nil {
-						return nil, err
-					}
-					return c.get(p, nil)
-				},
-				"search": bookSearch,
+				"read":    bookRead,
+				"outline": bookRead,
+				"search":  bookSearch,
 				"write": func(c *remoteCall, a remoteArgs) (any, error) {
 					p, err := bookFilePath(a)
 					if err != nil {

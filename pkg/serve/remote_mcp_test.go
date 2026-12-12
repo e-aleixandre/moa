@@ -529,6 +529,17 @@ func TestRemoteMCPToolsEndToEnd(t *testing.T) {
 	}
 	var names []string
 	for _, tool := range list.Tools {
+		if tool.Name == "book" {
+			raw, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var schema antigravityMCPSchema
+			if err := json.Unmarshal(raw, &schema); err != nil {
+				t.Fatal(err)
+			}
+			checkBookSchema(t, schema)
+		}
 		names = append(names, tool.Name)
 		if tool.Annotations == nil || tool.Annotations.DestructiveHint == nil {
 			t.Errorf("%s has no annotations", tool.Name)
@@ -593,6 +604,17 @@ func TestRemoteMCPToolsEndToEnd(t *testing.T) {
 	}
 	if hits := mustTool(t, cs, "book", map[string]any{"action": "search", "owner_id": ownerInfo.ID, "query": "fridays"}); !strings.Contains(hits, "PROJECT.md") {
 		t.Fatalf("book search: %s", hits)
+	}
+	if out := mustTool(t, cs, "book", map[string]any{"action": "outline", "owner_id": ownerInfo.ID, "path": "PROJECT.md"}); !strings.Contains(out, "L1-L4 # Acme") {
+		t.Fatalf("book outline: %s", out)
+	}
+	ranged := mustTool(t, cs, "book", map[string]any{"action": "read", "owner_id": ownerInfo.ID, "path": "PROJECT.md", "start_line": 3, "end_line": 3})
+	var rr bookFileBody
+	if err := json.Unmarshal([]byte(ranged), &rr); err != nil || rr.Content != "Release on Fridays.\n" {
+		t.Fatalf("book range read: %v %s", err, ranged)
+	}
+	if text, isErr := callTool(t, cs, "book", map[string]any{"action": "read", "owner_id": ownerInfo.ID, "path": "PROJECT.md", "offset": 5, "start_line": 1}); !isErr {
+		t.Fatalf("offset with start_line should conflict: %s", text)
 	}
 	// moa's own rules still apply: the rest of the book is the owner's record.
 	if text, isErr := callTool(t, cs, "book", map[string]any{"action": "write", "owner_id": ownerInfo.ID, "path": "areas/x.md", "content": "x"}); !isErr {

@@ -344,6 +344,12 @@ a valid value, a guess is not.
 The area is the path: there is no per-area index file to keep in sync, and
 `list path=areas/erp/` reads the titles from the frontmatter.
 
+For a long sheet, `book action=outline path=…` lists Markdown headings with
+line ranges (including subsections), ignoring fenced code. To read `L12-L29`,
+use `book action=read path=… start_line=12 end_line=29`. Both bounds are
+inclusive and optional (first line through EOF by default). Use a byte
+`offset` instead of line numbers to continue a truncated page.
+
 Truth in `areas/` is the **canonical branch**, recorded once at creation as
 `canonical_ref` in `owner.json` (`origin/HEAD`, else `master` or `main` if one
 of them exists; empty outside git). It is in the owner's prompt and in every

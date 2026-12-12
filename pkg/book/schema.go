@@ -288,32 +288,10 @@ func resolveTitle(fm frontmatter, body string) string {
 // body, skipping fenced code blocks so shell/python comments are never
 // mistaken for headings.
 func firstH1(body string) string {
-	inFence := false
-	fenceChar := byte(0)
-	for _, line := range strings.Split(body, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			ch := trimmed[0]
-			if !inFence {
-				inFence = true
-				fenceChar = ch
-			} else if ch == fenceChar {
-				inFence = false
-			}
-			continue
-		}
-		if inFence {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "#\t") {
-			title := strings.TrimSpace(trimmed[1:])
-			// Strip optional closing ATX hashes ("# Title #").
-			if i := strings.LastIndexByte(title, ' '); i >= 0 && strings.Trim(title[i+1:], "#") == "" {
-				title = strings.TrimSpace(title[:i])
-			}
-			if title != "" {
-				return title
-			}
+	var f fence
+	for line := range strings.Lines(body) {
+		if level, title := f.heading(line); level == 1 && title != "" {
+			return title
 		}
 	}
 	return ""

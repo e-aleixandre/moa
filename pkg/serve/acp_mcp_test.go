@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -90,8 +91,23 @@ func mcpToolSet(t *testing.T, ctx context.Context, cs *sdkmcp.ClientSession) map
 			t.Fatalf("decode %s input schema: %v", tool.Name, err)
 		}
 		schema.checkEnums(t, tool.Name)
+		if tool.Name == "book" {
+			checkBookSchema(t, schema)
+		}
 	}
 	return got
+}
+
+func checkBookSchema(t *testing.T, schema antigravityMCPSchema) {
+	t.Helper()
+	if !slices.Contains(schema.Properties["action"].Enum, any("outline")) {
+		t.Error("book action enum missing outline")
+	}
+	for _, key := range []string{"start_line", "end_line"} {
+		if _, ok := schema.Properties[key]; !ok {
+			t.Errorf("book schema missing %s", key)
+		}
+	}
 }
 
 type antigravityMCPSchema struct {
@@ -268,7 +284,7 @@ func TestAntigravityMCP_OwnerToolsRevocationAndSwitch(t *testing.T) {
 	// Write and read back a book sheet via MCP.
 	writeRes, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
 		Name:      "book",
-		Arguments: map[string]any{"action": "write", "path": "notes/mcp-check.md", "content": "hello from mcp"},
+		Arguments: map[string]any{"action": "write", "path": "notes/mcp-check.md", "content": "# Title\nhello from mcp\nend"},
 	})
 	if err != nil || writeRes.IsError {
 		t.Fatalf("book write via MCP failed: res=%+v err=%v", writeRes, err)
@@ -283,6 +299,13 @@ func TestAntigravityMCP_OwnerToolsRevocationAndSwitch(t *testing.T) {
 	txt, _ := readRes.Content[0].(*sdkmcp.TextContent)
 	if txt == nil || !strings.Contains(txt.Text, "hello from mcp") {
 		t.Fatalf("unexpected book read text: %#v", readRes.Content)
+	}
+
+	if out := mustTool(t, cs, "book", map[string]any{"action": "outline", "path": "notes/mcp-check.md"}); !strings.Contains(out, "L1-L3 # Title") {
+		t.Fatalf("book outline: %q", out)
+	}
+	if text := mustTool(t, cs, "book", map[string]any{"action": "read", "path": "notes/mcp-check.md", "start_line": 2, "end_line": 2}); text != "hello from mcp\n" {
+		t.Fatalf("book range read: %q", text)
 	}
 
 	// Call sessions list via MCP.

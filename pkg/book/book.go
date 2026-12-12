@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -90,21 +91,23 @@ func NewTool(dir string, writable bool, opts ...ToolOption) core.Tool {
 // session the owner delegated to.
 func newTool(dir string, writable, hideReserved bool, repoDir string) core.Tool {
 	description := "Read the project book (owner's curated decisions, people, area sheets). PROJECT.md is its index; read it first if not in context. Read-only."
-	actions := `["list", "read", "search"]`
+	actions := `["list", "read", "outline", "search"]`
 	effect := core.EffectReadOnly
 	if writable {
 		description = "Read and write the project book (decisions and why, people, area sheets). Keep PROJECT.md short and accurate (injected into every main session); put detail in other files."
-		actions = `["list", "read", "search", "write", "append"]`
+		actions = `["list", "read", "outline", "search", "write", "append"]`
 		effect = core.EffectWritePath
 	}
 	params := fmt.Sprintf(`{
 		"type": "object",
 		"properties": {
-			"action": {"type": "string", "enum": %s, "description": "list: files; read: one file; search: ranked search; write: replace; append: add to end"},
-			"path": {"type": "string", "description": "Relative book path without \"..\" (required for read/write/append; optional dir for list)"},
+			"action": {"type": "string", "enum": %s, "description": "list: files; read: file or lines; outline: heading ranges; search: ranked; write: replace; append: add to end"},
+			"path": {"type": "string", "description": "Relative book path without \"..\" (required for read/outline/write/append; optional dir for list)"},
 			"query": {"type": "string", "description": "search: query words (ranked; titles/aliases weigh most; accent/stopword-insensitive)"},
 			"limit": {"type": "integer", "description": "search: max files (default 10, max 25)"},
-			"offset": {"type": "integer", "description": "read: byte offset past 64KB"},
+			"offset": {"type": "integer", "description": "read: byte offset instead of lines"},
+			"start_line": {"type": "integer", "minimum": 1, "description": "read: first line (1-based, default 1)"},
+			"end_line": {"type": "integer", "minimum": 1, "description": "read: last line (inclusive, default EOF)"},
 			"include_archive": {"type": "boolean", "description": "search: include archivo/ (default false)"},
 			"content": {"type": "string", "description": "write/append: markdown content"}
 		},
@@ -140,11 +143,16 @@ func newTool(dir string, writable, hideReserved bool, repoDir string) core.Tool 
 			switch action {
 			case "list":
 				return list(dir, path, hidden)
-			case "read":
+			case "read", "outline":
 				if hidden(path) {
 					return core.ErrorResult(fmt.Sprintf("%s is not in the book", rawPath)), nil
 				}
-				return read(ctx, dir, repoDir, path, toInt(params["offset"]))
+				// Enforce the documented no-.. rule even for in-book aliases
+				// on the new action, without changing legacy read paths.
+				if action == "outline" && slices.Contains(strings.Split(filepath.ToSlash(strings.TrimSpace(rawPath)), "/"), "..") {
+					return core.ErrorResult("path must not contain .."), nil
+				}
+				return read(ctx, dir, repoDir, path, params)
 			case "search":
 				query, _ := params["query"].(string)
 				includeArchive, _ := params["include_archive"].(bool)
@@ -441,7 +449,7 @@ func list(dir, under string, hidden func(rel string) bool) (core.Result, error) 
 	return core.TextResult(sb.String()), nil
 }
 
-func read(ctx context.Context, dir, repoDir, rel string, offset int) (core.Result, error) {
+func read(ctx context.Context, dir, repoDir, rel string, params map[string]any) (core.Result, error) {
 	full, err := resolve(dir, rel)
 	if err != nil {
 		return core.ErrorResult(err.Error()), nil
@@ -453,27 +461,21 @@ func read(ctx context.Context, dir, repoDir, rel string, offset int) (core.Resul
 		}
 		return core.ErrorResult(fmt.Sprintf("cannot read %s: %v", rel, err)), nil
 	}
-	if offset < 0 || offset > len(data) {
-		return core.ErrorResult(fmt.Sprintf("offset %d is outside %s (%d bytes)", offset, rel, len(data))), nil
+	text := string(data)
+	if params["action"] == "outline" {
+		return core.TextResult(Outline(text)), nil
 	}
-	// An offset inside a multi-byte rune moves on to the next boundary rather
-	// than starting a page with a broken character.
-	for offset < len(data) && data[offset]&0xC0 == 0x80 {
-		offset++
+	page, err := ReadPage(rel, text, params)
+	if err != nil {
+		return core.ErrorResult(err.Error()), nil
 	}
-	banner := ""
-	if offset == 0 && repoDir != "" {
-		if stale, ok := CheckFreshness(ctx, repoDir, string(data)); ok {
-			banner = stale.Banner() + "\n\n"
+	// Explicit line selections return source lines only, like continuation pages.
+	if repoDir != "" && toInt(params["offset"]) == 0 && params["start_line"] == nil && params["end_line"] == nil {
+		if stale, ok := CheckFreshness(ctx, repoDir, text); ok {
+			page = stale.Banner() + "\n\n" + page
 		}
 	}
-	rest := string(data[offset:])
-	if len(rest) > maxFileBytes {
-		page := truncateUTF8(rest, maxFileBytes)
-		return core.TextResult(banner + page + fmt.Sprintf("\n\n[truncated at %dKB; %s continues at offset %d]",
-			maxFileBytes/1024, rel, offset+len(page))), nil
-	}
-	return core.TextResult(banner + rest), nil
+	return core.TextResult(page), nil
 }
 
 // search ranks the book (see search.go) rather than listing every line that
