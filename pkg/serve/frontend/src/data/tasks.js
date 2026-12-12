@@ -149,6 +149,7 @@ let started = false;
 // The server greets every new socket with the current revision. The first
 // greeting of the page only repeats what the bootstrap read of the list has
 // already asked for, so it triggers a second read only if that read missed it.
+let onRosterChange;
 let firstRead = null;
 let firstGreetingPending = false;
 
@@ -169,16 +170,25 @@ function connect() {
     backoff = 1000;
     let evt = null;
     try { evt = JSON.parse(e.data); } catch (_) { return; }
+    if (evt?.type === 'roster_changed') {
+      onRosterChange?.();
+      return;
+    }
     if (evt?.type !== 'tasks_changed') return;
+    // The same database also holds questions, requests and news.
     if (firstGreetingPending) {
       firstGreetingPending = false;
       Promise.resolve(firstRead).then(() => {
         const slice = tasksSlice(store.get());
-        if (!slice.loaded || slice.revision !== evt.revision) refreshTasks();
+        if (!slice.loaded || slice.revision !== evt.revision) {
+          refreshTasks();
+          onRosterChange?.();
+        }
       });
       return;
     }
     refreshTasks();
+    onRosterChange?.();
   };
   ws.onclose = () => {
     if (socket !== ws) return;
@@ -197,9 +207,10 @@ function schedule() {
 // startTasksSync — once, at bootstrap. The server answers every connection
 // with the current revision, which is itself an invalidation: a reconnect
 // always re-reads.
-export function startTasksSync() {
+export function startTasksSync(invalidateRoster) {
   if (started) return;
   started = true;
+  onRosterChange = invalidateRoster;
   patch({ newSince: readSeen() });
   firstRead = loadTasks();
   firstGreetingPending = true;

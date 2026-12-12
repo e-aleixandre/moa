@@ -14,7 +14,7 @@ import { isPulsePairingOpen, subscribePulsePairing, closePulsePairing } from "./
 import { hasBlockingOverlay, registerOverlay } from "./data/overlays.js";
 import { globalPaletteContext, isDesktopGridShortcut, shouldLockMobileDocument } from "./data/app-layout.js";
 import {
-  loadSessions, startPolling, stopPolling,
+  loadSessions, invalidateRoster, startPolling, stopPolling,
   startUsagePolling, stopUsagePolling,
 } from "./data/session-actions.js";
 import { loadEvents, openInbox } from "./data/events.js"; // wake-on-event
@@ -196,7 +196,7 @@ function useBootstrap() {
     loadProviderStatus();
     // Tasks: the sidebar's count and every open task view read one slice,
     // kept fresh by /api/tasks/ws (an invalidation; each one re-reads).
-    startTasksSync();
+    startTasksSync(invalidateRoster);
     // Owners asking to talk: the incoming call card reads this slice.
     startCallRequestsSync();
     // Secrets the owner chose to remember: the strip that lists them.

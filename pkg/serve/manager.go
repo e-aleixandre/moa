@@ -992,7 +992,8 @@ type Manager struct {
 	// its changes out to /api/tasks/ws; projectKeys memoizes CodebaseKey, which
 	// runs git.
 	tasks       *tasks.Repo
-	taskHub     *tasksHub
+	taskHub     changeHub[int64]
+	rosterHub   changeHub[struct{}]
 	projectKeys sync.Map
 	tasksCancel context.CancelFunc
 	// tasksWatcherDone closes once the task watcher has returned (nil when it
@@ -1276,7 +1277,6 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 	runsCtx, endRuns := context.WithCancelCause(context.WithoutCancel(ctx))
 	m := &Manager{
 		tasks:                       taskRepo,
-		taskHub:                     newTasksHub(),
 		secretMemory:                secretaction.NewMemory(),
 		tasksCancel:                 tasksCancel,
 		sessions:                    make(map[string]*ManagedSession),

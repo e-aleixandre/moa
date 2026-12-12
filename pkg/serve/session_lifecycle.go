@@ -229,7 +229,24 @@ func (m *Manager) CreateSession(opts CreateOpts) (*ManagedSession, error) {
 	delete(m.resuming, opts.sessionID)
 	exposed = true
 	m.mu.Unlock()
+	m.rosterChanged()
 	return sess, nil
+}
+
+func (m *Manager) rosterChanged() { m.rosterHub.broadcast(struct{}{}) }
+
+// Watch every loaded runtime, not just ones with a conversation socket.
+// Never invalidate on streaming deltas, tool progress, reads or presence.
+func (m *Manager) subscribeRosterChanges(sess *ManagedSession) {
+	sess.pushUnsubs = append(sess.pushUnsubs, sess.runtime.Bus.SubscribeAll(func(event any) {
+		switch event.(type) {
+		case bus.StateChanged, bus.RunEnded,
+			bus.SubagentCountChanged, bus.BashJobStarted, bus.BashJobEnded,
+			bus.AskUserRequested, bus.AskUserResolved, bus.PermissionRequested, bus.PermissionResolved,
+			bus.SecretRequested, bus.SecretResolved:
+			m.rosterChanged()
+		}
+	}))
 }
 
 // buildOpts provides optional initial state for session construction.
@@ -877,6 +894,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	m.subscribeUsageCache(sess)
 	m.subscribeSilence(sess)
 	m.subscribeUnreadResults(sess)
+	m.subscribeRosterChanges(sess)
 	// A resumed transcript has no in-memory brief after a server restart. Queue
 	// one refresh rather than generating synchronously: briefPending coalesces
 	// this with any immediate bus trigger, while briefRunning and the per-session
@@ -1083,6 +1101,7 @@ func (m *Manager) deleteSession(id string) (err error) {
 		err := session.RemoveSideFiles(savedDir, id)
 		m.readCursorMu.Unlock()
 		m.invalidateSavedCache()
+		m.rosterChanged()
 		if err != nil {
 			return err
 		}
@@ -1219,6 +1238,7 @@ func (m *Manager) deleteSession(id string) (err error) {
 		}
 	}
 	m.invalidateSavedCache()
+	m.rosterChanged()
 	if err := removeSessionAttachDir(id); err != nil && !os.IsNotExist(err) {
 		deleteErrs = append(deleteErrs, err)
 	}
@@ -1408,6 +1428,7 @@ func (m *Manager) CloseSession(id string) error {
 	// Attachments are NOT released here: unlike delete, the conversation still
 	// exists and must render its images when reopened.
 	m.invalidateSavedCache()
+	m.rosterChanged()
 	return nil
 }
 
@@ -1593,6 +1614,7 @@ func (m *Manager) resumeSessionValidated(id string, maxLoaded int, validate func
 	m.initializeAttentionRuntimeLocked(sess)
 	m.sessions[id] = sess
 	m.mu.Unlock()
+	m.rosterChanged()
 	// Every way of opening a saved session ends here, so this is where held
 	// task notices learn that their session is back.
 	m.notices.sessionOpened(id)

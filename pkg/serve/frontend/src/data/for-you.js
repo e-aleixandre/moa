@@ -44,9 +44,9 @@ export function loadForYou() {
   return inflight;
 }
 
-// reloadAfterChange marks a change of this client's and reads For you
+// After a local change or socket invalidation, read For you
 // again with a GET that starts after it, never one already in flight.
-function reloadAfterChange() {
+export function reloadAfterChange() {
   changes++;
   return inflight ? inflight.then(() => loadForYou()) : loadForYou();
 }

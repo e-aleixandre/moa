@@ -24,19 +24,19 @@ import (
 // the ceiling on how long a CLI write goes unnoticed.
 const tasksWatchInterval = 500 * time.Millisecond
 
-// tasksHub fans out "tasks changed" invalidations to the open /api/tasks/ws
-// sockets. A client that falls behind only ever needs the latest revision, so
-// each subscriber holds one slot and a newer value replaces an unread one.
-type tasksHub struct {
+// changeHub fans out invalidations to /api/tasks/ws. Keep one slot per
+// topic so a slow socket can't lose a task revision to a roster update.
+type changeHub[T any] struct {
 	mu      sync.Mutex
-	clients map[chan int64]struct{}
+	clients map[chan T]struct{}
 }
 
-func newTasksHub() *tasksHub { return &tasksHub{clients: map[chan int64]struct{}{}} }
-
-func (h *tasksHub) subscribe() (<-chan int64, func()) {
-	ch := make(chan int64, 1)
+func (h *changeHub[T]) subscribe() (<-chan T, func()) {
+	ch := make(chan T, 1)
 	h.mu.Lock()
+	if h.clients == nil {
+		h.clients = make(map[chan T]struct{})
+	}
 	h.clients[ch] = struct{}{}
 	h.mu.Unlock()
 	return ch, func() {
@@ -46,22 +46,16 @@ func (h *tasksHub) subscribe() (<-chan int64, func()) {
 	}
 }
 
-func (h *tasksHub) broadcast(rev int64) {
+func (h *changeHub[T]) broadcast(value T) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for ch := range h.clients {
+		// Replace an unread value. The mutex excludes every other sender.
 		select {
-		case ch <- rev:
+		case <-ch:
 		default:
-			select {
-			case <-ch:
-			default:
-			}
-			select {
-			case ch <- rev:
-			default:
-			}
 		}
+		ch <- value
 	}
 }
 
@@ -657,10 +651,9 @@ func handleDeleteTask(m *Manager) http.HandlerFunc {
 	}
 }
 
-// handleTasksWebSocket sends {"type":"tasks_changed","revision":N} whenever
-// any process changes the task database. It is an invalidation only: a client
-// answers it, and every reconnect, with a GET, so losing the socket loses
-// nothing.
+// The global socket carries two invalidations. Only tasks_changed needs a
+// task list refresh; both can affect the roster and For you. Keep the task
+// revision greeting first so reconnects recover missed changes.
 func handleTasksWebSocket(m *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, wsAcceptOptions())
@@ -681,6 +674,8 @@ func handleTasksWebSocket(m *Manager) http.HandlerFunc {
 		ctx := conn.CloseRead(r.Context())
 		changes, cancel := m.taskHub.subscribe()
 		defer cancel()
+		roster, unsubscribe := m.rosterHub.subscribe()
+		defer unsubscribe()
 
 		rev, _ := m.tasks.Revision(ctx)
 		send := func(rev int64) bool {
@@ -697,6 +692,10 @@ func handleTasksWebSocket(m *Manager) http.HandlerFunc {
 				return
 			case <-leaseDone:
 				return
+			case <-roster:
+				if wsWriteJSON(ctx, conn, map[string]string{"type": "roster_changed"}) != nil {
+					return
+				}
 			case rev := <-changes:
 				if !send(rev) {
 					return

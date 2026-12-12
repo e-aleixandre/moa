@@ -122,6 +122,7 @@ func (m *Manager) generateAutoTitle(sess *ManagedSession, msgs []core.AgentMessa
 	sess.TitleSource = session.TitleSourceAuto
 	sess.Updated = time.Now()
 	sess.mu.Unlock()
+	m.rosterChanged()
 	// saveTitle re-reads the authoritative state under its own lock, so a
 	// rename that lands between the unlock above and this call wins on disk.
 	if sess.persister != nil {

@@ -135,6 +135,7 @@ func (m *Manager) setTitle(sess *ManagedSession, title string) (string, error) {
 		sess.persister.saveTitle()
 	}
 	m.invalidateSavedCache()
+	m.rosterChanged()
 	return title, nil
 }
 

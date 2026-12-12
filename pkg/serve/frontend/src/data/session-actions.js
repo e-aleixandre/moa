@@ -446,12 +446,38 @@ const poll = cadence(15000, () => afterPendingInits('poll', () => {
   // An event or a report can wake a closed owner; the owners roster is the
   // only place the client learns it.
   import('./owners.js').then((m) => m.loadOwners()).catch(() => {});
-  // For you rides the same tick: what waits on the user, across sessions.
+  // Fallback for missed live invalidations.
   import('./for-you.js').then((m) => m.loadForYou()).catch(() => {});
 }));
 
+// One bounded window per burst, not a trailing debounce that a busy owner
+// could postpone forever. A change during a read needs one more round.
+let liveDirty = false;
+let livePending = false;
+export function invalidateRoster() {
+  liveDirty = true;
+  if (livePending || !poll.running()) return;
+  livePending = true;
+  setTimeout(() => afterPendingInits('live-roster', async () => {
+    try {
+      if (!poll.running() || !liveDirty) return;
+      liveDirty = false;
+      await Promise.all([
+        loadSessions(),
+        import('./owners.js').then((m) => m.loadOwners()),
+        import('./for-you.js').then((m) => m.reloadAfterChange()),
+      ]);
+    } finally {
+      livePending = false;
+      if (liveDirty) invalidateRoster();
+    }
+  }), 250);
+}
+
 export function startPolling({ resume = false } = {}) {
   poll.start({ resume });
+  if (!resume) liveDirty = false; // bootstrap or full foreground refresh
+  else if (liveDirty) invalidateRoster();
 }
 
 export function stopPolling() {
