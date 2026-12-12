@@ -89,11 +89,12 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 		Label: "Sessions",
 		Description: "Inspect and direct this project's moa sessions. list: active/waiting roster. read: abridged recent messages (message_id reads one whole; tools=true adds tool calls). " +
 			"send: message/steer a session (with task links it as executor); when a session's cache is cold and its context large (over 60k tokens), prefer new with a short handoff unless it needs the full history. new: start a session in a project dir (requires task ID or \"none\" for questions/exploration). " +
-			"stop: halt current work (prefer over sending 'stop'). close: close session. answer: answer a session's question when the book or your instructions let you decide it. You cannot approve permissions.",
+			"stop: halt current work (prefer over sending 'stop'). close: close session. answer: answer a session's question when the book or your instructions let you decide it. You cannot approve permissions. " +
+			"quotas: live plan usage per provider (5h/weekly %, reset times, account state); list and new also end with a compact Quotas: line when readings exist.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"action": {"type": "string", "enum": ["list", "read", "send", "new", "stop", "close", "answer"], "description": ` + string(actionHelpJSON) + `},
+				"action": {"type": "string", "enum": ["list", "read", "send", "new", "stop", "close", "answer", "quotas"], "description": ` + string(actionHelpJSON) + `},
 				"session_id": {"type": "string", "description": "Target session (read/send/stop/close/answer)"},
 				"text": {"type": "string", "description": "Message (send) or prompt (new)"},
 				"redirect": {"type": "boolean", "description": "send to working session (default false): true only if current work is wrong (withdraws pending tool calls; reads message first)"},
@@ -119,7 +120,9 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 			}
 			switch action, _ := params["action"].(string); action {
 			case "list":
-				return mgr.ownerListSessions(own), nil
+				return withQuotas(mgr, mgr.ownerListSessions(own)), nil
+			case "quotas":
+				return mgr.ownerQuotas(ctx), nil
 			case "read":
 				return mgr.ownerReadSession(own, getStr(params, "session_id"), sessionReadOptions{
 					limit:     getNum(params, "limit"),
@@ -130,7 +133,7 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 			case "send":
 				return mgr.ownerSendWithTask(ctx, own, params), nil
 			case "new":
-				return mgr.ownerNewSession(ctx, own, params), nil
+				return withQuotas(mgr, mgr.ownerNewSession(ctx, own, params)), nil
 			case "stop":
 				return mgr.ownerStopSession(own, getStr(params, "session_id")), nil
 			case "close":
@@ -801,4 +804,19 @@ func (m *Manager) ownerAnswerAsk(own owner.Owner, id, askID string, answers []st
 		return core.ErrorResult(fmt.Sprintf("cannot answer %s: %v (it may already have been answered)", askID, err))
 	}
 	return core.TextResult(ownerAnsweredText(askID, id))
+}
+
+// withQuotas appends the cached quota line to a successful result. It reads
+// memory only, so it can never delay list or new.
+func withQuotas(m *Manager, res core.Result) core.Result {
+	if res.IsError {
+		return res
+	}
+	for i, c := range res.Content {
+		if c.Type == "text" {
+			res.Content[i].Text = m.withQuotasLine(c.Text)
+			break
+		}
+	}
+	return res
 }

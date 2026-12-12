@@ -330,6 +330,9 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("GET /api/pulse/guardian/ws", handleGuardianWebSocket(manager, devices))
 
 	providers := &providerCredentials{store: o.providerStore, logins: o.providerLogins, secureCookie: o.secureCookie, usage: manager.usagePoller}
+	if o.providerStore != nil {
+		manager.quotaAccounts = providers.accounts
+	}
 	if providers.store == nil || providers.logins == nil {
 		providers.store, providers.logins = nil, nil
 	}

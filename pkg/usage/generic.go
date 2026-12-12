@@ -394,6 +394,47 @@ func (m *MultiPoller) GetAllRefreshingWithForce(ctx context.Context, refresh, fo
 	m.observedMu.RUnlock()
 	return snaps, statuses
 }
+
+// Cached returns what every provider's poller last read, without touching the
+// network or starting a poller: a provider nobody has read yet is absent, never
+// zero. Anthropic is the serving account's reading when the plan has several
+// sign-ins; the other accounts come from AccountPollers.PeekAll.
+func (m *MultiPoller) Cached() map[string]*Snapshot {
+	out := map[string]*Snapshot{}
+	if m == nil {
+		return out
+	}
+	for name, p := range m.OnDemand {
+		if s, _ := p.Peek(); s != nil {
+			out[name] = s
+		}
+	}
+	accounts := map[string]*Snapshot(nil)
+	for name, p := range m.Pollers {
+		if _, fixed := m.StaticStatus[name]; fixed {
+			continue
+		}
+		if key, _, ok := m.serving(name); ok {
+			if accounts == nil {
+				accounts = m.Accounts.PeekAll()
+			}
+			if s := accounts[key]; s != nil {
+				out[name] = s
+			}
+			continue
+		}
+		if s, _ := p.Peek(); s != nil {
+			out[name] = s
+		}
+	}
+	m.observedMu.RLock()
+	for name, observed := range m.observed {
+		out[name] = cloneSnapshot(observed)
+	}
+	m.observedMu.RUnlock()
+	return out
+}
+
 func (m *MultiPoller) serving(provider string) (string, int, bool) {
 	if provider != "anthropic" || m.ServingAccount == nil || m.Accounts == nil {
 		return "", 0, false

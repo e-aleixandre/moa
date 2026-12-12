@@ -929,13 +929,14 @@ type Manager struct {
 	// providerCredentialAvailable reports whether a provider has a usable
 	// completion credential right now. nil = unknown.
 	providerCredentialAvailable func(provider string) bool
-	transcriber                 core.Transcriber   // nil when no speech-to-text is available
-	usagePoller                 *usage.MultiPoller // nil when plan usage tracking is unavailable
-	pushStore                   *push.Store        // nil when Web Push is unavailable
-	pushDispatcher              *push.Dispatcher   // nil when Web Push is unavailable
-	pushPolicy                  *push.Policy       // decides what reaches the transports; nil without any
-	pushNative                  *push.NativeSender // nil when native push is unavailable
-	pushVoIP                    *push.NativeSender // incoming-call destinations; never in the notification policy
+	transcriber                 core.Transcriber         // nil when no speech-to-text is available
+	usagePoller                 *usage.MultiPoller       // nil when plan usage tracking is unavailable
+	quotaAccounts               func() []providerAccount // Anthropic accounts, for per-account quota lines; may be nil
+	pushStore                   *push.Store              // nil when Web Push is unavailable
+	pushDispatcher              *push.Dispatcher         // nil when Web Push is unavailable
+	pushPolicy                  *push.Policy             // decides what reaches the transports; nil without any
+	pushNative                  *push.NativeSender       // nil when native push is unavailable
+	pushVoIP                    *push.NativeSender       // incoming-call destinations; never in the notification policy
 	// wake-on-event: the external event inbox and the file backing it. events is
 	// nil when that file could not be opened, which disables the feature instead
 	// of the server.

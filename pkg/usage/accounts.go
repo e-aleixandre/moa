@@ -36,6 +36,27 @@ func (a *AccountPollers) Get(ctx context.Context, key string) (*Snapshot, error)
 	return p.Get(ctx)
 }
 
+// PeekAll returns what each polled account last read, without reading again.
+// Accounts nobody has asked about yet are absent.
+func (a *AccountPollers) PeekAll() map[string]*Snapshot {
+	out := map[string]*Snapshot{}
+	if a == nil {
+		return out
+	}
+	a.mu.Lock()
+	pollers := make(map[string]*Poller, len(a.pollers))
+	for k, p := range a.pollers {
+		pollers[k] = p
+	}
+	a.mu.Unlock()
+	for k, p := range pollers {
+		if snap, _ := p.Peek(); snap != nil {
+			out[k] = snap
+		}
+	}
+	return out
+}
+
 // Retain forgets the pollers of accounts that are no longer in keep.
 func (a *AccountPollers) Retain(keep []string) {
 	if a == nil {
