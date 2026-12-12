@@ -52,6 +52,7 @@ export function SessionDrawer({
   inboxCount = 0,
   inboxVisible = false,
   onTasks,
+  onQuick,
   onForYou,
   tasksCount = 0,
   version = null,
@@ -238,6 +239,7 @@ export function SessionDrawer({
             inboxVisible={inboxVisible}
             onInbox={onInbox}
             onTasks={onTasks}
+            onQuick={onQuick}
             onForYou={onForYou}
             tasksCount={tasksCount}
           />

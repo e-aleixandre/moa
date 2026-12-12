@@ -249,6 +249,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("PUT /api/preview/target", handlePreviewTarget(o.preview))
 	mux.HandleFunc("GET /api/preview/servers", handlePreviewServers(o.preview))
 	mux.HandleFunc("GET /api/usage", handleUsage(manager))
+	mux.HandleFunc("POST /api/quick-shell", handleQuickShell(manager))
 	mux.HandleFunc("POST /api/transcribe", handleTranscribe(manager))
 	// Voice calls: one registry per server, owned by the Manager lifecycle.
 	voiceRegistry := newVoiceCallRegistry(manager, o.providerStore, o.voice)

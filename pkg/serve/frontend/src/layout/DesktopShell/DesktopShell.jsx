@@ -1,3 +1,4 @@
+import { openQuickShell } from "../../data/quick-shell.js";
 import { useEffect, useState } from "preact/hooks";
 import { SettingsScreen } from "./SettingsScreen.jsx";
 import { EventsScreen } from "../../components/InboxView/EventsScreen.jsx";
@@ -65,6 +66,7 @@ export function DesktopShell({ version, children }) {
         tasksOpen={tasksOpen}
         tasksCount={tasksCount}
         onTasks={toggleTasksView}
+        onQuick={openQuickShell}
         saved={chrome.saved}
         activeId={chrome.activeId}
         mode={chrome.sidebarMode}

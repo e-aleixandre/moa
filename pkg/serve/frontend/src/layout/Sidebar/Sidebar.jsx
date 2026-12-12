@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { Check, ChevronDown } from "lucide-preact";
+import { Check, ChevronDown, Terminal } from "lucide-preact";
 import { useFlip } from "../../hooks/useFlip.js";
 import { useLongPress } from "../../hooks/useLongPress.js";
 import { useStore } from "../../hooks/useStore.js";
@@ -468,6 +468,8 @@ export function Sidebar({
   tasksCount = 0,
   tasksOpen = false,
   onTasks,
+  // Quick terminal: a sheet over whatever is on screen.
+  onQuick,
   // For you: the first row of the list. The phone's drawer passes its own
   // handler, which closes the drawer before the page opens.
   onForYou,
@@ -659,6 +661,11 @@ export function Sidebar({
           <span class="zl-search is-door is-inert" title="Search">
             <SearchIcon />
           </span>
+        )}
+        {onQuick && (
+          <button type="button" class="zl-side-add" onClick={onQuick} title="Quick terminal" aria-label="Quick terminal">
+            <Terminal size={18} aria-hidden="true" />
+          </button>
         )}
         {/* New is a "+" in the head rather than a filled bar across the
             bottom. Starting a session is frequent but it is not the reason

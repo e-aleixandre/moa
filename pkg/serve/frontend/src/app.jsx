@@ -4,6 +4,8 @@ import "./index.css";
 import { ConversationScreen, PaneGridScreen, MobileConversationScreen, DesktopShell } from "./layout/index.js";
 import { closeArtifactsOutsideView } from "./data/artifacts.js";
 import { CommandPalette, ToastContainer, PulsePairingPanel, ArtifactsDrawer } from "./components/index.js";
+import { QuickShell } from "./components/QuickShell/QuickShell.jsx";
+import { isQuickShellOpen, subscribeQuickShellOpen, closeQuickShell } from "./data/quick-shell.js";
 import { store, setState as setStoreState } from "./data/store.js";
 import { useStore } from "./hooks/useStore.js";
 import { togglePalette, closePalette } from "./data/palette.js";
@@ -370,6 +372,14 @@ function GlobalPairingPanel() {
   return <PulsePairingPanel open={open} onClose={closePulsePairing} />;
 }
 
+// GlobalQuickShell — the Quick terminal sheet, mounted once like the pairing
+// panel. Its state is ephemeral: closing forgets it (data/quick-shell.js).
+function GlobalQuickShell() {
+  const [open, setOpen] = useState(isQuickShellOpen());
+  useEffect(() => subscribeQuickShellOpen(setOpen), []);
+  return <QuickShell open={open} onClose={closeQuickShell} />;
+}
+
 // GlobalPalette — the ⌘K command palette, mounted ONCE here so it's global
 // to conversation / grid / mobile (outside the view switch). It subscribes to
 // the store for open state + context derivation: context is the current view
@@ -457,6 +467,7 @@ function App() {
         <GlobalPalette />
         <GlobalSharePicker />
         <GlobalPairingPanel />
+        <GlobalQuickShell />
         <ArtifactsDrawer />
         {/* The phone's call screen, over everything while a call is shown. */}
         <VoiceCallScreen />
@@ -473,6 +484,7 @@ function App() {
       <GlobalPalette />
       <GlobalSharePicker />
       <GlobalPairingPanel />
+        <GlobalQuickShell />
       {/* Artifacts — ONE shared drawer for conversation and grid, mounted
           globally so switching screens never duplicates or loses a reader. */}
       <ArtifactsDrawer />

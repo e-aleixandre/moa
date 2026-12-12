@@ -34,6 +34,7 @@ import { tasksSlice } from "../../../data/tasks.js";
 import { attentionCount } from "../../../data/schedule-model.js";
 import { openTasksView, closeTasksView } from "../../../data/tasks-view.js";
 import { openForYouView } from "../../../data/for-you.js";
+import { openQuickShell } from "../../../data/quick-shell.js";
 import { openSettingsView, closeSettingsView } from "../../../data/settings-view.js";
 import { MobileForYouView } from "../../../components/ForYou/ForYou.jsx";
 import { SessionForYouSheet, useSessionForYou } from "../../../components/ForYou/SessionForYou.jsx";
@@ -250,13 +251,18 @@ function MobileConversationBody({ forceMobile = false }) {
           {ownerFaces}
           <p class="mconv-empty-title">No sessions yet</p>
           <p class="mconv-empty-sub">Start one to begin working with moa.</p>
-          <button
-            type="button"
-            class="mconv-empty-new mconv-empty-new-primary"
-            onClick={onNew}
-          >
-            <Plus size={15} aria-hidden="true" /> New session
-          </button>
+          <div class="mconv-empty-actions">
+            <button
+              type="button"
+              class="mconv-empty-new mconv-empty-new-primary"
+              onClick={onNew}
+            >
+              <Plus size={15} aria-hidden="true" /> New session
+            </button>
+            <button type="button" class="mconv-empty-browse" onClick={openQuickShell}>
+              Quick terminal
+            </button>
+          </div>
         </div>
       );
     } else {
@@ -307,6 +313,9 @@ function MobileConversationBody({ forceMobile = false }) {
               onClick={() => openDrawer("list")}
             >
               All sessions · {activeCount + savedCount}
+            </button>
+            <button type="button" class="mconv-empty-browse" onClick={openQuickShell}>
+              Quick terminal
             </button>
           </div>
         </div>
@@ -520,6 +529,10 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
     openTasksView();
     closeDrawer();
   };
+  const onQuickFromDrawer = () => {
+    openQuickShell();
+    closeDrawer();
+  };
   const onNewOwnerFromDrawer = () => {
     newOwnerPendingRef.current = true;
     closeDrawer();
@@ -629,6 +642,7 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
         // would hide the failure with it.
         inboxVisible={chrome.inbox.length > 0 || chrome.inboxHealth?.status === "error"}
         onTasks={onTasksFromDrawer}
+        onQuick={onQuickFromDrawer}
         onForYou={onForYouFromDrawer}
         tasksCount={tasksCount}
         version={version}

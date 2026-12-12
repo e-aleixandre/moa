@@ -81,6 +81,8 @@ func serveRouteAccess(r *http.Request) routeAccess {
 	case r.URL.Path == "/api/push/native" || r.URL.Path == "/api/push/native/status",
 		r.URL.Path == "/api/push/voip" || r.URL.Path == "/api/push/voip/status":
 		return routeNativeDevice
+	case r.URL.Path == "/api/quick-shell":
+		return routeOwnerAdmin
 	case r.URL.Path == "/api/voice/invites" && r.Method == http.MethodPost:
 		return routeOwnerAdmin
 	case r.URL.Path == "/api/pulse/pairings" && r.Method == http.MethodPost:

@@ -1,0 +1,51 @@
+/* QuickShell — Quick terminal content inside the shared Sheet. Tokens only. */
+.sheet.qs-sheet { max-width: 680px; }
+.qs { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; }
+.qs-bar { display: flex; align-items: center; gap: var(--space-3); }
+.qs-cwd {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--subtext0); font-size: var(--text-sm);
+}
+.qs-modes { min-width: 154px; }
+.qs-modes .segmented-item { min-height: 38px; font-size: var(--text-sm); }
+.qs-reset {
+  display: grid; place-items: center; width: var(--control-touch, 44px); height: var(--control-touch, 44px);
+  border: 0; border-radius: var(--radius-md); background: transparent; color: var(--subtext0); cursor: pointer;
+}
+.qs-reset:disabled { opacity: 0.4; cursor: default; }
+.qs-log {
+  display: flex; flex-direction: column; gap: var(--space-4);
+  min-height: 140px; max-height: 50vh; overflow: auto;
+  padding: var(--space-4); border-radius: var(--radius-md);
+  background: var(--mantle); border: 1px solid var(--zl-line);
+}
+.qs-empty { margin: auto; color: var(--overlay1); font-size: var(--text-sm); text-align: center; }
+.qs-entry { display: flex; flex-direction: column; gap: var(--space-3); }
+.qs-entry + .qs-entry { padding-top: var(--space-4); border-top: 1px solid var(--zl-line); }
+.qs-ask { display: flex; flex-direction: column; gap: var(--space-1); }
+.qs-ask-cwd { overflow-wrap: anywhere; color: var(--overlay1); font-size: var(--text-xs); }
+.qs-ask-text { color: var(--text); font-size: var(--text-sm); font-family: var(--mono); overflow-wrap: anywhere; }
+.qs-step { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding-left: var(--space-3); border-left: 2px solid var(--zl-line-2, var(--surface1)); }
+.qs-cmd { font-family: var(--mono); font-size: var(--text-code); color: var(--subtext1); overflow-wrap: anywhere; }
+.qs-prompt { color: var(--overlay1); }
+.qs-out {
+  margin: 0; font-family: var(--mono); font-size: var(--text-code); color: var(--text);
+  white-space: pre; overflow: auto; max-height: 220px; /* columns stay aligned: scroll, do not wrap */
+}
+.qs-out.is-err { color: var(--red); }
+.qs-meta { display: flex; gap: var(--space-3); font-size: var(--text-xs); color: var(--overlay1); }
+.qs-exit.is-fail, .qs-flag.is-fail { color: var(--red); }
+.qs-flag { color: var(--yellow); }
+.qs-running { color: var(--overlay1); font-size: var(--text-sm); }
+.qs-error { color: var(--red); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.qs-note { color: var(--peach); font-size: var(--text-sm); }
+.qs-form { display: flex; gap: var(--space-2); align-items: flex-end; }
+.qs-field.field { flex: 1; min-height: 44px; padding-block: 8px; }
+.qs-field .field-input { max-height: 160px; resize: none; field-sizing: content; }
+.qs-go {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 44px; height: 44px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-md);
+  background: var(--peach); color: var(--crust); font-weight: var(--weight-semibold); cursor: pointer;
+}
+.qs-go:disabled { opacity: 0.4; cursor: default; }
+@media (max-width: 640px) { .qs-log { max-height: 42vh; } }
