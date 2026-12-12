@@ -12,6 +12,7 @@
 // When the window reaches the tail it is joined to the live messages and the
 // stream is live again; "Latest" drops it and goes back to the live tail.
 
+import { receiveReactions } from './ws/reactions.js';
 import { api } from './api.js';
 import { normalizeHistory } from './ws-handlers.js';
 import { store, updateSession } from './store.js';
@@ -162,6 +163,7 @@ export async function openHistoryWindow(id, msgId) {
   if (epochs.get(id) !== epoch) return 'stale';
   const current = store.get().sessions[id];
   if (!current) return 'error';
+  receiveReactions(id, res?.reactions);
   const previous = current.historyWindow;
   const w = {
     messages: settleFreshMarkers(normalizeHistory(res?.messages || [])),
@@ -199,6 +201,7 @@ export async function loadNewerHistory(id) {
     const res = await api('GET', `/api/sessions/${encodeURIComponent(id)}/history?after=${encodeURIComponent(w.nextAfter)}&limit=${NEWER_PAGE_SIZE}`);
     const now = store.get().sessions[id]?.historyWindow;
     if (!now || now.epoch !== epoch) return false;
+    receiveReactions(id, res?.reactions);
     const messages = settleFreshMarkers(appendDeduped(now.messages, normalizeHistory(res?.messages || [])));
     const next = { ...now, messages, loadingNewer: false, nextAfter: res?.next_after || '', hasNewer: !!res?.has_newer };
     if (!next.hasNewer) settleIntoLive(id, next);

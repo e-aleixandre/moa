@@ -1,0 +1,42 @@
+import { test, expect } from 'bun:test';
+import { setState, store } from '../store.js';
+import { handleWsInit, handleWsToolEnd, handleWsCommand } from '../ws-handlers.js';
+import { receiveReactions, cancelReactions, receiveReactionTurn } from './reactions.js';
+import { projectStream } from '../stream-model.js';
+
+const id = 'react-test';
+const session = () => store.get().sessions[id];
+const r = { target_msg_id: 'a', from: 'user', emoji: '👍' };
+const answer = { role: 'assistant', msg_id: 'a', content: [{ type: 'text', text: 'first' }] };
+
+test('queued reactions reconcile with delivery, cancellation and reload without a waypoint', () => {
+  setState({ sessions: { [id]: { id, messages: [] } } });
+  handleWsInit(id, { messages: [answer], pending_reactions: [{ ...r, steer_id: 's' }] });
+  expect(session().reactions).toHaveLength(1);
+  cancelReactions(id, ['s']);
+  expect(session().reactions).toEqual([]);
+  receiveReactions(id, [{ ...r, steer_id: 's2' }]);
+  receiveReactionTurn(id, { ...r, msg_id: 'r' });
+  cancelReactions(id, ['s2']);
+  expect(session().reactions).toHaveLength(1);
+  expect(projectStream(session()).map(b => b.kind)).toEqual(['document']);
+  handleWsInit(id, { messages: [answer, { role: 'session_event', msg_id: 'r', custom: { ...r, source: 'reaction' } },
+    { ...answer, msg_id: 'b' }], reactions: [r] });
+  expect(session().reactions).toEqual([r]);
+  expect(projectStream(session()).map(b => b.kind)).toEqual(['document', 'document']);
+  handleWsCommand(id, { command: 'branch', messages: [answer] });
+  expect(session().reactions).toEqual([]);
+});
+
+test('the silent tool paints only the pill, live and on reload', () => {
+  const reaction = { ...r, from: 'assistant' };
+  const messages = [{ ...answer, role: 'user' }, { role: 'assistant', msg_id: 'b', content: [
+    { type: 'tool_call', tool_name: 'react', tool_call_id: 'c' }] }];
+  setState({ sessions: { [id]: { id, messages: [] } } });
+  handleWsInit(id, { messages });
+  handleWsToolEnd(id, { tool_call_id: 'c', tool_name: 'react', reaction });
+  expect(session().reactions).toEqual([reaction]);
+  expect(projectStream(session()).map(b => b.kind)).toEqual(['waypoint']);
+  handleWsInit(id, { messages: [...messages, { role: 'tool_result', tool_call_id: 'c', content: [] }], reactions: [reaction] });
+  expect(projectStream(session()).map(b => b.kind)).toEqual(['waypoint']);
+});

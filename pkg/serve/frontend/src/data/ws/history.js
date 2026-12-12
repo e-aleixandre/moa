@@ -70,7 +70,9 @@ export function normalizeHistory(raw, liveSubagents = []) {
   }
   for (let index = 0; index < raw.length; index++) {
     const msg = raw[index];
-    if (msg.role === 'assistant') {
+    if (msg.custom?.source === 'reaction' && msg.role !== 'tool_result') {
+      result.push({ _type: 'reaction', _msg_id: msg.msg_id });
+    } else if (msg.role === 'assistant') {
       const textParts = [];
       for (const c of (msg.content || [])) {
         if (c.type === 'text' && c.text) {

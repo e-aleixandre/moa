@@ -1,5 +1,6 @@
 // history-paging.js — per-session backward transcript paging
 
+import { receiveReactions } from './ws/reactions.js';
 import { api, retryHistoryHydration } from './api.js';
 import { normalizeHistory } from './ws-handlers.js';
 import { store, updateSession } from './store.js';
@@ -51,6 +52,7 @@ async function loadOlderWindow(id, beforePrepend) {
     const now = store.get().sessions[id]?.historyWindow;
     if (!now || now.epoch !== epoch) return false;
     const messages = settleFreshMarkers(prependDeduped(normalizeHistory(result.messages || []), now.messages));
+    receiveReactions(id, result.reactions);
     beforePrepend?.();
     updateSession(id, { historyWindow: {
       ...now, messages, nextBefore: result.next_before || '', hasMore: !!result.has_more,
@@ -79,6 +81,7 @@ export async function loadOlderHistory(id, beforePrepend) {
     // A marker drawn at the end because its cut was not loaded moves to the
     // cut once the page that holds it arrives.
     const messages = settleFreshMarkers(prependDeduped(normalizeHistory(result.messages || []), current.messages || []));
+    receiveReactions(id, result.reactions);
     beforePrepend?.();
     updateSession(id, {
       messages,

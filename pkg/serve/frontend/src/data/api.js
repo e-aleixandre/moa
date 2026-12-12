@@ -1,5 +1,6 @@
 // api.js — fetch helpers + centralized WS manager
 
+import { receiveReactions, receiveReactionTurn, cancelReactions } from './ws/reactions.js';
 import { applyServerReadCursor } from './read-cursor.js';
 import {
   handleWsInit, handleWsTextDelta, handleWsThinkingDelta,
@@ -668,6 +669,12 @@ function routeEvent(sessionId, evt) {
     case 'goal_end':
       handleWsGoalEnd(sessionId, evt.data);
       break;
+    case 'reaction':
+      receiveReactionTurn(sessionId, evt.data);
+      break;
+    case 'reaction_queued':
+      receiveReactions(sessionId, [evt.data]);
+      break;
     case 'user_message':
       handleWsUserMessage(sessionId, evt.data);
       break;
@@ -681,6 +688,7 @@ function routeEvent(sessionId, evt) {
       handleWsSteersRedirected(sessionId, evt.data?.steer_ids);
       break;
     case 'steers_canceled':
+      cancelReactions(sessionId, evt.data?.discarded_steer_ids);
       handleWsSteersCanceled(sessionId, evt.data?.discarded_steer_ids, evt.data?.stop_id || evt.data?.recall_id);
       break;
     case 'command_queued':

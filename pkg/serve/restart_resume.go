@@ -536,6 +536,9 @@ func (s *ManagedSession) restartCapture() (restartCapture, bool) {
 	}
 	if sctx.Agent != nil {
 		for _, item := range sctx.Agent.PendingSteers() {
+			if item.Custom["source"] == core.SourceReaction {
+				continue
+			}
 			text := firstNonEmpty(item.Command, item.Text)
 			if text == "" {
 				text = "(a message with attachments)"

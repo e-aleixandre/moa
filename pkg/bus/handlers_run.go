@@ -941,7 +941,7 @@ func customMsgID(cmd SendPrompt) string {
 // moment it lands: a turn the user did not type but has to see.
 func announcedPromptSource(custom map[string]any) bool {
 	switch custom["source"] {
-	case "secret_batch", "event", "report", "owner", core.SourceRemoteMCP, "heartbeat", "voice_call", "schedule", "skill", "question_answer":
+	case core.SourceReaction, "secret_batch", "event", "report", "owner", core.SourceRemoteMCP, "heartbeat", "voice_call", "schedule", "skill", "question_answer":
 		return true
 	}
 	return false

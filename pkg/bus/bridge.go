@@ -923,6 +923,7 @@ func (sctx *SessionContext) endLiveToolLocked(call LiveToolCall) {
 			sctx.liveTools[i].Images = call.Images
 			sctx.liveTools[i].PatchFiles = call.PatchFiles
 			sctx.liveTools[i].CallRequest = call.CallRequest
+			sctx.liveTools[i].Reaction = call.Reaction
 			return
 		}
 	}
@@ -1550,7 +1551,7 @@ func EndedLiveToolCall(e core.AgentEvent) LiveToolCall {
 	} else if e.IsError {
 		phase = LiveToolPhaseError
 	}
-	return LiveToolCall{ToolCallID: e.ToolCallID, ToolName: e.ToolName, Phase: phase, Result: resultText(e.Result), AskResponder: askResponderOf(e.Result), OpenQuestionID: openQuestionIDOf(e.Result), Images: resultImageRefs(e.Result), PatchFiles: patchFilesOf(e.Result), CallRequest: callRequestOf(e.Result)}
+	return LiveToolCall{ToolCallID: e.ToolCallID, ToolName: e.ToolName, Phase: phase, Result: resultText(e.Result), AskResponder: askResponderOf(e.Result), OpenQuestionID: openQuestionIDOf(e.Result), Images: resultImageRefs(e.Result), PatchFiles: patchFilesOf(e.Result), CallRequest: callRequestOf(e.Result), Reaction: toolReaction(e)}
 }
 
 // askResponderOf is who answered an ask_user, as its result records it.
@@ -1727,6 +1728,7 @@ func TranslateAgentEvent(sid string, gen uint64, e core.AgentEvent) []any {
 			OpenQuestionID: openQuestionIDOf(e.Result),
 			PatchFiles:     patchFilesOf(e.Result),
 			CallRequest:    callRequestOf(e.Result),
+			Reaction:       toolReaction(e),
 		}
 		return []any{ended}
 
@@ -1796,6 +1798,9 @@ func TranslateAgentEvent(sid string, gen uint64, e core.AgentEvent) []any {
 // render. Conversation Custom may grow internal fields; publishing it whole
 // would silently turn each one into a WebSocket API field.
 func projectLiveCustom(custom map[string]any) map[string]any {
+	if r := core.ReactionFromCustom(custom); r != nil {
+		return r.Custom()
+	}
 	source, _ := custom["source"].(string)
 	if source == "" {
 		return nil
@@ -1964,4 +1969,11 @@ func hasNonTextContent(content []core.Content) bool {
 		}
 	}
 	return false
+}
+
+func toolReaction(e core.AgentEvent) *core.Reaction {
+	if e.ToolName != "react" || e.IsError || e.Result == nil {
+		return nil
+	}
+	return core.ReactionFromCustom(e.Result.Custom)
 }

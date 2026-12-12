@@ -1,5 +1,6 @@
 // WebSocket tool-call event handling.
 
+import { receiveReactions } from './reactions.js';
 import { wsState } from './shared.js';
 import { store, updateSession } from '../store.js';
 import { extractToolNote } from './history.js';
@@ -192,6 +193,7 @@ export function handleWsToolEnd(id, data) {
     return m;
   });
   updateSession(id, { messages, runningTool: null });
+  if (data.reaction && !data.is_error) receiveReactions(id, [data.reaction]);
   noteArtifactDelivery(id, data);
 }
 

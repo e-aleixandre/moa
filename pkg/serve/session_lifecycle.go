@@ -648,6 +648,8 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 		core.RegisterOrLog(bs.ToolReg, m.newConverseTool(id))
 	}
 
+	core.RegisterOrLog(bs.ToolReg, tool.NewReact(func(id string) string { return reactionTarget(sess, id) }))
+
 	bs.BindTranscript(func(fn func(*core.AgentMessage)) error {
 		s := sess
 		if s == nil || s.runtime == nil || s.runtime.Context() == nil {
