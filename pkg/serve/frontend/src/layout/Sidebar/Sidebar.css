@@ -490,12 +490,8 @@ button.zl-group.is-proj:focus-visible {
 }
 
 /* ── 3. Doors: For you · Events · Tasks ───────────────────────────────────
-   ONE grouped block under the head, cells separated by hairlines, instead of
-   three bordered chips. A count is an inline element of its cell (never a
-   badge on a corner), so nothing can overflow the drawer's ~320px: cells
-   share the width equally and their content shrinks (label ellipsis) rather
-   than spill. When the column is narrower than ~300px the glyphs step aside
-   and the words and counts keep the room. */
+   Size each cell from its label, icon and live counts, then share the spare
+   space. Equal thirds can truncate For you while Events still has room. */
 .zl-doors {
   flex: none;
   display: flex;
@@ -508,7 +504,7 @@ button.zl-group.is-proj:focus-visible {
 }
 .zl-doors > button {
   position: relative;
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -518,7 +514,7 @@ button.zl-group.is-proj:focus-visible {
   height: 40px;
   min-height: 0;
   margin: 0;
-  padding: 0 8px;
+  padding: 0 2px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -576,10 +572,9 @@ button.zl-group.is-proj:focus-visible {
   .zl-doors .fy-door-ico,
   .zl-doors .zl-inbox svg { display: none; }
 }
-/* With Events present, protect the three labels in the narrow desktop rail. */
+/* The 272px desktop sidebar leaves 256px between the strip's gutters. */
 @container (max-width: 290px) {
-  .zl-doors:has(> button:nth-child(3)) > button { padding: 0 4px; gap: 5px; }
-  .zl-doors:has(> button:nth-child(3)) > button svg { display: none; }
+  .zl-doors:has(> button:nth-child(3)) > button { gap: 2px; }
 }
 
 /* ── 4. Foot: the things about the APP ───────────────────────────────────

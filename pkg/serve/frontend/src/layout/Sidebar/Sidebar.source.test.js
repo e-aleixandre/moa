@@ -75,6 +75,14 @@ test("For you, Events and Tasks are one strip of doors under the head", () => {
   expect(source).toMatch(/<\/div>\s*<SidebarDoors/);
 });
 
+test("the 256px desktop strip keeps all three icons and sizes doors by content", () => {
+  const css = readFileSync(new URL("./Sidebar.css", import.meta.url), "utf8");
+  // Hiding every SVG also empties the remembered-key badge on For you.
+  expect(css).not.toMatch(/\.zl-doors[^{]*> button svg\s*\{[^}]*display:\s*none/);
+  // Equal thirds can truncate For you while Events still has room to spare.
+  expect(css).toMatch(/\.zl-doors > button\s*\{[^}]*flex:\s*1 1 auto/);
+});
+
 test("Owners has a + in its heading and no + New owner row", () => {
   expect(source).toMatch(/class="ow-sec-add" aria-label="New owner"/);
   expect(source).not.toContain("ow-newowner");
