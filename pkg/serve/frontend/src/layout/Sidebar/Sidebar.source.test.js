@@ -80,6 +80,14 @@ test("Owners has a + in its heading and no + New owner row", () => {
   expect(source).not.toContain("ow-newowner");
 });
 
+test("owner and session menus escape their row after the FLIP entrance", () => {
+  const css = readFileSync(new URL("./Sidebar.css", import.meta.url), "utf8");
+  const entrance = css.match(/\.zl-list \.is-flip-enter\s*\{([^}]*)\}/)?.[1];
+  expect(entrance).toContain("zl-row-enter");
+  // Retaining the transform traps even a z-overlay menu under the next row.
+  expect(entrance).not.toMatch(/\b(both|forwards)\b/);
+});
+
 test("the phone has no ⋯ and opens a row's actions from a long press", () => {
   expect(source).toMatch(/hasMenu && !phone && \(\s*<SessionCardMenu/);
   expect(source).toMatch(/onCloseOwner && !phone/);

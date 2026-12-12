@@ -158,9 +158,11 @@
 
 /* A row that joins a list already on screen rises into place (useFlip marks
    it); rows that move are carried by a Web Animation on transform, and rows
-   that leave are simply gone -- tokens.css, Motion rule 4. */
+   that leave are simply gone -- tokens.css, Motion rule 4.
+   Let the transform expire: a retained stacking context traps the row's
+   ⋯ menu beneath later siblings. */
 .zl-list .is-flip-enter {
-  animation: zl-row-enter var(--motion-fast) var(--motion-ease) both;
+  animation: zl-row-enter var(--motion-fast) var(--motion-ease);
 }
 @keyframes zl-row-enter {
   from { opacity: 0; transform: translateY(var(--motion-rise)); }
