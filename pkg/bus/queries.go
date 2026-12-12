@@ -164,6 +164,7 @@ const (
 // "Calling" row — or nothing at all for a two-minute bash. Captured atomically
 // with the sequence cut via SessionContext.SnapshotInFlightWithCut.
 type LiveToolCall struct {
+	Reaction   *core.Reaction
 	ToolCallID string
 	ToolName   string
 	Args       map[string]any

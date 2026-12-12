@@ -174,6 +174,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("DELETE /api/sessions/{id}", handleDeleteSession(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/close", handleCloseSession(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/send", handleSend(manager))
+	mux.HandleFunc("POST /api/sessions/{id}/reactions", handleReaction(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/secrets", handleStashSecrets(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/steers/cancel", handleCancelSteers(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/steers/redirect", handleRedirectSteers(manager))
@@ -1473,7 +1474,7 @@ func handleCancelAndRecall(mgr *Manager) http.HandlerFunc {
 				// A task notice is not the owner's text: it is kept in the
 				// transcript instead, so it must not come back to the composer.
 				// Neither is a voice call's record.
-				if _, voice := voiceQueuedText(steer.Custom); isAdmissionReceipt(steer.Custom) || voice {
+				if _, voice := voiceQueuedText(steer.Custom); isAdmissionReceipt(steer.Custom) || voice || steer.Custom["source"] == core.SourceReaction {
 					continue
 				}
 				ids = append(ids, steer.ID)
@@ -1591,7 +1592,7 @@ func readSteerOperation(w http.ResponseWriter, r *http.Request) (steerOperation,
 func recallableSteers(discarded []core.SteerItem) []PendingSteerData {
 	steers := make([]PendingSteerData, 0, len(discarded))
 	for _, steer := range discarded {
-		if _, voice := voiceQueuedText(steer.Custom); steer.Internal || isAdmissionReceipt(steer.Custom) || voice {
+		if _, voice := voiceQueuedText(steer.Custom); steer.Internal || isAdmissionReceipt(steer.Custom) || voice || steer.Custom["source"] == core.SourceReaction {
 			continue
 		}
 		steers = append(steers, PendingSteerData{

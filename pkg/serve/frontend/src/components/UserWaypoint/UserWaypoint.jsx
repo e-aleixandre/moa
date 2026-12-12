@@ -138,6 +138,7 @@ export function UserWaypoint({
   reference,
   onRewind,
   onQuote,
+  reactionButton,
   quotes,
   // Rewinding this message returns it to the composer (your own messages), and
   // whether it was sent mid-turn (so the way back also drops unfinished work).
@@ -231,6 +232,7 @@ export function UserWaypoint({
         <div class="zl-user-foot">
           {(onRewind || onQuote) && (
             <span class="zl-user-rail">
+              {reactionButton}
               {onQuote && (
                 <button type="button" class="wp-rewind" onClick={onQuote} aria-label="Quote this message" title="Quote">
                   <QuoteIcon size={14} aria-hidden="true" />

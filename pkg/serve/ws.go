@@ -307,7 +307,7 @@ func wsEventFromBus(event any) (Event, bool) {
 		return Event{Type: "tool_end", Data: ToolEndData{
 			ToolCallID: e.ToolCallID, ToolName: e.ToolName,
 			IsError: e.IsError, Rejected: e.Rejected, Result: e.Result, Images: e.Images,
-			AskResponder: e.AskResponder, OpenQuestionID: e.OpenQuestionID, PatchFiles: e.PatchFiles, CallRequest: e.CallRequest,
+			AskResponder: e.AskResponder, OpenQuestionID: e.OpenQuestionID, PatchFiles: e.PatchFiles, CallRequest: e.CallRequest, Reaction: e.Reaction,
 		}}, true
 	case bus.RunEnded:
 		// The same classifier as the tracker decides whether this terminal event
@@ -378,7 +378,12 @@ func wsEventFromBus(event any) (Event, bool) {
 		return Event{Type: "command", Data: CommandData{
 			Command: e.Command, Messages: messages, HistoryTruncated: truncated,
 		}}, true
+	case queuedReaction:
+		return Event{Type: "reaction_queued", Data: e}, true
 	case bus.Steered:
+		if reaction := core.ReactionFromCustom(e.Custom); reaction != nil {
+			return Event{Type: "reaction", Data: deliveredReaction{Reaction: *reaction, MsgID: e.MsgID}}, true
+		}
 		data := SteerData{ID: e.ID, MsgID: e.MsgID, Timestamp: e.Timestamp, Text: truncateHistoryString(e.Text), Custom: projectWSMessageCustom(e.Custom)}
 		if len(e.Content) > 0 {
 			// Same history projection as UserMessageAppended, so an attached
@@ -389,6 +394,9 @@ func wsEventFromBus(event any) (Event, bool) {
 		}
 		return Event{Type: "steer", Data: data}, true
 	case bus.UserMessageAppended:
+		if reaction := core.ReactionFromCustom(e.Custom); reaction != nil {
+			return Event{Type: "reaction", Data: deliveredReaction{Reaction: *reaction, MsgID: e.MsgID}}, true
+		}
 		data := UserMessageData{MsgID: e.MsgID, Timestamp: e.Timestamp, Text: truncateHistoryString(e.Text), Custom: projectWSMessageCustom(e.Custom)}
 		if len(e.Content) > 0 {
 			// Reuse the history projection so inline attachment payloads and
@@ -549,6 +557,9 @@ func wsEventFromBus(event any) (Event, bool) {
 // plus the keys only reconnect history carries: bus events project live user
 // and steer messages, this one also projects tool results.
 func projectWSMessageCustom(custom map[string]any) map[string]any {
+	if r := core.ReactionFromCustom(custom); r != nil {
+		return r.Custom()
+	}
 	// The acknowledgement of an asynchronous ask_user: the client must tell a
 	// posted question from an answered one.
 	if custom["question_state"] == "open" {
@@ -1055,9 +1066,20 @@ func buildInitData(sess *ManagedSession, streaming bus.StreamingAggregate, liveT
 		data.RunStartedAtMs = runStartedAt.UnixMilli()
 	}
 
+	data.Reactions = transcriptReactions(msgs)
+	// A tool may have completed before its batch appends results to history.
+	for _, call := range liveTools {
+		if call.Reaction != nil {
+			data.Reactions = append(data.Reactions, *call.Reaction)
+		}
+	}
 	if len(pendingSteers) > 0 {
 		data.PendingSteers = make([]PendingSteerData, 0, len(pendingSteers))
 		for _, s := range pendingSteers {
+			if reaction := core.ReactionFromCustom(s.Custom); reaction != nil {
+				data.PendingReactions = append(data.PendingReactions, queuedReaction{*reaction, s.ID})
+				continue
+			}
 			entry := PendingSteerData{
 				ID:              s.ID,
 				Text:            s.Text,
@@ -1597,6 +1619,12 @@ func sanitizeHistoryMessage(msg core.AgentMessage) (core.AgentMessage, int) {
 	// events. Do not expose internal custom fields merely because this is an
 	// init snapshot.
 	copyMsg.Custom = projectWSMessageCustom(copyMsg.Custom)
+	// Preserve the history cursor without exposing model input as chat prose
+	// (including to clients predating reaction support).
+	if msg.Role == "user" && copyMsg.Custom["source"] == core.SourceReaction {
+		copyMsg.Role = "session_event"
+		copyMsg.Content = nil
+	}
 	for i := range copyMsg.Content {
 		content := &copyMsg.Content[i]
 		// Provider round-trip signatures are opaque metadata the browser never

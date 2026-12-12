@@ -1,5 +1,6 @@
 // WebSocket init snapshot handling.
 
+import { mergeReactions } from './reactions.js';
 import { laterCursor } from '../read-cursor.js';
 import { wsState, normalizeBackgroundCompaction } from './shared.js';
 import { appendNormalizedHistoryDelta, extractToolNote, normalizeHistory } from './history.js';
@@ -117,6 +118,8 @@ export function handleWsInit(id, data) {
     // survives a reconnect (unlike historyHydrated), so a view can tell "empty
     // transcript" from "snapshot not here yet".
     initReceived: true,
+    reactions: mergeReactions(canAppendDelta ? prev.reactions?.filter(r => !r.steer_id) : [],
+      [...(data.reactions || []), ...(data.pending_reactions || [])]),
 	providerExecution: data.provider_execution || null,
     serverInstance,
     messages,

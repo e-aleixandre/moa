@@ -689,6 +689,10 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 	// response with no continue signal.
 	emptyContinuations := 0
 	emptyRetries := 0
+	// reactionAck is set when the last tool batch was only successful react
+	// calls and delivered no new input: the model may then close the turn
+	// without saying anything.
+	reactionAck := false
 	truncationRetries := 0
 	stopRetries := 0
 	toolsUsedSet := map[string]bool{}
@@ -1026,6 +1030,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 		var assistantMsg *core.Message
 		var streamErr error
 		emptyRetry := false
+		silentEmpty := false
 		recheckContext := false
 		requestCompaction := compactionSettings
 		transportAttempt, quotaAttempt := 0, 0
@@ -1219,6 +1224,14 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			var emptyErr *core.EmptyResponseError
 			if errors.As(consumeErr, &emptyErr) {
 				addRunCost(cfg, emptyErr.Usage)
+				if reactionAck && !hasPartial && repairPartial == nil && ctx.Err() == nil {
+					// Nothing to say after a bare acknowledgement: a clean
+					// close, not a failure to retry.
+					silentEmpty = true
+					streamErr = nil
+					assistantMsg = &core.Message{Role: "assistant", Timestamp: time.Now().Unix()}
+					break
+				}
 				if !hasPartial && ctx.Err() == nil && emptyRetries < maxEmptyRetries {
 					emptyRetries++
 					emptyRetry = true
@@ -1248,7 +1261,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 		}
 		if ka := cfg.keepAlive(); ka != nil && !recheckContext {
 			var settled *core.Message
-			if streamErr == nil && !emptyRetry {
+			if streamErr == nil && !emptyRetry && !silentEmpty {
 				settled = assistantMsg
 			}
 			ka.settled(settled)
@@ -1313,6 +1326,16 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 		// budget applies per stall point, not per run.
 		emptyRetries = 0
 
+		// An empty reply to a bare reaction is neither stored nor shown.
+		if !silentEmpty && reactionAck && !hasSubstantiveText(assistantMsg) && len(extractToolCalls(assistantMsg)) == 0 {
+			switch assistantMsg.StopReason {
+			case "max_tokens", "pause_turn", "continue", "refusal", "sensitive":
+			default:
+				silentEmpty = true
+			}
+		}
+		reactionAck = false
+
 		// Stamp assistant message with current compaction epoch for usage tracking.
 		wrapped := core.WrapMessage(*assistantMsg)
 		if assistantMsg.Usage != nil && cfg.model.Pricing != nil {
@@ -1340,10 +1363,12 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			}
 			cfg.pendingTrimPrediction = 0
 		}
-		cfg.appendState(wrapped)
-		// MessageEnd is a state-observable boundary: reconnect snapshots that
-		// include this lifecycle event must also include its stable MsgID.
-		emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventMessageEnd, Message: wrapped, Pricing: cfg.model.Pricing})
+		if !silentEmpty {
+			cfg.appendState(wrapped)
+			// MessageEnd is a state-observable boundary: reconnect snapshots that
+			// include this lifecycle event must also include its stable MsgID.
+			emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventMessageEnd, Message: wrapped, Pricing: cfg.model.Pricing})
+		}
 
 		// === STOP-REASON HANDLING (Anthropic pause_turn / refusal; OpenAI continue) ===
 		// Runs after the message is committed and MessageEnd emitted, so any
@@ -1533,7 +1558,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			}
 			ka.tools(ctx, names)
 		}
-		claimed, allRejected, resultSig := executeTools(ctx, cfg, toolCalls)
+		claimed, allRejected, resultSig, onlyReactions := executeTools(ctx, cfg, toolCalls)
 		if ka != nil {
 			ka.tools(ctx, nil)
 		}
@@ -1605,6 +1630,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			loopErr = workErr
 			return loopErr
 		}
+		reactionAck = onlyReactions && !delivered
 
 		// Budget check — after tool execution so conversation state has matching
 		// tool_result messages for every tool_call (no dangling calls).
@@ -2012,7 +2038,7 @@ func preflightToolCall(ctx context.Context, cfg *loopConfig, slot *toolExecSlot,
 // calls. The caller owns them: they are no longer in the live queue and must
 // reach history, even when the run was stopped meanwhile. It also reports
 // whether every non-exempt call (and at least one) was refused by the human.
-func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content) ([]core.SteerItem, bool, string) {
+func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content) ([]core.SteerItem, bool, string, bool) {
 	slots := make([]toolExecSlot, len(toolCalls))
 	batch := &toolBatch{}
 
@@ -2172,8 +2198,12 @@ func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content
 			Rejected:   slots[i].humanRejected,
 		})
 	}
+	onlyReactions := len(slots) > 0
 	nonExempt, rejectedCount := 0, 0
 	for i := range slots {
+		if slots[i].tc.ToolName != "react" || slots[i].isError || slots[i].result.Custom["source"] != core.SourceReaction {
+			onlyReactions = false
+		}
 		cfg.appendState(toolResultMessage(slots[i].tc, slots[i].result, slots[i].isError, slots[i].humanRejected))
 		if doomLoopExemptTools[slots[i].tc.ToolName] {
 			continue
@@ -2183,7 +2213,7 @@ func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content
 			rejectedCount++
 		}
 	}
-	return batch.steers, nonExempt > 0 && nonExempt == rejectedCount, resultSignature(slots, attachmentResolver(ctx, cfg))
+	return batch.steers, nonExempt > 0 && nonExempt == rejectedCount, resultSignature(slots, attachmentResolver(ctx, cfg)), onlyReactions
 }
 
 // attachmentResolver returns the loop's materializer as a content resolver,

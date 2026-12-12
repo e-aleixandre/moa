@@ -1,0 +1,178 @@
+/* BubbleActions — swipe, long-press menu, selection mode and reaction pills.
+   Graphite and quiet: no accent bars, no coloured glows. */
+
+[data-bubble] { position: relative; touch-action: pan-y pinch-zoom; }
+[data-bubble].ba-held { background: var(--zl-hi); border-radius: var(--zl-r-md); }
+
+/* The swipe's reply mark: it lives in the bubble's own box so it needs no
+   layout, and is shifted back in script so it stays put while the bubble moves. */
+.ba-swipe-icon {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--zl-control);
+  color: var(--zl-t2);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 160ms var(--motion-ease), background 120ms, color 120ms;
+}
+.ba-swipe-icon.is-armed { background: var(--zl-t1); color: var(--zl-accent-ink); }
+
+/* On a touch screen words are not selectable until "Select text": a long press
+   is the menu's, and iOS must not start a selection or its callout under it. */
+@media (pointer: coarse) {
+  [data-bubble] :is(.zl-prose[data-q-id], .zl-user-body) {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  [data-bubble].is-select-target :is(.zl-prose[data-q-id], .zl-user-body) {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+}
+[data-bubble].is-select-target { background: var(--zl-hi); border-radius: var(--zl-r-md); }
+
+/* Keep the hover control in the foot, away from selectable text. */
+.ba-more {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--zl-t3);
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ba-more { display: inline-flex; opacity: 0; pointer-events: none; transition: opacity var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease); }
+  [data-bubble]:hover .ba-more,
+  .ba-more:focus-visible { opacity: 1; pointer-events: auto; }
+  .ba-more:hover { color: var(--zl-t1); }
+}
+.ba-more:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-offset); }
+
+/* --- the menu --- */
+
+.ba-scrim { position: fixed; inset: 0; z-index: 60; -webkit-touch-callout: none; }
+.ba-menu {
+  position: fixed;
+  z-index: 61;
+  width: 244px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: ba-pop 140ms var(--motion-ease) 1;
+  transform-origin: 50% 100%;
+  -webkit-user-select: none;
+  user-select: none;
+}
+@keyframes ba-pop { from { opacity: 0; transform: scale(0.94); } }
+.ba-react-row,
+.ba-acts {
+  background: var(--zl-raised);
+  border-radius: var(--zl-r-xl);
+  box-shadow: var(--zl-rim-2), var(--zl-shadow-pop);
+}
+.ba-react-row { display: flex; justify-content: space-between; padding: 2px 4px; }
+.ba-react {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms var(--motion-ease), background 120ms;
+}
+.ba-react:active { transform: scale(1.18); }
+.ba-react.is-mine { background: var(--zl-line); }
+.ba-acts { display: flex; flex-direction: column; padding: 4px; }
+.ba-act {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: none;
+  color: var(--zl-t1);
+  font: inherit;
+  font-size: var(--zl-fs-body);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.ba-act .lucide { color: var(--zl-t3); flex: none; }
+.ba-act:active { background: var(--zl-line); }
+@media (hover: hover) {
+  .ba-act:hover, .ba-react:hover { background: var(--zl-line); }
+}
+.ba-react:focus-visible, .ba-act:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: -2px; }
+
+/* --- selection mode --- */
+
+.ba-done {
+  position: absolute;
+  z-index: 20;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--zl-control);
+  box-shadow: var(--zl-rim-2), 0 6px 20px rgba(0, 0, 0, 0.45);
+  color: var(--zl-t1);
+  font: inherit;
+  font-size: var(--zl-fs-body);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* --- reaction pills --- */
+
+.ba-pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
+[data-bubble="user"] .ba-pills { justify-content: flex-end; }
+.ba-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  background: var(--zl-hi);
+  box-shadow: var(--zl-rim);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--zl-t3);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.ba-pill.is-mine { background: var(--zl-line); box-shadow: var(--zl-rim-2); color: var(--zl-t1); }
+.ba-pill-n { font-family: var(--mono); font-size: var(--zl-fs-micro); font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ba-menu { animation: none; }
+  .ba-swipe-icon, .ba-react { transition: none; }
+}

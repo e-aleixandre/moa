@@ -37,6 +37,8 @@ import { parseMentions, plainMessageText } from "../../data/util/mentions.js";
 import { MentionedText } from "../../components/UserWaypoint/MentionedText.jsx";
 import { parseQuotes, waypointPreview } from "../../data/quotes.js";
 import { SelectionQuote, quoteOrToast, dockPill } from "../../components/Quote/Quote.jsx";
+import { useBubbleActions, ReactionPills, BubbleMoreButton } from "../../components/BubbleActions/BubbleActions.jsx";
+import { bubbleTarget } from "../../data/bubble-gesture.js";
 import { clockHHMM } from "../../data/util/clock.js";
 import {
   renderMarkdown,
@@ -169,7 +171,27 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
   return out;
 }
 
-function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable, divider }) {
+// What a user message is made of once its machine blocks are taken off; `text`
+// is what the person wrote.
+function waypointParts(block) {
+  const mentioned = parseMentions(block.text);
+  const quoted = parseQuotes(mentioned ? mentioned.comment : block.text);
+  const body = quoted ? quoted.comment : mentioned ? mentioned.comment : block.text;
+  const parsed = parsePreviewReference(body);
+  const docNotes = parseDocNotes(body);
+  const text = docNotes ? "" : parsed ? parsed.comment : body;
+  return { mentioned, quoted, parsed, docNotes, text };
+}
+
+const bubbleHelpers = {
+  waypointText: (block) => waypointParts(block).text,
+  finalText: turnFinalResponse,
+  finalId: turnFinalMessageId,
+  // Every message the turn's prose came from: a reaction may point at any.
+  ids: (blocks, finalId) => [...new Set([finalId, ...blocks.filter((b) => b.type === "prose" && b.msgId).map((b) => b.msgId)])],
+};
+
+function StreamBlock({ reactionButton, block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable, divider }) {
   switch (block.kind) {
     case "system":
       if (block.systemType === "trim_marker") {
@@ -225,17 +247,13 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
       // without the block (and every older transcript) are untouched.
       // The @mentions block (util/mentions.js) is last, so it comes off first;
       // its comment may still carry a preview reference. Neither is shown raw.
-      const mentioned = parseMentions(block.text);
-      const quoted = parseQuotes(mentioned ? mentioned.comment : block.text);
-      const body = quoted ? quoted.comment : mentioned ? mentioned.comment : block.text;
-      const parsed = parsePreviewReference(body);
-      const docNotes = parseDocNotes(body);
-      const text = docNotes ? "" : parsed ? parsed.comment : body;
+      const { mentioned, quoted, parsed, docNotes, text } = waypointParts(block);
       // Your own messages rewind to just before them and come back to the
       // composer; the owner's and the parent agent's are not yours to edit.
       const rewindEditable = !block.fromOwner && !block.fromParent && !block.fromSystem;
       return (
         <UserWaypoint
+          reactionButton={reactionButton}
           time={block.time}
           label={waypointLabel(block)}
           tone={block.fromOwner || block.fromParent ? "parent" : undefined}
@@ -291,6 +309,7 @@ function StreamBlock({ block, onOpenSubagent, sessionId, rewind, waypointAccent,
           )}
           {block.kind === "document" && (
             <TurnFoot
+              reactionButton={reactionButton}
               time={block.time}
               text={turnFinalResponse(block.blocks)}
               onQuote={quotable && sessionId ? () => quoteOrToast(sessionId, {
@@ -465,6 +484,25 @@ export function ConversationStream({
   const newCount = pastWindow ? newSinceWindow(session) : unreadVisit.unreadCount;
   const frameRef = useRef(null);
   const [phone, setPhone] = useState(false);
+  const bubbleOf = (block) => (quotable && session?.id ? bubbleTarget(block, bubbleHelpers) : null);
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const sessionId = session?.id;
+  const bubbles = useBubbleActions({
+    frameRef,
+    sessionId,
+    reactions: session?.reactions,
+    enabled: quotable && !!sessionId,
+    targetFor: (anchorId) => {
+      const block = blocksRef.current.find((b) => b.id === anchorId);
+      const t = block && bubbleOf(block);
+      return t && { ...t, author: block.kind === "document" ? "moa" : quoteAuthor(block), time: clockHHMM(block.time) };
+    },
+    quote: (t) => {
+      const text = t.getText();
+      if (text && sessionId) quoteOrToast(sessionId, { kind: "message", author: t.author, time: t.time, msgId: t.msgId, text });
+    },
+  });
   useLayoutEffect(() => {
     // Whether the system's own selection menu is what the hand reaches for:
     // a touch screen, whatever the layout.
@@ -477,7 +515,8 @@ export function ConversationStream({
 
   return (
     <div class="zl-transcript-frame" ref={frameRef} role={landmark ? "main" : undefined}>
-      {quotable && <SelectionQuote frameRef={frameRef} sessionId={session?.id} phone={phone} />}
+      {quotable && <SelectionQuote frameRef={frameRef} sessionId={session?.id} phone={phone} onQuoted={bubbles.endSelect} />}
+      {bubbles.overlay}
       <div
         class={`zl-transcript${dense ? " is-dense" : ""}`}
         ref={setScrollEl}
@@ -489,14 +528,23 @@ export function ConversationStream({
       >
         <div ref={contentRef}>
           {lead}
-          {blocks.map((block) => (
+          {blocks.map((block) => {
+            const bubble = bubbleOf(block);
+            return (
             <Fragment key={block.id}>
             {divider?.beforeBlockId === block.id && dividerNode}
-            <div key={block.id} data-stream-anchor={block.id} {...(quotable ? quoteSource(block) : {})}>
-              <StreamBlock block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id} rewind={rewind} waypointAccent={waypointAccent} visibleDone={visibleDone} onExpandBlock={placeOpenedBlock} quotable={quotable} divider={divider?.insideBlockId === block.id ? { msgId: divider.beforeProseMsgId, node: dividerNode } : null} />
+            <div
+              key={block.id}
+              data-stream-anchor={block.id}
+              data-bubble={bubble ? (block.kind === "waypoint" ? "user" : "assistant") : undefined}
+              {...(quotable ? quoteSource(block) : {})}
+            >
+              <StreamBlock reactionButton={bubble && <BubbleMoreButton onOpen={bubbles.openFromButton} />} block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id} rewind={rewind} waypointAccent={waypointAccent} visibleDone={visibleDone} onExpandBlock={placeOpenedBlock} quotable={quotable} divider={divider?.insideBlockId === block.id ? { msgId: divider.beforeProseMsgId, node: dividerNode } : null} />
+              {bubble && <ReactionPills reactions={session?.reactions} ids={bubble.ids} />}
             </div>
             </Fragment>
-          ))}
+            );
+          })}
           {pastWindow ? (
             <div class="zl-sys zl-past-newer" aria-hidden="true">{pastWindow.loadingNewer ? "Loading newer messages…" : "Newer messages…"}</div>
           ) : (

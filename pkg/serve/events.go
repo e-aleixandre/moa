@@ -24,6 +24,8 @@ type Event struct {
 
 // InitData is sent on WebSocket connect with the full session state.
 type InitData struct {
+	Reactions         []core.Reaction        `json:"reactions,omitempty"`
+	PendingReactions  []queuedReaction       `json:"pending_reactions,omitempty"`
 	ProviderExecution core.ProviderExecution `json:"provider_execution"`
 	// ServerInstance identifies the process that owns this runtime incarnation.
 	// AttentionNamespace, not this value, scopes the bus-sequence read cursor.
@@ -292,11 +294,12 @@ type ToolUpdateData struct {
 
 // ToolEndData is sent when a tool execution completes.
 type ToolEndData struct {
-	ToolCallID string `json:"tool_call_id"`
-	ToolName   string `json:"tool_name"`
-	IsError    bool   `json:"is_error"`
-	Rejected   bool   `json:"rejected"`
-	Result     string `json:"result"`
+	Reaction   *core.Reaction `json:"reaction,omitempty"`
+	ToolCallID string         `json:"tool_call_id"`
+	ToolName   string         `json:"tool_name"`
+	IsError    bool           `json:"is_error"`
+	Rejected   bool           `json:"rejected"`
+	Result     string         `json:"result"`
 	// AskResponder is who answered an ask_user (absent when not recorded).
 	AskResponder *askuser.Responder `json:"ask_responder,omitempty"`
 	// OpenQuestionID is set on an asynchronous ask_user's acknowledgement.
