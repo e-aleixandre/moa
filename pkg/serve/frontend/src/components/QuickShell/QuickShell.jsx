@@ -6,7 +6,7 @@ import { MicButton } from "../MicButton/MicButton.jsx";
 import { useVoiceGesture } from "../../hooks/useVoiceGesture.js";
 import { useCanTranscribe } from "../../hooks/useCanTranscribe.js";
 import { addToast } from "../../data/notifications.js";
-import { cwdLabel, quickShell, closeQuickShell } from "../../data/quick-shell.js";
+import { cwdLabel, quickShell, closeQuickShell, typedRequest } from "../../data/quick-shell.js";
 import "./QuickShell.css";
 
 function useShellState(controller) {
@@ -128,7 +128,7 @@ export function QuickShellPanel({ controller = quickShell, onClose }) {
         <Field as="textarea" mono size="lg" rows={Math.min(8, lines)} leading="$"
           inputRef={fieldRef} class="qs-field" value={s.draft} readOnly={s.busy || dictating}
           onInput={(e) => controller.setDraft(e.currentTarget.value)} onKeyDown={onKeyDown}
-          aria-label="Command or request" placeholder="Type or ask…"
+          aria-label="Command or request" placeholder="Ask or !command"
           autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false} />
         {canTranscribe && voice.supported && <MicButton voice={voice} disabled={s.busy} idleTitle="Ask by voice" />}
         {s.busy ? (
@@ -136,7 +136,7 @@ export function QuickShellPanel({ controller = quickShell, onClose }) {
             <Square size={15} />
           </button>
         ) : (
-          <button type="submit" class="qs-go" disabled={dictating || !s.draft.trim()}>Run</button>
+          <button type="submit" class="qs-go" disabled={dictating || !typedRequest(s.draft).text}>Run</button>
         )}
       </form>
     </div>

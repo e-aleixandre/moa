@@ -41,7 +41,7 @@ beforeEach(() => {
 afterEach(() => { act(() => render(null, root)); restore(); });
 const mount = () => act(() => render(h(QuickShellPanel, { controller: q }), root));
 
-test("Enter runs, a held (repeating) Enter does not", async () => {
+test("Enter sends unprefixed commands to the model, a held (repeating) Enter does not", async () => {
   mount();
   act(() => q.setDraft("ls"));
   const field = byClass(root, "field-input")[0];
@@ -49,7 +49,7 @@ test("Enter runs, a held (repeating) Enter does not", async () => {
   key(field, { key: "Enter", repeat: true });
   expect(calls).toHaveLength(0);
   await act(async () => { key(field, { key: "Enter", repeat: false }); });
-  expect(calls).toEqual([{ cwd: "", mode: "command", text: "ls" }]);
+  expect(calls).toEqual([{ cwd: "", mode: "natural", text: "ls" }]);
 });
 
 test("Shift+Enter does not run", () => {
@@ -71,6 +71,7 @@ test("one prompt, no segmented modes, and touch never focuses the textarea, even
     await act(() => voiceOptions.onTranscript("create foo"));
     const fields = byClass(root, "field-input");
     expect(fields).toHaveLength(1);
+    expect(fields[0].getAttribute("placeholder")).toBe("Ask or !command");
     expect(fields[0].getAttribute("autofocus")).toBeNull();
     expect(focus).not.toHaveBeenCalled();
     expect(byClass(root, "field-leading")[0].textContent).toBe("$");
@@ -83,13 +84,13 @@ test("one prompt, no segmented modes, and touch never focuses the textarea, even
 test("mic submits natural automatically, Run appends a direct command to the same log", async () => {
   q = createQuickShell({ post: async (body) => {
     calls.push(body);
-    return { steps: [{ command: body.text, stdout: body.text === "ls" ? "dev" : "Mem: 10G", exitCode: 0 }] };
+    return { steps: [{ command: body.mode === "natural" ? "free -h" : body.text, stdout: body.text === "ls" ? "dev" : "Mem: 10G", exitCode: 0 }] };
   } });
   mount();
-  await act(() => voiceOptions.onTranscript("free -h"));
-  expect(calls).toEqual([{ cwd: "", mode: "natural", text: "free -h" }]);
+  await act(() => voiceOptions.onTranscript("!ls"));
+  expect(calls).toEqual([{ cwd: "", mode: "natural", text: "!ls" }]);
   const log = byClass(root, "qs-log")[0];
-  act(() => q.setDraft("ls"));
+  act(() => q.setDraft("!ls"));
   await act(async () => byClass(root, "qs-form")[0].dispatch("submit"));
   expect(calls[1]).toEqual({ cwd: "", mode: "command", text: "ls" });
   expect(byClass(log, "qs-cmd").map((el) => el.textContent)).toEqual(["~ $ free -h", "~ $ ls"]);
@@ -113,7 +114,7 @@ test("a proposed multi-line command is fully visible in an editable field and it
   await act(() => q.submit());
   const field = byClass(root, "field-input")[0];
   expect(field.nodeName).toBe("textarea");
-  expect(val(field)).toBe("ls\nrm x");
+  expect(val(field)).toBe("! ls\nrm x");
   expect(field.getAttribute("rows")).toBe("2");
   expect(byClass(root, "qs-note")[0].textContent).toContain("2 lines");
 });
@@ -141,7 +142,7 @@ test("reset returns to home with an empty transcript", async () => {
 test("in direct mode the command is printed once, by its step", async () => {
   q = createQuickShell({ post: async () => ({ cwd: "", steps: [{ command: "uniq-cmd", stdout: "", stderr: "", exitCode: 0 }] }) });
   mount();
-  q.setDraft("$ uniq-cmd");
+  q.setDraft("! uniq-cmd");
   await act(() => q.submit());
   expect(root.textContent.split("uniq-cmd").length - 1).toBe(1);
 });
@@ -155,9 +156,32 @@ test("the next Enter confirms an editable pending command, never the natural req
   await act(() => voiceOptions.onTranscript("create foo"));
   const field = byClass(root, "field-input")[0];
   await act(async () => { key(field, { key: "Enter", repeat: true }); });
-  expect(val(field)).toBe("mkdir foo");
+  expect(val(field)).toBe("! mkdir foo");
   expect(calls).toHaveLength(1);
-  act(() => q.setDraft("mkdir bar"));
+  act(() => q.setDraft("! mkdir bar"));
   await act(async () => { key(field, { key: "Enter" }); });
   expect(calls[1]).toEqual({ mode: "command", cwd: "", text: "mkdir bar" });
+});
+
+test("Run is disabled and Enter does nothing for a lone !", async () => {
+  mount();
+  act(() => q.setDraft(" !  "));
+  expect(byClass(root, "qs-go")[0].getAttribute("disabled")).not.toBeNull();
+  await act(async () => key(byClass(root, "field-input")[0], { key: "Enter" }));
+  expect(calls).toHaveLength(0);
+});
+
+test("up/down recall direct commands with their visible ! prefix", async () => {
+  mount();
+  const field = byClass(root, "field-input")[0];
+  for (const draft of ["!ls -la", "! git status"]) {
+    act(() => q.setDraft(draft));
+    await act(async () => key(field, { key: "Enter" }));
+  }
+  act(() => key(field, { key: "ArrowUp" }));
+  expect(val(field)).toBe("! git status");
+  act(() => key(field, { key: "ArrowUp" }));
+  expect(val(field)).toBe("! ls -la");
+  act(() => key(field, { key: "ArrowDown" }));
+  expect(val(field)).toBe("! git status");
 });

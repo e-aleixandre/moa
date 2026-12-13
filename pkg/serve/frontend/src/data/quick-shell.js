@@ -38,49 +38,14 @@ export function cwdLabel(cwd) {
   return cwd || "~";
 }
 
-// Recognize shell input positively. Unknown words (even next to shell
-// punctuation) go through the planner. A pasted "$ " prompt is an explicit
-// literal command, including for custom executables. Never classify speech.
-const commands = new Set(`
-  ls pwd cd mkdir rmdir rm mv cp ln chmod chown stat du df ps uname uptime whoami
-  cat head tail wc seq grep rg sed awk cut sort uniq tee less tar gzip zip unzip diff
-  git gh npm npx bun node python python3 pip cargo docker kubectl systemctl journalctl
-  bash sh zsh sudo env export echo printf which hostname id ssh scp curl wget ping
-`.trim().split(/\s+/));
-
-function looksLikeProse(text) {
-  if (text.endsWith("?")) return true;
-  // Two bare words after a command are ambiguous ("git status please").
-  // Keep familiar multi-word subcommands literal; prefer the planner otherwise.
-  const [name, arg, next] = text.split(/\s+/);
-  if (!next || !/^\p{L}+$/u.test(arg) || !/^\p{L}+$/u.test(next)) return false;
-  return !/^(?:npm run|bun run|git (?:add|checkout|switch|push|pull|remote)|docker compose|kubectl get|systemctl (?:status|restart))$/.test(`${name} ${arg}`);
-}
-
-function looksLikeCommand(text) {
-  const [name, arg] = text.split(/\s+/);
-  if (/^(?:\.{0,2}|~)\/\S/.test(name)) return true;
-  // Ordinary verbs need stronger evidence than a matching executable name.
-  switch (name) {
-    case "free": return !arg || arg.startsWith("-");
-    case "find": return !arg || /^[.~/\-]/.test(arg);
-    case "touch": return !arg || /[./~'"_-]/.test(arg);
-    case "make": return !arg || /^(?:-|all$|build$|test$|clean$|install$)/.test(arg);
-    case "go": return /^(build|run|vet|test|mod|fmt|version|install|get)$/.test(arg);
-    case "sleep": return /^\d/.test(arg);
-  }
-  return commands.has(name);
-}
-
-function typedRequest({ draft, pending, histPos }) {
+export function typedRequest(draft) {
   const text = draft.trim();
-  // Edits to proposal arguments keep their origin; replacing the executable
-  // or editing a history item re-enables normal detection in setDraft().
-  if (pending || histPos >= 0) return { mode: "command", text };
-  if (/^\$\s+/.test(text)) return { mode: "command", text: text.slice(1).trim() };
-  if (/^\?\s+/.test(text)) return { mode: "natural", text: text.slice(1).trim() };
-  return { mode: !looksLikeProse(text) && looksLikeCommand(text) ? "command" : "natural", text };
+  return text.startsWith("!")
+    ? { mode: "command", text: text.slice(1).trimStart() }
+    : { mode: "natural", text };
 }
+
+const commandDraft = (text) => `! ${text}`;
 
 function initial() {
   return {
@@ -123,8 +88,9 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
     const { signal } = controller;
     let timedOut = false;
     timer = setTimeout(() => { timedOut = true; controller?.abort(); }, timeoutMs);
-    const history = mode === "command" && state.history[state.history.length - 1] !== text
-      ? [...state.history, text].slice(-HISTORY_LIMIT)
+    const literal = mode === "command" ? commandDraft(text) : "";
+    const history = literal && state.history.at(-1) !== literal
+      ? [...state.history, literal].slice(-HISTORY_LIMIT)
       : state.history;
     set({
       busy: true, history, histPos: -1,
@@ -137,7 +103,7 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
       const patch = { busy: false };
       if (typeof reply?.cwd === "string") patch.cwd = reply.cwd;
       const pending = typeof reply?.pending === "string" ? reply.pending.trim() : "";
-      if (pending) Object.assign(patch, { draft: pending, pending });
+      if (pending) Object.assign(patch, { draft: commandDraft(pending), pending });
       state = { ...state, ...patch };
       patchEntry(id, {
         running: false,
@@ -159,13 +125,9 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     setDraft(draft) {
       if (state.busy) return;
-      // Do not leave a sticky command mode behind when replacing a proposal.
-      const original = state.pending || state.history[state.histPos];
-      const sameCommand = original && draft.trim().split(/\s+/)[0] === original.split(/\s+/)[0];
-      const keep = sameCommand && (draft === original || !looksLikeProse(draft.trim()));
-      set({ draft, pending: keep ? state.pending : "", histPos: keep ? state.histPos : -1 });
+      set({ draft, pending: typedRequest(draft).mode === "command" ? state.pending : "", histPos: -1 });
     },
-    submit() { return run(typedRequest(state)); },
+    submit() { return run(typedRequest(state.draft)); },
     submitVoice(text) { return run({ mode: "natural", text: text.trim() }, true); },
     // Up/down through the commands run in this sheet (direct mode only).
     recall(dir) {
