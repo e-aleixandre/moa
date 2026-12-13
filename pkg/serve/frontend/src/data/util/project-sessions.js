@@ -259,7 +259,7 @@ export function attentionKind(session) {
   if ((session.kind || "") === "owner") return null;
   if (waitsForYou(session)) return 'permission';
   // Dispatched sessions report results and errors to their owner, not to you.
-  if ((session.origin || "") === "owner") return null;
+  if (session.origin === "owner" && !session.detachedOwnerId) return null;
   if (session.state === 'error') return 'error';
   if (session.unseen && !isSaved(session)) return 'unseen';
   return null;

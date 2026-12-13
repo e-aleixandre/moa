@@ -4,6 +4,7 @@ import { attentionKind } from '../../../data/util/project-sessions.js';
 // Owners have their own row and still count in the badge. Their children
 // follow the sidebar's promotion rule, without changing individual row dots.
 function mobileAttentionState(session) {
+  if (session.kind === 'owner') return sessionDisplayDotState(session);
   return session.origin === 'owner' ? attentionKind(session) : sessionDisplayDotState(session);
 }
 

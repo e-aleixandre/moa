@@ -58,6 +58,7 @@ export function drawerSessions(sessions, activeId) {
       active: s.id === activeId,
       saved: s.state === "saved",
       origin: s.origin || undefined,
+      detachedOwnerId: s.detachedOwnerId,
       cwd: s.cwd || "",
       updated: s.updated || 0,
     };
@@ -145,7 +146,7 @@ function cardSig(row) {
   return [
     row.id, row.title, row.state, row.when, row.brief, row.briefTone || "", row.briefLock ? 1 : 0,
     row.path, row.unseen ? 1 : 0, row.active ? 1 : 0, row.saved ? 1 : 0,
-    row.origin || "",
+    row.origin || "", row.detachedOwnerId || "",
   ].join("\0");
 }
 

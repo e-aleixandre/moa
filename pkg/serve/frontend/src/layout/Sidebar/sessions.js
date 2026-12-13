@@ -82,6 +82,7 @@ function toSpineRow(s, extra = {}) {
     briefLock: !!reason?.lock,
     path: reason ? "" : (shortPath(s.cwd) || s.cwd || ""),
     origin: s.origin || undefined,
+    detachedOwnerId: s.detachedOwnerId,
     cwd: s.cwd || "",
     updated: s.updated || 0,
     ...extra,
@@ -134,7 +135,7 @@ export function focusedTileSessionId(state) {
 function spineRowSig(row) {
   return [
     row.id, row.title, row.state, row.unseen ? 1 : 0, row.when, row.brief, row.briefLock ? 1 : 0,
-    row.path, row.origin || "", row.pane || "", row.saved ? 1 : 0,
+    row.path, row.origin || "", row.detachedOwnerId || "", row.pane || "", row.saved ? 1 : 0,
   ].join("\0");
 }
 

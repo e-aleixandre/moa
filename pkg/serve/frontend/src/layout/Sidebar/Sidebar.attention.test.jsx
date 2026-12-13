@@ -1,6 +1,8 @@
 import { test, expect } from "bun:test";
 import { partitionByAttention } from "../../data/util/project-sessions.js";
 import { spineSessions } from "./sessions.js";
+import { drawerSessions } from "../mobile/MobileConversationScreen/chrome.js";
+import { aggregateAttention } from "../mobile/MobileConversationScreen/attention-model.js";
 
 /* Spine renders through hooks and icons that need a DOM, so the group's
    contract is tested where it is decided: what lands in Needs attention, what
@@ -51,4 +53,18 @@ test("owner children remain reachable in Active and Saved unless waiting for you
   expect(needs.map((s) => s.id)).toEqual(["ask"]);
   expect(rest.map((s) => s.id)).toEqual(["review", "failed"]);
   expect(saved.map((s) => s.id)).toEqual(["parked"]);
+});
+
+test("detached owner children report errors and unread results to you on both layouts", () => {
+  const child = { origin: "owner", detachedOwnerId: "o1" };
+  const roster = {
+    review: S({ ...child, id: "review", unseen: true }),
+    failed: S({ ...child, id: "failed", state: "error" }),
+  };
+  const desktop = spineSessions(roster);
+  const phone = drawerSessions(roster);
+  for (const rows of [desktop.active, [...phone.newResults, ...phone.active]]) {
+    expect(partitionByAttention(rows).needs.map((s) => s.id)).toEqual(["failed", "review"]);
+  }
+  expect(aggregateAttention(roster)).toMatchObject({ error: 1, unseen: 1 });
 });

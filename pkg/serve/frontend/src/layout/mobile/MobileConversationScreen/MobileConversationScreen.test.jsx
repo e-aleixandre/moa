@@ -696,3 +696,9 @@ test('only human waits from owner children count toward mobile attention', () =>
   expect(aggregateAttention(sessions)).toEqual({ urgent: 1, permission: 1, error: 0, unseen: 0, arrival: 10 });
   expect(mobileTitleChipPresentation(aggregateAttention(sessions, 'ask')).hasAttention).toBe(false);
 });
+
+test('the badge counts pending questions on an owner conversation with owner origin', () => {
+  const owner = { id: 'own', kind: 'owner', origin: 'owner', state: 'idle', questionIds: ['q'] };
+  expect(aggregateAttention([owner], 'other').permission).toBe(1);
+  expect(aggregateAttention([owner], 'own').permission).toBe(0);
+});
