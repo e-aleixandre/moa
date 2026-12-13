@@ -234,6 +234,16 @@
 .rw-match-count {
   font-weight: 400;
 }
+.rw-start {
+  padding: 18px var(--pad) 14px;
+  border-bottom: 1px solid var(--zl-line);
+}
+.rw-start .rw-paths {
+  margin: 14px 0 0;
+}
+.rw-start .rw-path::before {
+  content: none;
+}
 .rw-point {
   position: relative;
   margin: 0 calc(var(--pad) - var(--gutter));

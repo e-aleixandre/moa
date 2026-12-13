@@ -148,3 +148,42 @@ if (process.argv[2] === "long") {
   search("Point 0");
   expect(rows()).toEqual(["Point 0"]);
 }
+
+if (process.argv[2] === "roots") {
+  mount([
+    { entry_id: "old", label: "Original", mid_turn: false, branch_count: 0 },
+    { entry_id: "new", label: "Revised", mid_turn: false, branch_count: 0, is_current_path: true },
+  ]);
+  expect(rows()).toEqual(["Revised", "Original"]);
+  expect(root.byClass("rw-branch")).toHaveLength(1);
+  expect(root.byClass("rw-tabs")[0].textContent).toContain("Forked1");
+  click(root.byClass("rw-branch")[0]);
+  click(root.byClass("rw-path")[1]);
+  expect(calls).toEqual([{ id: "old", edit: false }]);
+  filter(2);
+  expect(root.textContent).not.toContain("No matching messages");
+  click(root.byClass("rw-branch")[0]);
+  const paths = root.byClass("rw-path");
+  expect(paths).toHaveLength(2);
+  expect(paths[0].textContent).toContain("Revised");
+  expect(paths[0].getAttribute("disabled")).not.toBeNull();
+  expect(paths[1].textContent).toContain("Original");
+  click(paths[1]);
+  expect(calls[1]).toEqual({ id: "old", edit: false });
+  filter(1);
+  expect(root.byClass("rw-branch")).toHaveLength(0);
+  click(root.byClass("rw-target")[1]);
+  expect(calls[2]).toEqual({ id: "old", edit: true });
+}
+
+if (process.argv[2] === "remote") {
+  mount([{ entry_id: "r", role: "user", source: "remote_mcp", label: "Review" }]);
+  expect(root.byClass("rw-point-info")[0].textContent).toContain("Remote MCP");
+  expect(root.textContent).not.toContain("Owner");
+  const target = root.byClass("rw-target")[0];
+  expect(target.getAttribute("aria-label")).toContain("Remote MCP");
+  click(target);
+  expect(calls).toEqual([{ id: "r", edit: false }]);
+  filter(1);
+  expect(rows()).toHaveLength(0);
+}

@@ -32,14 +32,12 @@ import "./RewindTimeline.css";
 
 const PAGE_SIZE = 60;
 const time = (p) => clockHHMM(p.timestampMs);
-const author = (p) =>
-  p.editable
-    ? "You"
-    : p.role === "assistant"
-      ? "moa"
-      : p.source === "subagent_parent"
-        ? "Parent agent"
-        : "Owner";
+function author(p) {
+  if (p.editable) return "You";
+  if (p.role === "assistant") return "moa";
+  if (p.source === "remote_mcp") return "Remote MCP";
+  return p.source === "subagent_parent" ? "Parent agent" : "Owner";
+}
 function snippet(label, q) {
   if (!label) return "(no message)";
   if (!q) return label;
@@ -67,6 +65,22 @@ function Mark({ p }) {
         </svg>
       )}
     </span>
+  );
+}
+function ForkButton({ p, expanded, toggle }) {
+  return (
+    <button
+      class="rw-branch"
+      aria-expanded={expanded}
+      aria-controls={expanded ? "fork" + p.entryId : undefined}
+      onClick={() => toggle(p.entryId)}
+    >
+      <span>
+        <GitBranch size={13} strokeWidth={2} />
+        {p.children.length} branches
+        <ChevronDown size={13} />
+      </span>
+    </button>
   );
 }
 function Branches({ p, choose, disabled }) {
@@ -128,20 +142,7 @@ function Point({ p, tip, q, expanded, toggle, choose, disabled, warn }) {
             ) : (
               !p.isCurrentPath && <span class="rw-older">Earlier branch</span>
             )}
-            {p.children.length > 1 && (
-              <button
-                class="rw-branch"
-                aria-expanded={expanded}
-                aria-controls={expanded ? "fork" + p.entryId : undefined}
-                onClick={() => toggle(p.entryId)}
-              >
-                <span>
-                  <GitBranch size={13} strokeWidth={2} />
-                  {p.children.length} branches
-                  <ChevronDown size={13} />
-                </span>
-              </button>
-            )}
+            {p.children.length > 1 && <ForkButton p={p} expanded={expanded} toggle={toggle} />}
             <time>{time(p)}</time>
           </div>
           <span class="rw-blurb">{snippet(p.label, q)}</span>
@@ -184,7 +185,13 @@ export function Timeline({ points, choose, disabled, onClose }) {
     previous = useRef(null);
   const q = foldSearch(term.trim());
   const tip = useMemo(() => currentPathTipId(points), [points]);
-  const forks = useMemo(() => points.filter((p) => p.children.length > 1).length, [points]);
+  // Resending the first message creates siblings without a visible parent.
+  // Offer their common start once, without inventing a jump/edit target.
+  const roots = useMemo(() => points.filter((p) => p.isRoot), [points]);
+  const rootFork = roots.length > 1 ? { entryId: "conversation-start", children: roots } : null;
+  const showStart = rootFork && !page && filter !== "You" && (!q || roots.some((p) => p.search.includes(q)));
+  const forks = useMemo(() => points.filter((p) => p.children.length > 1).length, [points]) + (rootFork ? 1 : 0);
+  const toggle = (id) => expand(expanded === id ? null : id);
   const results = useMemo(() => matchingPoints(points, filter, q, newest), [points, filter, q, newest]);
   const start = page * PAGE_SIZE;
   const days = groupDays(results.slice(start, start + PAGE_SIZE));
@@ -327,6 +334,15 @@ export function Timeline({ points, choose, disabled, onClose }) {
           </button>
         </div>
         <div ref={list} class="rw-results" tabIndex={-1}>
+          {showStart && (
+            <div class="rw-start">
+              <div class="rw-point-info">
+                <strong>Conversation start</strong>
+                <ForkButton p={rootFork} expanded={expanded === rootFork.entryId} toggle={toggle} />
+              </div>
+              {expanded === rootFork.entryId && <Branches p={rootFork} choose={choose} disabled={disabled} />}
+            </div>
+          )}
           {days.map(({ day, title, points }, i) => (
             <section class="rw-group" key={day}>
               <h2>
@@ -346,14 +362,14 @@ export function Timeline({ points, choose, disabled, onClose }) {
                       previous.current = document.activeElement;
                       warn(point);
                     }}
-                    toggle={(id) => expand(expanded === id ? null : id)}
+                    toggle={toggle}
                     expanded={expanded === p.entryId}
                   />
                 ))}
               </ol>
             </section>
           ))}
-          {!results.length && (
+          {!results.length && !showStart && (
             <div class="rw-no-match" role="status">
               No matching messages
               <button

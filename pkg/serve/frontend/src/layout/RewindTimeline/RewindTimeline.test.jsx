@@ -18,3 +18,5 @@ test("clicking my message edits; an assistant reply or owner message jumps inclu
   interact("jump"));
 test("editing a mid-turn message requires explicit confirmation, even at the tip", () => interact("steer"));
 test("a long history stays paged, but the first message is immediately searchable", () => interact("long"));
+test("All and Forked resume an unanswered original root without editing", () => interact("roots"));
+test("Remote MCP is not attributed to the owner or offered for editing", () => interact("remote"));

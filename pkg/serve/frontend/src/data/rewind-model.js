@@ -31,7 +31,11 @@ export function foldSearch(text) {
 // without edges still supports every point, but can't advertise a fork.
 export function normalizeBranchPoints(list) {
   if (!Array.isArray(list)) return [];
+  // Older servers omit parent_id on *every* point. The current API always
+  // sends mid_turn, even for an unanswered root with no edges at all.
+  const hasAncestry = list.some(raw => 'parent_id' in raw || 'mid_turn' in raw);
   const points = list.map((raw) => ({
+    isRoot: hasAncestry && !raw.parent_id,
     ...normalizeBranchPoint(raw),
     search: foldSearch(raw.label || ''),
     children: [],
