@@ -67,6 +67,11 @@ function sameIds(prev, next) {
   return prev && prev.length === ids.length && prev.every((id, i) => id === ids[i]) ? prev : ids;
 }
 
+function rosterPendingReports(next, prev) {
+  if (!(next?.count > 0)) return null;
+  return prev?.count === next.count && prev.due_at === next.due_at ? prev : next;
+}
+
 function samePolledSession(existing, next) {
   return !!existing && Object.keys(next).every(key => Object.is(existing[key], next[key]));
 }
@@ -221,6 +226,8 @@ function normalizeSessionInfo(info, existing, visible) {
     // socket (subagentCount / subagents, marked 'socket' by its init), or the
     // poll for one nobody watches — whose zero must beat any stale socket state.
     backgroundJobs: info.background_jobs || 0,
+    // Roster-authoritative even with an open chat socket. Omission clears it.
+    pendingReports: rosterPendingReports(info.pending_reports, existing?.pendingReports),
     // When a quiet run last showed life (server-decided, see data/silence.js).
     silentSince: info.silent_since ? Date.parse(info.silent_since) : 0,
     jobsFrom: wsOwns ? 'socket' : 'roster',

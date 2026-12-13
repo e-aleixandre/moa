@@ -160,3 +160,10 @@
   .mhome-head button:hover, .mhome-heading button:hover, .mhome-owners button:hover { background: var(--zl-hi); }
   .mhome-new:hover { background: var(--zl-t1); }
 }
+
+.mhome-owners .ow-pending-reports {
+  margin-top: -6px;
+  font-size: 11px;
+  line-height: 15px;
+  text-wrap: balance;
+}

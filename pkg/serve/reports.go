@@ -103,6 +103,10 @@ type reportCoordinator struct {
 	// command is outstanding.
 	advisoryMu sync.Mutex
 	advisory   map[string]struct{}
+	// pendingMu guards the per-codebase view of the batches that the API
+	// reads. The actor is its only writer; readers never touch reportBatch.
+	pendingMu sync.Mutex
+	pending   map[string]PendingReports
 	// testReportAdmitted makes the admission linearization observable without
 	// widening the production protocol. It is installed before tests start any
 	// worker and never changed concurrently.
@@ -154,9 +158,11 @@ const (
 // reportBatch is the per-codebase state: what is pending and the timer that
 // will flush it.
 type reportBatch struct {
-	pending            []owner.Report
-	outbox             owner.ReportsOutbox
-	timer              *time.Timer
+	pending []owner.Report
+	outbox  owner.ReportsOutbox
+	timer   *time.Timer
+	// The first report sets the deadline; it is zero when disarmed.
+	dueAt              time.Time
 	deferNextHeartbeat bool
 	// outboxFailed remembers that the last write of this batch failed, so the
 	// warning is logged once rather than per report while the disk is broken.
@@ -182,6 +188,7 @@ func newReportCoordinator(ctx context.Context, m *Manager) *reportCoordinator {
 		done:     make(chan struct{}),
 		ready:    make(chan struct{}),
 		advisory: make(map[string]struct{}),
+		pending:  make(map[string]PendingReports),
 	}
 	go c.loop()
 	// A heartbeat may not inspect an apparently empty actor while recovery is
@@ -392,8 +399,8 @@ func (c *reportCoordinator) enterAcceptOnly(batches map[string]*reportBatch, acc
 	if acceptOnly {
 		return true
 	}
-	for _, batch := range batches {
-		c.disarm(batch)
+	for key, batch := range batches {
+		c.stopForShutdown(key, batch)
 	}
 	slog.Info("owner reports: accepting only, deliveries stopped",
 		"codebase", "", "session", "", "reason", reason)
@@ -504,7 +511,7 @@ func (c *reportCoordinator) drain(batches map[string]*reportBatch) {
 			ackCommand(cmd)
 		default:
 			for key, batch := range batches {
-				c.disarm(batch)
+				c.stopForShutdown(key, batch)
 				if len(batch.pending) == 0 {
 					continue
 				}
@@ -636,18 +643,87 @@ func (c *reportCoordinator) queue(key string, batch *reportBatch, rep owner.Repo
 	return true, true
 }
 
+// arm keeps an already armed timer, and with it dueAt: a report joining the
+// batch rides the window it found rather than postponing the delivery. It
+// publishes either way, because joining changes the count.
 func (c *reportCoordinator) arm(key string, batch *reportBatch) {
-	if batch.timer != nil {
-		return
+	if batch.timer == nil {
+		batch.dueAt = time.Now().Add(c.window)
+		batch.timer = time.AfterFunc(c.window, func() { c.nudge(key) })
 	}
-	batch.timer = time.AfterFunc(c.window, func() { c.nudge(key) })
+	c.publishPending(key, len(batch.pending), batch.dueAt)
 }
 
 func (c *reportCoordinator) disarm(batch *reportBatch) {
+	batch.dueAt = time.Time{}
 	if batch.timer != nil {
 		batch.timer.Stop()
 		batch.timer = nil
 	}
+}
+
+// stopForShutdown disarms a batch for good and withdraws it from the API: it
+// stays in the outbox for the next process, but nothing here will deliver it,
+// so showing it as due or delivering would be a promise nobody keeps.
+func (c *reportCoordinator) stopForShutdown(key string, batch *reportBatch) {
+	c.disarm(batch)
+	c.publishPending(key, 0, time.Time{})
+}
+
+// PendingReports is what an owner has accepted but not yet confirmed in its
+// transcript. DueAt (Unix ms) is when the batch next tries to deliver; a value
+// not in the future means that delivery attempt has started and not yet been
+// confirmed.
+type PendingReports struct {
+	Count int   `json:"count"`
+	DueAt int64 `json:"due_at"`
+}
+
+// publishPending copies a batch's pending state into the API's view and, when
+// it changed, fires the existing roster invalidation. Called only by the
+// actor. Readers never wait on the mailbox or inspect a mutable batch.
+func (c *reportCoordinator) publishPending(key string, count int, dueAt time.Time) {
+	var next PendingReports
+	if count > 0 {
+		next = PendingReports{Count: count, DueAt: dueAt.UnixMilli()}
+	}
+	c.pendingMu.Lock()
+	prev := c.pending[key]
+	if next.Count == 0 {
+		delete(c.pending, key)
+	} else {
+		c.pending[key] = next
+	}
+	c.pendingMu.Unlock()
+	if prev != next && c.mgr != nil {
+		c.mgr.rosterChanged()
+	}
+}
+
+// pendingFor returns the pending reports of a codebase, nil when there are
+// none. Safe from any goroutine.
+func (c *reportCoordinator) pendingFor(key string) *PendingReports {
+	if c == nil || key == "" {
+		return nil
+	}
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	p, ok := c.pending[key]
+	if !ok {
+		return nil
+	}
+	return &p
+}
+
+// anyPending reports whether some codebase has pending reports, so a roster
+// can skip resolving owner sessions when nothing is waiting.
+func (c *reportCoordinator) anyPending() bool {
+	if c == nil {
+		return false
+	}
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	return len(c.pending) > 0
 }
 
 // flush attempts one delivery of everything pending for a codebase. A busy
@@ -660,6 +736,9 @@ func (c *reportCoordinator) flush(key string, batch *reportBatch) bool {
 	if len(batch.pending) == 0 {
 		return false
 	}
+	// The attempt's start is the batch's due time until it is confirmed or
+	// re-armed, so the API shows it as delivering rather than as never due.
+	c.publishPending(key, len(batch.pending), time.Now())
 	reportDeliveryAttempts.Add(1)
 	slog.Info("owner reports delivery attempt", "codebase", key, "session", "", "owner", "", "status", "attempt", "run_gen", 0, "batch", "", "n", len(batch.pending))
 	err := c.deliver(key, batch.pending)
@@ -675,6 +754,7 @@ func (c *reportCoordinator) flush(key string, batch *reportBatch) bool {
 	}
 	slog.Info("owner reports delivery result", "codebase", key, "session", "", "owner", "", "status", "delivered", "run_gen", 0, "batch", "", "n", len(batch.pending))
 	batch.pending = nil
+	c.publishPending(key, 0, time.Time{})
 	outbox, err := c.store.SaveReportsOutbox(key, batch.outbox, nil)
 	if err != nil {
 		// The reports reached the owner and the transcript was flushed; a

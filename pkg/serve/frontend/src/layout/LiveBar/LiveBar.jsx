@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Lock, Square } from "lucide-preact";
 import { activityPhase, activityText, backgroundSummarizing, formatElapsed } from "../../data/util/activity.js";
 import { StateDot } from "../../primitives/StateDot/StateDot.jsx";
+import { PendingReports } from "../../components/Owners/PendingReports.jsx";
 import { LiveSentence } from "./LiveSentence.jsx";
 import { waitsOnYou } from "../../data/owners-model.js";
 import { ProviderWaitInfo } from './ProviderWaitInfo.jsx';
@@ -105,6 +106,8 @@ export function liveBarModel(session, agents, nowMs) {
     // Idle with a summary in flight: not a run (no timer, composer untouched),
     // but it is live work the owner can stop.
     sentence = { kind: "summary", text: SUMMARIZING_TEXT, waiting: false, elapsed: "", phase: "working" };
+  } else if (session?.pendingReports?.count > 0) {
+    sentence = { kind: "reports" };
   } else if (list.length) {
     sentence = { kind: "ended", waiting: false, elapsed: "" };
   }
@@ -257,6 +260,10 @@ export function LiveBar({
             />
             {!!sentence.elapsed && <span class="zl-live-el zl-data">{sentence.elapsed}</span>}
           </div>
+        ) : sentence.kind === "reports" ? (
+          <div class="zl-live-now">
+            <PendingReports batch={session.pendingReports} chat />
+          </div>
         ) : (
           <div class="zl-live-now is-ended" role="status" aria-live="polite">
             <span class="zl-live-ended-mark" aria-hidden="true" />
@@ -294,6 +301,13 @@ export function LiveBar({
         )}
       </div>
 
+      {/* An idle compaction keeps its Stop control; the incoming batch is
+          still due, so it gets the same secondary slot as other side work. */}
+      {sentence.kind === "summary" && session.pendingReports?.count > 0 && (
+        <div class="zl-live-sub">
+          <PendingReports batch={session.pendingReports} chat />
+        </div>
+      )}
       <ProviderWaitInfo execution={session?.providerExecution} />
       {secondary && (
         <div class="zl-live-sub" role="status" aria-live="polite">

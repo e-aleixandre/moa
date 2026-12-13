@@ -21,6 +21,7 @@ import {
 import { projectName } from "../../data/util/format.js";
 import { ownerState, splitOwners, worstOwnerState } from "../../data/owners-model.js";
 import { OwnerAvatarFor } from "../../components/Owners/OwnerAvatar.jsx";
+import { PendingReports, reportCount } from "../../components/Owners/PendingReports.jsx";
 import { OwnerRow, SectionHead } from "../../components/Owners/OwnerRow.jsx";
 import { TasksGlyph } from "../../components/Tasks/TasksGlyph.jsx";
 import { attentionLabel, useProviderStatus } from "../../data/providers.js";
@@ -408,6 +409,7 @@ function ClosedOwnersHead({ closed, open, onToggle, phone, label = "closed", fac
 
 function ClosedOwnerRow({ owner, phone, active, onOpen, onClose, press }) {
   const age = closedAge(owner.updated);
+  const pending = owner.pendingReports?.count > 0;
   return (
     <div class="zl-session is-menu ofl-omenu ofl-cslot" data-owner={owner.id} {...press}>
       <span class="zl-row-slot">
@@ -416,11 +418,12 @@ function ClosedOwnerRow({ owner, phone, active, onOpen, onClose, press }) {
           class={`zl-row ofl-crow${active ? " is-current" : ""}`}
           onClick={() => onOpen?.(owner)}
           aria-current={active ? "true" : undefined}
-          aria-label={`${owner.name}, project owner, closed`}
+          aria-label={`${owner.name}, project owner, closed${pending ? `, ${reportCount(owner.pendingReports.count)} pending` : ""}`}
         >
           <OwnerAvatarFor owner={owner} state={ownerState(owner)} size={phone ? 24 : 20} />
           <span class="ofl-crow-name">{owner.name}</span>
-          {age && <span class="ofl-crow-age zl-row-when zl-data">{age}</span>}
+          {pending ? <PendingReports batch={owner.pendingReports} />
+            : age && <span class="ofl-crow-age zl-row-when zl-data">{age}</span>}
         </button>
       </span>
       {onClose && !phone && <OwnerMenu owner={owner} onClose={onClose} onReopen={onOpen} />}

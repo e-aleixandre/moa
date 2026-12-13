@@ -247,3 +247,9 @@ button.zl-group.ow-sec .zl-dot { flex: none; }
 /* A call is running with this owner: a small green phone beside the name. Not a
    control; the row itself opens the conversation. */
 .ow-orow-live { flex: none; color: var(--zl-green); }
+
+.ow-pending-reports {
+  color: var(--zl-t3);
+  font-variant-numeric: tabular-nums;
+}
+.ofl-crow .ow-pending-reports { flex: none; font-size: var(--zl-fs-meta); }

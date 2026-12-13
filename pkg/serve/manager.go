@@ -417,6 +417,9 @@ type SessionInfo struct {
 	// when it holds no socket to it or the session is not loaded. IDs only,
 	// like PendingSecretIDs; the text is GET /api/for-you's.
 	OpenQuestionIDs []string `json:"open_question_ids,omitempty"`
+	// PendingReports is, on an owner conversation, the child reports accepted
+	// and not yet confirmed in it (see OwnerInfo.PendingReports).
+	PendingReports *PendingReports `json:"pending_reports,omitempty"`
 	// BackgroundJobs counts the live async subagents and background bash jobs.
 	// A turn that ended with jobs still running is idle, so this is the only
 	// word a client without a socket to the session has that it still works.
@@ -716,6 +719,10 @@ func (s *ManagedSession) info() SessionInfo {
 type ownerRef struct {
 	id   string
 	name string
+	// key and sessionID let an owner's own conversation find its pending
+	// reports without reading the owners again.
+	key       string
+	sessionID string
 }
 
 func (m *Manager) ownerRefFor(cwd string) ownerRef {
@@ -738,7 +745,7 @@ func (m *Manager) ownerRefFor(cwd string) ownerRef {
 	ref := ownerRef{}
 	if store, err := m.ownerStore(); err == nil {
 		if own, found, err := store.FindByCodebase(codebaseKeyOf(cwd)); err == nil && found {
-			ref = ownerRef{id: own.ID, name: own.Name}
+			ref = ownerRef{id: own.ID, name: own.Name, key: own.CodebaseKey, sessionID: own.SessionID}
 		}
 	}
 	if m.ownerRefs == nil {
@@ -772,6 +779,20 @@ func (m *Manager) withOwnerRef(info SessionInfo) SessionInfo {
 	return info
 }
 
+// ownerPendingReports is the pending reports of an owner's own conversation,
+// nil for any other session. The memoized owner ref resolves the codebase, and
+// nothing is resolved at all while no codebase has reports pending.
+func (m *Manager) ownerPendingReports(info SessionInfo) *PendingReports {
+	if info.Kind != session.KindOwner || !m.reports.anyPending() {
+		return nil
+	}
+	ref := m.ownerRefFor(info.CWD)
+	if ref.sessionID != info.ID {
+		return nil
+	}
+	return m.reports.pendingFor(ref.key)
+}
+
 // nonUserOrigin normalizes an origin for the API: a plain user session carries
 // no origin field, so clients only ever see a value worth showing.
 func nonUserOrigin(origin string) string {
@@ -786,6 +807,7 @@ func nonUserOrigin(origin string) string {
 func (m *Manager) sessionInfo(s *ManagedSession) SessionInfo {
 	info := m.withOwnerRef(s.info())
 	info.Unseen, info.UnseenSeq, info.AttentionNamespace = m.attentionState(s)
+	info.PendingReports = m.ownerPendingReports(info)
 	if m.attention == nil {
 		return info
 	}
@@ -1858,6 +1880,11 @@ func (m *Manager) ListWith(opts ListOptions) []SessionInfo {
 	if open := m.openQuestionIDsBySession(); len(open) > 0 {
 		for i := range list {
 			list[i].OpenQuestionIDs = open[list[i].ID]
+		}
+	}
+	if opts.IncludeOwners {
+		for i := range list {
+			list[i].PendingReports = m.ownerPendingReports(list[i])
 		}
 	}
 

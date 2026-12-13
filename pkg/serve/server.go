@@ -1074,6 +1074,17 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 		sinceMsg := query.Get("since_msg")
 		initData := buildInitData(sess, streaming, liveTools, sinceMsg)
 		initData.LastSeq = cut
+		// Resolve once, outside the ordered bus subscriber. The owner's socket
+		// snapshots carry the same projection as REST; roster_changed remains
+		// the signal for a batch change without a session state transition.
+		var reportKey string
+		if sess.Kind == session.KindOwner {
+			ref := mgr.ownerRefFor(sess.CWD)
+			if ref.sessionID == sess.ID {
+				reportKey = ref.key
+				initData.PendingReports = mgr.reports.pendingFor(reportKey)
+			}
+		}
 		if cursor, err := mgr.ReadCursor(sess.ID); err == nil {
 			initData.ReadThroughMsgID = &cursor
 		}
@@ -1115,6 +1126,12 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 		write := func(evt Event) bool {
 			if deviceLeaseClosed(lease) {
 				return false
+			}
+			if reportKey != "" && evt.Type == "state_change" {
+				if data, ok := evt.Data.(StateChangeData); ok {
+					data.PendingReports = mgr.reports.pendingFor(reportKey)
+					evt.Data = data
+				}
 			}
 			if streamV2 {
 				evt = streamV2Event(evt)

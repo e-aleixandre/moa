@@ -24,6 +24,7 @@ type Event struct {
 
 // InitData is sent on WebSocket connect with the full session state.
 type InitData struct {
+	PendingReports    *PendingReports        `json:"pending_reports,omitempty"`
 	Reactions         []core.Reaction        `json:"reactions,omitempty"`
 	PendingReactions  []queuedReaction       `json:"pending_reactions,omitempty"`
 	ProviderExecution core.ProviderExecution `json:"provider_execution"`
@@ -241,8 +242,9 @@ type AskData struct {
 
 // StateChangeData is sent when the session state changes.
 type StateChangeData struct {
-	State string `json:"state"`
-	Error string `json:"error,omitempty"`
+	PendingReports *PendingReports `json:"pending_reports,omitempty"`
+	State          string          `json:"state"`
+	Error          string          `json:"error,omitempty"`
 	// ErrorDetail structures Error when it is a credential failure.
 	ErrorDetail *core.ProviderErrorDetail `json:"error_detail,omitempty"`
 }

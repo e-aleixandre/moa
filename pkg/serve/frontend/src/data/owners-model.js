@@ -194,7 +194,13 @@ export function ownerSignal(owner) {
   if (state === "unread") return { text: "Finished · unread", tone: "mauve" };
   // Same count as ownerLine's "N working": running children plus idle ones
   // with background jobs. A parked owner is not watching any of them.
-  if (state !== "saved" && summary.working > 0) return { text: `${summary.working} working`, tone: "blue" };
+  const working = state !== "saved" && summary.working > 0 ? `${summary.working} working` : "";
+  // An incoming batch is not a running turn. Keep any working headcount,
+  // but never compete with a question, unread result or the owner's own run.
+  if (state !== "working" && owner?.pendingReports?.count > 0) {
+    return { text: working, tone: working ? "blue" : "neutral", reports: owner.pendingReports };
+  }
+  if (working) return { text: working, tone: "blue" };
   if (state === "working") return { text: "Working", tone: "blue" };
   return null;
 }
@@ -332,6 +338,7 @@ export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToT
     const asks = state !== "error" && (own.open_question_ids?.length > 0 || waitsForYou(mine));
     return {
       ...own,
+      pendingReports: mine ? mine.pendingReports : own.pending_reports,
       session_state: asks ? "permission" : state,
       children: byOwner.get(own.id) || [],
       unseen: mine ? !!mine.unseen : !!own.unseen,
@@ -356,7 +363,7 @@ export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToT
 export const DORMANT_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function isDormantOwner(owner, now = Date.now()) {
-  if (ownerState(owner) !== "idle" || owner.wantsToTalk) return false;
+  if (ownerState(owner) !== "idle" || owner.wantsToTalk || owner.pendingReports?.count > 0) return false;
   const summary = childrenSummary(owner.children || []);
   if (summary.waiting + summary.unread + summary.working > 0) return false;
   const last = Math.max(owner.updated || 0, ...(owner.children || []).map((c) => c.updated || 0));

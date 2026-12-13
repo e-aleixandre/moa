@@ -1,3 +1,4 @@
+import { PendingReports, reportCount } from "./PendingReports.jsx";
 import { Dot } from "../SessionRow/SessionRow.jsx";
 import { ownerSignal, ownerState } from "../../data/owners-model.js";
 import { OwnerAvatarFor } from "./OwnerAvatar.jsx";
@@ -56,7 +57,10 @@ const SIGNAL_DOT = { yellow: "permission", blue: "running", mauve: "unseen" };
 export function OwnerRow({ owner, project = false, active = false, onOpen, call = "" }) {
   const signal = ownerSignal(owner);
   const state = ownerState(owner);
-  const label = `${owner.name}, project owner${call === "here" ? ", on a call" : ""}${signal ? `. ${signal.text}` : ""}`;
+  const reports = signal?.reports;
+  const label = `${owner.name}, project owner${call === "here" ? ", on a call" : ""}`
+    + (signal?.text ? `. ${signal.text}` : "")
+    + (reports ? `. ${reportCount(reports.count)} pending` : "");
   return (
     <span class="zl-row-slot">
       <button
@@ -78,12 +82,16 @@ export function OwnerRow({ owner, project = false, active = false, onOpen, call 
           </span>
           {signal && (
             <span class="zl-row-l2">
-              <span class={`zl-row-brief ow-orow-brief tone-${signal.tone}`} aria-hidden="true">{signal.text}</span>
+              <span class={`zl-row-brief ow-orow-brief tone-${signal.tone}`} aria-hidden="true">
+                {signal.text}
+                {reports && signal.text && " · "}
+                {reports && <PendingReports batch={reports} />}
+              </span>
             </span>
           )}
         </span>
         <span class="zl-row-meta ow-orow-slot">
-          {signal && <Dot state={SIGNAL_DOT[signal.tone]} />}
+          {SIGNAL_DOT[signal?.tone] && <Dot state={SIGNAL_DOT[signal.tone]} />}
         </span>
       </button>
     </span>

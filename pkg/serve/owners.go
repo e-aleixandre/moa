@@ -65,6 +65,9 @@ type OwnerInfo struct {
 	// OpenQuestionIDs names the open asynchronous questions of the owner's own
 	// conversation (see SessionInfo.OpenQuestionIDs).
 	OpenQuestionIDs []string `json:"open_question_ids,omitempty"`
+	// PendingReports counts the child reports accepted for this owner and not
+	// yet confirmed in its transcript; omitted when there are none.
+	PendingReports *PendingReports `json:"pending_reports,omitempty"`
 }
 
 // ListOwners returns every owner with the state of its conversation.
@@ -114,7 +117,7 @@ func (m *Manager) ownerInfoWith(own owner.Owner, openQuestions map[string][]stri
 	// the same hash.
 	own.Avatar = own.ResolvedAvatar()
 	own.CallLevel = own.Calls()
-	info := OwnerInfo{Owner: own}
+	info := OwnerInfo{Owner: own, PendingReports: m.reports.pendingFor(own.CodebaseKey)}
 	if own.CallCostAck != nil {
 		info.CallCostAckProvider = own.CallCostAck.Provider
 	}

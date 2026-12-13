@@ -2252,3 +2252,21 @@ test('a snapshot restores the redirect mark of a queued message', async () => {
   expect(merged[0].redirect).toBe(true);
   expect('redirect' in merged[1]).toBe(false);
 });
+
+test('owner roster replaces the pending batch and omission clears it', async () => {
+  const owner = { id: 'os', state: 'idle', kind: 'owner' };
+  const first = { count: 1, due_at: 60000 };
+  apiResponse = [{ ...owner, pending_reports: first }];
+  await loadSessions();
+  const read = () => store.get().sessions.os.pendingReports;
+  const batch = read();
+  expect(batch).toEqual(first);
+  await loadSessions();
+  expect(read()).toBe(batch);
+  apiResponse = [{ ...owner, pending_reports: { ...first, count: 2 } }];
+  await loadSessions();
+  expect(read()).toEqual({ count: 2, due_at: 60000 });
+  apiResponse = [owner];
+  await loadSessions();
+  expect(read()).toBeNull();
+});

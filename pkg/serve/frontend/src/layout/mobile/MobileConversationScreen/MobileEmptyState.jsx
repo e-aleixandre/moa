@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { ChevronDown, ChevronRight, ChevronUp, Plus, Search, Terminal } from "lucide-preact";
+import { PendingReports, reportCount } from "../../../components/Owners/PendingReports.jsx";
 import { OwnerAvatarFor } from "../../../components/Owners/OwnerAvatar.jsx";
 import { PlaceMenu } from "../../../components/PlaceMenu/PlaceMenu.jsx";
 import { SessionRow } from "../../../components/SessionRow/SessionRow.jsx";
@@ -42,11 +43,12 @@ function Owners({ owners, onOwner }) {
           <button
             type="button"
             key={owner.id}
-            aria-label={`${owner.name}, project owner, ${OWNER_STATUS[owner.state]}`}
+            aria-label={`${owner.name}, project owner, ${OWNER_STATUS[owner.state]}${owner.pendingReports?.count > 0 ? `, ${reportCount(owner.pendingReports.count)} pending` : ""}`}
             onClick={() => onOwner(owner)}
           >
             <OwnerAvatarFor owner={owner} state={owner.state} size={46} />
             <span class="mhome-owner-name">{owner.name}</span>
+            {owner.pendingReports?.count > 0 && <PendingReports batch={owner.pendingReports} />}
           </button>
         ))}
       </div>

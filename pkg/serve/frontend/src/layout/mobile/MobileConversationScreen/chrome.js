@@ -7,7 +7,7 @@ import { ordinarySessions } from "../../../data/util/project-sessions.js";
 import { wantsToTalkIds } from "../../../data/call-requests-model.js";
 import { ownerRows, ownerState } from "../../../data/owners-model.js";
 import { ownersHealth, ownersSlice } from "../../../data/owners.js";
-import { activeOwnerIdOf } from "../../Sidebar/sessions.js";
+import { activeOwnerIdOf, ownersSig } from "../../Sidebar/sessions.js";
 import { clockBucket, memoRefs, rosterSessions, sameBy } from "../../../data/roster.js";
 
 function relAge(updated) {
@@ -113,6 +113,7 @@ export function recentOwners(owners = [], sessions = {}) {
       avatar: own.avatar,
       codebase_key: own.codebase_key,
       state: ownerState(own),
+      ...(own.pendingReports && { pendingReports: own.pendingReports }),
     }));
 }
 
@@ -137,7 +138,7 @@ function titleOwnerSig(o) {
 }
 
 function recentOwnersSig(list) {
-  return (list || []).map((o) => [o.id, o.name, o.session_id || "", o.avatar?.shape || "", o.avatar?.color || "", o.state || ""].join("\0")).join("\n");
+  return (list || []).map((o) => [o.id, o.name, o.session_id || "", o.avatar?.shape || "", o.avatar?.color || "", o.state || "", o.pendingReports?.count, o.pendingReports?.due_at].join("\0")).join("\n");
 }
 
 function cardSig(row) {
@@ -150,14 +151,6 @@ function cardSig(row) {
 
 function listSig(list) {
   return (list || []).map(cardSig).join("\n");
-}
-
-function ownersSig(list) {
-  return (list || []).map((o) => [
-    o.id, o.name, o.session_state || "", o.unseen ? 1 : 0, o.wantsToTalk ? 1 : 0, o.updated || 0, o.ownReason || "",
-    o.avatar?.shape || "", o.avatar?.color || "",
-    (o.children || []).map((c) => c.id + c.state + (c.unseen ? 1 : 0) + (c.background ? "b" : "")).join(","),
-  ].join("\0")).join("\n");
 }
 
 function attentionSig(a) {
