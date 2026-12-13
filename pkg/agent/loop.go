@@ -1364,9 +1364,10 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			cfg.pendingTrimPrediction = 0
 		}
 		if !silentEmpty {
+			// appendState assigns missing IDs on its copy. Give the live
+			// MessageEnd and the saved message the same identity up front.
+			wrapped.EnsureMsgID()
 			cfg.appendState(wrapped)
-			// MessageEnd is a state-observable boundary: reconnect snapshots that
-			// include this lifecycle event must also include its stable MsgID.
 			emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventMessageEnd, Message: wrapped, Pricing: cfg.model.Pricing})
 		}
 

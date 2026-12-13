@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -415,5 +416,45 @@ func TestGeminiContextCompactAndStartFresh(t *testing.T) {
 	}
 	if !seen["first message"] || !seen["second message"] || !seen["hola"] {
 		t.Error("the transcript lost earlier messages")
+	}
+}
+
+// A live reaction must address the same assistant message as one after reload.
+func TestGeminiLiveMessageIDMatchesHistory(t *testing.T) {
+	t.Setenv("MOA_CONFIG_DIR", t.TempDir())
+	mgr, _, _ := reviewGemini(t, "files")
+	owner, err := mgr.CreateOwner(CreateOwnerOpts{Root: t.TempDir(), Name: "Studio", Model: "gemini"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewServer(mgr))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	conn := dialSessionWS(t, ctx, srv.URL+"/api/sessions/"+owner.SessionID+"/ws?stream=2")
+	reviewSend(t, mgr, owner.SessionID, "Send four images")
+	var end wireEvent
+	tools := 0
+	for _, evt := range readUntil(t, ctx, conn, "run_end") {
+		switch evt.Type {
+		case "tool_end":
+			tools++
+		case "message_end":
+			end = evt
+		}
+	}
+	messages, err := mgr.historyMessages(owner.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) == 0 {
+		t.Fatal("empty history")
+	}
+	last := messages[len(messages)-1]
+	if tools != 4 || last.Role != "assistant" || core.ExtractAssistantText(last) != "Sent four images." {
+		t.Fatalf("got %d tools, last message = %+v", tools, last)
+	}
+	if last.MsgID == "" || eventText(t, end, "msg_id") != last.MsgID {
+		t.Fatalf("message_end = %s, history msg_id = %q", end.Data, last.MsgID)
 	}
 }

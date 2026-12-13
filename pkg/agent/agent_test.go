@@ -371,6 +371,15 @@ func TestLoop_SimpleTextResponse(t *testing.T) {
 	if !waitForEvent(events, core.AgentEventEnd, 500*time.Millisecond) {
 		t.Fatal("missing agent_end event")
 	}
+	for _, e := range events.snapshot() {
+		if e.Type == core.AgentEventMessageEnd {
+			if id := e.Message.MsgID; id == "" || id != msgs[1].MsgID {
+				t.Fatalf("message_end ID = %q, committed ID = %q", id, msgs[1].MsgID)
+			}
+			return
+		}
+	}
+	t.Fatal("missing message_end event")
 }
 
 // TestIngress_AllUserMessagesGetMsgID is the contract guard against compact

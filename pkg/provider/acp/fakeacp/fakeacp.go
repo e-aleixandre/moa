@@ -189,6 +189,16 @@ func Serve() {
 				update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "q1", "title": "Run ask_question", "kind": "other", "status": "in_progress", "rawInput": map[string]any{"questions": []any{map[string]any{"question": "Does this direction work?", "options": []any{"Yes", "No"}}}}})
 				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"stopReason": "end_turn"}})
 				continue
+			case mode == "files" && prompts == 1:
+				for i := 1; i <= 4; i++ {
+					id := fmt.Sprintf("f%d", i)
+					result := fmt.Sprintf(`{"name":"%s.png","mime":"image/png","size":4096,"url":"/api/files/%s"}`, id, id)
+					update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": "Run mcp_moa_send_file", "kind": "other", "status": "in_progress"})
+					update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed", "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": result}}}})
+				}
+				update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Sent four images."}})
+				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"stopReason": "end_turn"}})
+				continue
 			case mode == "repeat" && prompts == 1:
 				for i := 0; i < 4; i++ {
 					id := fmt.Sprintf("r%d", i)
