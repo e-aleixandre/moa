@@ -1,4 +1,5 @@
 import { useRef } from "preact/hooks";
+import { tap } from "../../../data/haptics.js";
 import { Search } from "lucide-preact";
 import { SessionForYouButton } from "../../../components/ForYou/SessionForYou.jsx";
 import {
@@ -60,6 +61,7 @@ export function MobileChrome({
   onSearch,
 }) {
   const presentation = mobileTitleChipPresentation(attention);
+  const doorPointer = useRef(null);
   const arrivalRef = useRef(0);
   const rippleRef = useRef(0);
   const nextRipple = nextMobileTitleRipple(arrivalRef.current, rippleRef.current, attention);
@@ -70,7 +72,14 @@ export function MobileChrome({
       <button
         type="button"
         class={`zl-cap zl-cap-left${presentation.hasAttention ? ` has-attention zl-cap-attention-${presentation.tone}` : ""}`}
-        onClick={() => onToggle?.(!open)}
+        onPointerDown={(e) => { doorPointer.current = e.pointerType; }}
+        onClick={(e) => {
+          // Older WebKit sends a MouseEvent for a touch click.
+          const pointer = e.pointerType || (e.detail > 0 && doorPointer.current);
+          doorPointer.current = null;
+          if (!open && pointer === "touch") tap("impact");
+          onToggle?.(!open);
+        }}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={mobileSessionsDoorLabel(attention)}

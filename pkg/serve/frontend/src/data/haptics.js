@@ -8,8 +8,8 @@
 // difference.
 //
 // The vocabulary is intent, not waveform: callers say what happened, and each
-// platform answers with whatever it has. A drawer crossing its threshold is a
-// `select`; a message arriving is a `notify`. Nothing here describes
+// platform answers with whatever it has. A drawer crossing its threshold is
+// an `impact`; a message arriving is a `notify`. Nothing here describes
 // milliseconds, because the two backends do not agree on what those mean.
 
 const NATIVE_STYLE = { light: "LIGHT", medium: "MEDIUM", heavy: "HEAVY" };

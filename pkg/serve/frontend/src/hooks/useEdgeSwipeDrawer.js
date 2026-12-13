@@ -150,7 +150,7 @@ export function useEdgeSwipeDrawer({ open, enabled, onOpen, onClose }) {
       : shouldDismiss({ distance: travelled, size: panelWidth, velocity: 0 });
     if (past !== pastThresholdRef.current) {
       pastThresholdRef.current = past;
-      tap("select");
+      tap("impact");
     }
   }, [onOpen, paint, width]);
 

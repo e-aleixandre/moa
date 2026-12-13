@@ -1,4 +1,4 @@
-import { test, expect, mock } from 'bun:test';
+import { test, expect, mock, spyOn } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { aggregateAttention, attentionTone, mobileSessionsDoorLabel, mobileTitleChipPresentation, newResultSessions, nextMobileTitleRipple } from './attention-model.js';
 import { sessionDisplayDotState } from '../../../data/util/format.js';
@@ -376,6 +376,47 @@ test('a pushed work view mounts the real conversation only while its back swipe 
   expect(source).toContain('onDraggingChange={onSwipeDraggingChange}');
   expect(subagent).toContain('onDraggingChange?.(dragging)');
   expect(bash).toContain('onDraggingChange?.(dragging)');
+});
+
+const haptics = await import('../../../data/haptics.js');
+const { useEdgeSwipeDrawer } = await import('../../../hooks/useEdgeSwipeDrawer.js');
+const { MobileChrome } = await import('../MobileChrome/MobileChrome.jsx');
+
+test('an edge swipe gives one impact when crossing the drawer opening threshold', () => {
+  const tap = spyOn(haptics, 'tap').mockImplementation(() => true);
+  try {
+    const { swipeBind, panelRef } = useEdgeSwipeDrawer({ open: false, enabled: true });
+    panelRef({ offsetWidth: 300, style: {} });
+    const touch = (clientX) => ({ touches: [{ clientX, clientY: 50 }] });
+    swipeBind.onTouchStart(touch(0));
+    swipeBind.onTouchMove(touch(100));
+    expect(tap).not.toHaveBeenCalled();
+    swipeBind.onTouchMove(touch(110));
+    expect(tap).toHaveBeenCalledWith('impact');
+    swipeBind.onTouchMove(touch(120));
+    expect(tap).toHaveBeenCalledTimes(1);
+  } finally {
+    tap.mockRestore();
+  }
+});
+
+test('the sessions button gives an impact only for a touch opening', () => {
+  const tap = spyOn(haptics, 'tap').mockImplementation(() => true);
+  try {
+    const onToggle = mock(() => {});
+    const button = (open) => MobileChrome({ open, onToggle }).props.children[0].props;
+    const closed = button(false);
+    closed.onClick({ pointerType: 'mouse' });
+    closed.onClick({ detail: 0 });
+    button(true).onClick({ pointerType: 'touch' });
+    expect(tap).not.toHaveBeenCalled();
+    closed.onPointerDown({ pointerType: 'touch' });
+    closed.onClick({ detail: 1 });
+    expect(tap.mock.calls).toEqual([['impact']]);
+    expect(onToggle.mock.calls).toEqual([[true], [true], [false], [true]]);
+  } finally {
+    tap.mockRestore();
+  }
 });
 
 test('the drawer edge gesture is confined to the normal conversation, leaving pushed views to back navigation', async () => {
