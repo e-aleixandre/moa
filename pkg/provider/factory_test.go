@@ -77,3 +77,20 @@ func TestNew_UnknownProvider_Errors(t *testing.T) {
 		t.Fatal("expected error for unknown provider")
 	}
 }
+
+func TestNew_ExternalProvider(t *testing.T) {
+	cp := core.CustomProvider{ID: "local", BaseURL: "http://localhost:1234/v1"}
+	model := core.Model{Provider: "local", ID: "m"}
+	if p, err := New(model, Config{Custom: &cp}); err != nil || p == nil { // empty key is allowed
+		t.Fatalf("p=%v err=%v", p, err)
+	}
+	for _, cfg := range []Config{
+		{Custom: &cp, IsOAuth: true},
+		{Custom: &cp, AuthKind: AuthKindOAuth},
+		{Custom: &core.CustomProvider{ID: "other", BaseURL: cp.BaseURL}},
+	} {
+		if _, err := New(model, cfg); err == nil {
+			t.Fatalf("accepted %+v", cfg)
+		}
+	}
+}

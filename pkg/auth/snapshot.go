@@ -41,6 +41,11 @@ type CredentialSnapshot struct {
 	Token      string `json:"-"`
 	AccountID  string
 	Generation string // "" for environment and legacy records
+	// CustomProvider is the configuration the credential was resolved for,
+	// set only for user-configured providers. Use its BaseURL for the whole
+	// send so URL and key always come from the same selection. A keyless
+	// custom snapshot has an empty Token and Source.
+	CustomProvider *core.CustomProvider `json:"-"`
 
 	// selection produced this snapshot; Admit and Refresh revalidate it.
 	selection SnapshotSelection
@@ -74,6 +79,9 @@ func (s *Store) ResolveSnapshot(ctx context.Context, provider string, sel ...Sna
 	selection, err := selectionOf(provider, sel)
 	if err != nil {
 		return CredentialSnapshot{}, err
+	}
+	if cp, ok := core.CustomProviderFor(provider); ok {
+		return s.customSnapshot(cp, selection)
 	}
 	switch selection {
 	case SelectVoiceAPIKey:
@@ -210,6 +218,9 @@ func (s *Store) PeekSnapshot(provider string, sel ...SnapshotSelection) (Credent
 	if err != nil {
 		return CredentialSnapshot{}, err
 	}
+	if cp, ok := core.CustomProviderFor(provider); ok {
+		return s.customSnapshot(cp, selection)
+	}
 	switch selection {
 	case SelectVoiceAPIKey:
 		return s.resolveAPIKey(provider, false)
@@ -245,6 +256,9 @@ func (s *Store) PeekSnapshot(provider string, sel ...SnapshotSelection) (Credent
 func (s *Store) AdmitSnapshot(ctx context.Context, expected CredentialSnapshot, admit func(CredentialSnapshot) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if expected.CustomProvider != nil {
+		return s.admitCustom(expected, admit)
 	}
 	if expected.selection == SelectVoiceAPIKey {
 		return s.admitAPIKey(ctx, expected, admit)

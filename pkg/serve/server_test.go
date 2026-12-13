@@ -2281,3 +2281,30 @@ func TestSafeSubagentConversationMessagesKeepsPricedRepliesAndTheirTools(t *test
 		t.Fatalf("projection = %v, want %v", kinds, want)
 	}
 }
+
+func TestListModelsReloadsCustomProviders(t *testing.T) {
+	t.Setenv("MOA_CONFIG_DIR", t.TempDir())
+	list := func(config string) string {
+		t.Helper()
+		if err := os.WriteFile(core.ConfigSubdir("config.json"), []byte(config), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		handleListModels(nil).ServeHTTP(w, httptest.NewRequest("GET", "/api/models", nil))
+		return w.Body.String()
+	}
+	before := list(`{}`)
+	t.Cleanup(func() { list(`{}`) })
+	body := list(`{"custom_providers":[{"id":"ds","name":"DeepSeek","base_url":"https://private.test/v1","api_key_env":"DS_KEY","models":[{"id":"ds-chat"}]}],"custom_models":[{"id":"gpt-next","provider":"openai","thinking":["off","high"]}]}`)
+	for _, want := range []string{`"provider_name":"DeepSeek"`, `"id":"ds-chat"`, `"provider":"ds"`, `"no_thinking":true`, `"id":"gpt-next"`, `"thinking":["off","high"]`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	if strings.Contains(body, "DS_KEY") || strings.Contains(body, "private.test") {
+		t.Fatal("server config exposed")
+	}
+	if after := list(`{}`); after != before {
+		t.Fatal("catalog not restored")
+	}
+}

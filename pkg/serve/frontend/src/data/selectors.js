@@ -70,6 +70,8 @@ export function deriveModelSpecs(models) {
       sub,
       accent: modelAccent(m.name),
       alias: m.alias || '',
+      ...(m.provider_name ? { providerName: m.provider_name } : {}),
+      ...(Array.isArray(m.thinking) ? { thinking: m.thinking } : {}),
       reasoningEfforts: m.reasoning_efforts || [],
       noThinking: !!m.no_thinking,
       agent: !!m.agent,
@@ -164,6 +166,12 @@ export function nextThinkingLevel(level, levels = THINKING_CYCLE) {
 // 5.1 and Opus 5.5 always think, so off is not a real setting; Sonnet 5.5 keeps
 // off (sent as between_tools); Haiku 4.5 has no xhigh.
 export function thinkingLevelsFor(spec, sessionProvider) {
+  // A custom model names its own allowed levels; unknown words are dropped.
+  if (spec?.noThinking) return [];
+  if (spec?.thinking) {
+    const allowed = THINKING_CYCLE.filter((level) => spec.thinking.includes(level));
+    if (allowed.length || !spec.thinking.length) return allowed;
+  }
   const provider = spec?.provider || sessionProvider;
   if (provider === "xai") return ["low", "medium", "high"];
   if (provider === "meta") return ["low", "medium", "high", "xhigh"];

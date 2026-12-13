@@ -32,7 +32,7 @@ func DaybreakSpec(spec string) bool {
 // it asks for Daybreak. A Daybreak spec resolves to DaybreakModelID.
 func ResolveModelDaybreak(spec string) (Model, bool, bool) {
 	if DaybreakSpec(spec) {
-		m, ok := knownModels[DaybreakModelID]
+		m, ok := registeredModel(DaybreakModelID)
 		return m, true, ok
 	}
 	m, ok := ResolveModel(spec)

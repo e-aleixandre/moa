@@ -498,6 +498,8 @@ func csrfMiddleware(next http.Handler) http.Handler {
 
 func handleListModels(mgr *Manager) http.HandlerFunc {
 	type modelInfo struct {
+		ProviderName     string   `json:"provider_name,omitempty"`
+		Thinking         []string `json:"thinking,omitempty"`
 		ID               string   `json:"id"`
 		Name             string   `json:"name"`
 		Provider         string   `json:"provider"`
@@ -519,7 +521,8 @@ func handleListModels(mgr *Manager) http.HandlerFunc {
 		DaybreakPending bool `json:"daybreak_pending,omitempty"`
 	}
 	return func(w http.ResponseWriter, _ *http.Request) {
-		// Listed per request: a provider may advertise models at run time.
+		// Reload the global overlay as well as listing runtime provider models.
+		core.LoadGlobalConfig()
 		entries := core.ListModels()
 		var availability core.DaybreakAvailability
 		if mgr != nil && mgr.daybreakCatalog != nil {
@@ -527,8 +530,10 @@ func handleListModels(mgr *Manager) http.HandlerFunc {
 		}
 		models := make([]modelInfo, len(entries))
 		for i, e := range entries {
+			p, _ := core.CustomProviderFor(e.Model.Provider)
 			efforts := core.ReasoningEffortsForModel(e.Model)
 			models[i] = modelInfo{
+				ProviderName: p.Name, Thinking: core.CustomThinking(e.Model),
 				ID:                e.Model.ID,
 				Name:              e.Model.Name,
 				Provider:          e.Model.Provider,

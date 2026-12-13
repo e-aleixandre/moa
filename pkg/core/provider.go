@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -509,6 +510,25 @@ func ThinkingAlwaysOn(model Model) bool {
 // default effort, and models without "xhigh" cap it at "high".
 // Other providers keep the value.
 func EffectiveThinkingLevel(model Model, level string) (string, error) {
+	if levels := CustomThinking(model); levels != nil {
+		if level == "max" {
+			level = "xhigh"
+		}
+		if !IsValidThinkingLevel(level) {
+			return "", fmt.Errorf("invalid thinking level %q", level)
+		}
+		if len(levels) == 0 {
+			return "off", nil
+		}
+		if slices.Contains(levels, level) {
+			return level, nil
+		}
+		// A session switching models may carry an unavailable effort.
+		if slices.Contains(levels, "high") {
+			return "high", nil
+		}
+		return levels[0], nil
+	}
 	if model.Provider == "xai" {
 		switch level {
 		case "off", "minimal", "low":
@@ -570,6 +590,9 @@ func EffectiveThinkingLevel(model Model, level string) (string, error) {
 // usesShiftedGPT6Efforts reports the models whose selector positions are
 // shifted one notch up onto low..max (no "none" below low).
 func usesShiftedGPT6Efforts(model Model) bool {
+	if CustomThinking(model) != nil {
+		return false
+	}
 	switch strings.ToLower(model.ID) {
 	case "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra":
 		return true

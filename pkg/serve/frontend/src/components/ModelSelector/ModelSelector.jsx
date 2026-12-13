@@ -426,7 +426,7 @@ export function ModelSelector({
             </button>
             <Print m={first} />
             <h2>{family.name}</h2>
-            <span>{providerName(first.provider)}</span>
+            <span>{providerName(first.provider, first.providerName)}</span>
             {close}
           </div>
           <Releases family={family} selected={current} action={action} />
@@ -497,7 +497,7 @@ export function ModelSelector({
             )}
             {rows.map(({ provider, items, groups }) => (
               <Fragment key={provider || "results"}>
-                {provider && <div class="provider">{providerName(provider)}</div>}
+                {provider && <div class="provider">{providerName(provider, items[0]?.providerName)}</div>}
                 {exact
                   ? items.map((m) => <ModelRow key={m.id} model={m} editing={pinningActive} action={action} />)
                   : groups.map((group) => (

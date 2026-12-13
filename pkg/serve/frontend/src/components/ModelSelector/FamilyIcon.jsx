@@ -8,7 +8,7 @@ const colors = {
   xai: "#e5e9f2",
 };
 const range = (n) => Array.from({ length: n }, (_, i) => i);
-export function Brand({ p, size = 21, ink }) {
+export function Brand({ p, size = 21, ink, label }) {
   return (
     <svg
       class="brand"
@@ -16,9 +16,14 @@ export function Brand({ p, size = 21, ink }) {
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      style={{ color: ink || colors[p] }}
+      style={{ color: ink || colors[p] || "#b5baff" }}
       fill="currentColor"
     >
+      {!colors[p] && (
+        <text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-size="15" font-weight="700">
+          {(label || p || "?").charAt(0).toUpperCase()}
+        </text>
+      )}
       {p === "openai" && (
         <g fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.7">
           {range(6).map((i) => (
@@ -86,7 +91,7 @@ export function Print({ m, size = 31 }) {
       "Hydrogen",
     ].includes(name)
   )
-    return <Brand p={m.provider} size={size * 0.78} />;
+    return <Brand p={m.provider} label={m.providerName} size={size * 0.78} />;
   return (
     <svg
       width={size}

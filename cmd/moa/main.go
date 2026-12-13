@@ -89,7 +89,7 @@ func main() {
 		extraAllowPaths = append(extraAllowPaths, val)
 		return nil
 	})
-	login := flag.String("login", "", "Login to a provider: anthropic, openai, xai, or meta (OAuth)")
+	login := flag.String("login", "", "Log in to anthropic, openai, xai, meta, or a configured provider (API key)")
 	logout := flag.String("logout", "", "Remove stored credentials for a provider")
 	cpuprofile := flag.String("cpuprofile", "", "Write CPU profile to file")
 	flag.Usage = printUsage

@@ -72,6 +72,10 @@ func (s *Store) ProviderStatus(provider string) ProviderStatus {
 		return st
 	}
 	st.Source, st.Kind, st.Generation = snap.Source, snap.Kind, snap.Generation
+	if snap.CustomProvider != nil && snap.Token == "" {
+		st.State = StatusReady // keyless endpoint: nothing to save or renew
+		return st
+	}
 	stored := snap.Source == core.CredentialSourceStore && snap.Kind == "oauth"
 	if stored && snap.Credential.Expires > 0 {
 		st.RenewAt = time.UnixMilli(snap.Credential.Expires)
@@ -162,6 +166,10 @@ func useState(err error) string {
 // isSelected reports, without refreshing or writing, whether key is the
 // provider's current selection.
 func (s *Store) isSelected(key useKey) bool {
+	if cp, ok := core.CustomProviderFor(key.provider); ok {
+		snap, err := s.customSnapshot(cp, SelectDefault)
+		return err == nil && key.source == snap.Source && key.generation == snap.Generation
+	}
 	if _, env, _ := envSnapshot(key.provider); env {
 		return key.source == core.CredentialSourceEnv
 	}

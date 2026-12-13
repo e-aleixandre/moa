@@ -7,6 +7,7 @@ import (
 
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/provider/anthropic"
+	"github.com/e-aleixandre/moa/pkg/provider/compat"
 	"github.com/e-aleixandre/moa/pkg/provider/meta"
 	"github.com/e-aleixandre/moa/pkg/provider/openai"
 	"github.com/e-aleixandre/moa/pkg/provider/xai"
@@ -24,6 +25,11 @@ type Config struct {
 	// HTTPClient, when set, carries the requests to the provider's fixed
 	// endpoint. Server-side Go seam for tests; never user configuration.
 	HTTPClient *http.Client
+	// Custom pins the external provider's settings (endpoint, API style) as
+	// they were when the credential was resolved. When nil, New reads the
+	// current configuration, so a caller that resolved the key earlier should
+	// pass it to keep that key from reaching an endpoint edited since.
+	Custom *core.CustomProvider
 }
 
 type AuthKind string
@@ -53,6 +59,8 @@ func New(model core.Model, cfg Config) (core.Provider, error) {
 	case *xai.XAI:
 		c.WithHTTPClient(cfg.HTTPClient)
 	case *meta.Meta:
+		c.WithHTTPClient(cfg.HTTPClient)
+	case *compat.Provider:
 		c.WithHTTPClient(cfg.HTTPClient)
 	}
 	return p, nil
@@ -86,6 +94,20 @@ func newProvider(model core.Model, cfg Config) (core.Provider, error) {
 			return nil, fmt.Errorf("meta requires an explicit credential kind")
 		}
 	default:
-		return nil, fmt.Errorf("unsupported provider: %q (model: %s)", model.Provider, model.ID)
+		cp, ok := cfg.custom(model.Provider)
+		if !ok {
+			return nil, fmt.Errorf("unsupported provider: %q (model: %s)", model.Provider, model.ID)
+		}
+		if cfg.IsOAuth || cfg.AuthKind == AuthKindOAuth {
+			return nil, fmt.Errorf("%s: external providers take an API key, not OAuth", cp.ID)
+		}
+		return compat.New(cp, cfg.APIKey)
 	}
+}
+
+func (c Config) custom(id string) (core.CustomProvider, bool) {
+	if c.Custom != nil {
+		return *c.Custom, c.Custom.ID == id
+	}
+	return core.CustomProviderFor(id)
 }

@@ -8,7 +8,7 @@ const providers = {
   xai: "xAI",
   meta: "Meta",
 };
-export const providerName = (id) => providers[id] || id;
+export const providerName = (id, label) => label || providers[id] || id;
 export const familyName = (m) => (m.codename || m.name || m.id).replace(/ \(Antigravity\)$/, "");
 
 // The catalog has no version column. Use the same residual name as the status
@@ -27,7 +27,7 @@ export function route(m) {
   if (m.catalogId?.endsWith("-contributor")) return "Contributor · data shared";
   if (m.provider === "opencode" && /Google AI Ultra|^oc\.google\./i.test(`${m.catalogId} ${m.name}`))
     return "AI Ultra";
-  return providerName(m.provider);
+  return providerName(m.provider, m.providerName);
 }
 
 export function matchesSearch(m, query) {
@@ -38,6 +38,7 @@ export function matchesSearch(m, query) {
     m.codename,
     m.alias,
     m.provider,
+    m.providerName,
     m.sub,
     route(m),
     supportsDaybreak(m) && "Daybreak",

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -159,6 +161,10 @@ func CanonicalizePath(path string) (string, error) {
 // files at three levels: global (~/.config/moa/config.json), project (<cwd>/.moa/config.json),
 // and session (flags). Merged with OR for booleans, concatenation for slices.
 type MoaConfig struct {
+	// Global only. Keep the original JSON across unrelated settings saves,
+	// including entries this version cannot interpret (see custom_models.go).
+	CustomModels           json.RawMessage       `json:"custom_models,omitempty"`
+	CustomProviders        json.RawMessage       `json:"custom_providers,omitempty"`
 	DisableSandbox         bool                  `json:"disable_sandbox"`                         // Deprecated: use PathScope. YOLO mode: allow any file path
 	AllowedPaths           []string              `json:"allowed_paths"`                           // Additional directories accessible outside workspace
 	PathScope              string                `json:"path_scope"`                              // "workspace", "unrestricted", or "" (derive from permission mode)
@@ -739,18 +745,44 @@ func globalConfigPath() string {
 	return ConfigSubdir("config.json")
 }
 
+// Serialize global reads through publication so a slow reader can't reinstall
+// a superseded catalog. Repeated reads of unchanged config don't re-log errors.
+var globalRead struct {
+	sync.Mutex
+	hash [sha256.Size]byte
+}
+
 func loadConfigFile(path string) MoaConfig {
 	if path == "" {
 		return MoaConfig{}
 	}
+	global := path == globalConfigPath()
+	if global {
+		globalRead.Lock()
+		defer globalRead.Unlock()
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
+		if global && os.IsNotExist(err) {
+			configured.Store(nil)
+			globalRead.hash = [sha256.Size]byte{}
+		}
 		return MoaConfig{}
 	}
 	var cfg MoaConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: corrupt config %s: %v\n", path, err)
 		return MoaConfig{}
+	}
+	if global {
+		if sum := sha256.Sum256(data); sum != globalRead.hash {
+			if len(cfg.CustomModels)+len(cfg.CustomProviders) == 0 {
+				configured.Store(nil)
+			} else {
+				configured.Store(buildCustomCatalog(cfg))
+			}
+			globalRead.hash = sum
+		}
 	}
 	if err := ValidateAuxiliaryModelConfig(cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: invalid auxiliary model config %s: %v; disabling affected feature\n", path, err)
@@ -806,10 +838,12 @@ func concat[T any](base, override []T) []T {
 
 func mergeConfigs(base, override MoaConfig) MoaConfig {
 	merged := MoaConfig{
-		DisableSandbox: base.DisableSandbox || override.DisableSandbox,
-		AllowedPaths:   append(base.AllowedPaths, override.AllowedPaths...),
-		PathScope:      mergeScalar(base.PathScope, override.PathScope),
-		PinnedModels:   base.PinnedModels, // global-only preference; project level ignored
+		CustomModels:    base.CustomModels,
+		CustomProviders: base.CustomProviders,
+		DisableSandbox:  base.DisableSandbox || override.DisableSandbox,
+		AllowedPaths:    append(base.AllowedPaths, override.AllowedPaths...),
+		PathScope:       mergeScalar(base.PathScope, override.PathScope),
+		PinnedModels:    base.PinnedModels, // global-only preference; project level ignored
 		// Global-only like PinnedModels: a delegation allowlist is the owner's
 		// policy, so a project config must not be able to widen (or narrow) it.
 		SubagentAllowedModels: base.SubagentAllowedModels,
@@ -1007,7 +1041,17 @@ func saveConfigFile(path string, update func(*MoaConfig)) error {
 	}
 	defer unlock()
 
-	cfg := loadConfigFile(path)
+	// Never turn a failed read or a half-written JSON document into a
+	// fresh config when saving an unrelated preference.
+	var cfg MoaConfig
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return fmt.Errorf("refusing to overwrite invalid config %s: %w", path, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	update(&cfg)
 
 	data, err := json.MarshalIndent(cfg, "", "  ")

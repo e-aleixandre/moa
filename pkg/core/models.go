@@ -347,6 +347,9 @@ var knownModels = map[string]Model{
 // result preserves the Responses API's existing behavior for
 // models without an explicit capability declaration.
 func ReasoningEffortsForModel(model Model) []string {
+	if levels := CustomThinking(model); levels != nil {
+		return levels
+	}
 	providerModels.RLock()
 	efforts, named := providerModels.efforts[strings.ToLower(model.ID)]
 	providerModels.RUnlock()
@@ -468,6 +471,13 @@ func aliasTarget(alias string) (Model, bool) {
 	if !ok {
 		return Model{}, false
 	}
+	return registeredModel(full)
+}
+
+func registeredModel(full string) (Model, bool) {
+	if m, ok := catalog().models[full]; ok {
+		return m, true
+	}
 	if m, ok := knownModels[full]; ok {
 		return m, true
 	}
@@ -556,7 +566,8 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 	// The retired alias's id still resolves to its own entry below, because
 	// history recorded under it is priced and identified by it.
 	if lower == daybreakSpec || lower == "openai/"+daybreakSpec {
-		return knownModels[DaybreakModelID], true, false
+		m, _ := registeredModel(DaybreakModelID)
+		return m, true, false
 	}
 
 	// Check alias first.
@@ -565,18 +576,16 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 	}
 
 	// Direct lookup.
-	if m, ok := knownModels[lower]; ok {
-		return m, true, false
-	}
-	if m, ok := providerModel(lower); ok {
+	if m, ok := registeredModel(lower); ok && (!strings.Contains(lower, "/") || IsAgentProvider(m.Provider)) {
 		return m, true, false
 	}
 
 	// Fallback: match by display Name (handles legacy session data
 	// that stored "Claude Sonnet 4.6" instead of "claude-sonnet-4-6").
-	for _, m := range knownModels {
+	for id, m := range knownModels {
 		if strings.EqualFold(m.Name, spec) {
-			return m, true, false
+			resolved, _ := registeredModel(id)
+			return resolved, true, false
 		}
 	}
 
@@ -587,6 +596,10 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 		// Only the lookup is case-folded; modelID keeps its original case so an
 		// unknown one can still be passed through to its provider verbatim.
 		lowerID := strings.ToLower(modelID)
+
+		if m, ok := catalog().models[lowerID]; ok && m.Provider == provider {
+			return m, true, false
+		}
 
 		// An agent provider names its own models: after the first "/" comes
 		// one of its model values, which may contain "/" itself
@@ -616,13 +629,16 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 		}
 
 		// Direct lookup of model ID part.
-		if m, ok := providerModel(lowerID); ok && m.Provider == provider {
-			return m, true, false
-		}
-		if m, ok := knownModels[lowerID]; ok {
+		if m, ok := registeredModel(lowerID); ok {
 			if m.Provider != provider {
 				return Model{ID: modelID, Provider: provider}, false, true
 			}
+			return m, true, false
+		}
+
+		// A slash may also be part of the upstream ID (e.g. OpenRouter).
+		// Explicit registered routes and agent namespaces above take priority.
+		if m, ok := registeredModel(lower); ok {
 			return m, true, false
 		}
 
@@ -631,6 +647,11 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 		return Model{ID: modelID, Provider: provider}, false, false
 	}
 
+	for _, m := range catalog().models {
+		if strings.EqualFold(m.Name, spec) {
+			return m, true, false
+		}
+	}
 	return Model{ID: spec}, false, false
 }
 
@@ -702,6 +723,9 @@ func ListModels() []ModelEntry {
 		byID[m.ID] = m
 	}
 	providerModels.RUnlock()
+	for _, m := range catalog().models {
+		byID[m.ID] = m
+	}
 
 	// Build reverse alias map: canonical ID → shortest alias. Equal-length
 	// aliases use lexical order so map iteration cannot change what is shown.

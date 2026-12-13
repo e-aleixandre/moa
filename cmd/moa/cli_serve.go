@@ -161,8 +161,7 @@ func runServe(args []string) {
 			return build.Provider, nil
 		}, func() string { return core.GetCompactModel(core.LoadGlobalConfig()) }),
 		ProviderCredentialAvailable: func(provider string) bool {
-			key, _, err := authStore.GetAPIKey(provider)
-			return err == nil && key != ""
+			return completionAvailable(authStore, provider)
 		},
 		ReleaseInfo:        release.Info{Version: version, Commit: commit, Date: date},
 		UpdateChecker:      release.NewChecker(release.Info{Version: version, Commit: commit, Date: date}),

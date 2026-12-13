@@ -169,6 +169,7 @@ func (p *snapshotProvider) config(snap auth.CredentialSnapshot, secrets *secretS
 	}
 	cfg := provider.Config{
 		APIKey:     snap.Token,
+		Custom:     snap.CustomProvider,
 		IsOAuth:    kind == "oauth",
 		AccountID:  snap.AccountID,
 		AuthKind:   provider.AuthKind(kind),

@@ -142,7 +142,7 @@ The xAI models are `grok-4.7` (also available as `grok`), `grok-4.6`, and
 always reason: see [Thinking levels](./cli.md#thinking-levels). A
 provider-qualified custom model such as `xai/<model-id>` is accepted, but Moa
 has no context-window or pricing metadata for it unless it is in the built-in
-model registry.
+registry or `custom_models`.
 
 The Meta models are `muse-spark-1.3` (also available as `muse`) and
 `muse-spark-1.3-contributor`. The contributor variant is much cheaper because
@@ -158,6 +158,55 @@ GPT-6 Astra, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.3 
 their five thinking positions to `low`, `medium`, `high`, `xhigh`, and `max`,
 so the `off` position selects the lowest reasoning effort rather than
 disabling reasoning.
+
+#### Custom models and OpenAI-compatible providers
+
+Add either array to **global** `~/.config/moa/config.json`. A repository cannot
+set endpoints or choose environment variables. Reload the web page to fetch the
+catalog again, or start a new CLI invocation. Removing an override restores the
+original entry. Invalid entries are skipped with an indexed warning.
+
+```json
+{
+  "custom_models": [
+    {
+      "provider": "openai", "id": "gpt-next", "name": "GPT Next",
+      "max_input": 400000, "max_output": 128000,
+      "pricing": {"input": 2, "output": 10}, "thinking": ["off", "low", "high"]
+    }
+  ],
+  "custom_providers": [
+    {
+      "id": "deepseek", "name": "DeepSeek",
+      "base_url": "https://api.deepseek.com/v1", "api_key_env": "DEEPSEEK_API_KEY",
+      "models": [{"id": "deepseek-chat", "name": "DeepSeek Chat"}]
+    }
+  ]
+}
+```
+
+Use IDs, token limits and rates from your provider; the values above are
+illustrative. Set `DEEPSEEK_API_KEY` **in the environment running Moa** or run
+`moa --login deepseek` to save a key in Moa's credential store. The named
+variable wins. Never put the key itself in `config.json`. With no `api_key_env`
+and no stored key, Moa sends no authorization header (e.g. local Ollama at
+`http://localhost:11434/v1`). Only configure endpoints you trust with the
+conversation and tool results; use HTTPS for remote servers.
+
+- `base_url` includes the API version if needed. `api_style` defaults to
+  `chat_completions` (appends `/chat/completions`); `responses` appends `/responses`.
+  Select the model in the picker or use `moa -model deepseek/deepseek-chat`.
+  For IDs with slashes, use the full route, e.g. `openrouter/org/model`.
+- `custom_models` requires `id` and `provider` (`anthropic`, `openai`, `xai`/`grok`,
+  `meta`/`muse`, `antigravity`/`gemini`, or a custom provider ID). Nested `models`
+  inherit the provider. Use unique IDs. An existing ID on the **same provider**
+  overrides only the fields supplied, e.g. `{"provider":"openai","id":"gpt-5.5","max_input":400000}`.
+  This does not grant model access or change the native provider's protocol.
+- `name` defaults to the ID. `max_input` and `max_output` are positive token
+  counts. `pricing` replaces the rate table in USD per million tokens (`input`,
+  `output`, optional `cache_read`, `cache_write`). Omit it for unknown prices.
+  `thinking` lists supported levels from `off`, `low`, `medium`, `high`, `xhigh`;
+  `[]` hides the selector and is the default for external providers.
 
 ### MCP servers
 

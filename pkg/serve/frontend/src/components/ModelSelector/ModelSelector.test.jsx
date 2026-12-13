@@ -93,3 +93,38 @@ test("release sort is numeric; the last exact route is remembered per family, ne
     else delete globalThis.localStorage;
   }
 });
+
+const custom = deriveModelSpecs([
+  { id: "deepseek-v4", name: "DeepSeek V4", provider: "deepseek", provider_name: "DeepSeek", thinking: ["off", "high", "bogus"] },
+  { id: "claude-opus-5", name: "Claude Opus 5", provider: "anthropic" },
+]);
+
+test("a custom provider shows its display name and stays selectable beside known families", () => {
+  const [ds, opus] = custom;
+  expect(route(ds)).toBe("DeepSeek");
+  expect(route(opus)).toBe("Anthropic");
+  expect(matchesSearch(ds, "deepseek")).toBe(true);
+  expect(families(custom).map((g) => g.name)).toEqual(["DeepSeek V4", "Opus"]);
+});
+
+test("a custom provider without provider_name falls back to its id", () => {
+  const [spec] = deriveModelSpecs([{ id: "m", name: "M", provider: "acme" }]);
+  expect(route(spec)).toBe("acme");
+});
+
+test("a custom model's thinking list is respected, off included, unknown words dropped", () => {
+  const [ds] = custom;
+  expect(thinkingButtonsFor(ds, "deepseek").map((o) => o.value)).toEqual(["off", "high"]);
+  expect(thinkingPositionFor("medium", ds, "deepseek")).toBe("high");
+  const [plain] = deriveModelSpecs([{ id: "m", name: "M", provider: "acme" }]);
+  expect(thinkingButtonsFor(plain, "acme")).toHaveLength(5);
+});
+
+test("no_thinking (or an empty thinking list) offers no thinking levels", () => {
+  const [a, b] = deriveModelSpecs([
+    { id: "a", name: "A", provider: "acme", no_thinking: true, reasoning_efforts: [] },
+    { id: "b", name: "B", provider: "acme", thinking: [] },
+  ]);
+  expect(thinkingButtonsFor(a, "acme")).toEqual([]);
+  expect(thinkingButtonsFor(b, "acme")).toEqual([]);
+});

@@ -9,6 +9,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/e-aleixandre/moa/pkg/auth"
+	"github.com/e-aleixandre/moa/pkg/core"
 )
 
 // handleLogin performs provider-specific login.
@@ -55,6 +56,13 @@ func handleLogin(ctx context.Context, providerName string, authStore *auth.Store
 		handleTranscribeKeySetup(authStore)
 
 	default:
+		if p, ok := core.CustomProviderFor(providerName); ok {
+			gen := loginGeneration(authStore, p.ID)
+			key := readSecretInput(fmt.Sprintf("Enter the API key for %s (%s): ", p.Name, p.BaseURL))
+			saveLogin(authStore, p.ID, gen, auth.Credential{Type: "api_key", Key: key})
+			fmt.Printf("✓ API key saved for %s.\n", p.ID)
+			return
+		}
 		fmt.Fprintf(os.Stderr, "Unknown provider %q. Supported: anthropic, openai, xai, meta, openai-transcribe\n", providerName)
 		os.Exit(1)
 	}
