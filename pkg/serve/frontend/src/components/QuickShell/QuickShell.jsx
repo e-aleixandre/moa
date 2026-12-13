@@ -132,11 +132,12 @@ export function QuickShellPanel({ controller = quickShell, onClose }) {
           autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false} />
         {canTranscribe && voice.supported && <MicButton voice={voice} disabled={s.busy} idleTitle="Ask by voice" />}
         {s.busy ? (
-          <button type="button" class="qs-go" onClick={() => controller.stop()} aria-label="Stop">
+          <button key="stop" type="button" class="qs-go" aria-label="Stop"
+            onClick={(e) => { e.preventDefault(); controller.stop(); }}>
             <Square size={15} />
           </button>
         ) : (
-          <button type="submit" class="qs-go" disabled={dictating || !typedRequest(s.draft).text}>Run</button>
+          <button key="run" type="submit" class="qs-go" disabled={dictating || !typedRequest(s.draft).text}>Run</button>
         )}
       </form>
     </div>

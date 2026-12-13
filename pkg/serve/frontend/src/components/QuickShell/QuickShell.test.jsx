@@ -52,6 +52,28 @@ test("Enter sends unprefixed commands to the model, a held (repeating) Enter doe
   expect(calls).toEqual([{ cwd: "", mode: "natural", text: "ls" }]);
 });
 
+test("Stop aborts the only request without turning the clicked button into Run", () => {
+  q = createQuickShell({ post: (body, signal) => {
+    calls.push({ body, signal });
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))));
+  } });
+  mount();
+  const form = byClass(root, "qs-form")[0];
+  act(() => q.setDraft("! sleep 3"));
+  act(() => form.dispatch("submit"));
+  const stop = byClass(form, "qs-go")[0];
+  expect(stop.getAttribute("aria-label")).toBe("Stop");
+  act(() => stop.dispatch("click"));
+
+  // Mini DOM has no default click action. Chromium submits if this node becomes Run.
+  const run = byClass(form, "qs-go")[0];
+  expect(run === stop).toBe(false);
+  expect(run.getAttribute("type")).toBe("submit");
+  expect(calls).toHaveLength(1);
+  expect(calls[0].signal.aborted).toBe(true);
+  expect(val(byClass(form, "field-input")[0])).toBe("! sleep 3");
+});
+
 test("Shift+Enter does not run", () => {
   mount();
   act(() => q.setDraft("ls"));
