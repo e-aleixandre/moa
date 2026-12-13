@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
 import { RememberedSheet } from "../../../components/RememberedSecrets/RememberedSecrets.jsx";
 import { updateSession, store } from "../../../data/store.js";
 import { ownersSlice } from "../../../data/owners.js";
@@ -11,6 +11,7 @@ import { openSession, setActiveSession, leavePlaces } from "../../../data/tile-a
 import { openDrawer, closeDrawer, setDrawerProjectCollapsed, setSectionCollapsed, setSidebarMode } from "../../../data/drawer.js";
 import { closeOwner, createOwner, openOwnerConversation } from "../../../data/owners.js";
 import { callOwner } from "../../../data/voice-call-session.js";
+import { isPlaceView } from "../../../data/places.js";
 import { openPalette } from "../../../data/palette.js";
 import { openPersistedSubagent, openBashJob, closeSession, deleteSession, resumeSession, rewindToMessage, stopRun } from "../../../data/session-actions.js";
 import { addToast } from "../../../data/notifications.js";
@@ -109,14 +110,13 @@ export function selectMobileDrawerSession(session, { resume, activate, close }) 
 
 export function MobileConversationScreen({ version = null, forceMobile = false }) {
   const drawerOpen = useStore((s) => s.drawerOpen);
-  const inboxOpen = useStore((s) => s.inboxOpen);
+  const place = useStore((s) => s.inboxOpen ? "events" : isPlaceView(s.view) ? s.view : null);
   const activeSession = useStore((s) => mobileFocusedSession(s, forceMobile).session);
   const panelOpen = useStore((s) => sessionPanelView(s, mobileFocusedSession(s, forceMobile).id).open);
-  const placeOpen = useStore((s) => s.view === "tasks" || s.view === "foryou" || s.view === "settings");
   const placeSub = useStore((s) => s.placeSub);
   // At the root of a place the edge opens the drawer, as in a conversation; a
   // page inside a place owns it for going back.
-  const hasPushedView = !!(activeSession?.viewingSubagent || activeSession?.viewingBashJob || ((inboxOpen || placeOpen) && placeSub));
+  const hasPushedView = !!(activeSession?.viewingSubagent || activeSession?.viewingBashJob || (place && placeSub));
   const drawerGesture = useEdgeSwipeDrawer({
     open: drawerOpen,
     // A pushed view owns this edge for back navigation; modal surfaces own
@@ -125,10 +125,26 @@ export function MobileConversationScreen({ version = null, forceMobile = false }
     onOpen: () => openDrawer("list"),
     onClose: closeDrawer,
   });
+  // Keep the transcript or expanded owners mounted, but give the new place
+  // the keyboard. Settings already focuses its own page title.
+  const bodyRef = useRef(null);
+  const returnFocus = useRef(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (place) {
+      if (bodyRef.current.contains(active)) returnFocus.current = active;
+      drawerGesture.surfaceRef.current.querySelector(".minbox.is-place")?.focus({ preventScroll: true });
+    } else {
+      if (active === document.body) returnFocus.current?.focus({ preventScroll: true });
+      returnFocus.current = null;
+    }
+  }, [place]);
   return (
     <div class={drawerGesture.dragging ? "mconv is-dragging-drawer" : "mconv"} ref={drawerGesture.surfaceRef} {...drawerGesture.swipeBind}>
-      <MobileConversationBody forceMobile={forceMobile} />
-      <MobileSessionChrome version={version} forceMobile={forceMobile} drawerPanelRef={drawerGesture.panelRef} />
+      <div ref={bodyRef} style={{ display: "contents" }} inert={place ? true : undefined}>
+        <MobileConversationBody forceMobile={forceMobile} />
+      </div>
+      <MobileSessionChrome place={place} version={version} forceMobile={forceMobile} drawerPanelRef={drawerGesture.panelRef} />
     </div>
   );
 }
@@ -371,7 +387,7 @@ function MobileConversationBody({ forceMobile = false }) {
   );
 }
 
-function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
+function MobileSessionChrome({ place, version, forceMobile = false, drawerPanelRef }) {
   const chrome = useStore((s) => selectMobileChrome(s, forceMobile));
   const panel = useStore((s) => sessionPanelView(s, chrome.activeId));
   // The alarm of the session being read, for its own capsule. Read from the
@@ -457,9 +473,6 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
 
   const inboxCount = inboxPendingCount(chrome.inbox);
   const tasksCount = useStore((s) => attentionCount(tasksSlice(s)));
-  const tasksOpen = useStore((s) => s.view === "tasks");
-  const forYouOpen = useStore((s) => s.view === "foryou");
-  const settingsOpen = useStore((s) => s.view === "settings");
   const providerFocus = useStore((s) => s.settingsFocus);
   // For you OF THIS conversation, top right; the id (not a flag) so that
   // changing conversation closes its sheet.
@@ -480,10 +493,10 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
   return (
     <>
       <RememberedSheet />
-      {chrome.showChip && !chrome.inboxOpen && !tasksOpen && !forYouOpen && !settingsOpen && searchOpen && (
+      {chrome.showChip && !place && searchOpen && (
         <MessageSearchBar key={chrome.activeId} phone sessionId={chrome.activeId} agentName={chrome.titleOwner?.name || "moa"} focusSeq={search.seq} />
       )}
-      {chrome.showChip && !chrome.inboxOpen && !tasksOpen && !forYouOpen && !settingsOpen && !searchOpen && (
+      {chrome.showChip && !place && !searchOpen && (
         <MobileChrome
           title={chrome.title}
           attention={chrome.attention}
@@ -501,7 +514,7 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
           onSearch={chrome.activeId ? () => openMessageSearch(chrome.activeId) : undefined}
         />
       )}
-      {chrome.inboxOpen && (
+      {place === "events" && (
         <MobileInboxView
           cards={chrome.inbox}
           health={chrome.inboxHealth}
@@ -514,8 +527,8 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
           onOpenSession={openEventSession}
         />
       )}
-      {tasksOpen && !chrome.inboxOpen && <MobileTasksView onBack={closeTasksView} />}
-      {forYouOpen && !chrome.inboxOpen && <MobileForYouView />}
+      {place === "tasks" && <MobileTasksView onBack={closeTasksView} />}
+      {place === "foryou" && <MobileForYouView />}
       <SessionForYouSheet
         phone
         open={!!chrome.activeId && forYouSheetId === chrome.activeId}
@@ -576,7 +589,7 @@ function MobileSessionChrome({ version, forceMobile = false, drawerPanelRef }) {
         onCreate={(spec) => createOwner(spec)}
       />
       {/* Settings is a place like the others, under the drawer. */}
-      {settingsOpen && !chrome.inboxOpen && (
+      {place === "settings" && (
         <GlobalSettings
           phone
           onClose={closeSettingsView}

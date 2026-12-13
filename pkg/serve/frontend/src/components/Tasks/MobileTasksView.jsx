@@ -195,7 +195,7 @@ export function MobileTasksView({ onBack }) {
   }
 
   return (
-    <div class={`minbox is-place${dragging ? " is-swiping" : ""}`} ref={screenRef} {...(top ? swipeBind : {})}>
+    <div class={`minbox is-place${dragging ? " is-swiping" : ""}`} ref={screenRef} {...(top ? swipeBind : {})} role="main" aria-label="Tasks" tabIndex={-1}>
       <div class="zi-inbox is-phone tk-push-in tk-root">
         <div class="zi-head">
           {top

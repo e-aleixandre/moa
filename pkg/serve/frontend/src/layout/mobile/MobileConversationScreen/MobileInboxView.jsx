@@ -11,7 +11,7 @@ import "./MobileInboxView.css";
 // component; this wrapper is only the screen.
 export function MobileInboxView(props) {
   return (
-    <div class="minbox is-place">
+    <div class="minbox is-place" role="main" aria-label="Events" tabIndex={-1}>
       <InboxView {...props} variant="sheet" menu />
     </div>
   );

@@ -1,14 +1,10 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { h, render } from "preact";
 import { installMiniDom } from "../../../testing/mini-dom.js";
 import * as drawer from "../../../data/drawer.js";
 import { setState, store } from "../../../data/store.js";
 import { selectMobileChrome } from "./chrome.js";
-
-// Other suites stub the hooks; expanding the list needs a real re-render.
-const hooks = { ...(await import("../../../../node_modules/preact/hooks/dist/hooks.module.js")) };
-mock.module("preact/hooks", () => hooks);
-const { MobileEmptyState } = await import("./MobileEmptyState.jsx?real-hooks");
+import { MobileEmptyState } from "./MobileEmptyState.jsx";
 
 let restore, root;
 beforeEach(() => {
@@ -65,20 +61,18 @@ test("four owners but no ordinary sessions: every owner is one tap away, no redu
   expect(calls).toEqual(["o3"]);
 });
 
-test("16 owners: one row in recency order, each of the other twelve reachable inline", async () => {
-  const calls = mount(16, 411);
-  expect(owners().map((n) => n.textContent)).toEqual(["Owner 15", "Owner 14", "Owner 13", "Owner 12"]);
-  expect(toggle().getAttribute("aria-expanded")).toBe("false");
-  toggle().dispatch("click");
-  await Promise.resolve();
-  expect(toggle().getAttribute("aria-expanded")).toBe("true");
-  expect(owners()).toHaveLength(16);
-  owners()[15].dispatch("click");
-  toggle().dispatch("click");
-  await Promise.resolve();
-  expect(owners()).toHaveLength(4);
-  expect(calls).toEqual(["o0"]);
-});
+// Other vnode suites stub hooks process-wide. Mount the connected screen in
+// a fresh Bun runtime for interactions that need real effects and re-renders.
+function interact(scenario) {
+  const result = Bun.spawnSync([process.execPath, `${import.meta.dir}/MobileEmptyState.mount.jsx`, scenario]);
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+}
+
+test("16 owners: one row in recency order, each of the other twelve reachable inline", () => interact("owners"));
+
+for (const name of ["Tasks", "For you"]) {
+  test(`${name} takes focus, makes home inert and returns focus on close`, () => interact(name));
+}
 
 test("the three recent sessions resume by id and show projects, not raw paths or owner conversations", () => {
   const calls = mount(16, 411);

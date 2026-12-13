@@ -572,7 +572,7 @@ export function ForYouScreen() {
 // MobileForYouView — the phone's For you place: ☰ opens the drawer.
 export function MobileForYouView() {
   return (
-    <div class="minbox is-place">
+    <div class="minbox is-place" role="main" aria-label="For you" tabIndex={-1}>
       <div class="zi-inbox is-phone fy-phone">
         <div class="zi-head">
           <PlaceMenu />
