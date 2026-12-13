@@ -18,6 +18,7 @@ import (
 const (
 	eventOutputItemAdded   = "response.output_item.added"
 	eventOutputTextDelta   = "response.output_text.delta"
+	eventRefusalDone       = "response.refusal.done"
 	eventFuncCallArgsDelta = "response.function_call_arguments.delta"
 	eventFuncCallArgsDone  = "response.function_call_arguments.done"
 	eventOutputItemDone    = "response.output_item.done"
@@ -35,6 +36,8 @@ type event struct {
 	Item        *item           `json:"item,omitempty"`
 	ItemRaw     json.RawMessage `json:"-"` // full JSON of item (set during parsing)
 	Delta       string          `json:"delta,omitempty"`
+	Refusal     string          `json:"refusal,omitempty"`
+	ItemID      string          `json:"item_id,omitempty"`
 	OutputIndex int             `json:"output_index"`
 	Response    *response       `json:"response,omitempty"`
 	// For function_call_arguments.done
@@ -73,10 +76,11 @@ func (e *event) errorDetail() (code, message string) {
 // type because tests construct it directly: as an anonymous struct it had to be
 // spelled out again field by field, and any change here silently broke them.
 type response struct {
-	ID     string         `json:"id"`
-	Model  string         `json:"model"`
-	Status string         `json:"status"`
-	Usage  *responseUsage `json:"usage"`
+	ID     string            `json:"id"`
+	Model  string            `json:"model"`
+	Status string            `json:"status"`
+	Usage  *responseUsage    `json:"usage"`
+	Output []json.RawMessage `json:"output"`
 	// ServiceTier is nil when the response omits the echo, which requires
 	// falling back to the tier requested for this stream.
 	ServiceTier *string `json:"service_tier"`
@@ -194,6 +198,7 @@ type streamState struct {
 	message           core.Message
 	started           bool
 	sawRefusal        bool
+	toolErr           error // deferred until the response tells us whether calls can run
 	sanitizeErrors    bool
 	requestedPriority bool
 
@@ -250,10 +255,11 @@ func consumeStream(ctx context.Context, body io.Reader, ch chan<- core.Assistant
 
 	defer func() {
 		if !sentTerminal {
-			ch <- core.AssistantEvent{
-				Type:  core.ProviderEventError,
-				Error: fmt.Errorf("stream ended without response.completed"),
+			err := state.toolErr
+			if err == nil {
+				err = fmt.Errorf("stream ended without response.completed")
 			}
+			ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: err}
 		}
 	}()
 
@@ -380,6 +386,18 @@ func processEvent(state *streamState, ev *event, ch chan<- core.AssistantEvent) 
 		}
 		ch <- core.AssistantEvent{Type: core.ProviderEventTextDelta, Delta: ev.Delta}
 
+	case eventRefusalDone:
+		// Some streams send the final refusal part but no message.done.
+		// An authoritative item, if it follows, replaces the accumulated text.
+		state.ensureStarted(ch)
+		state.sawRefusal = true
+		sl := state.getSlot(ev.OutputIndex, "message")
+		if sl == nil {
+			sl = &slot{kind: "message", msgItemID: ev.ItemID, contentIndex: state.appendBlock(core.TextContent(""))}
+			state.slots[ev.OutputIndex] = sl
+		}
+		sl.text.WriteString(ev.Refusal)
+
 	case eventReasoningSummaryDelta:
 		if ev.Delta != "" {
 			ch <- core.AssistantEvent{Type: core.ProviderEventThinkingDelta, Delta: ev.Delta}
@@ -413,14 +431,7 @@ func processEvent(state *streamState, ev *event, ch chan<- core.AssistantEvent) 
 		if sl == nil {
 			return false
 		}
-		argsStr := ev.Arguments
-		if argsStr == "" {
-			argsStr = sl.argsJSON.String()
-		}
-		if err := state.finalizeToolCall(sl, argsStr, ch); err != nil {
-			ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: err}
-			return true
-		}
+		state.finalizeToolCall(sl, ev.Arguments, ch)
 
 	case eventOutputItemDone:
 		if ev.Item == nil {
@@ -428,40 +439,7 @@ func processEvent(state *streamState, ev *event, ch chan<- core.AssistantEvent) 
 		}
 		switch ev.Item.Type {
 		case "message":
-			sl := state.getSlot(ev.OutputIndex, "message")
-			if sl == nil {
-				delete(state.slots, ev.OutputIndex)
-				return false
-			}
-			// Reconcile final text (output_text and refusal) from the
-			// authoritative done event, and carry the item id + phase so the
-			// message can be replayed verbatim next request. Dropping phase
-			// makes OpenAI stop early on later turns.
-			var text string
-			for _, c := range ev.Item.Content {
-				switch c.Type {
-				case "output_text":
-					text += c.Text
-				case "refusal":
-					state.sawRefusal = true
-					text += c.Refusal
-				}
-			}
-			id := ev.Item.ID
-			if id == "" {
-				id = sl.msgItemID
-			}
-			phase := ev.Item.Phase
-			if phase == "" {
-				phase = sl.msgPhase
-			}
-			if text != "" {
-				state.message.Content[sl.contentIndex].Text = text
-			} else {
-				state.message.Content[sl.contentIndex].Text = sl.text.String()
-			}
-			state.message.Content[sl.contentIndex].TextSignature = encodeTextSignature(id, phase)
-			delete(state.slots, ev.OutputIndex)
+			state.finishMessage(ev.OutputIndex, ev.Item, false, ch)
 		case "function_call":
 			// A done item is authoritative too: accepting an incomplete done item
 			// can otherwise end a call that was only partially described on added.
@@ -470,33 +448,16 @@ func processEvent(state *streamState, ev *event, ch chan<- core.AssistantEvent) 
 				return true
 			}
 			sl := state.getSlot(ev.OutputIndex, "function_call")
-			// Reconcile from the authoritative item in case
-			// function_call_arguments.done never arrived (a stream variant or a
-			// dropped event). Without this the call is silently lost and the
-			// loop sees "no tools" and ends the turn — a stall. Dedupe if
-			// arguments.done already finalized it.
-			if sl != nil && !sl.done {
-				if ev.Item.CallID != "" {
-					sl.callID = ev.Item.CallID
-				}
-				if ev.Item.Name != "" {
-					sl.callName = ev.Item.Name
-				}
+			if ev.Item.Status == "incomplete" {
+				// Even syntactically valid arguments are not safe to run here.
+				state.toolErr = fmt.Errorf("%s: incomplete function call for %q", state.message.Provider, ev.Item.Name)
+			} else if sl != nil && !sl.done {
+				// The authoritative item can arrive without arguments.done.
+				sl.callID, sl.callName = ev.Item.CallID, ev.Item.Name
 				if ev.Item.ID != "" {
 					sl.callItem = ev.Item.ID
 				}
-				if sl.callID == "" || sl.callName == "" {
-					ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: fmt.Errorf("%s: function call missing call_id or name", state.message.Provider)}
-					return true
-				}
-				argsStr := string(ev.Item.Arguments)
-				if argsStr == "" {
-					argsStr = sl.argsJSON.String()
-				}
-				if err := state.finalizeToolCall(sl, argsStr, ch); err != nil {
-					ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: err}
-					return true
-				}
+				state.finalizeToolCall(sl, string(ev.Item.Arguments), ch)
 			}
 			delete(state.slots, ev.OutputIndex)
 		case "reasoning":
@@ -597,16 +558,66 @@ func (s *streamState) ensureStarted(ch chan<- core.AssistantEvent) {
 	ch <- core.AssistantEvent{Type: core.ProviderEventStart, Partial: &partial}
 }
 
+// finishMessage reconciles the streamed text with the authoritative item.
+// The terminal output array is only a fallback for missing refusal events;
+// it must not replay text or tool calls that were already streamed.
+func (s *streamState) finishMessage(index int, it *item, fallback bool, ch chan<- core.AssistantEvent) {
+	var text string
+	var refused bool
+	for _, c := range it.Content {
+		switch c.Type {
+		case "output_text":
+			text += c.Text
+		case "refusal":
+			refused = true
+			text += c.Refusal
+		}
+	}
+	sl := s.getSlot(index, "message")
+	if !refused && (fallback || sl == nil) {
+		return
+	}
+	if refused {
+		s.sawRefusal = true
+	}
+	if sl == nil {
+		s.ensureStarted(ch)
+		sl = &slot{contentIndex: s.appendBlock(core.TextContent(""))}
+	}
+	if text == "" {
+		text = sl.text.String()
+	}
+	// Keep the item id and phase for replay: dropping phase can make
+	// OpenAI stop early on later turns.
+	id, phase := it.ID, it.Phase
+	if id == "" {
+		id = sl.msgItemID
+	}
+	if phase == "" {
+		phase = sl.msgPhase
+	}
+	blk := &s.message.Content[sl.contentIndex]
+	blk.Text = text
+	blk.TextSignature = encodeTextSignature(id, phase)
+	delete(s.slots, index)
+}
+
 // finalizeToolCall fills a slot's reserved tool_call block with parsed arguments
 // and emits ToolCallEnd once, marking the slot done so the same call is not
 // finalized twice (args.done then item.done).
-func (s *streamState) finalizeToolCall(sl *slot, argsStr string, ch chan<- core.AssistantEvent) error {
+func (s *streamState) finalizeToolCall(sl *slot, argsStr string, ch chan<- core.AssistantEvent) {
 	if sl.done {
-		return nil
+		return
+	}
+	if argsStr == "" {
+		argsStr = sl.argsJSON.String()
 	}
 	var args map[string]any
 	if argsStr == "" || json.Unmarshal([]byte(argsStr), &args) != nil || args == nil {
-		return fmt.Errorf("%s: malformed function call arguments for %q", s.message.Provider, sl.callName)
+		// arguments.done has no status: a later refusal or token cutoff
+		// can explain truncated JSON. Keep the reserved call for the loop.
+		s.toolErr = fmt.Errorf("%s: malformed function call arguments for %q", s.message.Provider, sl.callName)
+		return
 	}
 	blk := &s.message.Content[sl.contentIndex]
 	blk.ToolCallID = sl.callID
@@ -618,7 +629,6 @@ func (s *streamState) finalizeToolCall(sl *slot, argsStr string, ch chan<- core.
 		Type: core.ProviderEventToolCallEnd, ContentIndex: sl.contentIndex,
 		ToolCallID: sl.callID, ToolName: sl.callName,
 	}
-	return nil
 }
 
 // finalize handles response.completed or response.incomplete. Precedence:
@@ -629,6 +639,14 @@ func (s *streamState) finalizeToolCall(sl *slot, argsStr string, ch chan<- core.
 // continue signal → typed EmptyResponseError (the loop re-samples once before
 // surfacing it); (5) normal Done.
 func (s *streamState) finalize(ev *event, ch chan<- core.AssistantEvent) bool {
+	if ev.Response != nil && !s.sawRefusal {
+		for index, raw := range ev.Response.Output {
+			var it item
+			if json.Unmarshal(raw, &it) == nil && it.Type == "message" {
+				s.finishMessage(index, &it, true, ch)
+			}
+		}
+	}
 	// A completed response does not always include output_item.done. Materialize
 	// any open message slots before the final message crosses the goroutine
 	// boundary or is inspected for substantive content.
@@ -702,6 +720,11 @@ func (s *streamState) finalize(ev *event, ch chan<- core.AssistantEvent) bool {
 			ch <- core.AssistantEvent{Type: core.ProviderEventDone, Message: &final}
 			return true
 		}
+	}
+
+	if s.toolErr != nil {
+		ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: s.toolErr}
+		return true
 	}
 
 	// (2) Any tool call → tool_use. This wins over end_turn: the loop must run

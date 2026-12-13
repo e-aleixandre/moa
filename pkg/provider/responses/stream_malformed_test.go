@@ -53,3 +53,32 @@ func TestConsumeStream_FunctionCallDoneRequiresIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestConsumeStream_TruncatedArgumentsNeedTerminalReason(t *testing.T) {
+	const body = `data: {"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_1","name":"write"}}
+
+data: {"type":"response.function_call_arguments.done","arguments":"{"}
+
+`
+	for _, status := range []string{"completed", "incomplete"} {
+		t.Run(status, func(t *testing.T) {
+			sse := body + `data: {"type":"response.completed","response":{"status":"` + status + `","usage":{"output_tokens":2}}}` + "\n\n"
+			ch := make(chan core.AssistantEvent, 8)
+			ConsumeStream(context.Background(), strings.NewReader(sse), ch, "openai", "gpt-5.6")
+			close(ch)
+			var terminal core.AssistantEvent
+			for ev := range ch {
+				if ev.IsTerminal() {
+					terminal = ev
+				}
+			}
+			if status == "completed" {
+				if terminal.Type != core.ProviderEventError || !strings.Contains(terminal.Error.Error(), "malformed function call arguments") {
+					t.Fatalf("expected malformed call error, got %+v", terminal)
+				}
+			} else if m := terminal.Message; m == nil || m.StopReason != "max_tokens" || m.Usage == nil || m.Usage.Output != 2 {
+				t.Fatalf("expected accounted truncation, got %+v", terminal)
+			}
+		})
+	}
+}
