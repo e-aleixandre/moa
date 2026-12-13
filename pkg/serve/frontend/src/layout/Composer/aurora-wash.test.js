@@ -5,7 +5,7 @@
 // composer leaves the voice state, never touch the tracks it reads, and do
 // nothing at all under reduced motion.
 import { expect, test } from "bun:test";
-import { startAuroraWash } from "./aurora-wash.js";
+import { prepareLevelContext, startAuroraWash } from "./aurora-wash.js";
 import { startDictation } from './DictationStrip.jsx';
 
 function classes() {
@@ -25,6 +25,10 @@ function harness({ amplitude = 0 } = {}) {
   const observers = [];
   const contexts = [];
   const stoppedTracks = [];
+  const node = () => ({
+    connect(target) { this.target = target; },
+    disconnect() { this.target = null; },
+  });
   const env = {
     document: {
       hidden: false,
@@ -39,15 +43,22 @@ function harness({ amplitude = 0 } = {}) {
       disconnect() { this.disconnected = true; }
     },
     AudioContext: class {
+      state = 'running';
+      resumes = 0;
+      destination = {};
       constructor() { this.closed = false; contexts.push(this); }
-      createMediaStreamSource() { return { connect() {} }; }
+      createMediaStreamSource(stream) { return this.source = { ...node(), stream }; }
+      createGain() { return this.silent = { ...node(), gain: { value: 1 } }; }
       createAnalyser() {
-        return {
-          fftSize: 0,
-          getFloatTimeDomainData: (buf) => { for (let i = 0; i < buf.length; i++) buf[i] = i % 2 ? amplitude : -amplitude; },
+        return this.analyser = {
+          ...node(),
+          getFloatTimeDomainData: (buf) => {
+            if (this.state !== 'running' || this.silent.target !== this.destination) return buf.fill(0);
+            for (let i = 0; i < buf.length; i++) buf[i] = i % 2 ? amplitude : -amplitude;
+          },
         };
       }
-      resume() { return Promise.resolve(); }
+      resume() { this.resumes++; return Promise.resolve(); }
       close() { this.closed = true; return Promise.resolve(); }
     },
   };
@@ -180,13 +191,15 @@ function dictate(amplitude, reduced = false) {
     lastElementChild: { setAttribute() {} },
   };
   const clock = {};
-  const stop = startDictation(svg, clock, h.stream, reduced, h.env);
+  let stream = h.stream;
+  const meter = reduced ? null : prepareLevelContext(h.env.AudioContext);
+  const stop = startDictation(svg, clock, () => stream, meter, h.env);
   function advance(ms) {
     now = ms;
     h.tick(ms);
     timers.get(1000)?.();
   }
-  return { ...h, clock, timers, path, advance, stop };
+  return { ...h, clock, timers, path, advance, stop, meter, setStream(next) { stream = next; } };
 }
 
 test('dictation writes a continuous trace from actual levels, with a bounded visible history', () => {
@@ -197,12 +210,13 @@ test('dictation writes a continuous trace from actual levels, with a bounded vis
     const points = h.path.d.slice(1).split('L');
     expect(points.length).toBeGreaterThan(100);
     expect(points.length).toBeLessThan(130);
-    expect(points.some(p => Number(p.split(',')[1]) !== 17)).toBe(amplitude > 0);
+    expect(hasInk(h.path)).toBe(amplitude > 0);
     h.stop();
+    h.meter.dispose();
   }
 });
 
-test('leaving dictation clears the clock, queued frames, observer and audio context, not the mic', () => {
+test('leaving dictation disconnects the graph; only the recording attempt closes its context', () => {
   const h = dictate(.1);
   h.advance(500);
   const queued = [...h.frames.values()];
@@ -215,7 +229,11 @@ test('leaving dictation clears the clock, queued frames, observer and audio cont
   expect(h.frames.size).toBe(0);
   expect(h.observers[0].disconnected).toBe(true);
   expect(h.docListeners.size).toBe(0);
-  expect(h.contexts[0].closed).toBe(true);
+  const [ctx] = h.contexts;
+  expect([ctx.source.target, ctx.analyser.target, ctx.silent.target]).toEqual([null, null, null]);
+  expect(ctx.closed).toBe(false);
+  h.meter.dispose();
+  expect(ctx.closed).toBe(true);
   expect(h.stoppedTracks).toHaveLength(0);
 });
 
@@ -227,4 +245,85 @@ test('reduced motion keeps accurate elapsed time without animation or audio anal
   expect(h.contexts).toHaveLength(0);
   h.stop();
   expect(h.timers.size).toBe(0);
+});
+
+function hasInk(path) {
+  return path.d.slice(1).split('L').some(p => Number(p.split(',')[1]) !== 17);
+}
+
+test('ink attaches to a late stream and follows replacements through one silent context', () => {
+  const h = dictate(.12);
+  const [ctx] = h.contexts;
+  h.setStream(null);
+  h.advance(500);
+  expect(ctx.source).toBeUndefined();
+  expect(hasInk(h.path)).toBe(false);
+  h.setStream(h.stream);
+  h.advance(540);
+  const first = ctx.source;
+  expect(first.stream).toBe(h.stream);
+  expect(first.target).toBe(ctx.analyser);
+  expect(ctx.analyser.target).toBe(ctx.silent);
+  expect(ctx.silent.gain.value).toBe(0);
+  expect(ctx.silent.target).toBe(ctx.destination);
+  const other = {};
+  h.setStream(other);
+  h.advance(580);
+  expect(first.target).toBeNull();
+  expect(ctx.source.stream).toBe(other);
+  expect(h.contexts).toHaveLength(1);
+  expect(ctx.closed).toBe(false);
+  expect(hasInk(h.path)).toBe(true);
+  h.stop();
+  h.meter.dispose();
+});
+
+for (const state of ['suspended', 'interrupted']) {
+  test(`dictation recovers from ${state} without a second gesture or context`, () => {
+    const h = dictate(.12);
+    const [ctx] = h.contexts;
+    ctx.state = state;
+    ctx.resume = () => { ctx.state = 'running'; };
+    for (let t = 0; t <= 10000; t += 40) h.advance(t);
+    expect(h.clock.textContent).toBe('0:10');
+    expect(hasInk(h.path)).toBe(true);
+    expect(h.contexts).toHaveLength(1);
+    h.stop();
+    h.meter.dispose();
+  });
+}
+
+test('a blocked context gets bounded retries, not one resume per frame', () => {
+  const h = dictate(.12);
+  const [ctx] = h.contexts;
+  ctx.state = 'suspended';
+  for (let t = 0; t <= 10000; t += 40) h.advance(t);
+  expect(ctx.resumes).toBe(4); // tap plus three retries
+  expect(hasInk(h.path)).toBe(false);
+  ctx.state = 'running';
+  h.advance(10040);
+  ctx.state = 'interrupted';
+  h.advance(10080);
+  expect(ctx.resumes).toBe(5);
+  h.stop();
+  h.meter.dispose();
+});
+
+test('foregrounding gives a long interruption another bounded chance to resume', () => {
+  const h = dictate(.12);
+  const [ctx] = h.contexts;
+  ctx.state = 'interrupted';
+  ctx.resume = () => Promise.reject(new Error('interrupted'));
+  for (let t = 0; t <= 3000; t += 40) h.advance(t);
+  expect(hasInk(h.path)).toBe(false);
+  h.env.document.hidden = true;
+  h.docListeners.get('visibilitychange')();
+  ctx.resume = () => { ctx.state = 'running'; };
+  h.env.document.hidden = false;
+  h.docListeners.get('visibilitychange')();
+  for (let t = 9000; t <= 10000; t += 40) h.advance(t);
+  expect(hasInk(h.path)).toBe(true);
+  expect(h.contexts).toHaveLength(1);
+  h.stop();
+  h.meter.dispose();
 });

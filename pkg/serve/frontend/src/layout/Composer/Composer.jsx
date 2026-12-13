@@ -11,7 +11,7 @@ import {
 } from "../../data/voice-call-session.js";
 import { VoiceCallBar } from "../../components/VoiceCall/VoiceCall.jsx";
 import { ComposerAurora } from "./ComposerAurora.jsx";
-import { DictationStrip } from "./DictationStrip.jsx";
+import { DictationStrip, prepareDictationMeter } from "./DictationStrip.jsx";
 import { useStore } from "../../hooks/useStore.js";
 import {
   sendMessage, stopRun, execCommand, execShell, newSteerId,
@@ -957,12 +957,13 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   const {
     handlers: voiceHandlers, recording, transcribing: uploading, finishing,
     supported: voiceSupported, toggleFromShortcut, cancel: cancelVoice,
-    getStream: getRecordingStream,
+    getStream: getRecordingStream, capturing, meter,
   } = useVoiceGesture({
     sessionId,
     onTranscript: insertAtCursor,
     onError: onVoiceError,
     onRecordingStart: captureVoiceFocus,
+    prepareMeter: prepareDictationMeter,
   });
 
   const transcribing = uploading || finishing;
@@ -1539,7 +1540,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
         {dictation.mounted && (
           <DictationStrip
             leaving={dictation.leaving}
-            stream={recording ? getRecordingStream() : null}
+            getStream={capturing ? getRecordingStream : null}
+            meter={meter}
             onCancel={cancelVoice}
             onConfirm={voiceHandlers.onClick}
           />

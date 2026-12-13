@@ -116,7 +116,13 @@ export class VoiceCaptureController {
     this.callbacks.onComplete?.();
   }
 
+  releaseMeter(attempt) {
+    attempt.meter?.dispose();
+    attempt.meter = null;
+  }
+
   releaseLease(attempt) {
+    this.releaseMeter(attempt);
     if (attempt.lease) {
       releaseMicrophone(attempt.lease);
       attempt.lease = null;
@@ -130,7 +136,7 @@ export class VoiceCaptureController {
     }
   }
 
-  start() {
+  start(prepareMeter) {
     if (this.disposed || this.attempt || !this.MediaRecorder || !this.getUserMedia) return;
     const attempt = {
       id: ++this.nextAttempt,
@@ -147,6 +153,10 @@ export class VoiceCaptureController {
       this.callbacks.onError?.('Microphone is already in use by another recording.');
       return;
     }
+    // WebKit requires Web Audio activation in the tap, before getUserMedia.
+    // Only the lease holder prepares a meter; it belongs to this attempt,
+    // even if permission outlives the composer that requested it.
+    try { attempt.meter = prepareMeter?.(); } catch { /* never block recording on analysis */ }
     this.attempt = attempt;
     this.notifyState(attempt, { recording: false, transcribing: false });
     this.open(attempt);
@@ -158,6 +168,7 @@ export class VoiceCaptureController {
       stream = await this.getUserMedia({ audio: true });
     } catch (error) {
       if (!this.isCurrent(attempt)) return;
+      this.releaseMeter(attempt);
       const message = await microphoneError(error);
       // Permission queries are asynchronous too. A cancellation or newer
       // attempt during that query must make this rejection a no-op.
@@ -197,6 +208,7 @@ export class VoiceCaptureController {
     recorder.onerror = (event) => {
       if (!this.isCurrent(attempt)) return;
       attempt.discard = true;
+      this.releaseMeter(attempt);
       this.releaseWakeClaim(attempt);
       this.notifyState(attempt, { recording: false, transcribing: false });
       this.reportError(attempt, 'Recording failed: ' + (event.error?.message || 'unknown error'));
@@ -231,6 +243,10 @@ export class VoiceCaptureController {
     return attempt?.phase === 'recording' ? attempt.stream : null;
   }
 
+  currentMeter() {
+    return this.attempt?.meter ?? null;
+  }
+
   // Discard synchronously, including after onstop has started an upload.
   // Invalidate the attempt before any queued recorder/fetch callback can
   // deliver a transcript to a composer now showing a different session.
@@ -251,6 +267,7 @@ export class VoiceCaptureController {
     const attempt = this.attempt;
     if (!attempt) return;
     attempt.phase = attempt.recorder ? 'stopping' : 'cancelled';
+    this.releaseMeter(attempt);
     this.releaseWakeClaim(attempt);
     this.notifyState(attempt, { recording: false, transcribing: false });
     if (!attempt.recorder) {

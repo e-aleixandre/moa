@@ -232,3 +232,20 @@ test('onstop releases only its microphone lease so another controller can record
   second.cancel();
   await FakeRecorder.instances.at(-1).stopped();
 });
+
+test('meter failure cannot prevent capture and a competing mic never prepares a meter', async () => {
+  const { VoiceCaptureController } = await freshModule();
+  const options = controllerOptions({ getUserMedia: async () => stream() });
+  const first = new VoiceCaptureController(options);
+  const second = new VoiceCaptureController(options);
+  let attempts = 0;
+  const unavailable = () => { attempts++; throw new Error('analysis unavailable'); };
+  first.start(unavailable);
+  second.start(unavailable);
+  await Promise.resolve();
+  expect(attempts).toBe(1);
+  expect(first.currentStream()).not.toBeNull();
+  expect(first.currentMeter()).toBeNull();
+  expect(second.currentStream()).toBeNull();
+  first.cancel();
+});

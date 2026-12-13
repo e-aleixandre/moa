@@ -17,33 +17,73 @@ const GAIN = 7;
 const ATTACK_S = 0.05;
 const RELEASE_S = 0.35;
 
-// createLevelMeter reads a microphone stream through an AnalyserNode. It never
-// stops the stream's tracks: the recorder or the call that opened it owns them.
-export function createLevelMeter(stream, AudioContextCtor) {
-  if (!stream || !AudioContextCtor) return null;
-  let ctx;
+function resume(ctx) {
+  // Never wait on WebKit: resume can reject or stay pending through an interruption.
+  try { ctx.resume()?.catch(() => {}); } catch { /* metering is optional */ }
+}
+
+export function prepareLevelContext(AudioContextCtor = globalThis.AudioContext || globalThis.webkitAudioContext) {
+  if (!AudioContextCtor) return null;
   try {
-    ctx = new AudioContextCtor();
-    const source = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-    source.connect(analyser);
-    const buf = new Float32Array(analyser.fftSize);
-    // A context made after the tap may start suspended; the stream is already
-    // live, so asking is enough where the browser allows it.
-    ctx.resume?.()?.catch?.(() => {});
+    const context = new AudioContextCtor();
+    resume(context);
     return {
-      read() {
+      context,
+      dispose() {
+        try { context.close()?.catch(() => {}); } catch { /* already closed */ }
+      },
+    };
+  } catch { return null; }
+}
+
+// Borrow the context and the mic. Replacing the stream must not close the
+// context unlocked by the tap, or stop any of the recorder's tracks.
+export function createLevelMeter(stream, ctx) {
+  if (!stream || !ctx) return null;
+  let source, analyser, silent;
+  function dispose() {
+    source?.disconnect();
+    analyser?.disconnect();
+    silent?.disconnect();
+  }
+  try {
+    source = ctx.createMediaStreamSource(stream);
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    // Keep WebKit pulling samples after an interruption, without mic playback.
+    silent = ctx.createGain();
+    silent.gain.value = 0;
+    source.connect(analyser);
+    analyser.connect(silent);
+    silent.connect(ctx.destination);
+    const buf = new Float32Array(analyser.fftSize);
+    let retries = 0, retryAt = 0;
+    function resetRetries() {
+      retries = 0;
+      retryAt = 0;
+    }
+    return {
+      resetRetries,
+      read(now) {
+        if (ctx.state !== 'running') {
+          if (ctx.state !== 'closed' && retries < 3 && now >= retryAt) {
+            resume(ctx);
+            retries++;
+            retryAt = now + 500 * retries;
+          }
+          return 0;
+        }
+        resetRetries();
         analyser.getFloatTimeDomainData(buf);
         let sum = 0;
         for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
         const rms = Math.sqrt(sum / buf.length);
         return Math.min(1, Math.sqrt(Math.max(0, rms - NOISE_FLOOR) * GAIN));
       },
-      dispose() { ctx.close?.()?.catch?.(() => {}); },
+      dispose,
     };
   } catch {
-    ctx?.close?.()?.catch?.(() => {});
+    dispose();
     return null;
   }
 }
@@ -77,12 +117,14 @@ export function startAuroraWash(el, body, { getStream, reduced = false, env = de
 }
 
 // Both the call wash and dictation ink follow the same live stream lifecycle.
-export function startLevelLoop(el, { getStream, paint, attack, release, env = defaultEnv() }) {
+export function startLevelLoop(el, { getStream, context, paint, attack, release, env = defaultEnv() }) {
   const { document: doc, requestAnimationFrame: raf, cancelAnimationFrame: caf } = env;
   let frame = 0;
   let lastDraw = -Infinity;
   let lastTick = 0;
   let level = 0;
+  // Calls own a context per stream. Dictation lends us its prepared context.
+  let owned = null;
   let meter = null;
   let meterStream = null;
   let onScreen = true;
@@ -98,10 +140,12 @@ export function startLevelLoop(el, { getStream, paint, attack, release, env = de
     const stream = getStream?.() || null;
     if (stream !== meterStream) {
       meter?.dispose();
-      meter = createLevelMeter(stream, env.AudioContext);
+      owned?.dispose();
+      owned = stream && !context ? prepareLevelContext(env.AudioContext) : null;
+      meter = createLevelMeter(stream, context || owned?.context);
       meterStream = stream;
     }
-    const target = meter ? meter.read() : 0;
+    const target = meter ? meter.read(now) : 0;
     const k = 1 - Math.exp(-dt / (target > level ? attack : release));
     level += (target - level) * k;
     paint(level, now);
@@ -113,6 +157,8 @@ export function startLevelLoop(el, { getStream, paint, attack, release, env = de
     const visible = onScreen && !doc?.hidden;
     el.classList.toggle('is-paused', !visible);
     if (visible && !running() && raf) {
+      // A long interruption may have exhausted retries before we went hidden.
+      meter?.resetRetries();
       lastTick = 0;
       frame = raf(draw);
     } else if (!visible && running()) {
@@ -138,6 +184,7 @@ export function startLevelLoop(el, { getStream, paint, attack, release, env = de
     io?.disconnect();
     doc?.removeEventListener?.('visibilitychange', sync);
     meter?.dispose();
+    owned?.dispose();
     meter = null;
   };
 }

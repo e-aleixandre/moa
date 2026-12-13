@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { Check, X } from 'lucide-preact';
 import { prefersReducedMotion } from '../../hooks/motion.js';
-import { startLevelLoop } from './aurora-wash.js';
+import { prepareLevelContext, startLevelLoop } from './aurora-wash.js';
 
 // Write at 55 CSS px/s. Keep only the visible pressure samples; the sound
 // already written stays still until the nib reaches the right margin.
@@ -35,8 +35,12 @@ function inkWriter(svg, start) {
   };
 }
 
+export function prepareDictationMeter() {
+  return prefersReducedMotion() ? null : prepareLevelContext();
+}
+
 // Start only when MediaRecorder owns a stream, not while asking permission.
-export function startDictation(svg, clock, stream, reduced, env) {
+export function startDictation(svg, clock, getStream, meter, env) {
   const time = env || globalThis;
   clock.textContent = '0:00';
   const start = time.performance.now();
@@ -44,8 +48,8 @@ export function startDictation(svg, clock, stream, reduced, env) {
     const seconds = Math.floor((time.performance.now() - start) / 1000);
     clock.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   }, 1000);
-  const stop = !reduced && startLevelLoop(svg, {
-    getStream: () => stream, paint: inkWriter(svg, start), attack: .016, release: .043,
+  const stop = meter && startLevelLoop(svg, {
+    getStream, context: meter.context, paint: inkWriter(svg, start), attack: .016, release: .043,
     env,
   });
   return () => {
@@ -54,12 +58,12 @@ export function startDictation(svg, clock, stream, reduced, env) {
   };
 }
 
-export function DictationStrip({ leaving, stream, onCancel, onConfirm }) {
+export function DictationStrip({ leaving, getStream, meter, onCancel, onConfirm }) {
   const ink = useRef(null);
   const clock = useRef(null);
   useLayoutEffect(() => {
-    if (stream) return startDictation(ink.current, clock.current, stream, prefersReducedMotion());
-  }, [stream]);
+    if (getStream) return startDictation(ink.current, clock.current, getStream, meter);
+  }, [getStream, meter]);
 
   function onKeyDown(e) {
     if (e.key === 'Escape') onCancel();

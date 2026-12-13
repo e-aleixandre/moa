@@ -67,7 +67,7 @@ mock.module("../../hooks/useVoiceGesture.js", () => ({
       handlers: { onClick: () => dispatchVoice(ev.toggle()) },
       recording: gesture.phase === "recording", finishing: gesture.phase === "transcribing", transcribing: false,
       supported: true, toggleFromShortcut() {}, cancel: () => dispatchVoice(ev.cancel()),
-      getStream: recordingStream,
+      capturing: gesture.phase === "recording", getStream: recordingStream,
     });
   },
 }));
@@ -744,7 +744,8 @@ test("dictation takes the footer, cancel discards, confirm transcribes into the 
     const active = render();
     expect(active.inert).toBe(true);
     expect(active.status).toBe("Recording");
-    expect(active.strip.stream).toBe("recording-stream");
+    expect(voiceOptions.prepareMeter).toBeFunction();
+    expect(active.strip.getStream).toBe(recordingStream);
     active.strip.onCancel();
     expect(gesture.phase).toBe("idle");
     expect(draft.value).toBe("already typed");

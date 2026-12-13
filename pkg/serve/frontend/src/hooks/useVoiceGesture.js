@@ -24,7 +24,7 @@ import {
  * transcribing / supported), `cancel` for Esc, and toggleFromShortcut for
  * ⌘. / Alt+. — which is now the same action as a tap.
  */
-export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingStart } = {}) {
+export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingStart, prepareMeter } = {}) {
   // The reducer state lives in a ref (read fresh inside handlers without stale
   // closures) mirrored by a state value that forces re-renders so the button
   // face follows the phase.
@@ -39,7 +39,7 @@ export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingS
   // not in a later effect which could reset the next session's recording.
   const {
     recording, transcribing, start: startVoice, stop: stopVoice,
-    cancel: cancelVoice, supported, getStream,
+    cancel: cancelVoice, supported, getStream, meter,
   } = useVoice({
     onTranscript,
     onError(msg) {
@@ -62,7 +62,7 @@ export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingS
           const activeElement = pointerDownActiveElementRef.current
             ?? (typeof document !== "undefined" ? document.activeElement : null);
           onRecordingStart?.(activeElement);
-          startVoice();
+          startVoice(prepareMeter);
           break;
         }
         case "stop": stopVoice(); break;
@@ -70,7 +70,7 @@ export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingS
         default: break;
       }
     }
-  }, [startVoice, stopVoice, cancelVoice, onRecordingStart]);
+  }, [startVoice, stopVoice, cancelVoice, onRecordingStart, prepareMeter]);
 
   // One handler for every activation — touch, mouse and keyboard all arrive
   // here as a click, so tap-to-start / tap-to-stop needs nothing else.
@@ -111,6 +111,8 @@ export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingS
     supported,
     cancel,
     toggleFromShortcut,
-    getStream,
+    // Real recorder state, unlike `recording` which includes the permission prompt.
+    capturing: recording,
+    getStream, meter,
   };
 }

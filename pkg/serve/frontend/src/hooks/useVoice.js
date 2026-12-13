@@ -29,7 +29,7 @@ export function useVoice({ onTranscript, onError, onTranscribing, onComplete }) 
     });
   }
 
-  const start = useCallback(() => controllerRef.current.start(), []);
+  const start = useCallback((prepareMeter) => controllerRef.current.start(prepareMeter), []);
   const stop = useCallback(() => controllerRef.current.stop(), []);
   const cancel = useCallback(() => controllerRef.current.cancel(), []);
   const getStream = useCallback(() => controllerRef.current.currentStream(), []);
@@ -46,5 +46,5 @@ export function useVoice({ onTranscript, onError, onTranscribing, onComplete }) 
 
   const supported = typeof MediaRecorder !== 'undefined'
     && !!globalThis.navigator?.mediaDevices?.getUserMedia;
-  return { recording, transcribing, start, stop, cancel, toggle, supported, getStream };
+  return { recording, transcribing, start, stop, cancel, toggle, supported, getStream, meter: controllerRef.current.currentMeter() };
 }
