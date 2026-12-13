@@ -236,7 +236,8 @@ export function ProviderRow({ def, row, canAdmin, loading, focused, returnSessio
   const hostRef = useRef(null);
   const storeUsage = useStore((s) => s.usage);
   const connected = row?.state === "ready" || row?.state === "saved";
-  const quotaBars = connected ? providerQuotaBars(def.id, storeUsage?.providers?.[def.id]) : [];
+  // Cached subscription readings can outlive a switch to an API key.
+  const quotaBars = connected && row.kind === "oauth" ? providerQuotaBars(def.id, storeUsage?.providers?.[def.id]) : [];
 
   const set = (next) => {
     stateRef.current = next;

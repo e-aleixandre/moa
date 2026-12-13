@@ -375,3 +375,25 @@ test("a saved Grok subscription shows its weekly meter, countdown and local rese
   expect(t).toContain(fmtResetAt(end));
   expect(text(render("xai", { row: { ...row, state: "missing" } }))).not.toContain("Resets in");
 });
+
+for (const id of ["openai", "xai"]) {
+  test(`${id} hides cached subscription meters after switching to an API key`, async () => {
+    const { setState, store } = await import("../../data/store.js");
+    const previous = store.get().usage;
+    const end = new Date(Date.now() + 3600e3).toISOString();
+    const snapshot = id === "openai"
+      ? { auth_kind: "oauth", five_hour: { utilization: 42, resets_at: end } }
+      : { auth_kind: "oauth", quotas: [{ id: "plan", label: "weekly", utilization: 42, period_end: end }] };
+    const row = { id, source: "store", kind: "oauth", state: "saved", actions: [] };
+    try {
+      setState({ usage: { available: true, providers: { [id]: snapshot } } });
+      expect(text(render(id, { row }))).toContain("Resets in");
+      const keyRow = render(id, { row: { ...row, kind: "api_key" } });
+      expect(text(keyRow)).toContain("API key");
+      expect(all(keyRow, (node) => node.props?.role === "meter")).toHaveLength(0);
+      expect(text(keyRow)).not.toContain("Resets in");
+    } finally {
+      setState({ usage: previous });
+    }
+  });
+}
