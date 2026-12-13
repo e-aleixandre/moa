@@ -317,3 +317,35 @@ func TestHistoryOmittedResultsKeepExactFitAssistant(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoryBeforeOversizedResultKeepsNextBatch(t *testing.T) {
+	batchA := historyMessage("assistant", "batch-a")
+	batchA.Content = []core.Content{core.ToolCallContent("a", "read", nil)}
+	resultA := historyMessage("tool_result", "result-a")
+	resultA.ToolCallID, resultA.IsError = "a", true
+	for range 17 {
+		resultA.Content = append(resultA.Content, core.TextContent(strings.Repeat("x", historyContentMaxBytes)))
+	}
+	batchB := historyMessage("assistant", "batch-b")
+	batchB.Content = []core.Content{core.ToolCallContent("b", "read", nil)}
+	resultB := historyMessage("tool_result", "result-b")
+	resultB.ToolCallID = "b"
+	messages := []core.AgentMessage{batchA, resultA, batchB, resultB, historyMessage("user", "anchor")}
+
+	page, before, more, ok := historyPage(messages, "anchor", 4)
+	if !ok || len(page) != 4 || before != "" || more {
+		t.Fatalf("before anchor: len=%d next_before=%q has_more=%v ok=%v", len(page), before, more, ok)
+	}
+	for i, msg := range page {
+		if msg.MsgID != messages[i].MsgID {
+			t.Fatalf("row %d: got %q, want %q", i, msg.MsgID, messages[i].MsgID)
+		}
+	}
+	marker := page[1]
+	if marker.Role != "tool_result" || marker.ToolCallID != "a" || !marker.IsError || len(marker.Content) != 1 || marker.Content[0].Text != "[historic message too large to load on this device]" {
+		t.Fatal("oversized result lost its marker, identity or error status")
+	}
+	if page[3].Content[0].Text != "result-b" || encodedHistorySize(page) > initHistoryMaxBytes {
+		t.Fatal("expected the intact second result in a bounded page")
+	}
+}

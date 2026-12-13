@@ -135,7 +135,7 @@ func historyPage(messages []core.AgentMessage, before string, limit int) ([]core
 	if start >= end {
 		return nil, "", false, true
 	}
-	page := boundedHistoryRange(messages[start:], end-start)
+	page := boundedHistoryRange(messages[start:], end-start, true)
 	if start == 0 || page[0].MsgID == "" {
 		return page, "", false, true
 	}
@@ -164,7 +164,7 @@ func historyPageEnd(messages []core.AgentMessage, end int) int {
 // historyWindow bounds messages[start:end] and reports the cursors on both
 // sides of what it kept.
 func historyWindow(messages []core.AgentMessage, start, end int) historyResponse {
-	page := boundedHistoryRange(messages[start:], end-start)
+	page := boundedHistoryRange(messages[start:], end-start, false)
 	res := historyResponse{Messages: page}
 	if len(page) == 0 {
 		return res
