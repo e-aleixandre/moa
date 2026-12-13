@@ -50,7 +50,11 @@ func quickShareStdout(command string) bool {
 }
 
 func quickModelStep(step quickStep, limit int) quickStep {
-	if !quickShareStdout(step.Command) {
+	// RunShell may have split a credential before redaction. Its truncation
+	// flag covers both streams, so neither is safe to forward.
+	if step.Truncated {
+		step.Stdout, step.Stderr = "", ""
+	} else if !quickShareStdout(step.Command) {
 		step.Stdout = ""
 	}
 	step.Command = quickExcerpt(step.Command, limit)

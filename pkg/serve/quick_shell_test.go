@@ -322,3 +322,30 @@ func TestQuickShellHistoryIsRedactedBoundedAndRequestLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestQuickShellOmitsTruncatedStreamsFromModel(t *testing.T) {
+	// The missing URL delimiter makes this fragment invisible to the redactor.
+	step := quickStep{Command: "ls", ExitCode: 1, Truncated: true,
+		Stdout: "https://user:partial-output", Stderr: "https://user:partial-diagnostic"}
+	m, home := quickFixture(t, func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+		data := r.Messages[0].Content[0].Text
+		var input struct {
+			Results []quickStep
+			History []quickHistoryEntry
+		}
+		if json.Unmarshal([]byte(data), &input) != nil || len(input.Results) != 1 || len(input.History) != 1 || len(input.History[0].Steps) != 1 {
+			t.Fatalf("missing step: %s", data)
+		}
+		for _, got := range []quickStep{input.Results[0], input.History[0].Steps[0]} {
+			if !got.Truncated || got.ExitCode != 1 || got.Command != step.Command || got.Stdout != "" || got.Stderr != "" {
+				t.Fatalf("unsafe model step: %+v", got)
+			}
+		}
+		return simpleResponse(`{"command":"","safe":false,"more":false}`), nil
+	})
+	out := quickResponse{Cwd: home, Steps: []quickStep{step}}
+	m.planQuickShell(t.Context(), home, "inspect", []quickHistoryEntry{{Steps: []quickStep{step}}}, &out)
+	if out.Error != "" || out.Steps[0] != step {
+		t.Fatalf("changed terminal output: %+v", out)
+	}
+}
