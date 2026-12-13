@@ -419,7 +419,7 @@ func (t *Tree) BranchTargets(ctx context.Context) ([]BranchTarget, error) {
 				if len(st.frames) > 1 {
 					above = st.frames[len(st.frames)-2].landing
 				}
-				accepted := !(e.Type == EntryMessage && e.Message.Role == "tool_result") && len(st.pending) == 0
+				accepted := (e.Type != EntryMessage || e.Message.Role != "tool_result") && len(st.pending) == 0
 				valid[f.idx] = e.Type == EntryMessage && accepted
 				isUser := e.Type == EntryMessage && e.Message.Role == "user"
 				parent[f.idx] = above.vis
