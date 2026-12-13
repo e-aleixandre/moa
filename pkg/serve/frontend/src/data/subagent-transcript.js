@@ -66,17 +66,20 @@ function stableArgs(args) {
     .join('&');
 }
 
-// rowSignature is the identity used to tell "the same row" apart across the
-// two sources. A message id is authoritative whenever both sides have one —
-// the backend mints it, so the live event and the REST item agree on it. Tool
-// rows have no shared id (REST keys them by their position under the assistant
-// call, the socket by the provider's tool_call_id), so they fall back to what
-// both do carry: the tool and its arguments.
+// A live tool inherits the assistant's _msg_id, but only the call identifies
+// the tool row. Never use its parent message as a match or chronology anchor.
+function rowID(row) {
+  if (row?._type === 'tool_start') return row.tool_call_id && `call|${row.tool_call_id}`;
+  return row?._msg_id && `id|${row._msg_id}`;
+}
+
+// REST usually keys tools by block position, not the provider call ID. When
+// the IDs differ, match the tool and arguments between shared anchors.
 export function rowSignature(row) {
-  if (row?._msg_id) return `id|${row._msg_id}`;
   if (row?._type === 'tool_start') {
     return `tool|${row.tool_name || ''}|${stableArgs(row.args).slice(0, SIGNATURE_CHARS)}`;
   }
+  if (row?._msg_id) return rowID(row);
   return `msg|${row?.role || ''}|${rowText(row).slice(0, SIGNATURE_CHARS)}`;
 }
 
@@ -108,20 +111,23 @@ export function mergeSubagentTranscript(fetched, live, toolDetailBase = '') {
   // Legacy signatures are only comparable between the same shared message
   // anchors. Matching across a parent task would move a new execution into
   // an older turn just because both invoked the same command.
-  const liveIDs = new Set(current.map(row => row?._msg_id).filter(Boolean));
-  const sharedIDs = new Set(rows.map(row => row?._msg_id).filter(id => id && liveIDs.has(id)));
+  const liveIDs = new Set(current.map(rowID).filter(Boolean));
+  const sharedIDs = new Set(rows.map(rowID).filter(id => id && liveIDs.has(id)));
   const signatures = (source) => {
+    const ids = source.map(rowID);
     const nextAnchors = [];
     let next = null;
     for (let i = source.length - 1; i >= 0; i--) {
       nextAnchors[i] = next;
-      if (sharedIDs.has(source[i]?._msg_id)) next = source[i]._msg_id;
+      if (sharedIDs.has(ids[i])) next = ids[i];
     }
     let previous = null;
     return source.map((row, i) => {
-      if (sharedIDs.has(row?._msg_id)) previous = row._msg_id;
-      const signature = rowSignature(row);
-      return row?._msg_id ? signature : JSON.stringify([signature, previous, nextAnchors[i]]);
+      if (sharedIDs.has(ids[i])) {
+        previous = ids[i];
+        return ids[i];
+      }
+      return JSON.stringify([rowSignature(row), previous, nextAnchors[i]]);
     });
   };
   const fetchedSignatures = signatures(rows);

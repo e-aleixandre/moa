@@ -363,6 +363,46 @@ test('a GET in flight while the task is announced keeps the task above the answe
   ]);
 });
 
+test('a shared tool call ID pairs the live result even when REST summarized the arguments', () => {
+  const live = { _type: 'tool_start', _msg_id: 'm1', tool_call_id: 'tool:m1:1', tool_name: 'read', args: { path: 'a.go' }, result: 'ok' };
+  const merged = mergeSubagentTranscript([
+    assistantItem('m1', 'Checking'),
+    { id: live.tool_call_id, role: 'tool', tool: 'read', target: 'a.go', status: 'ok' },
+  ], [live]);
+  expect(merged).toHaveLength(2);
+  expect(merged[0].role).toBe('assistant');
+  expect(merged[1]).toBe(live);
+});
+
+test('hydration keeps live tools distinct from the prose sharing their message ID', async () => {
+  seed({});
+  globalThis.requestAnimationFrame = () => 1;
+  const emit = (type, data = {}) => handleWsSubagentEvent('s1', { job_id: 'j1', event: { type, data } });
+  const calls = ['call_1', 'call_2'].map(tool_call_id => ({
+    tool_call_id, tool_name: 'bash', args: { command: 'go test ./...' },
+  }));
+  emit('message_start');
+  emit('text_delta', { delta: 'Checking' });
+  for (const call of calls) emit('tool_call_start', call);
+  emit('message_end', { msg_id: 'm1', text: 'Checking', timestamp: 1789000014, provider_source: { kind: 'subscription' } });
+  for (const call of calls) {
+    emit('tool_start', call);
+    emit('tool_end', { tool_call_id: call.tool_call_id, result: 'ok' });
+  }
+  flushSubagentEvents();
+  responder = () => page([
+    taskItem, assistantItem('m1', 'Checking'),
+    ...calls.map((_, i) => ({ id: `tool:m1:${i + 1}`, role: 'tool', tool: 'bash', target: 'go test ./...', status: 'ok' })),
+  ]);
+  await hydrateSubagentTranscript('s1', 'j1');
+
+  const { messages } = store.get().sessions.s1.subagents.j1;
+  expect(messages.map(m => m.tool_call_id || m.content[0].text)).toEqual([
+    taskItem.text, 'Checking', 'call_1', 'call_2',
+  ]);
+  expect(messages.slice(2).map(m => m.result)).toEqual(['ok', 'ok']);
+});
+
 // Streaming deltas and repeated tool rows go through the same merge. A tool
 // signature has no shared id across the two sources, so the occurrence-aware
 // pairing is what keeps two identical bash calls from collapsing into one —
