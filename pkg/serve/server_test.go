@@ -2295,11 +2295,27 @@ func TestListModelsReloadsCustomProviders(t *testing.T) {
 	}
 	before := list(`{}`)
 	t.Cleanup(func() { list(`{}`) })
-	body := list(`{"custom_providers":[{"id":"ds","name":"DeepSeek","base_url":"https://private.test/v1","api_key_env":"DS_KEY","models":[{"id":"ds-chat"}]}],"custom_models":[{"id":"gpt-next","provider":"openai","thinking":["off","high"]}]}`)
+	body := list(`{"custom_providers":[{"id":"ds","name":"DeepSeek","base_url":"https://private.test/v1","api_key_env":"DS_KEY","models":[{"id":"ds-chat"},{"id":"anthropic/claude-opus-5","max_input":123456}]}],"custom_models":[{"id":"gpt-next","provider":"openai","thinking":["off","high"]}]}`)
 	for _, want := range []string{`"provider_name":"DeepSeek"`, `"id":"ds-chat"`, `"provider":"ds"`, `"no_thinking":true`, `"id":"gpt-next"`, `"thinking":["off","high"]`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s", want)
 		}
+	}
+	// The picker constructs the route from the two fields without stripping
+	// the upstream namespace (frontend/src/data/selectors.js).
+	var models []core.Model
+	if err := json.Unmarshal([]byte(body), &models); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range models {
+		if m.Provider == "ds" && m.ID == "anthropic/claude-opus-5" {
+			resolved, ok := core.ResolveModel(m.Provider + "/" + m.ID)
+			found = ok && resolved.Provider == m.Provider && resolved.ID == m.ID && resolved.MaxInput == 123456 && m.MaxInput == resolved.MaxInput
+		}
+	}
+	if !found {
+		t.Fatal("namespaced model lost its route or metadata in /api/models")
 	}
 	if strings.Contains(body, "DS_KEY") || strings.Contains(body, "private.test") {
 		t.Fatal("server config exposed")

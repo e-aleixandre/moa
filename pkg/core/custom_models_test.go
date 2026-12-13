@@ -170,50 +170,86 @@ func TestCustomConfigConcurrentReaders(t *testing.T) {
 	wg.Wait()
 }
 
-func TestCustomModelsCannotClaimProviderRoutes(t *testing.T) {
+func TestCustomProviderQualifiedRoutes(t *testing.T) {
 	load := customConfigFile(t)
-	var warnings bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&warnings, nil)))
-	defer slog.SetDefault(old)
 	load(`{"custom_providers":[
-   {"id":"review","base_url":"https://example.test/v1","models":[
-     {"id":"openai/review-unlisted"},{"id":"Later/not-listed"},{"id":"org/allowed"}]},
-   {"id":"later","base_url":"https://later.test/v1"}],
-   "custom_models":[{"provider":"review","id":"Anthropic/foo"}]}`)
-	for _, spec := range []string{"openai/review-unlisted", "later/not-listed", "anthropic/foo"} {
-		provider, id, _ := strings.Cut(spec, "/")
-		if m, ok := ResolveModel(spec); ok || m.Provider != provider || m.ID != id {
-			t.Errorf("%q hijacked: %+v, known=%t", spec, m, ok)
+  {"id":"openrouter","base_url":"https://router.test/v1","models":[
+   {"id":"anthropic/claude-opus-5","max_input":123456,"pricing":{"input":7},"thinking":["high"]},
+   {"id":"shared","max_input":42},{"id":"gpt-6.2-sol","max_input":456}]},
+  {"id":"review","base_url":"https://review.test/v1","models":[
+   {"id":"anthropic/claude-opus-5","max_input":98765,"pricing":{"input":3},"thinking":["low"]},
+   {"id":"shared","max_input":84}]}]}`)
+	const upstream = "anthropic/claude-opus-5"
+	for _, tc := range []struct {
+		provider string
+		limit    int
+		input    float64
+		thinking string
+		shared   int
+	}{
+		{"openrouter", 123456, 7, "high", 42}, {"review", 98765, 3, "low", 84},
+	} {
+		m, ok := ResolveModel(tc.provider + "/" + upstream)
+		if !ok || m.Provider != tc.provider || m.ID != upstream || m.MaxInput != tc.limit || m.Pricing == nil || m.Pricing.Input != tc.input || !slices.Equal(CustomThinking(m), []string{tc.thinking}) {
+			t.Errorf("wrong route or metadata for %s: %+v", tc.provider, m)
 		}
-		if _, ok := ResolveModel("review/" + spec); ok {
-			t.Errorf("registered conflicting ID %q", spec)
+		if !slices.ContainsFunc(ListModels(), func(e ModelEntry) bool {
+			return e.Model.Provider == tc.provider && e.Model.ID == upstream && e.Model.MaxInput == tc.limit
+		}) {
+			t.Errorf("missing catalog route for %s", tc.provider)
+		}
+		if m, ok := ResolveModel(tc.provider + "/shared"); !ok || m.MaxInput != tc.shared {
+			t.Errorf("shared ID: %+v", m)
 		}
 	}
-	for _, field := range []string{"custom_providers[0].models[0]", "custom_providers[0].models[1]", "custom_models[0]"} {
-		if !strings.Contains(warnings.String(), field) {
-			t.Errorf("missing warning for %s: %s", field, warnings.String())
+	if m, ok := ResolveModel("openrouter/gpt-6.2-sol"); !ok || m.Provider != "openrouter" || m.MaxInput != 456 || m.Pricing != nil {
+		t.Errorf("mirrored ID inherited native metadata: %+v", m)
+	}
+	for _, spec := range []string{"gpt-6.2-sol", "sol", "openai/gpt-6.2-sol"} {
+		if m, ok := ResolveModel(spec); !ok || m.Provider != "openai" || m.MaxInput == 456 {
+			t.Errorf("native ID or alias hijacked: %+v", m)
 		}
 	}
-	if m, ok := ResolveModel("review/org/allowed"); !ok || m.Provider != "review" || m.ID != "org/allowed" {
-		t.Errorf("lost valid model: %+v", m)
+	if m, ok := ResolveModel(upstream); !ok || m.Provider != "anthropic" || m.ID != "claude-opus-5" {
+		t.Errorf("native route hijacked: %+v", m)
 	}
 }
 
-func TestCustomProviderRejectsEmptyFragment(t *testing.T) {
+func TestUnlistedProviderRoutesNeverUseFullID(t *testing.T) {
+	load := customConfigFile(t)
+	const review = `{"id":"review","base_url":"https://review.test/v1","models":[{"id":"openai/review-unlisted"},{"id":"local/review-unlisted"}]}`
+	load(`{"custom_providers":[` + review + `,{"id":"local","base_url":"http://localhost/v1"}]}`)
+	for _, provider := range []string{"openai", "local"} {
+		if provider == "local" {
+			load(`{"custom_providers":[` + review + `]}`)
+		}
+		spec := provider + "/review-unlisted"
+		if m, ok := ResolveModel(spec); ok || m.Provider != provider || m.ID != "review-unlisted" {
+			t.Errorf("%q hijacked: %+v", spec, m)
+		}
+		if m, ok := ResolveModel("review/" + spec); !ok || m.Provider != "review" || m.ID != spec {
+			t.Errorf("missing qualified model: %+v", m)
+		}
+	}
+}
+
+func TestCustomProviderRejectsFragments(t *testing.T) {
 	load := customConfigFile(t)
 	var warnings bytes.Buffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&warnings, nil)))
 	defer slog.SetDefault(old)
-	load(`{"custom_providers":[{"id":"bad","base_url":"https://example.com/v1#","models":[{"id":"bad-chat"}]}]}`)
-	if _, ok := CustomProviderFor("bad"); ok {
-		t.Error("registered endpoint with empty fragment")
-	}
-	if _, ok := ResolveModel("bad-chat"); ok {
-		t.Error("registered model of invalid provider")
-	}
-	if !strings.Contains(warnings.String(), "custom_providers[0]") || !strings.Contains(warnings.String(), "base_url") {
-		t.Errorf("missing endpoint warning: %s", warnings.String())
+	for _, fragment := range []string{"#", "#part"} {
+		warnings.Reset()
+		load(`{"custom_providers":[{"id":"bad","base_url":"https://example.com/v1` + fragment + `","models":[{"id":"bad-chat"}]}]}`)
+		if _, ok := CustomProviderFor("bad"); ok {
+			t.Errorf("registered endpoint with fragment %q", fragment)
+		}
+		if _, ok := ResolveModel("bad-chat"); ok {
+			t.Error("registered model of invalid provider")
+		}
+		if !strings.Contains(warnings.String(), "custom_providers[0]") || !strings.Contains(warnings.String(), "base_url") {
+			t.Errorf("missing endpoint warning: %s", warnings.String())
+		}
 	}
 }

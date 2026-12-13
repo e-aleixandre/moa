@@ -475,7 +475,7 @@ func aliasTarget(alias string) (Model, bool) {
 }
 
 func registeredModel(full string) (Model, bool) {
-	if m, ok := catalog().models[full]; ok {
+	if m, ok := catalog().byID[full]; ok {
 		return m, true
 	}
 	if m, ok := knownModels[full]; ok {
@@ -575,7 +575,8 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 		return m, true, false
 	}
 
-	// Direct lookup.
+	// A slash starts an explicit route. Never search for the full spec as
+	// a custom ID, even if its provider is unknown or has been removed.
 	if m, ok := registeredModel(lower); ok && (!strings.Contains(lower, "/") || IsAgentProvider(m.Provider)) {
 		return m, true, false
 	}
@@ -597,7 +598,7 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 		// unknown one can still be passed through to its provider verbatim.
 		lowerID := strings.ToLower(modelID)
 
-		if m, ok := catalog().models[lowerID]; ok && m.Provider == provider {
+		if m, ok := catalog().models[modelRoute{provider, lowerID}]; ok {
 			return m, true, false
 		}
 
@@ -636,12 +637,6 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 			return m, true, false
 		}
 
-		// A slash may also be part of the upstream ID (e.g. OpenRouter).
-		// Explicit registered routes and agent namespaces above take priority.
-		if m, ok := registeredModel(lower); ok {
-			return m, true, false
-		}
-
 		// Unknown model with explicit provider: treated as a valid custom
 		// model spec (provider/model), just without pricing/context metadata.
 		return Model{ID: modelID, Provider: provider}, false, false
@@ -655,7 +650,7 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 	return Model{ID: spec}, false, false
 }
 
-// ListModels returns all unique known models, deduplicated by ID,
+// ListModels returns all known models, deduplicated by provider and ID,
 // sorted by provider then name. Each model also carries its shortest alias.
 type ModelEntry struct {
 	Model Model
@@ -708,23 +703,22 @@ var modelDisplayOrder = []string{
 }
 
 func ListModels() []ModelEntry {
-	// Deduplicate by canonical ID.
-	byID := make(map[string]Model)
+	byRoute := make(map[modelRoute]Model)
 	for _, m := range knownModels {
 		// The retired Daybreak alias is kept for history only: new sessions
 		// ask for Daybreak as a mode on GPT-6 Sol.
 		if m.ID == LegacyDaybreakModelID {
 			continue
 		}
-		byID[m.ID] = m
+		byRoute[modelRoute{m.Provider, strings.ToLower(m.ID)}] = m
 	}
 	providerModels.RLock()
 	for _, m := range providerModels.byID {
-		byID[m.ID] = m
+		byRoute[modelRoute{m.Provider, strings.ToLower(m.ID)}] = m
 	}
 	providerModels.RUnlock()
-	for _, m := range catalog().models {
-		byID[m.ID] = m
+	for route, m := range catalog().models {
+		byRoute[route] = m
 	}
 
 	// Build reverse alias map: canonical ID → shortest alias. Equal-length
@@ -743,18 +737,22 @@ func ListModels() []ModelEntry {
 		rank[id] = i
 	}
 
-	result := make([]ModelEntry, 0, len(byID))
-	for _, m := range byID {
+	result := make([]ModelEntry, 0, len(byRoute))
+	for _, m := range byRoute {
+		alias := aliases[m.ID]
+		if native, ok := knownModels[strings.ToLower(m.ID)]; ok && native.Provider != m.Provider {
+			alias = ""
+		}
 		result = append(result, ModelEntry{
 			Model: m,
-			Alias: aliases[m.ID],
+			Alias: alias,
 		})
 	}
 
 	sort.Slice(result, func(i, j int) bool {
 		ri, oki := rank[result[i].Model.ID]
 		rj, okj := rank[result[j].Model.ID]
-		if oki && okj {
+		if oki && okj && ri != rj {
 			return ri < rj
 		}
 		if oki != okj {

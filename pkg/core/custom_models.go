@@ -33,12 +33,16 @@ type customModel struct {
 	Thinking  []string `json:"thinking"`
 }
 
+// A slash belongs to the upstream ID, not to the catalog key's provider.
+type modelRoute struct{ provider, id string }
+
 // Publish one immutable overlay. Neither the embedded catalog nor the model
 // lists learned from running agents are mutated by a config reload.
 type customCatalog struct {
 	providers map[string]CustomProvider
-	models    map[string]Model
-	thinking  map[string][]string
+	models    map[modelRoute]Model
+	thinking  map[modelRoute][]string
+	byID      map[string]Model // unqualified lookup for plain IDs only
 }
 
 var configured atomic.Pointer[customCatalog]
@@ -60,7 +64,7 @@ func CustomProviderFor(id string) (CustomProvider, bool) {
 // CustomThinking distinguishes configured positions from provider-specific
 // labels for the five standard positions. An explicit [] disables thinking.
 func CustomThinking(m Model) []string {
-	return catalog().thinking[strings.ToLower(m.ID)]
+	return catalog().thinking[modelRoute{m.Provider, strings.ToLower(m.ID)}]
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -116,20 +120,17 @@ func configEntries[T any](path string, raw json.RawMessage, add func(T, string) 
 }
 
 func buildCustomCatalog(cfg MoaConfig) *customCatalog {
-	c := &customCatalog{providers: map[string]CustomProvider{}, models: map[string]Model{}, thinking: map[string][]string{}}
+	c := &customCatalog{
+		providers: map[string]CustomProvider{},
+		models:    map[modelRoute]Model{},
+		thinking:  map[modelRoute][]string{},
+		byID:      map[string]Model{},
+	}
 	reserved := builtInNames()
 	// These are reserved for API providers, not implemented natively.
 	delete(reserved, "openrouter")
 	delete(reserved, "ollama")
 	reserved["openai-transcribe"] = true
-	// Validate model IDs only after seeing every provider, including those
-	// declared later in the file. An upstream namespace like org/model is
-	// fine, but a provider/model route must stay with its provider.
-	type modelList struct {
-		provider, path string
-		models         json.RawMessage
-	}
-	var lists []modelList
 	for id := range cfg.ACPAgents {
 		reserved[id] = true
 	}
@@ -146,40 +147,17 @@ func buildCustomCatalog(cfg MoaConfig) *customCatalog {
 		}
 		reserved[p.ID] = true
 		c.providers[p.ID] = p
-		lists = append(lists, modelList{p.ID, path + ".models", entry.Models})
-		return nil
-	})
-	lists = append(lists, modelList{"", "custom_models", cfg.CustomModels})
-	for _, list := range lists {
-		configEntries(list.path, list.models, func(m customModel, _ string) error {
-			if list.provider != "" {
-				if m.Provider != "" && m.Provider != list.provider {
-					return fmt.Errorf("provider must match %q", list.provider)
-				}
-				m.Provider = list.provider
+		configEntries(path+".models", entry.Models, func(m customModel, _ string) error {
+			if m.Provider != "" && m.Provider != p.ID {
+				return fmt.Errorf("provider must match %q", p.ID)
 			}
-			if prefix, _, ok := strings.Cut(strings.ToLower(m.ID), "/"); ok && prefix != m.Provider {
-				_, agent := cfg.ACPAgents[prefix]
-				if agent || c.isProvider(prefix) {
-					return fmt.Errorf("model id %q conflicts with provider %q", m.ID, prefix)
-				}
-			}
+			m.Provider = p.ID
 			return c.addModel(m)
 		})
-	}
+		return nil
+	})
+	configEntries("custom_models", cfg.CustomModels, func(m customModel, _ string) error { return c.addModel(m) })
 	return c
-}
-
-func (c *customCatalog) isProvider(id string) bool {
-	if _, ok := c.providers[id]; ok || IsAgentProvider(id) {
-		return true
-	}
-	for _, m := range knownModels {
-		if m.Provider == id {
-			return true
-		}
-	}
-	return id == "gemini" || id == "grok" || id == "muse"
 }
 
 func (c *customCatalog) addModel(d customModel) error {
@@ -204,17 +182,24 @@ func (c *customCatalog) addModel(d customModel) error {
 	if strings.HasPrefix(id, "agy.") && d.Provider != "antigravity" {
 		return fmt.Errorf("id %q is reserved for Antigravity", d.ID)
 	}
-	if _, exists := c.models[id]; exists {
+	route := modelRoute{d.Provider, id}
+	if _, exists := c.models[route]; exists {
 		return fmt.Errorf("duplicate model id %q", d.ID)
 	}
 	m, exists := knownModels[id]
 	if !exists {
 		m, exists = providerModel(id)
 	}
-	if exists && m.Provider != d.Provider {
-		return fmt.Errorf("model %q belongs to %s", d.ID, m.Provider)
-	}
 	p, custom := c.providers[d.Provider]
+	mirrored := exists && m.Provider != d.Provider
+	if mirrored {
+		if !custom {
+			return fmt.Errorf("model %q belongs to %s", d.ID, m.Provider)
+		}
+		// A compatible endpoint can offer a native ID, but never inherit its
+		// metadata or claim its unqualified name and aliases.
+		exists = false
+	}
 	if !exists {
 		m = Model{ID: d.ID, Name: d.ID, Provider: d.Provider}
 		if custom {
@@ -264,11 +249,14 @@ func (c *customCatalog) addModel(d customModel) error {
 			return fmt.Errorf("thinking must contain distinct levels from %s", ThinkingLevelOptions())
 		}
 	}
-	c.models[id] = m
+	c.models[route] = m
+	if _, taken := c.byID[id]; !taken && !mirrored && !strings.Contains(id, "/") {
+		c.byID[id] = m
+	}
 	if d.Thinking != nil {
 		// Keep the labels and positions in the selector's standard order.
 		slices.SortFunc(d.Thinking, func(a, b string) int { return slices.Index(ThinkingLevels, a) - slices.Index(ThinkingLevels, b) })
-		c.thinking[id] = d.Thinking
+		c.thinking[route] = d.Thinking
 	}
 	return nil
 }
