@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "preact/hooks";
 import { PermissionCard } from "./PermissionCard.jsx";
 import { resolvePermission, addPermissionRule } from "../../data/session-actions.js";
 import { formatArgs, shortPath } from "../../data/util/format.js";
+import { permissionParts } from "./permissionText.js";
 import { Field } from "../../primitives/index.js";
 
 // The card prints the command alone in its own block, with where it will
@@ -12,9 +13,9 @@ import { Field } from "../../primitives/index.js";
 function permissionCommand(perm) {
   const args = perm?.args;
   if (args && typeof args === "object" && !Array.isArray(args) && typeof args.command === "string") {
-    return args.command;
+    return { command: args.command };
   }
-  return formatArgs(args);
+  return { command: formatArgs(args), commandIsJSON: typeof args === "object" };
 }
 
 // Where a bash command runs: the explicit `cwd` argument when the agent gave
@@ -28,7 +29,9 @@ function permissionCwd(perm, session) {
   const explicit = args && typeof args === "object" && !Array.isArray(args) && typeof args.cwd === "string"
     ? args.cwd : "";
   const cwd = explicit || session?.cwd || "";
-  return cwd ? shortPath(cwd, 80) : "";
+  // Never elide evidence in a home directory or the truncated path prefix.
+  if (permissionParts(cwd).some((part) => part.code)) return cwd;
+  return shortPath(cwd, 80);
 }
 
 function permissionScope(perm) {
@@ -136,7 +139,7 @@ export function PermissionPrompt({ session }) {
   return (
     <PermissionCard
       title={title}
-      command={permissionCommand(perm)}
+      {...permissionCommand(perm)}
       cwd={permissionCwd(perm, session)}
       scope={permissionScope(perm)}
       alwaysLabel={permissionMode === "ask" ? perm.allow_pattern || undefined : undefined}

@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "dompurify": "^3.5.1",
+    "emoji-regex": "11.0.0",
     "highlight.js": "^11.11.1",
     "lucide-preact": "^0.577.0",
     "marked": "^18.0.6",

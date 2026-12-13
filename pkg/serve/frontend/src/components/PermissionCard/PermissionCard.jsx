@@ -1,4 +1,5 @@
 import { Terminal } from "lucide-preact";
+import { permissionParts } from "./permissionText.js";
 import "./PermissionCard.css";
 
 // buildCommandFragments — locates every occurrence of dangerTokens in
@@ -46,12 +47,19 @@ function buildCommandFragments(command, dangerTokens = []) {
   return fragments;
 }
 
-function CommandLine({ command, dangerTokens = [] }) {
-  const fragments = buildCommandFragments(command, dangerTokens);
-  if (fragments.length === 1 && typeof fragments[0] === "string") return fragments[0];
-  return fragments.map((frag, i) =>
-    typeof frag === "string" ? frag : (
-      <span key={i} class="danger">{frag.danger}</span>
+function permissionText(text, json = false) {
+  if (typeof text !== "string") return text;
+  return permissionParts(text, json).map((part) => typeof part === "string" ? part : (
+    <span class="zl-ask-control" role="img" aria-label={`Unicode ${part.code}`} title={part.code}>
+      {part.char === "\r" ? "CR" : part.code}
+    </span>
+  ));
+}
+
+function CommandLine({ command, dangerTokens, json }) {
+  return buildCommandFragments(command, dangerTokens).map((frag, i) =>
+    typeof frag === "string" ? permissionText(frag, json) : (
+      <span key={i} class="danger">{permissionText(frag.danger, json)}</span>
     )
   );
 }
@@ -89,6 +97,7 @@ const isTextEntryTarget = (el) => {
 export function PermissionCard({
   title,
   command,
+  commandIsJSON = false,
   cwd,
   dangerTokens,
   scope = [],
@@ -162,16 +171,16 @@ export function PermissionCard({
         <span class="zl-ask-glyph" aria-hidden="true">
           <Terminal size={15} />
         </span>
-        <span class="zl-ask-t">{heading}</span>
+        <span class="zl-ask-t">{permissionText(heading)}</span>
         {timer && <span class="zl-ask-timer zl-data">{timer}</span>}
       </div>
       <div class="zl-ask-cmd">
-        {cwd && <div class="zl-ask-cwd zl-data">{cwd}</div>}
-        <code class="zl-ask-cmd-text zl-data"><CommandLine command={command} dangerTokens={dangerTokens} /></code>
+        {cwd && <div class="zl-ask-cwd zl-data">{permissionText(cwd)}</div>}
+        <code class="zl-ask-cmd-text zl-data"><CommandLine command={command} dangerTokens={dangerTokens} json={commandIsJSON} /></code>
         {!destructive && alwaysLabel && (
           <div class="zl-ask-rule">
             <span class="zl-ask-rule-k">Always allows:</span>
-            <code class="zl-ask-rule-v zl-data">{alwaysLabel}</code>
+            <code class="zl-ask-rule-v zl-data">{permissionText(alwaysLabel)}</code>
           </div>
         )}
       </div>
@@ -183,7 +192,7 @@ export function PermissionCard({
               key={scopeLabel(chip) ?? i}
               class={`zl-ask-chip${scopeWarn(chip) ? " is-warn" : ""}`}
             >
-              {scopeLabel(chip)}
+              {permissionText(scopeLabel(chip))}
             </span>
           ))}
         </div>
@@ -211,7 +220,7 @@ export function PermissionCard({
             disabled={disabled}
             onClick={onAlways}
           >
-            <span class="zl-ask-always-for">Always for</span> <b>{alwaysLabel}</b>
+            <span class="zl-ask-always-for">Always for</span> <b>{permissionText(alwaysLabel)}</b>
           </button>
         )}
         <button type="button" class="zl-ask-btn" disabled={disabled} onClick={onDeny}>

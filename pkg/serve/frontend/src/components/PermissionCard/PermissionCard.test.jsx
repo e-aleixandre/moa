@@ -45,7 +45,7 @@ test("the command is the evidence, never clipped", () => {
   // let you approve a command other than the one you saw.
   expect(source).toMatch(/<code class="zl-ask-cmd-text zl-data">/);
   expect(source).toContain("CommandLine");
-  expect(source).toMatch(/cwd && <div class="zl-ask-cwd zl-data">\{cwd\}<\/div>/);
+  expect(source).toMatch(/cwd && <div class="zl-ask-cwd zl-data">\{permissionText\(cwd\)\}<\/div>/);
   // Only the Always button's rule label may be shortened (its full text is the
   // title); nothing that shows the command or the cwd may be.
   const shown = css.match(/\.zl-ask-(?:cmd|cwd|cmd-text) \{[^}]*\}/g).join("");
@@ -78,7 +78,7 @@ test("a bash permission prints the command, not a JSON wrapper", () => {
   expect(prompt).toContain("function permissionCommand");
   expect(prompt).toMatch(/typeof args\.command === "string"/);
   expect(prompt).not.toMatch(/Object\.keys\(args\)\.length === 1/);
-  expect(prompt).toContain("command={permissionCommand(perm)}");
+  expect(prompt).toContain("{...permissionCommand(perm)}");
   expect(prompt).toContain("scope={permissionScope(perm)}");
 });
 
@@ -100,4 +100,12 @@ test("the decision is pinned under a scrolling card and the short-screen layout 
   expect(css).toMatch(/@media \(max-height:\s*520px\)/);
   // Geometry (Allow/Always/Deny hit-tested at 390x400 and 390x844) is checked
   // in Chromium during QA: bun has no layout engine.
+});
+
+test("danger matches use the original command and their contents still get isolated badges", () => {
+  expect(source).toContain("buildCommandFragments(command, dangerTokens).map");
+  expect(source).toContain('class="danger">{permissionText(frag.danger, json)}');
+  expect(source).toContain('class="zl-ask-control" role="img"');
+  expect(css).toMatch(/\.zl-ask-control \{[^}]*unicode-bidi:\s*isolate/);
+  expect(css).toMatch(/\.zl-ask-control \{[^}]*border:\s*1px solid/);
 });
