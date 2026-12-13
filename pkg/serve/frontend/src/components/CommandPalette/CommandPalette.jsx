@@ -809,7 +809,7 @@ export function CommandPalette({
     }
     return [
       { kind: "group", label: `Milestones · ${hits.length}` },
-      ...hits.map((m) => ({ kind: "milestone", ...m })),
+      ...hits.map((m) => ({ ...m, kind: "milestone", msKind: m.kind })),
     ];
   }, [milestones, query]);
 
@@ -1328,8 +1328,8 @@ export function CommandPalette({
     }
     if (it.kind === "milestone") {
       return (
-        <div {...common} key={`ms:${it.id}:${it.kind}:${si}`}>
-          <span class={`pal-ms-tag is-${it.kind}`}>{it.label}</span>
+        <div {...common} key={`ms:${it.id}:${it.msKind}:${si}`}>
+          <span class={`pal-ms-tag is-${it.msKind}`}>{it.label}</span>
           <span class="name"><Highlight text={it.text} query={query.toLowerCase().trim()} /></span>
           {it.when && <span class="when">{it.when}</span>}
         </div>

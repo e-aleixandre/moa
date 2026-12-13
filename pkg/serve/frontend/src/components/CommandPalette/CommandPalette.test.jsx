@@ -487,3 +487,45 @@ test("a query lists matching messages under Messages, and choosing one jumps to 
     setState({ sessions: {}, owners: { list: [], loaded: true }, messageJump: null });
   }
 });
+
+for (const context of ["conversation", "mobile"]) {
+  test(`${context}: Jump to milestone renders typed rows and scrolls on click and Enter`, async () => {
+    const { store, setState } = await import("../../data/store.js");
+    const { sessions, activeSession } = store.get();
+    const messages = [
+      { msg_id: "u1", role: "user", content: [{ type: "text", text: "Check build" }] },
+      { _type: "tool_start", tool_call_id: "v1", tool_name: "verify", args: { checks: ["test"] }, status: "done", result: "Tests passed" },
+      { _type: "tool_start", tool_call_id: "b1", tool_name: "bash", args: { command: "npm run build" }, status: "error", result: "Build failed" },
+      { _type: "compaction_marker", _msg_id: "cm1", summary: "Compacted context", tokensBefore: 120000 },
+    ];
+    const jumps = [];
+    const anchors = ["wp-u1-0", "doc-1", "compaction-cm1-0"].map((id) => ({
+      dataset: { streamAnchor: id },
+      scrollIntoView: () => jumps.push(id),
+    }));
+    const previousDocument = globalThis.document;
+    globalThis.document = { ...previousDocument, querySelectorAll: (selector) => selector === "[data-stream-anchor]" ? anchors : [] };
+    setState({ activeSession: "s1", sessions: { s1: { id: "s1", title: "Build", messages } } });
+    const rowClass = context === "mobile" ? "m-row" : "row";
+    async function openMilestones() {
+      await mount({ context, initialStep: "search" });
+      await click(byClass(rowClass).find((row) => text(row).includes("Jump to milestone")));
+    }
+    try {
+      await openMilestones();
+      expect(byClass("pal-ms-tag").map((tag) => tag.props.class)).toEqual([
+        "pal-ms-tag is-user", "pal-ms-tag is-verify", "pal-ms-tag is-error", "pal-ms-tag is-compact",
+      ]);
+      await click(byClass(rowClass).find((row) => text(row).includes("Compacted context")));
+      expect(jumps).toEqual(["compaction-cm1-0"]);
+
+      await openMilestones();
+      await press("ArrowDown");
+      await press("Enter");
+      expect(jumps).toEqual(["compaction-cm1-0", "doc-1"]);
+    } finally {
+      globalThis.document = previousDocument;
+      setState({ sessions, activeSession });
+    }
+  });
+}
