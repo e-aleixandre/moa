@@ -1,15 +1,17 @@
-import { useRef, useCallback, useEffect, useState } from "preact/hooks";
+import { useRef, useCallback, useEffect, useLayoutEffect, useState } from "preact/hooks";
 import { Paperclip, X, Loader2, PhoneCall, PhoneOff, TriangleAlert } from "lucide-preact";
 import { MentionSuggestions } from "../../components/MentionSuggestions/MentionSuggestions.jsx";
 import { MentionMirror } from "./MentionMirror.jsx";
 import { PlusSheet } from "./PlusSheet.jsx";
+import { usePresence } from "../../hooks/usePresence.js";
 import { useVoiceGesture } from "../../hooks/useVoiceGesture.js";
 import { MicButton } from "../../components/MicButton/MicButton.jsx";
 import {
   startVoiceCall, hangupVoiceCall, showVoiceCallScreen, voiceCallSupported, voiceCallStream,
 } from "../../data/voice-call-session.js";
 import { VoiceCallBar } from "../../components/VoiceCall/VoiceCall.jsx";
-import { ComposerAurora, auroraActive } from "./ComposerAurora.jsx";
+import { ComposerAurora } from "./ComposerAurora.jsx";
+import { DictationStrip } from "./DictationStrip.jsx";
 import { useStore } from "../../hooks/useStore.js";
 import {
   sendMessage, stopRun, execCommand, execShell, newSteerId,
@@ -956,7 +958,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   }, []);
 
   const {
-    handlers: voiceHandlers, recording, transcribing,
+    handlers: voiceHandlers, recording, transcribing: uploading, finishing,
     supported: voiceSupported, toggleFromShortcut, cancel: cancelVoice,
     getStream: getRecordingStream,
   } = useVoiceGesture({
@@ -964,6 +966,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     onError: onVoiceError,
     onRecordingStart: captureVoiceFocus,
   });
+
+  const transcribing = uploading || finishing;
 
   // Voice is usable only when the backend can transcribe AND the browser has a
   // MediaRecorder + mic (needs a secure context). Nothing else gates it: a
@@ -1315,7 +1319,28 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   const hasPreviewRef = useStore((s) => !steer && !!s.previewRefs?.[sessionId]);
   const armed = hasText || attachments.length > 0 || quoteCount > 0 || hasPreviewRef;
   const callLive = callHere?.phase === 'listening' || callHere?.phase === 'speaking' || callHere?.phase === 'consulting';
-  const voiceLit = auroraActive({ recording, callPhase: callLive ? 'live' : '' });
+  const voiceLit = callLive && !recording;
+  const dictation = usePresence(recording);
+  const footerRef = useRef(null);
+  const returnToMic = useRef(false);
+  useLayoutEffect(() => {
+    const footer = footerRef.current;
+    if (!footer) return;
+    const active = document.activeElement;
+    const mic = footer.querySelector('.zl-mic');
+    // Keep keyboard focus in this footer, unless the user moved elsewhere
+    // (including back into the draft) while transcription was in flight.
+    if (recording) {
+      if (active === mic) footer.querySelector('.zl-dictation-confirm')?.focus({ preventScroll: true });
+      return;
+    }
+    const inStrip = footer.querySelector('.zl-dictation')?.contains(active);
+    if (inStrip) returnToMic.current = true;
+    if (!transcribing && returnToMic.current) {
+      if (inStrip || active === document.body) mic?.focus({ preventScroll: true });
+      returnToMic.current = false;
+    }
+  }, [recording, transcribing]);
 
   /* The composer draws NO queue: what has been said belongs to the thread,
      and the marker at the end of the transcript is where it is seen and
@@ -1325,7 +1350,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     <div class={`zl-composer${busy ? " is-busy" : ""}${armed ? " is-armed" : ""}${voiceLit ? " is-voice" : ""}`}>
       {/* First child on purpose: the slab's content is positioned after it
           while the voice is live (Composer.css), so it paints above the wash. */}
-      {voiceLit && <ComposerAurora getStream={recording ? getRecordingStream : voiceCallStream} />}
+      {voiceLit && <ComposerAurora getStream={voiceCallStream} />}
       {later && !compact && (
         <SendLater sessionId={sessionId} text={later.text} onClose={() => setLater(null)} onScheduled={clearScheduled} />
       )}
@@ -1436,88 +1461,91 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       {canRedirectSend && hasText && (
         <span class="steer-hint" aria-hidden="true">{`⏎ queue · ${REDIRECT_KEY} redirect now`}</span>
       )}
-      <div class="zl-controls">
-        {plusActions.length > 0 ? (
-          <PlusSheet
-            open={plusMenuOpen}
-            onOpenChange={setPlusMenuOpen}
-            icon={AttachIcon}
-            label="More"
-            disabled={contentSendPending}
-            actions={[
-              { id: "attach", icon: Paperclip, label: "Attach files", onClick: handleAttachClick },
-              ...plusActions,
-            ]}
-          />
-        ) : (
-          <button type="button" class="zl-attach" title="Attach files" aria-label="Attach" onClick={handleAttachClick} disabled={contentSendPending}>
-            <AttachIcon />
-          </button>
-        )}
-        <span class="zl-controls-spring" />
-        {canVoice && (
-          /* Dictation, with a permanent seat of its own in both densities.
-             It drives the voice machine through its pointer-free toggle: tap
-             to start dictating, tap again to stop and transcribe (⌘./Alt+.
-             does the same), and the transcript lands at the caret.
-
-             It used to take the send button over on the phone, because the
-             pill had room for exactly one control at its end. That made the
-             mic disappear the moment there was a draft — so dictating,
-             fixing a word and dictating some more, the natural way to use
-             it, was impossible. The second row is what buys both a seat. */
-          <MicButton
-            voice={{ recording, transcribing, handlers: voiceHandlers }}
-            disabled={contentSendPending}
-            idleTitle={`Dictate (${formatShortcut(".", { mod: true })})`}
-          />
-        )}
-        {canCall && (
-          /* The call button: calls this conversation, and while this
-             conversation is on a call it is the hang-up. It sits next to
-             dictation because both are "speak instead of type", but they are
-             different verbs, hence a phone glyph, never a second mic. */
+      <div class="zl-footer" ref={footerRef}>
+        <span class="zl-dictation-status" role="status">{recording ? "Recording" : transcribing ? "Transcribing…" : ""}</span>
+        <div class="zl-controls" inert={recording}>
+          {plusActions.length > 0 ? (
+            <PlusSheet
+              open={plusMenuOpen}
+              onOpenChange={setPlusMenuOpen}
+              icon={AttachIcon}
+              label="More"
+              disabled={contentSendPending}
+              actions={[
+                { id: "attach", icon: Paperclip, label: "Attach files", onClick: handleAttachClick },
+                ...plusActions,
+              ]}
+            />
+          ) : (
+            <button type="button" class="zl-attach" title="Attach files" aria-label="Attach" onClick={handleAttachClick} disabled={contentSendPending}>
+              <AttachIcon />
+            </button>
+          )}
+          <span class="zl-controls-spring">
+            <span class="zl-transcribing" aria-hidden="true">{transcribing && "Transcribing…"}</span>
+          </span>
+          {canVoice && (
+            <MicButton
+              voice={{ transcribing, handlers: voiceHandlers }}
+              disabled={contentSendPending}
+              idleTitle={`Dictate (${formatShortcut(".", { mod: true })})`}
+            />
+          )}
+          {canCall && (
+            /* The call button: calls this conversation, and while this
+               conversation is on a call it is the hang-up. It sits next to
+               dictation because both are "speak instead of type", but they are
+               different verbs, hence a phone glyph, never a second mic. */
+            <button
+              type="button"
+              class={`zl-attach zl-call${callHere?.active ? " in-call" : ""}`}
+              aria-label={callHere?.active ? "End call" : "Call"}
+              title={
+                callHere?.active ? "End call"
+                  : callElsewhere ? "Hang up your other call first"
+                    : "Call — talk with this conversation"
+              }
+              disabled={contentSendPending || callElsewhere || callHere?.phase === 'ending'}
+              onClick={handleCallToggle}
+            >
+              {callHere?.phase === 'starting' || callHere?.phase === 'ending'
+                ? <Loader2 size={15} class="spin" />
+                : callHere?.active ? <PhoneOff size={15} /> : <PhoneCall size={15} />}
+            </button>
+          )}
+          {canLater && (hasText || quoteCount > 0 || later) && (
+            <SendLaterButton on={!!later} disabled={contentSendPending} onClick={openLater} />
+          )}
+          {/* Send is always Send now. It no longer has to ask whose turn it is:
+              the mic is a button beside it, so one tap has exactly one meaning
+              in every state and density. */}
           <button
             type="button"
-            class={`zl-attach zl-call${callHere?.active ? " in-call" : ""}`}
-            aria-label={callHere?.active ? "End call" : "Call"}
+            class="zl-send"
+            aria-label={contentSendPending ? "Sending" : canRedirectSend ? "Send — queues for the next step" : "Send"}
             title={
-              callHere?.active ? "End call"
-                : callElsewhere ? "Hang up your other call first"
-                  : "Call — talk with this conversation"
+              contentSendPending ? "Sending…"
+                : canRedirectSend ? "Send — queues for the next step"
+                  : "Send"
             }
-            disabled={contentSendPending || callElsewhere || callHere?.phase === 'ending'}
-            onClick={handleCallToggle}
+            disabled={!armed}
+            onPointerDown={handleContentSendPointerDown}
+            onPointerUp={handleContentSendPointerUp}
+            onPointerCancel={handleContentSendPointerCancel}
+            onClick={handleContentSendClick}
+            onKeyDown={handleContentSendKeyDown}
           >
-            {callHere?.phase === 'starting' || callHere?.phase === 'ending'
-              ? <Loader2 size={15} class="spin" />
-              : callHere?.active ? <PhoneOff size={15} /> : <PhoneCall size={15} />}
+            {contentSendPending ? <Loader2 size={16} class="spin" /> : <SendIcon />}
           </button>
+        </div>
+        {dictation.mounted && (
+          <DictationStrip
+            leaving={dictation.leaving}
+            stream={recording ? getRecordingStream() : null}
+            onCancel={cancelVoice}
+            onConfirm={voiceHandlers.onClick}
+          />
         )}
-        {canLater && (hasText || quoteCount > 0 || later) && (
-          <SendLaterButton on={!!later} disabled={contentSendPending} onClick={openLater} />
-        )}
-        {/* Send is always Send now. It no longer has to ask whose turn it is:
-            the mic is a button beside it, so one tap has exactly one meaning
-            in every state and density. */}
-        <button
-          type="button"
-          class="zl-send"
-          aria-label={contentSendPending ? "Sending" : canRedirectSend ? "Send — queues for the next step" : "Send"}
-          title={
-            contentSendPending ? "Sending…"
-              : canRedirectSend ? "Send — queues for the next step"
-                : "Send"
-          }
-          disabled={!armed}
-          onPointerDown={handleContentSendPointerDown}
-          onPointerUp={handleContentSendPointerUp}
-          onPointerCancel={handleContentSendPointerCancel}
-          onClick={handleContentSendClick}
-          onKeyDown={handleContentSendKeyDown}
-        >
-          {contentSendPending ? <Loader2 size={16} class="spin" /> : <SendIcon />}
-        </button>
       </div>
     </div>
   );

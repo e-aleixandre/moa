@@ -120,6 +120,9 @@ export function useVoiceGesture({ onTranscript, onError, onRecordingStart } = {}
     handlers: { onPointerDown, onClick },
     recording: isRecordingPhase(uiState) || recording,
     transcribing,
+    // Cover the gap between stop() and MediaRecorder.onstop: the composer
+    // must not briefly re-enable and focus the mic before transcription.
+    finishing: isTranscribingPhase(uiState),
     supported,
     cancel,
     toggleFromShortcut,

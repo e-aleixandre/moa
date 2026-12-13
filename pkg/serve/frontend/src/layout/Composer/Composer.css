@@ -155,23 +155,31 @@
    as the same plane as the field rather than as a panel bolted under it.
    `+` at the left, the mic and Send at the right — two separate buttons with
    two separate meanings, which is the whole point of the second row. */
-.zl-controls {
+.zl-footer {
   flex: 1 0 100%;
+  min-width: 0;
   order: 6;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.zl-controls, .zl-dictation { grid-area: 1 / 1; }
+.zl-controls {
   display: flex;
   align-items: center;
   gap: 6px;
   min-height: 44px;
   padding: 0 2px;
 }
-/* 6px and not less: a live mic draws its halo at `inset: -4px` below, and any
-   tighter would push that ring into Send — the halo is what says "live". */
-.zl-controls-spring { flex: 1 1 auto; }
-/* The right-hand cluster (mic · call · send) keeps one pitch: 10px between
-   every pair, whichever of them is present. The mic needs more than 6px from
-   its right neighbour (at 6px the resting ring kisses it), and giving that to
-   the mic alone left call→send 4px tighter than mic→call — which read as the
-   call button stuck to Send, worst in a call when both are filled. */
+.zl-controls-spring { flex: 1; min-width: 0; container-type: inline-size; }
+.zl-transcribing {
+  display: block;
+  color: var(--zl-t2);
+  font-size: 13px;
+  font-weight: 460;
+  text-align: right;
+  white-space: nowrap;
+}
+@container (max-width: 88px) { .zl-transcribing { clip-path: inset(50%); overflow: hidden; } }
 .zl-controls .zl-mic,
 .zl-controls .zl-call { margin-right: 4px; }
 
@@ -264,30 +272,69 @@
   min-width: 0;
 }
 
-/* Dictation sits next to Send on the control row as a secondary control,
-   wearing the attach face: the primary action is the arrow.
+/* Both rows share one grid cell. The normal controls stay mounted (but
+   inert) so changing mode never moves the textarea or the status line. */
+.zl-controls[inert] { opacity: 0; }
+.zl-dictation-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.zl-dictation {
+  display: flex;
+  align-items: center;
+  padding-inline: 2px;
+  gap: clamp(8px, 4%, 14px);
+}
+.zl-dictation button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  color: var(--zl-t2);
+}
+.zl-dictation button:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
+.zl-dictation .zl-dictation-confirm { background: var(--zl-peach); color: var(--zl-peach-ink); }
+.zl-voice-ink {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  fill: none;
+  stroke: var(--zl-peach);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  mask-image: linear-gradient(to right, transparent, black var(--fade, 0px));
+}
+.zl-record-time {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--zl-t1);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 555;
+  letter-spacing: -.025em;
+}
+.zl-record-time::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: var(--zl-peach);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .zl-controls { transition: opacity var(--motion-exit-base) var(--motion-ease); }
+  .zl-dictation { animation: zl-dictate-in var(--motion-base) var(--motion-ease); }
+  .zl-dictation[inert] { animation: zl-dictate-out var(--motion-exit-fast) var(--motion-ease-exit) forwards; }
+  .zl-transcribing:not(:empty) { animation: zl-dictate-in var(--motion-fast) var(--motion-ease); }
+  .zl-dictation button:active svg { transform: scale(.93); }
+}
+@keyframes zl-dictate-out { to { opacity: 0; transform: translateY(3px); } }
+@keyframes zl-dictate-in { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .zl-mic.transcribing .spin { animation: none; } }
 
-   RECORDING IS THE LOUDEST STATE THIS BUTTON HAS, and it has to be: the owner
-   could not tell a live mic from an armed Send across a room, because both
-   were mauve and only a thin ring separated them. Four things change at once
-   now, so the answer is legible at a glance and without a pointer (a phone has
-   no hover to disambiguate anything):
-
-     colour  a SOLID peach fill with dark ink, against Send's solid mauve.
-             Peach is the owner's identity colour — what you said, and now what
-             you are saying. Red stays what it has always been here, error and
-             destruction, and the square stays the agent's Stop; that reasoning
-             was right and is untouched.
-     shape   the square-ish 10px radius goes fully round. A circle is not a
-             send button, so the silhouette alone already answers the question.
-     size    the glyph grows and the button lifts, so it reads as engaged
-             rather than merely tinted.
-     motion  a halo breathes OUTWARD from the fill — light around the button,
-             not a hairline on it — which is what says "live" rather than
-             "selected".
-
-   Reduced motion keeps the fill, the circle and the halo; only the breathing
-   stops. The state is carried by colour and shape, so nothing is lost. */
+/* Standalone mic buttons in document notes and Quick Shell still toggle
+   in place. The composer uses the dedicated dictation strip instead. */
 .zl-mic.recording {
   position: relative;
   /* Above Send, which follows it in the row: the ring's outward pulse reaches
@@ -360,7 +407,7 @@
 }
 
 /* ── The voice wash ──────────────────────────────────────────────────────
-   While your voice is live (dictating, or on a call) the lower half of the
+   During a live call the lower half of the
    slab fills with the aurora's colours, edge to edge, rising and brightening
    as you speak (ComposerAurora.jsx, aurora-wash.js). It is the first child
    and absolutely positioned; the slab's own content is positioned too, so in
@@ -370,7 +417,7 @@
    The clouds are radial gradients, not a blur filter, and they drift on
    keyframes the compositor runs; script only scales and fades their parent.
    Colours are the page aurora's (tokens/shell.css), no peach. */
-.zl-composer.is-voice > :is(.zl-composer-field, .zl-controls, .attach-preview-strip, .cache-warn, .steer-hint) {
+.zl-composer.is-voice > :is(.zl-composer-field, .zl-footer, .attach-preview-strip, .cache-warn, .steer-hint) {
   position: relative;
 }
 .zl-aurora-wash {

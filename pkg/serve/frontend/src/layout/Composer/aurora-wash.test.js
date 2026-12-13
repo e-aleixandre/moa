@@ -6,7 +6,7 @@
 // nothing at all under reduced motion.
 import { expect, test } from "bun:test";
 import { startAuroraWash } from "./aurora-wash.js";
-import { auroraActive } from "./ComposerAurora.jsx";
+import { startDictation } from './DictationStrip.jsx';
 
 function classes() {
   const set = new Set();
@@ -63,14 +63,6 @@ function harness({ amplitude = 0 } = {}) {
   const scale = () => Number(/scaleY\(([\d.]+)\)/.exec(body.style.transform)?.[1] ?? NaN);
   return { env, stream, el, body, frames, docListeners, observers, contexts, stoppedTracks, tick, scale };
 }
-
-test("the wash is on only while dictating or during a live call", () => {
-  expect(auroraActive({ recording: true, callPhase: "idle" })).toBe(true);
-  expect(auroraActive({ recording: false, callPhase: "live" })).toBe(true);
-  for (const callPhase of ["idle", "connecting", "closing", undefined]) {
-    expect(auroraActive({ recording: false, callPhase })).toBe(false);
-  }
-});
 
 test("the clouds rise with the voice: a loud mic lifts them higher than a quiet one", () => {
   const measure = (amplitude) => {
@@ -170,4 +162,69 @@ test("reduced motion is a still picture: no loop, no audio graph, no observers",
   expect(h.body.style.transform).toBeUndefined();
   stop();
   expect(h.el.classList.contains("is-still")).toBe(false);
+});
+
+// The dictation strip uses the same visibility-aware level loop as the wash.
+
+function dictate(amplitude, reduced = false) {
+  const h = harness({ amplitude });
+  let now = 0;
+  const timers = new Map();
+  h.env.performance = { now: () => now };
+  h.env.setInterval = (fn, ms) => { timers.set(ms, fn); return ms; };
+  h.env.clearInterval = id => timers.delete(id);
+  const path = {};
+  const svg = {
+    ...h.el, clientWidth: 130, style: { setProperty() {} },
+    firstElementChild: { setAttribute: (name, value) => { path[name] = value; } },
+    lastElementChild: { setAttribute() {} },
+  };
+  const clock = {};
+  const stop = startDictation(svg, clock, h.stream, reduced, h.env);
+  function advance(ms) {
+    now = ms;
+    h.tick(ms);
+    timers.get(1000)?.();
+  }
+  return { ...h, clock, timers, path, advance, stop };
+}
+
+test('dictation writes a continuous trace from actual levels, with a bounded visible history', () => {
+  for (const amplitude of [0, .12]) {
+    const h = dictate(amplitude);
+    for (let t = 0; t <= 4000; t += 40) h.advance(t);
+    expect(h.clock.textContent).toBe('0:04');
+    const points = h.path.d.slice(1).split('L');
+    expect(points.length).toBeGreaterThan(100);
+    expect(points.length).toBeLessThan(130);
+    expect(points.some(p => Number(p.split(',')[1]) !== 17)).toBe(amplitude > 0);
+    h.stop();
+  }
+});
+
+test('leaving dictation clears the clock, queued frames, observer and audio context, not the mic', () => {
+  const h = dictate(.1);
+  h.advance(500);
+  const queued = [...h.frames.values()];
+  expect(h.timers.size).toBe(1);
+  expect(h.contexts[0].closed).toBe(false);
+  h.stop();
+  h.observers[0].cb([{ isIntersecting: true }]);
+  for (const fn of queued) fn(550);
+  expect(h.timers.size).toBe(0);
+  expect(h.frames.size).toBe(0);
+  expect(h.observers[0].disconnected).toBe(true);
+  expect(h.docListeners.size).toBe(0);
+  expect(h.contexts[0].closed).toBe(true);
+  expect(h.stoppedTracks).toHaveLength(0);
+});
+
+test('reduced motion keeps accurate elapsed time without animation or audio analysis', () => {
+  const h = dictate(.1, true);
+  h.advance(64000);
+  expect(h.clock.textContent).toBe('1:04');
+  expect(h.frames.size).toBe(0);
+  expect(h.contexts).toHaveLength(0);
+  h.stop();
+  expect(h.timers.size).toBe(0);
 });

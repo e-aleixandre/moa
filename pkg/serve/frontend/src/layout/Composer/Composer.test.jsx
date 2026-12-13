@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { INITIAL, reduce, ev } from "../../data/voice-gestures.js";
 
 const refs = [];
 const sent = [];
@@ -26,7 +27,8 @@ const stateOverrides = new Map();
 let voiceOptions;
 // What the dictation hook reports, so a test can put the composer in the
 // dictating state without a microphone.
-let voiceRecording = false;
+let gesture = INITIAL;
+function dispatchVoice(event) { gesture = reduce(gesture, event).state; }
 const recordingStream = () => "recording-stream";
 
 // Spread the real hooks first. bun's mock.module replaces the module for the
@@ -44,6 +46,7 @@ mock.module("preact/hooks", () => ({
   },
   useCallback(fn) { return fn; },
   useEffect() {},
+  useLayoutEffect() {},
   useState(initial) {
     const n = stateCalls++;
     if (stateOverrides.has(n)) return [stateOverrides.get(n), () => {}];
@@ -61,9 +64,10 @@ mock.module("../../hooks/useVoiceGesture.js", () => ({
   useVoiceGesture: (options) => {
     voiceOptions = options;
     return ({
-    handlers: {}, recording: voiceRecording, transcribing: false,
-    supported: false, toggleFromShortcut() {}, cancel() {},
-    getStream: recordingStream,
+      handlers: { onClick: () => dispatchVoice(ev.toggle()) },
+      recording: gesture.phase === "recording", finishing: gesture.phase === "transcribing", transcribing: false,
+      supported: true, toggleFromShortcut() {}, cancel: () => dispatchVoice(ev.cancel()),
+      getStream: recordingStream,
     });
   },
 }));
@@ -95,6 +99,8 @@ mock.module("../../data/session-actions.js", () => ({
 }));
 
 const { Composer, keepCommandSuggestionVisible } = await import("./Composer.jsx");
+const { DictationStrip } = await import("./DictationStrip.jsx");
+const { MicButton } = await import("../../components/MicButton/MicButton.jsx");
 const { ComposerAurora } = await import("./ComposerAurora.jsx");
 // The real store: the recall reads pendingSteers from it, so seeding it is
 // closer to the running app than faking the module.
@@ -714,7 +720,52 @@ test("plusActions turn + into a sheet whose first entry is still Attach files", 
   expect(previewed).toBe(1);
 });
 
-test("the voice wash is drawn only while dictating or during a live call", () => {
+test("dictation takes the footer, cancel discards, confirm transcribes into the existing draft", () => {
+  const src = require("node:fs").readFileSync(new URL("./Composer.jsx", import.meta.url), "utf8");
+  const slot = src.slice(0, src.indexOf("const [canTranscribe")).split("useState(").length - 1;
+  const draft = { value: "already typed", selectionStart: 7, selectionEnd: 7, dispatchEvent() {} };
+  function render() {
+    refs.length = stateCalls = 0;
+    stateOverrides.set(slot, true);
+    const nodes = descendants(Composer({ sessionId: "s1", session: { state: "idle" } }));
+    refs[0].current = draft;
+    return {
+      mic: nodes.find(n => n.type === MicButton).props.voice,
+      inert: nodes.find(n => n.props?.class === "zl-controls").props.inert,
+      strip: nodes.find(n => n.type === DictationStrip)?.props,
+      status: nodes.find(n => n.props?.class === "zl-dictation-status").props.children,
+    };
+  }
+  try {
+    const idle = render();
+    expect(idle.strip).toBeUndefined();
+    idle.mic.handlers.onClick();
+    const active = render();
+    expect(active.inert).toBe(true);
+    expect(active.status).toBe("Recording");
+    expect(active.strip.stream).toBe("recording-stream");
+    active.strip.onCancel();
+    expect(gesture.phase).toBe("idle");
+    expect(draft.value).toBe("already typed");
+    render().mic.handlers.onClick();
+    render().strip.onConfirm();
+    const waiting = render();
+    expect(waiting.inert).toBe(false);
+    expect(waiting.strip).toBeUndefined();
+    expect(waiting.mic.transcribing).toBe(true);
+    expect(waiting.status).toBe("Transcribing…");
+    expect(draft.value).toBe("already typed");
+    voiceOptions.onTranscript("partially");
+    dispatchVoice(ev.transcribeDone());
+    expect(render().mic.transcribing).toBe(false);
+    expect(draft.value).toBe("already partially typed");
+  } finally {
+    stateOverrides.clear();
+    gesture = INITIAL;
+  }
+});
+
+test("only live calls use Aurora; dictating uses ink instead", () => {
   const wash = () => {
     refs.length = 0;
     const tree = Composer({ sessionId: "s1", session: { state: "idle" } });
@@ -729,13 +780,11 @@ test("the voice wash is drawn only while dictating or during a live call", () =>
     expect(w.aurora).toBeUndefined();
     expect(w.voiceClass).toBe(false);
 
-    voiceRecording = true;
+    dispatchVoice(ev.toggle());
     w = wash();
-    expect(w.aurora).toBeDefined();
-    expect(w.voiceClass).toBe(true);
-    // The wash reads the recorder's own microphone.
-    expect(w.aurora.props.getStream()).toBe("recording-stream");
-    voiceRecording = false;
+    expect(w.aurora).toBeUndefined();
+    expect(w.voiceClass).toBe(false);
+    gesture = INITIAL;
 
     for (const phase of ["starting", "connecting", "ending"]) {
       setState({ voiceCall: { sessionId: "s1", phase, active: true, passed: [], asks: 0, maxAsks: 5 } });
@@ -749,8 +798,10 @@ test("the voice wash is drawn only while dictating or during a live call", () =>
     // The wash is the slab's first child: the positioned content after it
     // paints above it (Composer.css).
     expect(w.firstChild.type).toBe(ComposerAurora);
+    dispatchVoice(ev.toggle());
+    expect(wash().aurora).toBeUndefined();
   } finally {
-    voiceRecording = false;
+    gesture = INITIAL;
     setState({ voiceCall: null });
   }
 });

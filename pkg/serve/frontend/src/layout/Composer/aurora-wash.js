@@ -1,5 +1,5 @@
 // aurora-wash.js — the ambient wash under the composer while the voice is
-// live (dictating or on a call). The DOM and the CSS are ComposerAurora's;
+// live on a call. The DOM and the CSS are ComposerAurora's;
 // this is the part that moves them, kept free of Preact so it can be tested
 // with a fake environment.
 //
@@ -67,6 +67,17 @@ export function startAuroraWash(el, body, { getStream, reduced = false, env = de
     return () => el.classList.remove('is-still');
   }
 
+  return startLevelLoop(el, {
+    getStream, env, attack: ATTACK_S, release: RELEASE_S,
+    paint(level) {
+      body.style.transform = `scaleY(${(0.5 + 0.8 * level).toFixed(3)})`;
+      body.style.opacity = (0.5 + 0.5 * level).toFixed(3);
+    },
+  });
+}
+
+// Both the call wash and dictation ink follow the same live stream lifecycle.
+export function startLevelLoop(el, { getStream, paint, attack, release, env = defaultEnv() }) {
   const { document: doc, requestAnimationFrame: raf, cancelAnimationFrame: caf } = env;
   let frame = 0;
   let lastDraw = -Infinity;
@@ -84,8 +95,6 @@ export function startAuroraWash(el, body, { getStream, reduced = false, env = de
     if (now - lastDraw < FRAME_MS - 2) return;
     const dt = Math.min(0.1, lastTick ? (now - lastTick) / 1000 : FRAME_MS / 1000);
     lastDraw = lastTick = now;
-    // Follow whichever microphone is live now: dictation and a call can
-    // overlap, and either may end first.
     const stream = getStream?.() || null;
     if (stream !== meterStream) {
       meter?.dispose();
@@ -93,14 +102,14 @@ export function startAuroraWash(el, body, { getStream, reduced = false, env = de
       meterStream = stream;
     }
     const target = meter ? meter.read() : 0;
-    const k = 1 - Math.exp(-dt / (target > level ? ATTACK_S : RELEASE_S));
+    const k = 1 - Math.exp(-dt / (target > level ? attack : release));
     level += (target - level) * k;
-    body.style.transform = `scaleY(${(0.5 + 0.8 * level).toFixed(3)})`;
-    body.style.opacity = (0.5 + 0.5 * level).toFixed(3);
+    paint(level, now);
   };
 
   const running = () => frame !== 0;
   const sync = () => {
+    if (stopped) return;
     const visible = onScreen && !doc?.hidden;
     el.classList.toggle('is-paused', !visible);
     if (visible && !running() && raf) {
