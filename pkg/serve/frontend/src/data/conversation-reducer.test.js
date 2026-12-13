@@ -228,6 +228,36 @@ test('ensureTarget tolerates null/partial input', () => {
   expect(Array.isArray(t2.messages)).toBe(true);
 });
 
+test('messageEnd repairs missing subagent deltas without writing prose into a tool', () => {
+  const t = freshTarget();
+  const b = newBuffers();
+  applyNestedEvent(t, b, { type: 'message_start', data: {} });
+  applyNestedEvent(t, b, { type: 'tool_call_start', data: { tool_call_id: 'tc1', tool_name: 'read' } });
+  applyNestedEvent(t, b, { type: 'message_end', data: {
+    msg_id: 'm1', timestamp: 1789000014, provider_source: { kind: 'subscription' }, text: 'Recovered',
+  } });
+
+  expect(t.messages.map(m => m._type || m.role)).toEqual(['tool_start', 'assistant']);
+  expect(t.messages[0].content).toBeUndefined();
+  expect(t.messages[1].content[0].text).toBe('Recovered');
+  expect(t.messages[1]._msg_id).toBe('m1');
+});
+
+test('messageEnd keeps subagent prose on either side of the live tool call', () => {
+  const t = freshTarget();
+  const b = newBuffers();
+  applyNestedEvent(t, b, { type: 'message_start', data: {} });
+  applyNestedEvent(t, b, { type: 'text_delta', data: { delta: 'A' } });
+  applyNestedEvent(t, b, { type: 'tool_call_start', data: { tool_call_id: 'tc1', tool_name: 'read' } });
+  applyNestedEvent(t, b, { type: 'text_delta', data: { delta: 'B' } });
+  applyNestedEvent(t, b, { type: 'message_end', data: {
+    msg_id: 'm1', timestamp: 1789000014, provider_source: { kind: 'subscription' }, text: 'AB',
+  } });
+
+  expect(t.messages.map(m => m._type || m.content[0].text)).toEqual(['A', 'tool_start', 'B']);
+  expect(t.messages.map(m => m._msg_id)).toEqual(['m1', 'm1', 'm1']);
+});
+
 // A hydration that overlaps a turn splices the server's copy of it into the
 // transcript; the message_end closing that same turn then arrives afterwards.
 // Without id-based dedup the turn was rendered twice.

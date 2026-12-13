@@ -185,6 +185,11 @@ export function reduceToolEnd(target, buffers, data, extractNote) {
 // of appending a second copy of it.
 export function reduceMessageEnd(target, buffers, fullText, msgID, timestamp, source) {
   target = ensureTarget(target);
+  // Stamping gives live prose and tools the same ID. Only a pre-existing
+  // assistant row can be the hydrated copy to complete in place.
+  const existingIdx = msgID
+    ? target.messages.findIndex(m => m.role === 'assistant' && m._msg_id === msgID)
+    : -1;
   target.messages = stampMaterializedAssistant(target.messages, timestamp, source, msgID);
   const streamed = target.streamingText || '';
   const materialized = buffers.materializedText || '';
@@ -204,9 +209,6 @@ export function reduceMessageEnd(target, buffers, fullText, msgID, timestamp, so
   // text at a byte budget and flags it truncated, while fullText here is
   // authoritative. So this is an update by identity, not a discard: the single
   // existing row keeps its position and receives the complete live text.
-  const existingIdx = msgID
-    ? target.messages.findIndex(m => m._msg_id === msgID)
-    : -1;
   if (existingIdx >= 0) {
     // With text already materialized by a tool call, assistantText is only the
     // remaining tail of this turn, so the whole row is fullText when we have
