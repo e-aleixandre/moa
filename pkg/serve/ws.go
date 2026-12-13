@@ -1592,14 +1592,14 @@ func historyPageStart(messages []core.AgentMessage, end, start int) int {
 // boundedHistoryRange returns a bounded prefix of messages[:end]. Keep the
 // rest of this branch in view: even the before cursor can split a result run
 // when the newer page (notably a full init) could not fit its assistant.
-func boundedHistoryRange(messages []core.AgentMessage, end int, backward bool) []core.AgentMessage {
+func boundedHistoryRange(messages []core.AgentMessage, end int) []core.AgentMessage {
 	selected := make([]core.AgentMessage, 0, min(end, initHistoryMaxMessages))
 	bytes := 0
 	for _, original := range messages[:min(end, initHistoryMaxMessages)] {
 		msg, size := sanitizeHistoryMessage(original)
-		// Unlike a forward window, a backward page has no next_after cursor.
-		// Stopping at an oversized result would strand every later batch.
-		if backward && msg.Role == "tool_result" && size > initHistoryMaxBytes {
+		// A message that can never fit must not strand later rows or a jump
+		// target. Replace only its body before charging the page budget.
+		if size > initHistoryMaxBytes {
 			msg.Content = []core.Content{core.TextContent("[historic message too large to load on this device]")}
 			size = encodedMessageSize(msg)
 		}

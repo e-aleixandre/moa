@@ -258,12 +258,14 @@ func TestHistoryOmittedToolResultsAcrossInitAndBranch(t *testing.T) {
 	}
 }
 
-func TestHistoryWindowOversizedResult(t *testing.T) {
+func TestHistoryWindowAggregateResultLimit(t *testing.T) {
 	call := historyMessage("assistant", "call")
 	call.Content = []core.Content{core.ToolCallContent("a", "read", nil), core.ToolCallContent("b", "read", nil)}
+	// Each message fits individually, but their sum forces a page break.
+	call.Content = append(call.Content, core.TextContent(strings.Repeat("x", historyContentMaxBytes)))
 	large := historyMessage("tool_result", "result")
 	large.ToolCallID = "a"
-	for range 17 {
+	for range 15 {
 		large.Content = append(large.Content, core.TextContent(strings.Repeat("x", historyContentMaxBytes)))
 	}
 	other := historyMessage("tool_result", "other")
@@ -281,7 +283,7 @@ func TestHistoryWindowOversizedResult(t *testing.T) {
 		}
 		next, ok := historyAfter(messages, page.NextAfter, 1)
 		if !ok || next.NextAfter != "result" || next.Messages[0].ToolCallID != "a" || encodedHistorySize(next.Messages) > initHistoryMaxBytes {
-			t.Fatal("oversized result lost cursor or identity")
+			t.Fatal("paged result lost cursor or identity")
 		}
 	}
 }
@@ -347,5 +349,50 @@ func TestHistoryBeforeOversizedResultKeepsNextBatch(t *testing.T) {
 	}
 	if page[3].Content[0].Text != "result-b" || encodedHistorySize(page) > initHistoryMaxBytes {
 		t.Fatal("expected the intact second result in a bounded page")
+	}
+}
+
+func TestHistoryBeforeOversizedAssistantKeepsNextBatch(t *testing.T) {
+	large := historyMessage("assistant", "large")
+	for range 17 {
+		large.Content = append(large.Content, core.TextContent(strings.Repeat("x", historyContentMaxBytes)))
+	}
+	batch := historyMessage("assistant", "batch-b")
+	batch.Content = []core.Content{core.ToolCallContent("b", "read", nil)}
+	result := historyMessage("tool_result", "result-b")
+	result.ToolCallID = "b"
+	messages := []core.AgentMessage{large, batch, result, historyMessage("user", "anchor")}
+
+	page, before, more, ok := historyPage(messages, "anchor", 3)
+	if !ok || len(page) != 3 || before != "" || more {
+		t.Fatalf("before anchor: len=%d next_before=%q has_more=%v ok=%v", len(page), before, more, ok)
+	}
+	if page[0].Role != "assistant" || page[0].MsgID != "large" || len(page[0].Content) != 1 || page[0].Content[0].Text != "[historic message too large to load on this device]" {
+		t.Fatal("oversized assistant lost its marker or identity")
+	}
+	if page[1].MsgID != "batch-b" || page[2].MsgID != "result-b" || encodedHistorySize(page) > initHistoryMaxBytes {
+		t.Fatal("expected the intact second batch in a bounded page")
+	}
+}
+
+func TestHistoryAroundResultAfterOversizedSibling(t *testing.T) {
+	batch := historyMessage("assistant", "batch")
+	batch.Content = []core.Content{core.ToolCallContent("a", "read", nil), core.ToolCallContent("b", "read", nil)}
+	large := historyMessage("tool_result", "result-a")
+	large.ToolCallID, large.IsError = "a", true
+	for range 17 {
+		large.Content = append(large.Content, core.TextContent(strings.Repeat("x", historyContentMaxBytes)))
+	}
+	result := historyMessage("tool_result", "result-b")
+	result.ToolCallID = "b"
+	messages := []core.AgentMessage{batch, large, result}
+
+	page, ok := historyAround(messages, "result-b", 1)
+	if !ok || len(page.Messages) != 3 || page.Messages[2].MsgID != "result-b" || page.HasNewer {
+		t.Fatalf("around result-b: len=%d next_after=%q has_newer=%v ok=%v", len(page.Messages), page.NextAfter, page.HasNewer, ok)
+	}
+	marker := page.Messages[1]
+	if marker.MsgID != "result-a" || marker.ToolCallID != "a" || !marker.IsError || len(marker.Content) != 1 || marker.Content[0].Text != "[historic message too large to load on this device]" {
+		t.Fatal("oversized sibling lost its marker, identity or error status")
 	}
 }
