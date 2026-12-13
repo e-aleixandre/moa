@@ -327,3 +327,33 @@ test('foregrounding gives a long interruption another bounded chance to resume',
   h.stop();
   h.meter.dispose();
 });
+
+test('visible dictation resumes when a long WebKit interruption ends in suspended', () => {
+  const h = dictate(.12);
+  const [ctx] = h.contexts;
+  h.advance(0);
+  ctx.state = 'interrupted';
+  for (let t = 40; t <= 4000; t += 40) h.advance(t);
+  expect(ctx.resumes).toBe(4); // tap and all three retries
+  expect(hasInk(h.path)).toBe(false);
+  ctx.state = 'suspended';
+  ctx.resume = () => { ctx.resumes++; ctx.state = 'running'; };
+  for (let t = 4040; t <= 10000; t += 40) h.advance(t);
+  expect(ctx.resumes).toBe(5);
+  expect(h.env.document.hidden).toBe(false);
+  expect(hasInk(h.path)).toBe(true);
+  h.stop();
+  h.meter.dispose();
+});
+
+test('oscillating between interrupted and suspended cannot keep rearming retries', () => {
+  const h = dictate(.12);
+  const [ctx] = h.contexts;
+  for (let t = 0; t <= 24000; t += 40) {
+    ctx.state = Math.floor(t / 4000) % 2 ? 'suspended' : 'interrupted';
+    h.advance(t);
+  }
+  expect(ctx.resumes).toBe(7); // tap plus at most two batches of three
+  h.stop();
+  h.meter.dispose();
+});

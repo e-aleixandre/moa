@@ -58,15 +58,27 @@ export function createLevelMeter(stream, ctx) {
     silent.connect(ctx.destination);
     const buf = new Float32Array(analyser.fftSize);
     let retries = 0, retryAt = 0;
+    let previousState, rearmed = false;
     function resetRetries() {
+      previousState = undefined;
+      rearmed = false;
       retries = 0;
       retryAt = 0;
     }
     return {
       resetRetries,
       read(now) {
-        if (ctx.state !== 'running') {
-          if (ctx.state !== 'closed' && retries < 3 && now >= retryAt) {
+        const state = ctx.state;
+        if (state !== 'running') {
+          // WebKit can end an interruption in suspended without hiding the page.
+          // Allow one more batch, not an endless loop if the states oscillate.
+          if (!rearmed && previousState === 'interrupted' && state === 'suspended') {
+            rearmed = true;
+            retries = 0;
+            retryAt = 0;
+          }
+          previousState = state;
+          if (state !== 'closed' && retries < 3 && now >= retryAt) {
             resume(ctx);
             retries++;
             retryAt = now + 500 * retries;
