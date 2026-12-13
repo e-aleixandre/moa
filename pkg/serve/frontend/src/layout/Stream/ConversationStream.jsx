@@ -272,6 +272,8 @@ function StreamBlock({ reactionPills, reactionButton, block, onOpenSubagent, ses
           // The waypoint's own rewind mark, offered only when the block carries
           // the message id the branch API needs (see stream-model.js).
           onRewind={rewind && block.msgId ? () => rewind.to(block.msgId, { edit: rewindEditable }) : undefined}
+          rewindOpen={!!block.msgId && rewind?.confirmId === block.msgId}
+          onRewindOpenChange={rewind && ((open) => rewind.request(open ? block.msgId : null))}
           rewindEdit={rewindEditable}
           rewindMidTurn={!!block.midTurn}
           onOpenTimeline={rewind?.openTimeline}
@@ -490,7 +492,13 @@ export function ConversationStream({
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
   const sessionId = session?.id;
+  // The foot and the long-press menu open the same waypoint confirmation.
+  const [confirmId, requestRewind] = useState(null);
+  useEffect(() => { requestRewind(null); }, [sessionId, rewind?.disabled]);
+  const waypointRewind = rewind && { ...rewind, confirmId, request: requestRewind };
   const bubbles = useBubbleActions({
+    onRewind: rewind ? requestRewind : undefined,
+    rewindDisabled: rewind?.disabled,
     frameRef,
     sessionId,
     reactions: session?.reactions,
@@ -547,7 +555,8 @@ export function ConversationStream({
               <StreamBlock
                 reactionPills={bubble && <ReactionPills reactions={session?.reactions} ids={bubble.ids} />}
                 reactionButton={bubble && <BubbleMoreButton onOpen={bubbles.openFromButton} />}
-                block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id} rewind={rewind}
+                block={block} onOpenSubagent={onOpenSubagent} sessionId={session?.id}
+                rewind={waypointRewind}
                 waypointAccent={waypointAccent} visibleDone={visibleDone} onExpandBlock={placeOpenedBlock} quotable={quotable}
                 divider={divider?.insideBlockId === block.id ? { msgId: divider.beforeProseMsgId, node: dividerNode } : null}
               />

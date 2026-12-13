@@ -95,3 +95,13 @@ test("peach is no longer part of the user message's own chrome", () => {
   const ownChrome = css.slice(0, css.indexOf("/* the preview reference"));
   expect(ownChrome).not.toMatch(/var\(--peach\)/);
 });
+
+test("the cell alone clips the attachment skirt at both densities", () => {
+  expect(css).toMatch(/\.zl-user\.has-skirt \.zl-user-cell\s*\{[^}]*overflow: hidden;[^}]*padding-bottom: 0;/);
+  expect(css).toContain("padding: 11px var(--cell-inset)");
+  expect(css).toContain(".is-dense .zl-user-cell { --cell-inset: 12px;");
+  const skirt = css.match(/\.zl-user \.wp-attachments\s*\{([^}]*)\}/)[1];
+  expect(skirt).toContain("calc(-1 * var(--cell-inset))");
+  expect(skirt).toContain("border-radius: 0;");
+  expect(skirt).toContain("box-shadow: none;");
+});

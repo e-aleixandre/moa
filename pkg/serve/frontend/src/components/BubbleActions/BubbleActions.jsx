@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "preact/hooks";
-import { Reply, Copy, TextSelect, SmilePlus, Check } from "lucide-preact";
+import { Reply, Copy, TextSelect, SmilePlus, Check, RotateCcw } from "lucide-preact";
 import { createBubbleGesture, pullOffset, groupReactions, QUICK_REACTIONS, SWIPE_COMMIT } from "../../data/bubble-gesture.js";
 import { sendReaction } from "../../data/reactions.js";
 import { copyToClipboard } from "../../data/util/format.js";
@@ -9,7 +9,7 @@ import "./BubbleActions.css";
 
 // BubbleActions — what a finger (or the mouse) can do with one bubble:
 //   swipe right        reply (quote it, as the foot's quote mark does)
-//   long press         a light menu: quick reactions, Reply, Copy, Select text
+//   long press         a light menu: quick reactions, Reply, Copy, Select text, Rewind
 //   hover button       the same menu on a desktop
 //   Select text        native selection of that one bubble, then the existing
 //                      "Quote selection"; Done or a tap outside ends it.
@@ -52,16 +52,17 @@ export function BubbleMoreButton({ onOpen }) {
     <button
       type="button"
       class="ba-more"
-      aria-label="React or reply to this message"
-      title="React"
+      aria-label="Message actions"
+      aria-haspopup="menu"
+      title="Message actions"
       onClick={(e) => onOpen(e.currentTarget.closest("[data-bubble]"), e.currentTarget.getBoundingClientRect())}
     >
-      <SmilePlus size={14} aria-hidden="true" />
+      <SmilePlus size={14} strokeWidth={1.75} aria-hidden="true" />
     </button>
   );
 }
 
-export function MenuActions({ mine, onReact, onReply, onCopy, onSelect }) {
+export function MenuActions({ mine, onReact, onReply, onCopy, onSelect, onRewind, rewindDisabled }) {
   return (
     <>
         <div class="ba-react-row" role="group" aria-label="React">
@@ -75,12 +76,17 @@ export function MenuActions({ mine, onReact, onReply, onCopy, onSelect }) {
           <button type="button" role="menuitem" class="ba-act" onClick={onReply}><Reply size={16} aria-hidden="true" />Reply</button>
           <button type="button" role="menuitem" class="ba-act" onClick={onCopy}><Copy size={16} aria-hidden="true" />Copy</button>
           <button type="button" role="menuitem" class="ba-act" onClick={onSelect}><TextSelect size={16} aria-hidden="true" />Select text</button>
+          {onRewind && (
+            <button type="button" role="menuitem" class="ba-act" disabled={rewindDisabled} onClick={onRewind}>
+              <RotateCcw size={16} aria-hidden="true" />Rewind
+            </button>
+          )}
         </div>
     </>
   );
 }
 
-function BubbleMenu({ menu, mine, onReact, onReply, onCopy, onSelect, onClose }) {
+function BubbleMenu({ menu, mine, onReact, onReply, onCopy, onSelect, onRewind, rewindDisabled, onClose }) {
   const ref = useRef(null);
   useLayoutEffect(() => {
     ref.current?.querySelector("button")?.focus({ preventScroll: true });
@@ -96,9 +102,10 @@ function BubbleMenu({ menu, mine, onReact, onReply, onCopy, onSelect, onClose })
   const row = menu.anchor.getBoundingClientRect();
   const rect = cell ? cell.getBoundingClientRect() : row;
   // Leave the footer that opened the desktop menu clear of its first button.
-  const y = row.bottom + MENU_H + 24 <= vh ? row.bottom + 16
-    : row.top > MENU_H + 24 ? row.top - MENU_H - 16 : menu.y + 10;
-  const top = Math.max(8, Math.min(vh - MENU_H - 8, y));
+  const height = MENU_H + (onRewind ? 44 : 0);
+  const y = row.bottom + height + 24 <= vh ? row.bottom + 16
+    : row.top > height + 24 ? row.top - height - 16 : menu.y + 10;
+  const top = Math.max(8, Math.min(vh - height - 8, y));
   return (
     <>
       <div class="ba-scrim" onPointerDown={(e) => { e.preventDefault(); onClose(); }} onContextMenu={(e) => e.preventDefault()}>
@@ -108,7 +115,7 @@ function BubbleMenu({ menu, mine, onReact, onReply, onCopy, onSelect, onClose })
         }} />
       </div>
       <div class="ba-menu" ref={ref} style={{ "--ba-left": `${left}px`, "--ba-top": `${top}px` }} role="menu" aria-label="Message actions">
-        <MenuActions {...{ mine, onReact, onReply, onCopy, onSelect }} />
+        <MenuActions {...{ mine, onReact, onReply, onCopy, onSelect, onRewind, rewindDisabled }} />
       </div>
     </>
   );
@@ -119,13 +126,15 @@ function BubbleMenu({ menu, mine, onReact, onReply, onCopy, onSelect, onClose })
 // selection quote to call once it has quoted.
 //   targetFor(anchorId) → { msgId, kind, getText(), author, time } | null
 //   quote(target)       → adds the quote (Reply)
-export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, quote, enabled = true }) {
+export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, quote, onRewind, rewindDisabled, enabled = true }) {
   const [menu, setMenu] = useState(null);
   const [selecting, setSelecting] = useState(null);
   const live = useRef({});
   live.current = { targetFor, quote, sessionId, reactions };
 
+  const heldClick = useRef(null);
   const closeMenu = useCallback(() => {
+    heldClick.current = null;
     setMenu((m) => {
       if (m) m.anchor?.classList.remove("ba-held");
       return null;
@@ -159,7 +168,6 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
     let icon = null;
     let armed = false;
     let last = { x: 0, y: 0 };
-    let eatClick = 0;
 
     const release = (commit) => {
       const a = anchor;
@@ -186,7 +194,7 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
       onLongPress: () => {
         if (!anchor) return;
         tap("impact");
-        eatClick = Date.now();
+        heldClick.current = anchor;
         window.getSelection()?.removeAllRanges();
         openAt(anchor, last.x, last.y);
       },
@@ -216,13 +224,17 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
 
     const onStart = (e) => {
       gesture.cancel();
+      heldClick.current = null;
       anchor = null;
       if (e.touches.length !== 1) return gesture.cancel();
       const el = e.target instanceof Element ? e.target : null;
       const a = el?.closest("[data-bubble]");
       // Leave both the native press and subsequent handle drags to WebKit.
       if (!a || !frame.contains(a) || a.classList.contains("is-select-target")) return;
-      if (!el.closest(BUBBLE_BODY) || el.closest(INTERACTIVE) || scrollsSideways(el, a)) return gesture.cancel();
+      // An attachment or folded message can be the entire cell. Keep a tap
+      // for its button, but let a hold reach the message actions too.
+      if (!el.closest(BUBBLE_BODY) || scrollsSideways(el, a)) return gesture.cancel();
+      if (el.closest(INTERACTIVE) && !el.closest(".skirt-row, .zl-user-disc, .qt-msg")) return gesture.cancel();
       anchor = a;
       const t = e.touches[0];
       last = { x: t.clientX, y: t.clientY };
@@ -237,11 +249,14 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
     };
     const onEnd = () => { gesture.end(); };
     const onCancel = () => { gesture.cancel(); };
-    // The long press must not also click what is under the finger on release,
-    // nor raise the system's own menu.
+    // A hold can synthesize a click on release. It belongs to that bubble
+    // only, and never survives dismissal or the start of another touch.
     const onClickCapture = (e) => {
       if (e.target.closest?.(".is-select-target")) return;
-      if (e.target.closest?.("[data-bubble]") && eatClick && Date.now() - eatClick < 600) { e.preventDefault(); e.stopPropagation(); eatClick = 0; }
+      if (!heldClick.current || e.target.closest?.("[data-bubble]") !== heldClick.current) return;
+      heldClick.current = null;
+      e.preventDefault();
+      e.stopPropagation();
     };
     // selectstart can originate on a text node or the enclosing scroller.
     const blockNativeSelection = (e) => {
@@ -315,6 +330,11 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
           mine={mine}
           onClose={closeMenu}
           onReact={(emoji) => { closeMenu(); sendReaction(sessionId, menu.target.msgId, emoji); }}
+          rewindDisabled={rewindDisabled}
+          onRewind={menu.target.kind === "waypoint" && onRewind ? () => {
+            closeMenu();
+            onRewind(menu.target.msgId);
+          } : undefined}
           onReply={() => { const t = menu.target; closeMenu(); quote(t); }}
           onCopy={() => {
             const t = menu.target;

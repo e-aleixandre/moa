@@ -1,5 +1,5 @@
 import { useRef, useState, useLayoutEffect } from "preact/hooks";
-import { Rewind as RewindIcon, ChevronRight, Quote as QuoteIcon } from "lucide-preact";
+import { RotateCcw, ChevronRight, Reply } from "lucide-preact";
 import { sanitizeHtml } from "../../util/sanitize.js";
 import { clockHHMM, clockFull } from "../../data/util/clock.js";
 import { Sheet } from "../Sheet/Sheet.jsx";
@@ -99,7 +99,7 @@ export function RewindConfirm({ open, preview, edit, midTurn, onConfirm, onOpenT
         </p>
         <div class="wp-rewind-acts">
           <button type="button" class="wp-rewind-go" onClick={onConfirm}>
-            <RewindIcon size={13} aria-hidden="true" /> {edit ? "Rewind and edit" : "Rewind here"}
+            <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" /> {edit ? "Rewind and edit" : "Rewind here"}
           </button>
           <button type="button" class="wp-rewind-cancel" onClick={onClose}>
             Cancel
@@ -141,6 +141,8 @@ export function UserWaypoint({
   reactionButton,
   reactionPills,
   quotes,
+  rewindOpen,
+  onRewindOpenChange,
   // Rewinding this message returns it to the composer (your own messages), and
   // whether it was sent mid-turn (so the way back also drops unfinished work).
   rewindEdit = false,
@@ -163,7 +165,8 @@ export function UserWaypoint({
   ...rest
 }) {
   const [openAttachment, setOpenAttachment] = useState(null);
-  const [confirmRewind, setConfirmRewind] = useState(false);
+  const [localRewind, setLocalRewind] = useState(false);
+  const setConfirmRewind = onRewindOpenChange ?? setLocalRewind;
   const [open, setOpen] = useState(false);
   const discRef = useRef(null);
   const folded = collapsible && !open;
@@ -237,20 +240,20 @@ export function UserWaypoint({
               {reactionButton}
               {onQuote && (
                 <button type="button" class="wp-rewind" onClick={onQuote} aria-label="Quote this message" title="Quote">
-                  <QuoteIcon size={14} aria-hidden="true" />
+                  <Reply size={14} strokeWidth={1.75} aria-hidden="true" />
                 </button>
               )}
               {onRewind && (
-              <button
-                type="button"
-                class="wp-rewind"
-                disabled={rewindDisabled}
-                onClick={() => setConfirmRewind(true)}
-                aria-label="Rewind the conversation to this message"
-                title="Rewind here"
-              >
-                <RewindIcon size={14} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  class="wp-rewind"
+                  disabled={rewindDisabled}
+                  onClick={() => setConfirmRewind(true)}
+                  aria-label="Rewind the conversation to this message"
+                  title="Rewind here"
+                >
+                  <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
+                </button>
               )}
             </span>
           )}
@@ -266,7 +269,7 @@ export function UserWaypoint({
       {/* Rendered unconditionally, `open` carrying the state: see ImageLightbox.
           A conditional mount removes the sheet before it can leave. */}
       <RewindConfirm
-          open={confirmRewind}
+          open={(rewindOpen ?? localRewind) && !rewindDisabled}
           preview={rewindPreview}
           edit={rewindEdit}
           midTurn={rewindMidTurn}

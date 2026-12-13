@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { Copy as CopyIcon, Check as CheckIcon, Quote as QuoteIcon } from "lucide-preact";
+import { Copy as CopyIcon, Check as CheckIcon, Reply } from "lucide-preact";
 import { clockHHMM } from "../../data/util/clock.js";
 import { copyToClipboard } from "../../data/util/format.js";
 import "./TurnFoot.css";
@@ -46,7 +46,7 @@ export function TurnFoot({ time, text = "", reactionButton, reactionPills, onQuo
         <span class="zl-foot-acts">
           {onQuote && (
             <button type="button" class="zl-foot-act" aria-label="Quote this response" title="Quote" onClick={onQuote}>
-              <QuoteIcon aria-hidden="true" />
+              <Reply size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
           <button
@@ -60,7 +60,7 @@ export function TurnFoot({ time, text = "", reactionButton, reactionPills, onQuo
               setTimeout(() => setDone(false), 1400);
             })}
           >
-            {done ? <CheckIcon aria-hidden="true" /> : <CopyIcon aria-hidden="true" />}
+            {done ? <CheckIcon size={14} strokeWidth={1.75} aria-hidden="true" /> : <CopyIcon size={14} strokeWidth={1.75} aria-hidden="true" />}
           </button>
           {reactionButton}
         </span>

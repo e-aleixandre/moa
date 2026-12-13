@@ -83,7 +83,8 @@
   justify-self: end;
   max-width: 100%;
   min-width: 0;
-  padding: 11px 15px;
+  --cell-inset: 15px;
+  padding: 11px var(--cell-inset);
   border-radius: 16px 16px 6px 16px;
   background: color-mix(in srgb, var(--zl-accent) 9%, var(--zl-raised));
   box-shadow: var(--zl-rim);
@@ -173,12 +174,12 @@
   font-size: var(--zl-fs-body);
   line-height: 1.55;
 }
-.zl-transcript.is-dense .zl-user-cell { padding: 8px 12px; }
+.zl-transcript.is-dense .zl-user-cell { --cell-inset: 12px; padding-block: 8px; }
 
 /* Mirror TurnFoot: the actions sit to the left of the right-aligned hour. */
 .zl-user-rail {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   height: 20px;
   align-items: center;
   transition: opacity var(--duration) var(--ease);
@@ -218,8 +219,11 @@
   .zl-user:hover .zl-user-rail,
   .zl-user:focus-within .zl-user-sep,
   .zl-user:focus-within .zl-user-rail { opacity: 1; }
+  .zl-user-sep { margin-inline: -2px 2px; }
   .zl-user:hover .zl-user-hhmm,
-  .zl-user:focus-within .zl-user-hhmm { color: var(--zl-t3); }
+  .zl-user:focus-within .zl-user-hhmm,
+  .zl-user .wp-rewind { color: var(--zl-t3); }
+  .zl-user .wp-rewind::before { inset: -2px; }
   .zl-user .wp-rewind:hover:not(:disabled) {
     color: var(--zl-t1);
     background: var(--zl-hi);
@@ -365,19 +369,27 @@
   overflow: hidden;
 }
 
-/* Inside a message the skirt is the cell's own foot, not a box within it: it
-   bleeds through the cell's side padding, takes the place of its bottom
-   padding and closes the cell's bottom corners. A hairline, not a rim,
-   separates it from the words. The negative margins track the cell padding
-   (14px, 12px dense). */
-.zl-user.has-skirt .zl-user-cell { padding-bottom: 0; }
+/* Only the cell clips the skirt: a second rounded edge leaves a sliver of
+   the cell showing through at the asymmetric corners. */
+.zl-user.has-skirt .zl-user-cell {
+  overflow: hidden;
+  padding-bottom: 0;
+}
 .zl-user .wp-attachments {
-  margin: 10px -14px 0;
+  margin: 10px calc(-1 * var(--cell-inset)) 0;
   border-top: 1px solid var(--zl-line);
-  border-radius: 0 0 var(--zl-r-md) var(--zl-r-md);
+  border-radius: 0;
   box-shadow: none;
 }
-.zl-transcript.is-dense .zl-user .wp-attachments { margin: 8px -12px 0; }
+.zl-transcript.is-dense .zl-user .wp-attachments { margin-top: 8px; }
+/* With no caption the attachment fills the top corners too. */
+.zl-user.has-skirt .zl-user-cell:has(> .zl-user-body:empty:first-child) {
+  padding-top: 0;
+}
+.zl-user .zl-user-body:empty:first-child + .wp-attachments {
+  margin-top: 0;
+  border-top: 0;
+}
 
 .skirt-head {
   display: flex;

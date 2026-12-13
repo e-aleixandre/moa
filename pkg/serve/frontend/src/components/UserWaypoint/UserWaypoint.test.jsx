@@ -34,7 +34,8 @@ mock.module("preact/hooks", () => ({
   useImperativeHandle() {},
 }));
 
-const { UserWaypoint } = await import("./UserWaypoint.jsx");
+const { Reply, RotateCcw } = await import("lucide-preact");
+const { UserWaypoint, RewindConfirm } = await import("./UserWaypoint.jsx");
 const {
   WaypointAttachments,
   AttachmentRow,
@@ -363,4 +364,26 @@ test("a message that is not folded keeps the markup it always had", () => {
 test("the fold borrows the transcript's disclosure grammar", () => {
   expect(css).toMatch(/\.zl-user-disc\[aria-expanded="true"\] \.zl-user-chev/);
   expect(css).toMatch(/prefers-reduced-motion[\s\S]*\.zl-user-chev \{ transition: none; \}/);
+});
+
+test("Rewind from the user foot or menu goes through the same confirmation, never while busy", () => {
+  const onRewind = mock(() => {});
+  const onRewindOpenChange = mock(() => {});
+  const draw = (rewindOpen, rewindDisabled) => UserWaypoint({ onRewind, onRewindOpenChange, rewindOpen, rewindDisabled, onQuote() {} });
+  const buttons = node => byClass(node, "zl-user-rail").props.children.filter(Boolean);
+  const confirmation = node => descendants(node).find(v => v.type === RewindConfirm).props;
+  const [reply, rewind] = buttons(draw(false, false));
+  expect(reply.props.children.type).toBe(Reply);
+  expect(rewind.props.children.type).toBe(RotateCcw);
+  for (const button of [reply, rewind]) expect(button.props.children.props).toMatchObject({ size: 14, strokeWidth: 1.75 });
+  rewind.props.onClick();
+  expect(onRewindOpenChange).toHaveBeenCalledWith(true);
+  expect(onRewind).not.toHaveBeenCalled();
+  const busy = draw(true, true);
+  expect(buttons(busy)[1].props.disabled).toBe(true);
+  expect(confirmation(busy).open).toBe(false);
+  const dialog = confirmation(draw(true, false));
+  expect(dialog.open).toBe(true);
+  dialog.onConfirm();
+  expect(onRewind).toHaveBeenCalledTimes(1);
 });

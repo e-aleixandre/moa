@@ -52,7 +52,7 @@
 .zl-foot-acts {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   transition: opacity var(--motion-hover) var(--motion-ease);
 }
 /* Touch: 44px halos (20px + 12px each side) sit 24px apart so they never overlap. */
@@ -97,10 +97,12 @@
   .zl-turn:hover .zl-foot-sep,
   .zl-turn:hover .zl-foot-acts,
   .zl-turn:focus-within .zl-foot-sep,
-  .zl-turn:focus-within .zl-foot-acts,
-  .zl-foot-acts:has(.is-done) { opacity: 1; }
+  .zl-turn:focus-within .zl-foot-acts { opacity: 1; }
   .zl-turn:hover .zl-foot-time,
-  .zl-turn:focus-within .zl-foot-time { color: var(--zl-t3); }
+  .zl-turn:focus-within .zl-foot-time,
+  .zl-foot-act { color: var(--zl-t3); }
+  .zl-foot-sep { margin-inline: 2px -2px; }
+  .zl-foot-act::before { inset: -2px; }
   .zl-foot-act:hover { color: var(--zl-t1); background: var(--zl-hi); }
 }
 

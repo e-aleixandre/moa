@@ -74,7 +74,7 @@ test("the long-press menu offers the five reactions, Reply, Copy and native sele
     onReply: () => actions.push("reply"), onCopy: () => actions.push("copy"), onSelect: () => actions.push("select"),
   }).props.children;
   expect(texts(rows)).toEqual(["Reply", "Copy", "Select text"]);
-  for (const b of [...quick.props.children, ...rows.props.children]) b.props.onClick();
+  for (const b of [...quick.props.children, ...rows.props.children.filter(Boolean)]) b.props.onClick();
   expect(actions).toEqual(["👍", "✅", "❤️", "👀", "👎", "reply", "copy", "select"]);
 });
 
@@ -101,3 +101,10 @@ for (const state of ["ba-held", "is-select-target"]) {
     }
   });
 }
+
+test("touch hides only gesture-backed foot actions, not the timestamp or keyboard access", () => {
+  const touchFoot = css.split("@media (pointer: coarse), (hover: none)")[1].split("\n}")[0];
+  expect(touchFoot).toContain("[data-bubble] :is(.zl-user-sep, .zl-foot-sep) { display: none; }");
+  expect(touchFoot).toMatch(/\[data-bubble\] :is\(\.zl-user-rail, \.zl-foot-acts\):not\(:focus-within\)[^}]*clip-path: inset\(50%\)/);
+  expect(touchFoot).not.toMatch(/zl-foot-time|zl-user-hhmm|ba-pills/);
+});

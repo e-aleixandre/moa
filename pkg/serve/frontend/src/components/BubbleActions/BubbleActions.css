@@ -75,8 +75,8 @@
   display: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-full);
@@ -93,6 +93,18 @@
   .ba-more:hover { color: var(--zl-t1); }
 }
 .ba-more:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-offset); }
+
+/* Only remove redundant controls where the gesture menu is available.
+   Read-only transcripts without bubbles still need their copy button. */
+@media (pointer: coarse), (hover: none) {
+  [data-bubble] :is(.zl-user-sep, .zl-foot-sep) { display: none; }
+  /* Keep the actions reachable by screen readers and external keyboards. */
+  [data-bubble] :is(.zl-user-rail, .zl-foot-acts):not(:focus-within) {
+    position: absolute;
+    clip-path: inset(50%);
+    pointer-events: none;
+  }
+}
 
 /* --- the menu --- */
 
@@ -154,9 +166,10 @@
   -webkit-tap-highlight-color: transparent;
 }
 .ba-act .lucide { color: var(--zl-t2); flex: none; }
-.ba-act:active { background: var(--zl-line); }
+.ba-act:disabled { opacity: 0.35; cursor: default; }
+.ba-act:active:not(:disabled) { background: var(--zl-line); }
 @media (hover: hover) {
-  .ba-act:hover, .ba-react:hover { background: var(--zl-line); }
+  .ba-act:hover:not(:disabled), .ba-react:hover { background: var(--zl-line); }
 }
 .ba-react:focus-visible, .ba-act:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: -2px; }
 
@@ -199,6 +212,16 @@
   .ba-react { font-size: 24px; }
   .ba-acts { flex-direction: row; border-radius: var(--zl-r-xl); }
   .ba-act { flex: auto; justify-content: center; padding-inline: 4px; gap: 6px; border-radius: var(--radius-full); }
+  /* Four side-by-side labels would wrap on a phone. */
+  .ba-acts:has(> .ba-act:nth-child(4)) .ba-act {
+    flex: 1;
+    flex-direction: column;
+    min-height: 56px;
+    padding-inline: 0;
+    gap: 4px;
+    font-size: var(--zl-fs-meta);
+    border-radius: var(--zl-r-md);
+  }
 }
 
 /* --- selection mode --- */

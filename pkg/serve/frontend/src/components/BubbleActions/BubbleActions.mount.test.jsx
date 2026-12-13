@@ -5,6 +5,13 @@ import { installMiniDom } from "../../testing/mini-dom.js";
 import { store, setState } from "../../data/store.js";
 import { LONG_PRESS_MS } from "../../data/bubble-gesture.js";
 
+function captureClick(frame, target) {
+  const click = new Event("click", { cancelable: true });
+  Object.defineProperty(click, "target", { value: target });
+  frame.listeners.click[0](click);
+  return click;
+}
+
 async function withBubble(run) {
   // Other suites stub the hooks module. Mount the actual gesture and menu.
   const found = { ...(await import("preact/hooks")) };
@@ -59,8 +66,11 @@ async function withBubble(run) {
     const frameRef = { current: frame };
     const quote = mock(() => {});
     let actions;
-    function Host() {
-      actions = useBubbleActions({ frameRef, sessionId, quote, targetFor: () => ({ ids: ["answer"] }) });
+    const rewind = mock(() => {});
+    function Host({ busy }) {
+      actions = useBubbleActions({ frameRef, sessionId, quote, onRewind: rewind, rewindDisabled: busy,
+        targetFor: () => ({ ids: ["answer"], kind: bubble.dataset.bubble === "user" ? "waypoint" : "document", msgId: "m1" }),
+      });
       return [h(SelectionQuote, { key: actions.selecting, frameRef, sessionId, phone: coarse, onQuoted: actions.endSelect }), actions.overlay];
     }
     act(() => render(h(Host), root));
@@ -73,6 +83,7 @@ async function withBubble(run) {
     }
     await run({
       root, frame, bubble, prose, classes, actions, blocked, quote, sessionId,
+      rewind, setBusy: busy => act(() => render(h(Host, { busy }), root)),
       selected: () => selected, useMouse: () => { coarse = false; },
       outside: () => listeners.pointerdown({ target: frame }),
       selectPhrase(text) {
@@ -107,11 +118,12 @@ test("long press owns selection until Select text; Done restores the guard", () 
       frame.listeners.touchend[0]();
     });
     expect(root.byClass("ba-menu")).toHaveLength(1);
+    expect(root.byClass("ba-act").map(b => b.textContent)).not.toContain("Rewind");
     expect(selected()).toBeNull();
     act(() => root.byClass("ba-act").find(b => b.textContent === "Select text").dispatch("click"));
     expect(selected()).toBeNull();
     expect(root.byClass("qt-pill")).toHaveLength(0);
-    // A quick first tap still falls inside the long press's ghost-click window.
+    // The hold must not suppress a click in native selection mode.
     const preventDefault = mock(() => {});
     frame.listeners.click[0]({ target: prose, preventDefault, stopPropagation() {} });
     expect(preventDefault).not.toHaveBeenCalled();
@@ -203,4 +215,45 @@ test("Quote selection takes just the chosen words on touch and leaves selection 
     expect(classes.has("is-select-target")).toBe(false);
     expect(root.byClass("ba-done")).toHaveLength(0);
     expect(root.byClass("qt-pill")).toHaveLength(0);
+  }));
+
+test("holding a user attachment offers Rewind, tracking busy changes until it opens confirmation", () =>
+  withBubble(async ({ root, frame, bubble, prose, classes, rewind, setBusy }) => {
+    bubble.dataset.bubble = "user";
+    bubble.querySelector = () => null;
+    const closest = prose.closest;
+    prose.closest = s => s.includes(".skirt-row") || s.includes("button") ? prose : closest(s);
+    await act(async () => {
+      frame.listeners.touchstart[0]({ target: prose, touches: [{ clientX: 120, clientY: 210 }] });
+      await Bun.sleep(LONG_PRESS_MS + 10);
+      frame.listeners.touchend[0]();
+    });
+    expect(captureClick(frame, prose).defaultPrevented).toBe(true);
+    const item = () => root.byClass("ba-act").find(b => b.textContent === "Rewind");
+    expect(item()).toBeDefined();
+    setBusy(true);
+    expect(item().getAttribute("disabled")).not.toBeNull();
+    setBusy(false);
+    expect(item().getAttribute("disabled")).toBeNull();
+    act(() => item().dispatch("click"));
+    expect(rewind.mock.calls).toEqual([["m1"]]);
+    expect(classes.has("ba-held")).toBe(false);
+    expect(root.byClass("ba-menu")).toHaveLength(0);
+  }));
+
+test("dismissing a hold on A never swallows the first tap on B's attachment", () =>
+  withBubble(async ({ root, frame, prose }) => {
+    await act(async () => {
+      frame.listeners.touchstart[0]({ target: prose, touches: [{ clientX: 100, clientY: 120 }] });
+      await Bun.sleep(LONG_PRESS_MS + 10);
+      frame.listeners.touchend[0]();
+    });
+    // No synthetic click on release. Dismiss and tap again immediately.
+    act(() => root.byClass("ba-scrim")[0].dispatch("pointerdown"));
+    expect(root.byClass("ba-menu")).toHaveLength(0);
+    const otherBubble = document.createElement("div");
+    const link = document.createElement("a");
+    link.closest = selector => selector === "[data-bubble]" ? otherBubble : null;
+    expect(captureClick(frame, link).defaultPrevented).toBe(false);
+    expect(captureClick(frame, prose).defaultPrevented).toBe(false);
   }));
