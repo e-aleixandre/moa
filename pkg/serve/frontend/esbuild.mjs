@@ -215,8 +215,9 @@ const config = {
   sourcemap: watch,
   jsx: "automatic",
   jsxImportSource: "preact",
+  // Inline the startup mark so its reveal never waits on another request.
   // Fonts referenced from CSS are emitted next to app.css under a content hash.
-  loader: { ".woff2": "file" },
+  loader: { ".woff2": "file", ".svg": "dataurl" },
   plugins: [publishFrontend],
 };
 

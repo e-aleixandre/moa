@@ -48,6 +48,30 @@ function componentNode(node, name) {
   return componentNode(node.props?.children, name);
 }
 
+for (const [platform, render] of [
+  ['mobile', () => MobileConversationScreen({})],
+  ['desktop', ConversationScreen],
+]) {
+  test(`${platform}: an accessible status replaces the empty state only until sessions load`, () => {
+    const previous = store.get();
+    try {
+      setState({ isMobile: platform === 'mobile', sessions: {}, sessionsLoaded: false });
+      const loading = componentNode(render(), 'SessionLoading');
+      expect(loading).toBeTruthy();
+      const status = loading.type(loading.props);
+      expect(status.props.role).toBe('status');
+      const [mark, label] = status.props.children.props.children;
+      expect(mark.props['aria-hidden']).toBe('true');
+      expect(label.props.children).toBe('Loading sessions…');
+
+      setState({ sessionsLoaded: true });
+      expect(componentNode(render(), 'SessionLoading')).toBeNull();
+    } finally {
+      setState(previous);
+    }
+  });
+}
+
 test('drawerSessions puts a running session with an unread result in New results', () => {
   const sessions = {
     s1: { id: 's1', state: 'idle', unseen: true, subagents: { child: { status: 'running' } } },

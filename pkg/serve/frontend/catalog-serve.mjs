@@ -30,7 +30,7 @@ const ctx = await context({
   format: "esm",
   jsx: "automatic",
   jsxImportSource: "preact",
-  loader: { ".woff2": "file" },
+  loader: { ".woff2": "file", ".svg": "dataurl" },
   sourcemap: true,
   minify: false,
 });

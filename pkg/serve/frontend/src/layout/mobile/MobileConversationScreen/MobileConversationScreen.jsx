@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
+import { SessionLoading } from "../../../components/SessionLoading/SessionLoading.jsx";
 import { RememberedSheet } from "../../../components/RememberedSecrets/RememberedSecrets.jsx";
 import { updateSession, store } from "../../../data/store.js";
 import { ownersSlice } from "../../../data/owners.js";
@@ -227,7 +228,7 @@ function MobileConversationBody({ forceMobile = false }) {
 
   let body;
   if (!loaded) {
-    body = <div class="mconv-placeholder">Loading sessions…</div>;
+    body = <SessionLoading />;
   } else if (!session) {
     body = (
       <MobileEmptyState

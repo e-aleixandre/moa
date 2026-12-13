@@ -10,6 +10,7 @@ import { Composer } from "../Composer/Composer.jsx";
 import { StatusStrip } from "../StatusStrip/StatusStrip.jsx";
 import { RewindTimeline } from "../RewindTimeline/RewindTimeline.jsx";
 import { EarlierBranches } from "../EarlierBranches/EarlierBranches.jsx";
+import { SessionLoading } from "../../components/SessionLoading/SessionLoading.jsx";
 import { SecretBatch } from "../../components/SecretBatch/SecretBatch.jsx";
 import { ModelSelector, PermissionPrompt, McpBanner, Sheet, ArtifactsEntry } from "../../components/index.js";
 import { PickerPopover } from "../../components/ModelSelector/ModelSelector.jsx";
@@ -181,7 +182,7 @@ export function ConversationScreen() {
 
   let body;
   if (!loaded) {
-    body = <div class="conversation-placeholder">Loading sessions…</div>;
+    body = <SessionLoading />;
   } else if (!session) {
     body = (
       <div class="conversation-empty">

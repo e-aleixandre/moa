@@ -1,0 +1,111 @@
+.session-loading {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  text-align: center;
+  color: var(--overlay1);
+  font: 450 13px/20px var(--font);
+  letter-spacing: -.01em;
+}
+
+.session-loading-lockup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  transform: translateY(-10px);
+}
+
+/* docs/assets/moa.svg, cropped to the bird without the app tile. */
+.session-loading-mark {
+  --bird: url(./moa.svg) center / contain no-repeat;
+  position: relative;
+  width: 144px;
+  aspect-ratio: 1024 / 832;
+  margin-left: 4px; /* Balance the neck against the wing. */
+}
+
+.session-loading-mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--bird);
+}
+
+.mconv .session-loading {
+  padding: calc(var(--space-6) + var(--shell-top)) calc(var(--space-6) + var(--shell-right))
+           calc(var(--space-6) + var(--shell-bottom)) calc(var(--space-6) + var(--shell-left));
+}
+.mconv .session-loading-lockup { transform: translateY(-18px); }
+.mconv .session-loading-mark { width: 128px; }
+
+/* The full-colour mark is the default. Reveal it only once; a long wait
+   keeps it visible rather than suggesting progress has restarted. */
+@media (prefers-reduced-motion: no-preference) {
+  .session-loading-mark {
+    --motion-reveal: 1280ms;
+    --motion-rise-light: var(--motion-reveal) cubic-bezier(.38, .08, .24, 1) both;
+    --motion-breath: 2950ms;
+    animation: moa-breathe var(--motion-breath) ease-in-out 1200ms infinite;
+  }
+  .session-loading-mark::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--bird);
+    filter: grayscale(1) brightness(.59);
+    animation: moa-retire var(--motion-sketch-fade) ease calc(var(--motion-reveal) - var(--motion-sketch-fade)) both;
+    --motion-sketch-fade: 160ms;
+  }
+  .session-loading-mark::after {
+    --curtain: linear-gradient(166deg, transparent 47%, black 51%) 50% 0 / 100% 240% no-repeat;
+    -webkit-mask: var(--curtain);
+    mask: var(--curtain);
+    animation: moa-develop var(--motion-rise-light);
+  }
+  .session-loading-light {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    -webkit-mask: var(--bird);
+    mask: var(--bird);
+  }
+  .session-loading-light::before {
+    --motion-edge-fade: 350ms;
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(166deg, transparent 45%, rgb(255 218 168 / 16%) 48.5%,
+      rgb(255 217 162 / 62%) 50%, rgb(255 182 114 / 29%) 53%, transparent 68%) 50% 0 / 100% 240% no-repeat;
+    animation: moa-gild var(--motion-rise-light),
+      moa-retire var(--motion-edge-fade) ease calc(var(--motion-reveal) - var(--motion-edge-fade)) both;
+  }
+  .session-loading-light::after {
+    content: "";
+    position: absolute;
+    inset: -50% 0;
+    background: linear-gradient(166deg, transparent 29%, rgb(255 215 160 / 24%) 49%,
+      rgb(255 187 126 / 14%) 54%, transparent 71%);
+    animation: moa-reflect var(--motion-breath) cubic-bezier(.42,0,.26,1) 1350ms infinite both;
+  }
+}
+
+@keyframes moa-retire { to { opacity: 0; } }
+@keyframes moa-develop {
+  from { -webkit-mask-position: 50% 14%; mask-position: 50% 14%; }
+  to { -webkit-mask-position: 50% 100%; mask-position: 50% 100%; }
+}
+@keyframes moa-gild {
+  from { background-position: 50% 14%; }
+  to { background-position: 50% 100%; }
+}
+@keyframes moa-breathe {
+  0%, 31%, 100% { opacity: 1; }
+  73% { opacity: .84; }
+}
+@keyframes moa-reflect {
+  0% { transform: translateY(60%); }
+  82%, 100% { transform: translateY(-60%); }
+}
