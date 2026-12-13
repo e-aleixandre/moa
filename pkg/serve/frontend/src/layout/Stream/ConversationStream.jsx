@@ -518,7 +518,8 @@ export function ConversationStream({
   return (
     <div class="zl-transcript-frame" ref={frameRef} role={landmark ? "main" : undefined}>
       <div class="ba-controls">
-        {quotable && <SelectionQuote frameRef={frameRef} sessionId={session?.id} phone={phone} onQuoted={bubbles.endSelect} />}
+        {/* Don't carry the pill's touch grace period across Select text / Done. */}
+        {quotable && <SelectionQuote key={bubbles.selecting} frameRef={frameRef} sessionId={session?.id} phone={phone} onQuoted={bubbles.endSelect} />}
         {bubbles.overlay}
       </div>
       <div

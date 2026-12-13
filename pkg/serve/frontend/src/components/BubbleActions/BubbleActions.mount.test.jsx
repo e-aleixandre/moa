@@ -19,11 +19,14 @@ async function withBubble(run) {
   try {
     const { useBubbleActions } = await import("./BubbleActions.jsx?real-hooks");
     const { SelectionQuote } = await import("../Quote/Quote.jsx?real-hooks");
-    let readSelection;
-    document.addEventListener = (name, fn) => { if (name === "selectionchange") readSelection = fn; };
+    const listeners = {};
+    document.addEventListener = (name, fn) => { listeners[name] = fn; };
+    document.removeEventListener = (name, fn) => { if (listeners[name] === fn) delete listeners[name]; };
     let coarse = true;
     let selected = "residual stream selection";
     const selection = {
+      get rangeCount() { return selected == null ? 0 : 1; },
+      toString() { return selected || ""; },
       removeAllRanges() { selected = null; },
       addRange(range) { selected = range.body; },
     };
@@ -40,23 +43,25 @@ async function withBubble(run) {
     const bubble = document.createElement("div");
     const classes = new Set();
     bubble.classList = { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) };
-    bubble.dataset = { streamAnchor: "answer" };
+    bubble.dataset = { streamAnchor: "answer", qAuthor: "moa", qId: "answer" };
+    frame.getBoundingClientRect = () => ({ top: 0, left: 0, width: 390, height: 650 });
     bubble.getBoundingClientRect = () => ({ top: 100, bottom: 200 });
     const prose = document.createElement("p");
     prose.parentElement = bubble;
     bubble.querySelectorAll = () => [prose];
     prose.closest = selector => {
-      if (selector === "[data-bubble]") return bubble;
+      if (selector === "[data-bubble]" || selector === "[data-q-author]") return bubble;
       if (selector.includes(".zl-prose")) return prose;
       if (selector.includes(".is-select-target") && classes.has("is-select-target")) return bubble;
       return null;
     };
     document.getSelection = () => selection;
     const frameRef = { current: frame };
+    const quote = mock(() => {});
     let actions;
     function Host() {
-      actions = useBubbleActions({ frameRef, sessionId, targetFor: () => ({ ids: ["answer"] }) });
-      return [h(SelectionQuote, { frameRef, sessionId, onQuoted: actions.endSelect }), actions.overlay];
+      actions = useBubbleActions({ frameRef, sessionId, quote, targetFor: () => ({ ids: ["answer"] }) });
+      return [h(SelectionQuote, { key: actions.selecting, frameRef, sessionId, phone: coarse, onQuoted: actions.endSelect }), actions.overlay];
     }
     act(() => render(h(Host), root));
     function blocked(target) {
@@ -67,9 +72,15 @@ async function withBubble(run) {
       });
     }
     await run({
-      root, frame, bubble, prose, classes, actions, blocked, selection, sessionId,
+      root, frame, bubble, prose, classes, actions, blocked, quote, sessionId,
       selected: () => selected, useMouse: () => { coarse = false; },
-      selectionChanged: () => readSelection({ type: "selectionchange" }),
+      outside: () => listeners.pointerdown({ target: frame }),
+      selectPhrase(text) {
+        selected = text;
+        selection.anchorNode = selection.focusNode = prose;
+        selection.getRangeAt = () => ({ startContainer: prose, getBoundingClientRect: bubble.getBoundingClientRect });
+        listeners.selectionchange({ type: "selectionchange" });
+      },
     });
   } finally {
     act(() => render(null, root));
@@ -84,7 +95,7 @@ async function withBubble(run) {
 }
 
 test("long press owns selection until Select text; Done restores the guard", () =>
-  withBubble(async ({ root, frame, prose, blocked, selected, useMouse }) => {
+  withBubble(async ({ root, frame, prose, blocked, selected, selectPhrase, useMouse }) => {
     const text = { parentElement: prose };
     expect(blocked(text)).toEqual([1, 1]);
     const input = document.createElement("textarea");
@@ -98,10 +109,19 @@ test("long press owns selection until Select text; Done restores the guard", () 
     expect(root.byClass("ba-menu")).toHaveLength(1);
     expect(selected()).toBeNull();
     act(() => root.byClass("ba-act").find(b => b.textContent === "Select text").dispatch("click"));
-    expect(selected()).toBe(prose);
+    expect(selected()).toBeNull();
+    expect(root.byClass("qt-pill")).toHaveLength(0);
+    // A quick first tap still falls inside the long press's ghost-click window.
+    const preventDefault = mock(() => {});
+    frame.listeners.click[0]({ target: prose, preventDefault, stopPropagation() {} });
+    expect(preventDefault).not.toHaveBeenCalled();
     expect(blocked(text)).toEqual([0, 0]);
     expect(blocked(frame)).toEqual([1, 1]);
+    act(() => selectPhrase("only this phrase"));
+    expect(root.byClass("qt-pill")[0].textContent).toBe("Quote selection");
     act(() => root.byClass("ba-done")[0].dispatch("click"));
+    expect(root.byClass("ba-done")).toHaveLength(0);
+    expect(root.byClass("qt-pill")).toHaveLength(0);
     expect(selected()).toBeNull();
     expect(blocked(text)).toEqual([1, 1]);
     useMouse();
@@ -109,7 +129,7 @@ test("long press owns selection until Select text; Done restores the guard", () 
   }));
 
 test("Quote exits Select text on press even when the growing composer moves the button before click", () =>
-  withBubble(({ root, frame, bubble, prose, classes, actions, selection, selected, sessionId, selectionChanged, useMouse }) => {
+  withBubble(({ root, frame, bubble, prose, classes, actions, selected, sessionId, selectPhrase, useMouse }) => {
     useMouse();
     // A short user bubble has a much wider anchor, which includes the foot.
     const cell = document.createElement("div");
@@ -128,20 +148,56 @@ test("Quote exits Select text on press even when the growing composer moves the 
     expect(classes.has("ba-held")).toBe(false);
     expect(classes.has("is-select-target")).toBe(true);
     expect(root.byClass("ba-done")).toHaveLength(1);
-    expect(selected()).toBe(prose);
+    expect(selected()).toBeNull();
+    expect(root.byClass("qt-pill")).toHaveLength(0);
     bubble.dataset.qAuthor = "you";
     bubble.dataset.qId = "user-id";
     prose.closest = s => s === "[data-q-author]" ? bubble : s.includes(".zl-user-body") ? prose : null;
-    frame.getBoundingClientRect = () => ({ top: 0, left: 0, width: 728, height: 650 });
-    Object.assign(selection, {
-      anchorNode: prose, focusNode: prose, rangeCount: 1, toString: () => "lab temporal",
-      getRangeAt: () => ({ startContainer: prose, getBoundingClientRect: cell.getBoundingClientRect }),
-    });
-    act(selectionChanged);
+    act(() => selectPhrase("lab temporal"));
     // Mouse-up lands elsewhere: no click or pointerleave reaches the pill.
     act(() => root.byClass("qt-pill")[0].dispatch("pointerdown"));
     expect(store.get().quoteDrafts[sessionId]).toMatchObject([
       { kind: "selection", author: "you", msgId: "user-id", text: "lab temporal" },
+    ]);
+    expect(selected()).toBeNull();
+    expect(classes.has("is-select-target")).toBe(false);
+    expect(root.byClass("ba-done")).toHaveLength(0);
+    expect(root.byClass("qt-pill")).toHaveLength(0);
+  }));
+
+test("a native hold and handle drag don't reopen the menu or reply; tapping outside clears the phrase", () =>
+  withBubble(async ({ root, frame, bubble, prose, actions, classes, quote, selectPhrase, selected, outside }) => {
+    act(() => actions.openFromButton(bubble, { left: 100, width: 28, bottom: 200 }));
+    act(() => root.byClass("ba-act").find(b => b.textContent === "Select text").dispatch("click"));
+    expect(selected()).toBeNull(); // Also clear a previous selection without a long press.
+    const touch = clientX => ({ target: prose, touches: [{ clientX, clientY: 120 }] });
+    await act(async () => {
+      frame.listeners.touchstart[0](touch(100));
+      await Bun.sleep(LONG_PRESS_MS + 10);
+      frame.listeners.touchend[0]();
+    });
+    expect(root.byClass("ba-menu")).toHaveLength(0);
+    act(() => selectPhrase("a few words"));
+    frame.listeners.touchstart[0](touch(100));
+    frame.listeners.touchmove[0](touch(200));
+    frame.listeners.touchend[0]();
+    expect(quote).not.toHaveBeenCalled();
+    expect(selected()).toBe("a few words");
+    act(outside);
+    expect(selected()).toBeNull();
+    expect(classes.has("is-select-target")).toBe(false);
+    expect(root.byClass("ba-done")).toHaveLength(0);
+    expect(root.byClass("qt-pill")).toHaveLength(0);
+  }));
+
+test("Quote selection takes just the chosen words on touch and leaves selection mode", () =>
+  withBubble(({ root, bubble, actions, selectPhrase, sessionId, classes, selected }) => {
+    act(() => actions.openFromButton(bubble, { left: 100, width: 28, bottom: 200 }));
+    act(() => root.byClass("ba-act").find(b => b.textContent === "Select text").dispatch("click"));
+    act(() => selectPhrase("a few words"));
+    act(() => root.byClass("qt-pill")[0].dispatch("touchstart"));
+    expect(store.get().quoteDrafts[sessionId]).toMatchObject([
+      { kind: "selection", author: "moa", msgId: "answer", text: "a few words" },
     ]);
     expect(selected()).toBeNull();
     expect(classes.has("is-select-target")).toBe(false);

@@ -220,7 +220,8 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
       if (e.touches.length !== 1) return gesture.cancel();
       const el = e.target instanceof Element ? e.target : null;
       const a = el?.closest("[data-bubble]");
-      if (!a || !frame.contains(a) || a.classList.contains("is-select-target")) return gesture.cancel();
+      // Leave both the native press and subsequent handle drags to WebKit.
+      if (!a || !frame.contains(a) || a.classList.contains("is-select-target")) return;
       if (!el.closest(BUBBLE_BODY) || el.closest(INTERACTIVE) || scrollsSideways(el, a)) return gesture.cancel();
       anchor = a;
       const t = e.touches[0];
@@ -228,6 +229,7 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
       gesture.start(t.clientX, t.clientY);
     };
     const onMove = (e) => {
+      if (!anchor) return;
       const t = e.touches[0];
       if (!t) return;
       last = { x: t.clientX, y: t.clientY };
@@ -238,6 +240,7 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
     // The long press must not also click what is under the finger on release,
     // nor raise the system's own menu.
     const onClickCapture = (e) => {
+      if (e.target.closest?.(".is-select-target")) return;
       if (e.target.closest?.("[data-bubble]") && eatClick && Date.now() - eatClick < 600) { e.preventDefault(); e.stopPropagation(); eatClick = 0; }
     };
     // selectstart can originate on a text node or the enclosing scroller.
@@ -296,16 +299,8 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
   const startSelect = (anchor) => {
     anchor.classList.add("is-select-target");
     setSelecting(anchor);
-    // Start with the answer selected, handles ready to trim it.
-    const proses = anchor.querySelectorAll(".zl-prose[data-q-id], .zl-user-body");
-    const body = proses[proses.length - 1];
-    const sel = window.getSelection();
-    if (body && sel) {
-      const range = document.createRange();
-      range.selectNodeContents(body);
-      sel.removeAllRanges();
-      sel.addRange(range);
-    }
+    window.getSelection()?.removeAllRanges();
+    tap("select");
   };
 
   const mine = new Set((reactions || [])
@@ -336,5 +331,5 @@ export function useBubbleActions({ frameRef, sessionId, reactions, targetFor, qu
       )}
     </>
   );
-  return { overlay, openFromButton, endSelect };
+  return { overlay, openFromButton, endSelect, selecting: !!selecting };
 }

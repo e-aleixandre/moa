@@ -1,7 +1,8 @@
 /* BubbleActions — swipe, long-press menu, selection mode and reaction pills.
    Graphite and quiet: no accent bars, no coloured glows. */
 
-[data-bubble] { position: relative; touch-action: pan-y pinch-zoom; }
+[data-bubble] { position: relative; }
+[data-bubble]:not(.is-select-target) { touch-action: pan-y pinch-zoom; }
 
 /* The positioned cell, not the row, owns the padding and asymmetric corners.
    Let the body's wash fill it without changing the selectable text's box. */
@@ -25,6 +26,8 @@
   background: var(--zl-hi);
   pointer-events: none;
 }
+
+[data-bubble="assistant"].is-select-target::before { box-shadow: var(--zl-rim); }
 
 /* The swipe's reply mark: it lives in the bubble's own box so it needs no
    layout, and is shifted back in script so it stays put while the bubble moves. */
