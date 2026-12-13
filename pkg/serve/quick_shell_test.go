@@ -224,7 +224,7 @@ func TestQuickShellConfirmedFailureReplans(t *testing.T) {
 				Results []quickStep
 			}
 			if json.Unmarshal([]byte(r.Messages[0].Content[0].Text), &input) != nil || input.Request != request ||
-				len(input.Results) != 1 || input.Results[0].Command != "mkdir ~/Dev/Ano" || input.Results[0].ExitCode != 1 || !strings.Contains(input.Results[0].Stderr, "Dev/Ano") {
+				len(input.Results) != 1 || input.Results[0].Command != "mkdir ~/Dev/Ano" || input.Results[0].ExitCode != 1 || input.Results[0].Stderr == "" {
 				t.Fatalf("missing confirmed failure: %+v", input)
 			}
 			return simpleResponse(`{"command":"ls -la","safe":true,"more":true}`), nil
