@@ -285,3 +285,35 @@ func TestHistoryWindowOversizedResult(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryOmittedResultsKeepExactFitAssistant(t *testing.T) {
+	batch := historyMessage("assistant", "batch")
+	batch.Content = []core.Content{core.ToolCallContent("a", "read", nil)}
+	result := historyMessage("tool_result", "r")
+	result.ToolCallID = "a"
+	result.IsError = true
+	for _, overhead := range []int{0, 3} { // message budget; with array brackets and comma
+		t.Run(fmt.Sprintf("array-overhead-%d", overhead), func(t *testing.T) {
+			prefix := historyMessage("user", "prefix")
+			for range 15 {
+				prefix.Content = append(prefix.Content, core.TextContent(strings.Repeat("x", historyContentMaxBytes)))
+			}
+			prefix.Content[0].Text = "x"
+			remaining := initHistoryMaxBytes - overhead - encodedMessageSize(prefix) - encodedMessageSize(batch)
+			prefix.Content[0].Text += strings.Repeat("x", remaining)
+			_, p := sanitizeHistoryMessage(prefix)
+			_, b := sanitizeHistoryMessage(batch)
+			if p+b+overhead != initHistoryMaxBytes {
+				t.Fatalf("fixture size: %d", p+b+overhead)
+			}
+			page, before, more, ok := historyPage([]core.AgentMessage{prefix, batch, result}, "", 3)
+			if !ok || len(page) != 2 || page[1].MsgID != "batch" {
+				t.Fatalf("lost batch: len=%d before=%q more=%v", len(page), before, more)
+			}
+			got, _ := page[1].Custom["omitted_tool_results"].(map[string]string)
+			if got["a"] != "error" {
+				t.Fatalf("missing outcome: %v", got)
+			}
+		})
+	}
+}

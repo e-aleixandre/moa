@@ -410,23 +410,19 @@ export function ActivityLedger({
 }) {
   const [expanded, setExpanded] = useState(foldedInit === false);
 
-  const isLive = rows.length > 0 && rows[rows.length - 1].live === true;
-  const liveRow = isLive ? rows[rows.length - 1] : null;
-  const doneRows = isLive ? rows.slice(0, -1) : rows;
-
+  const isLive = rows.some((row) => row.live);
   const foldable = rows.length > FOLD_THRESHOLD;
   const folded = foldable && !expanded;
 
-  const target = folded ? doneRows.slice(-visibleDone) : doneRows;
+  // Parallel calls settle in any order. Fold only older finished rows,
+  // keeping every live row in its original position among its siblings.
+  const doneRows = folded ? rows.filter((row) => !row.live) : [];
+  const earlier = doneRows.slice(0, -visibleDone);
+  const hidden = new Set(earlier);
+  const target = folded ? rows.filter((row) => !hidden.has(row)) : rows;
   const visible = useTailWindow(target);
-  const targetIds = new Set(target.map((r) => r.id));
-  const earlier = folded ? doneRows.filter((r) => !targetIds.has(r.id)) : [];
   const failed = rows.filter((r) => r.status === "err").length;
-
-  // Which rows are allowed to move, computed over everything rendered (the
-  // tail window plus the live row) so the hook sees one stable id list and a
-  // row does not "arrive" twice by crossing between the two lists.
-  const slotOf = useArrivals(visible.concat(liveRow ? [liveRow] : []));
+  const slotOf = useArrivals(visible);
 
   // The header ABSORBING a row is its own moment: the count on it changes at
   // the instant a row leaves the window and starts folding, so the two read as
@@ -456,15 +452,15 @@ export function ActivityLedger({
       {expanded && foldable && (
         <FoldHeader
           expanded
-          summary={countedSummary(doneRows.concat(liveRow ? [liveRow] : []))}
+          summary={countedSummary(rows)}
           failed={failed}
           onToggle={() => setExpanded(false)}
         />
       )}
-      {visible.map((row, i) => (
-        <DoneRow key={rowKey(row, i)} row={row} arrive={slotOf(row.id)} />
-      ))}
-      {liveRow && <LiveRow key={rowKey(liveRow, doneRows.length)} row={liveRow} arrive={slotOf(liveRow.id)} />}
+      {visible.map((row, i) => {
+        const Row = row.live ? LiveRow : DoneRow;
+        return <Row key={rowKey(row, i)} row={row} arrive={slotOf(row.id)} />;
+      })}
     </div>
   );
 }

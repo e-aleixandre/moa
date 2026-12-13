@@ -40,6 +40,8 @@ export function computeTailWindow(target, prevShown, seen, left, now) {
   const lingering = [];
   for (const row of prevShown) {
     if (targetIds.has(row.id)) continue; // still in target, added below
+    // A settled call outside the tail must not linger as a running timer.
+    if (row.live) continue;
     if (!left.has(row.id)) left.set(row.id, now);
     const foldStart = foldStartOf(row.id);
     if (now >= foldStart + FOLD_MS) continue; // fully expired → drop

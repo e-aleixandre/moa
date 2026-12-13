@@ -93,3 +93,9 @@ test("nextDeadline points at the soonest pending phase change", () => {
   // soonest change is entering the fold at t=400 → 300ms away
   expect(out.nextDeadline).toBe(MIN_DWELL_MS - 100);
 });
+
+test("a settled call outside the folded tail does not linger as running", () => {
+  const s = fresh();
+  step(s, [{ ...row("a"), live: true }, row("b"), row("c")], 0);
+  expect(ids(step(s, [row("b"), row("c")], 10))).toEqual(["b", "c"]);
+});

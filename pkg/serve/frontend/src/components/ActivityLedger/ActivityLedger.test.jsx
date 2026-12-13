@@ -185,3 +185,27 @@ test("a patch listed past its cap says how many more files there are", () => {
   const nodes = render([{ ...PATCH_ROW, patchMore: { files: 1, add: 1, del: 2 } }]);
   expect(textContent(nodes.find((n) => n.props?.class?.includes?.("zl-pf-cut")))).toBe("+1 more files");
 });
+
+test("a running call before a failed or unknown sibling never gets a completed mark", () => {
+  stateValue = null;
+  for (const status of ["err", "unknown"]) {
+    const nodes = render([
+      { tool: "bash", id: "a", arg: "first", live: true, status: "ok" },
+      { tool: "read", id: "b", arg: "second", status },
+    ]);
+    expect(nodes.filter(n => n.props?.class === "sr-only").map(textContent)).toEqual([
+      "running", status === "err" ? "failed" : "status unavailable",
+    ]);
+    expect(rowByClass(nodes, "zl-lg-mark is-live")).toBeDefined();
+    expect(rowByClass(nodes, "zl-lg-mark is-ok")).toBeUndefined();
+  }
+});
+
+test("folding earlier outcomes never hides parallel live rows", () => {
+  stateValue = null;
+  const nodes = render([true, false, true, false, false].map((live, i) => ({
+    tool: "read", id: String(i), arg: String(i), live, status: "ok",
+  })));
+  expect(nodes.filter(n => n.props?.class === "zl-lg-mark is-live")).toHaveLength(2);
+  expect(nodes.filter(n => n.props?.class === "zl-lg-mark is-ok")).toHaveLength(2);
+});

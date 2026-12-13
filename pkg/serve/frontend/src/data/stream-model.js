@@ -90,13 +90,12 @@
 //         { type:'ledger', rows:[...] }
 //             A batch of CONSECUTIVE tool calls (no prose between them). Each
 //             row matches the ActivityLedger row prop shape:
-//               { tool, arg:{text,detail}|string, out, status:'ok'|'err'|'warn',
+//               { tool, arg:{text,detail}|string, out, status:'ok'|'err'|'warn'|'unknown',
 //                 body?, id, live?, startedAt? }
 //             `id` is the tool_call_id (stable key). `status` maps
 //             done→ok, error→err, rejected→warn, running/generating→ok.
-//             `live:true` marks the tool currently in flight (status
-//             running/generating); it is always the LAST row of the LAST
-//             ledger of the streaming turn (see toLedgerRow). `startedAt` is
+//             `live:true` marks each running/generating call, even if a
+//             later sibling already finished (see toLedgerRow). `startedAt` is
 //             the ms epoch the tool call started (ws-handlers.js), used for
 //             the live row's elapsed timer — the "Tail" direction (B) of
 //             TOOLCALLS-ALT-SPEC-FABLE.md.

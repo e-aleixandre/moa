@@ -116,14 +116,18 @@ export function joinLive(windowMessages, live) {
   for (let i = windowMessages.length - 1; i >= 0; i--) {
     const id = msgIdOf(windowMessages[i]);
     if (!id || !at.has(id)) continue;
-    // The HTTP window has no live registry. Restore the overlapping batch's
-    // phase only for the same assistant message AND call, never by ID alone.
+    // The registry can also hold terminal siblings awaiting batch persistence.
+    // Match both assistant and call, never a provider ID alone.
     const joined = windowMessages.slice(0, i + 1);
     for (let j = i; j >= 0 && msgIdOf(joined[j]) === id; j--) {
       const row = joined[j];
-      if (row.status !== 'unknown') continue;
+      if (row.status !== 'unknown' && !row.outputNotLoaded) continue;
       const current = live.find(m => msgIdOf(m) === id && m.tool_call_id === row.tool_call_id);
-      if (current?.status === 'running' || current?.status === 'generating') joined[j] = current;
+      if (!current || current.status === 'unknown') continue;
+      // A known outcome wins over stale activity, but a matching loaded
+      // result is more useful than the page's summary.
+      if (row.outputNotLoaded && (current.status !== row.status || current.result == null)) continue;
+      joined[j] = current;
     }
     return [...joined, ...live.slice(at.get(id) + 1)];
   }

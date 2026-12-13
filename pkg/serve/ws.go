@@ -1597,12 +1597,11 @@ func boundedHistoryRange(messages []core.AgentMessage, end int) []core.AgentMess
 	bytes := 0
 	for _, original := range messages[:min(end, initHistoryMaxMessages)] {
 		msg, size := sanitizeHistoryMessage(original)
-		if encodedSliceSize(len(selected)+1, bytes+size) > initHistoryMaxBytes {
+		if bytes+size > initHistoryMaxBytes {
 			if len(selected) == 0 {
 				// Always advance the cursor, even for one oversized message.
 				msg = fitMessageWithin(msg, initHistoryMaxBytes-2)
 				selected = append(selected, msg)
-				bytes = encodedMessageSize(msg)
 			}
 			break
 		}
@@ -1630,7 +1629,7 @@ func boundedHistoryRange(messages []core.AgentMessage, end int) []core.AgentMess
 		}
 	}
 	statuses := make(map[string]string)
-	for _, result := range messages[at+1:] {
+	for _, result := range messages[cut:] {
 		if result.Role != "tool_result" {
 			break
 		}
@@ -1647,31 +1646,14 @@ func boundedHistoryRange(messages []core.AgentMessage, end int) []core.AgentMess
 		return selected
 	}
 
-	// Reserve space for the whole run, then remove redundant entries. The
-	// sanitized custom map belongs to the projection, not the transcript.
-	bytes -= encodedMessageSize(*call)
+	// The 1 MiB budget applies to the messages, as before. Annotate only
+	// after the cut: dropping an assistant here would skip it permanently
+	// on backward pages. At most one status per ID already in the assistant.
 	if call.Custom == nil {
 		call.Custom = make(map[string]any)
 	}
 	call.Custom["omitted_tool_results"] = statuses
-	bytes += encodedMessageSize(*call)
-	for encodedSliceSize(cut, bytes) > initHistoryMaxBytes {
-		if cut == at+1 {
-			// No result bodies left to reclaim. Defer the whole batch if
-			// possible; otherwise fit its assistant so the cursor advances.
-			if at > 0 {
-				return selected[:at]
-			}
-			*call = fitMessageWithin(*call, initHistoryMaxBytes-2)
-			break
-		}
-		cut--
-		bytes -= encodedMessageSize(selected[cut])
-	}
-	for _, result := range selected[at+1 : cut] {
-		delete(statuses, result.ToolCallID)
-	}
-	return selected[:cut]
+	return selected
 }
 
 func sanitizeHistoryMessage(msg core.AgentMessage) (core.AgentMessage, int) {

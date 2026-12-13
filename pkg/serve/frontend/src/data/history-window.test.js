@@ -286,3 +286,20 @@ test('returning to the tail keeps the live phase for the same assistant and call
   expect(joinLive([call], [active])).toEqual([active]);
   expect(joinLive([call], [{ ...active, _msg_id: 'other' }])).toEqual([call]);
 });
+
+test('joining a parallel batch keeps both running and already-ended WebSocket siblings', () => {
+  const page = ['a', 'b', 'c', 'd'].map(tool_call_id => ({
+    _type: 'tool_start', _msg_id: 'batch', tool_call_id, status: 'unknown', result: null,
+  }));
+  const live = ['running', 'error', 'done', 'rejected'].map((status, i) => ({
+    ...page[i], status, result: i ? `output ${i}` : null,
+  }));
+  expect(joinLive(page, live)).toEqual(live);
+  const summaries = page.map(m => ({ ...m, status: 'error', outputNotLoaded: true }));
+  const joined = joinLive(summaries, live);
+  expect(joined[0]).toBe(summaries[0]);
+  expect(joined[1]).toBe(live[1]);
+  expect(joinLive(page, live.map(m => ({ ...m, _msg_id: 'other' })))).toEqual(page);
+  const ended = { ...page[0], status: 'error', result: 'durable' };
+  expect(joinLive([ended, ...page.slice(1)], live)[0]).toBe(ended);
+});
