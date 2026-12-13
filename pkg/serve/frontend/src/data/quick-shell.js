@@ -53,10 +53,10 @@ function recentContext(entries) {
   return entries.filter((e) => e.steps.length || (e.mode === "natural" && !e.error)).slice(-6).map((e) => ({
     // Omit oversized raw requests rather than splitting a possible secret.
     ...(e.mode === "natural" && e.text.length <= 1024 ? { request: e.text } : {}),
-    steps: e.steps.slice(-2).map(({ command, exitCode, stdout, stderr }) => ({
-      command: command.slice(0, 512), exitCode,
-      stdout: command.length <= 512 ? stdout.slice(0, 512) : "",
-      stderr: stderr.slice(0, 512),
+    steps: e.steps.slice(-2).map(({ command, exitCode, stdout, stderr, truncated }) => ({
+      command: command.slice(0, 512), exitCode, truncated: !!truncated,
+      stdout: !truncated && command.length <= 512 ? stdout.slice(0, 512) : "",
+      stderr: truncated ? "" : stderr.slice(0, 512),
     })),
   }));
 }

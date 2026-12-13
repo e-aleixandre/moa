@@ -283,8 +283,8 @@ test("a failed voice proposal keeps the original request but needs another Run f
   await q.submit();
   expect(calls[2].body.originalRequest).toBe(request);
   expect(calls[2].body.history.at(-1).steps).toEqual([
-    { command: "mkdir ~/Dev/Ano", stdout: "", stderr: "not found", exitCode: 1 },
-    { command: "ls", stdout: "dev", stderr: "", exitCode: 0 },
+    { command: "mkdir ~/Dev/Ano", stdout: "", stderr: "not found", exitCode: 1, truncated: false },
+    { command: "ls", stdout: "dev", stderr: "", exitCode: 0, truncated: false },
   ]);
   q.recall(-1);
   await q.submit();
@@ -299,7 +299,7 @@ test("natural follow-ups include only recent, bounded scrollback until reset or 
   const history = calls.at(-1).body.history;
   expect(history.map((e) => e.request)).toEqual([2, 3, 4, 5, 6, 7].map((i) => `request ${i}`));
   expect(history[5].steps).toHaveLength(2);
-  expect(history[5].steps[1]).toEqual({ command: "ls", stdout: long.slice(0, 512), stderr: long.slice(0, 512), exitCode: 1 });
+  expect(history[5].steps[1]).toEqual({ command: "ls", stdout: long.slice(0, 512), stderr: long.slice(0, 512), exitCode: 1, truncated: false });
   expect(q.get().entries[0].steps[2].stdout).toBe(long);
   for (const clear of [q.reset, q.close]) {
     clear();
@@ -316,4 +316,16 @@ test("manual failures never opt in to recovery and raw literal text is not repla
   await q.submitVoice("what happened?");
   expect(JSON.stringify(calls[1].body)).not.toContain("private");
   expect(calls[1].body.history[0].steps[0].command).toBe("echo [REDACTED_SECRET]");
+});
+
+test("follow-up history flags truncated steps without replaying either stream", async () => {
+  const { q, calls } = shell({ steps: [step({
+    command: "ls", stdout: "partial output", stderr: "partial diagnostic", exitCode: 1, truncated: true,
+  })] });
+  await q.submitVoice("list files");
+  await q.submitVoice("what happened?");
+  expect(calls[1].body.history[0].steps).toEqual([
+    { command: "ls", exitCode: 1, truncated: true, stdout: "", stderr: "" },
+  ]);
+  expect(q.get().entries[0].steps[0].stderr).toBe("partial diagnostic");
 });
