@@ -35,6 +35,7 @@ function Meter({ pct, neutral = false }) {
 
 function providerName(provider) {
   if (provider === "openai") return "OpenAI";
+  if (provider === "xai") return "Grok (xAI)";
   if (!provider || provider === "anthropic") return "Anthropic";
   if (provider === "antigravity") return "Gemini";
   return provider;
@@ -228,7 +229,7 @@ export function UsagePage({ session, usage, ctxPercent, costUSD }) {
   const planReset = (m, kind) => {
     const custom = session?.planResetNotes?.[kind];
     if (custom) return custom;
-    return m.resetsAt ? `resets in ${(m.source === "openai" ? fmtResetFull : fmtReset)(m.resetsAt)}` : "";
+    return m.resetsAt ? `resets in ${(m.source === "openai" || m.source === "xai" ? fmtResetFull : fmtReset)(m.resetsAt)}` : "";
   };
 
   const buckets = (u.moneyBuckets || []).filter((b) => b.id !== "payg");

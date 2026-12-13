@@ -1,7 +1,7 @@
 // providers-model.test.js — what each row says and offers, owner vs device.
 import { test, expect } from "bun:test";
 import {
-  REPLACE_NOTICE, accountBars, accountReading, accountUsageNote, antigravityQuotaView, antigravityStatusLine, removeAccountWarning, flowErrorCopy, providersValue, replaceNotice, rowActions, rowReading,
+  REPLACE_NOTICE, providerQuotaBars, accountBars, accountReading, accountUsageNote, antigravityQuotaView, antigravityStatusLine, removeAccountWarning, flowErrorCopy, providersValue, replaceNotice, rowActions, rowReading,
 } from "./providers-model.js";
 
 const row = (over = {}) => ({
@@ -181,14 +181,22 @@ test("the group's reading says how many are connected and how many to fix", () =
   expect(providersGroupValue(status([row(), row({ id: "xai", state: "reconnect" })], 1))).toBe("2 connected · 1 to fix");
 });
 
-import { accountBars as _ab } from "./providers-model.js";
-test("accountBars keeps reset times, drops Go zero time and flags withDate", () => {
-  const usage = {
-    five_hour: { utilization: 30.4, resets_at: "2026-12-14T10:00:00Z" },
-    seven_day: { utilization: 60, resets_at: "0001-01-01T00:00:00Z" } };
-  expect(_ab({ usage }, { withDate: true })).toEqual([
-    { label: "5h", pct: 30, resetsAt: "2026-12-14T10:00:00Z", withDate: true },
-    { label: "Week", pct: 60, resetsAt: null, withDate: true }]);
-  expect(_ab({ usage })[0].withDate).toBeUndefined();
-  expect(_ab({})).toBeNull();
+test("OpenAI bars use both account windows and ignore unknown reset times", () => {
+  const end = "2026-12-14T10:00:00Z";
+  expect(providerQuotaBars("openai", {
+    five_hour: { utilization: 30.4, resets_at: end },
+    seven_day: { utilization: 60, resets_at: "0001-01-01T00:00:00Z" },
+  })).toEqual([
+    { label: "5h", pct: 30, resetsAt: end },
+    { label: "Week", pct: 60, resetsAt: null },
+  ]);
+});
+
+test("Grok bars use the reported period and reset, preserving real zeroes", () => {
+  const end = "2026-12-20T14:00:00Z";
+  expect(providerQuotaBars("xai", { quotas: [
+    { id: "plan", label: "monthly", utilization: 0, period_end: end },
+    { id: "unknown", utilization: null },
+  ] })).toEqual([{ id: "plan", label: "Monthly", pct: 0, resetsAt: end }]);
+  expect(providerQuotaBars("xai", null)).toEqual([]);
 });

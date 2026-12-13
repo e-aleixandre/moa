@@ -9,7 +9,7 @@ import { createRowController, IDLE, newRowScope } from "./provider-row-controlle
 import { PROGRESS_INTERVAL_MS, accountsUsage, copyText, listProviders } from "./providers-flow.js";
 import { fmtReset, fmtResetFull, usageLevel } from "../../data/util/usage-pills.js";
 import {
-  PROVIDER_ROWS, accountBars, accountList, accountReading, accountUsageNote, antigravityQuotaView, antigravityStatusLine, removeAccountWarning, deadlineLabel, flowCopy, planKeyNote, replaceNotice, rowActions, rowKind, rowReading,
+  PROVIDER_ROWS, providerQuotaBars, accountBars, accountList, accountReading, accountUsageNote, antigravityQuotaView, antigravityStatusLine, removeAccountWarning, deadlineLabel, flowCopy, planKeyNote, replaceNotice, rowActions, rowKind, rowReading,
 } from "./providers-model.js";
 import { providerHue } from "./settings-rows.js";
 import "./ProvidersPage.css";
@@ -41,7 +41,7 @@ const isShort = (text) => !!text && text.length <= SHORT_READING;
 
 const BAR_LABEL = { "5h": "5h limit", Week: "Weekly" };
 
-function QuotaBars({ bars, label }) {
+function QuotaBars({ bars, label, withDate = false }) {
   return (
     <span class="zl-prov-bars">
       {bars.map((bar) => (
@@ -58,7 +58,7 @@ function QuotaBars({ bars, label }) {
             <i class={`is-${usageLevel(bar.pct)}`} style={{ width: `${Math.min(100, bar.pct)}%` }} />
           </span>
           <span class="zl-prov-bar-v">{bar.pct}%</span>
-          <span class="zl-prov-bar-reset">{bar.resetsAt ? `Resets in ${(bar.withDate ? fmtResetFull : fmtReset)(bar.resetsAt)}` : ""}</span>
+          <span class="zl-prov-bar-reset">{bar.resetsAt ? `Resets in ${(withDate ? fmtResetFull : fmtReset)(bar.resetsAt)}` : ""}</span>
         </span>
       ))}
     </span>
@@ -236,9 +236,7 @@ export function ProviderRow({ def, row, canAdmin, loading, focused, returnSessio
   const hostRef = useRef(null);
   const storeUsage = useStore((s) => s.usage);
   const connected = row?.state === "ready" || row?.state === "saved";
-  const quotaBars = def.id === "openai" && connected
-    ? accountBars({ usage: storeUsage?.providers?.openai }, { withDate: true }) || []
-    : [];
+  const quotaBars = connected ? providerQuotaBars(def.id, storeUsage?.providers?.[def.id]) : [];
 
   const set = (next) => {
     stateRef.current = next;
@@ -338,7 +336,7 @@ export function ProviderRow({ def, row, canAdmin, loading, focused, returnSessio
         <button type="button" class="zl-prov-btn" onClick={() => onReturn(returnSessionId)}>Return to session</button>
       )}
 
-      {idle && quotaBars.length > 0 && <QuotaBars bars={quotaBars} label="OpenAI" />}
+      {idle && quotaBars.length > 0 && <QuotaBars bars={quotaBars} label={def.name} withDate />}
 
       {idle && keyNote && <p class="zl-prov-msg is-warn" role="status">{keyNote}</p>}
 

@@ -46,7 +46,7 @@ function Meter({ pct, level }) {
 // planReset renders the reset copy for a meter ("resets in 2h 10m"); OpenAI
 // adds the local date/time of the reset.
 function planReset(m) {
-  const left = m.source === "openai" ? fmtResetFull(m.resetsAt) : fmtReset(m.resetsAt);
+  const left = m.source === "openai" || m.source === "xai" ? fmtResetFull(m.resetsAt) : fmtReset(m.resetsAt);
   return left ? `resets in ${left}` : "";
 }
 

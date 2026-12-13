@@ -56,12 +56,28 @@ export function accountList(row) {
 
 // accountBars — the 5h and weekly readings of one entry of the accounts-usage
 // answer, or null when the account has none to show.
-export function accountBars(entry, { withDate = false } = {}) {
+export function accountBars(entry) {
   const usage = entry?.usage;
   if (!usage) return null;
-  const bar = (label, w) => (w && Number.isFinite(w.utilization) ? { label, pct: Math.round(w.utilization), resetsAt: resetMs(w.resets_at) == null ? null : w.resets_at, ...(withDate ? { withDate } : {}) } : null);
+  const bar = (label, w) => (w && Number.isFinite(w.utilization) ? { label, pct: Math.round(w.utilization), resetsAt: resetMs(w.resets_at) == null ? null : w.resets_at } : null);
   const bars = [bar("5h", usage.five_hour), bar("Week", usage.seven_day)].filter(Boolean);
   return bars.length ? bars : null;
+}
+
+// OpenAI reports account windows; xAI reports the actual plan period, which
+// can be weekly or monthly. Do not invent a window for a missing reading.
+export function providerQuotaBars(provider, usage) {
+  if (provider === "openai") return accountBars({ usage }) || [];
+  if (provider !== "xai" || !Array.isArray(usage?.quotas)) return [];
+  return usage.quotas.filter((q) => Number.isFinite(q?.utilization)).map((q) => {
+    const period = q.label || q.period_kind || "Plan";
+    return {
+      id: q.id,
+      label: period.charAt(0).toUpperCase() + period.slice(1),
+      pct: Math.round(q.utilization),
+      resetsAt: resetMs(q.period_end) == null ? null : q.period_end,
+    };
+  });
 }
 
 // accountUsageNote — why an account shows no bars.

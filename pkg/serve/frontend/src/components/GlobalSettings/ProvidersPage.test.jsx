@@ -350,10 +350,28 @@ test("a connected OpenAI row shows both quota bars with countdown and local date
     seven_day: { utilization: 40, resets_at: iso7 } } } } });
   const row = { id: "openai", source: "store", kind: "oauth", state: "ready", actions: [] };
   const t = text(render("openai", { row }));
+  expect(t).toContain("5h limit");
+  expect(t).toContain("Weekly");
   expect(t).toMatch(/Resets in [23]h \d+m/);
   expect(t).toContain(fmtResetAt(iso5));
   expect(t).toContain(fmtResetAt(iso7));
   expect(t).toMatch(/Resets in [23]d/);
   // Not connected: no bars.
   expect(text(render("openai", { row: { ...row, state: "missing" } }))).not.toContain("Resets in");
+});
+
+test("a saved Grok subscription shows its weekly meter, countdown and local reset", async () => {
+  const { setState } = await import("../../data/store.js");
+  const { fmtResetAt } = await import("../../data/util/usage-pills.js");
+  const end = new Date(Date.now() + 2.5 * 86400e3).toISOString();
+  setState({ usage: { available: true, providers: { xai: { quotas: [
+    { id: "plan", label: "weekly", utilization: 42, period_end: end },
+  ] } } } });
+  const row = { id: "xai", source: "store", kind: "oauth", state: "saved", actions: [] };
+  const t = text(render("xai", { row }));
+  expect(t).toContain("Weekly");
+  expect(t).toContain("42%");
+  expect(t).toContain("Resets in 2d");
+  expect(t).toContain(fmtResetAt(end));
+  expect(text(render("xai", { row: { ...row, state: "missing" } }))).not.toContain("Resets in");
 });
