@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'preact/hooks';
+import { useState, useRef, useCallback, useLayoutEffect } from 'preact/hooks';
 import { VoiceCaptureController } from '../data/voice-capture.js';
 
 /**
@@ -6,12 +6,11 @@ import { VoiceCaptureController } from '../data/voice-capture.js';
  * microphone arbitration, recorder callbacks, and transcription live in the
  * controller so they can be tested without rendering a component.
  */
-export function useVoice(onTranscript, onError) {
+export function useVoice({ onTranscript, onError, onTranscribing, onComplete }) {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
-  const [completion, setCompletion] = useState(0);
   const callbacksRef = useRef({});
-  callbacksRef.current = { onTranscript, onError };
+  callbacksRef.current = { onTranscript, onError, onTranscribing, onComplete };
 
   const controllerRef = useRef(null);
   if (!controllerRef.current) {
@@ -19,13 +18,14 @@ export function useVoice(onTranscript, onError) {
       onState: ({ recording: nextRecording, transcribing: nextTranscribing }) => {
         setRecording(nextRecording);
         setTranscribing(nextTranscribing);
+        if (nextTranscribing) callbacksRef.current.onTranscribing?.();
       },
       onTranscript: (text) => callbacksRef.current.onTranscript?.(text),
       onError: (message) => {
         if (callbacksRef.current.onError) callbacksRef.current.onError(message);
         else console.error('Voice:', message);
       },
-      onComplete: () => setCompletion((value) => value + 1),
+      onComplete: () => callbacksRef.current.onComplete?.(),
     });
   }
 
@@ -38,7 +38,7 @@ export function useVoice(onTranscript, onError) {
     else start();
   }, [recording, start, stop]);
 
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     // Do not let an unmounted composer receive a late recorder/fetch callback.
     callbacksRef.current = {};
     controllerRef.current.dispose();
@@ -46,5 +46,5 @@ export function useVoice(onTranscript, onError) {
 
   const supported = typeof MediaRecorder !== 'undefined'
     && !!globalThis.navigator?.mediaDevices?.getUserMedia;
-  return { recording, transcribing, completion, start, stop, cancel, toggle, supported, getStream };
+  return { recording, transcribing, start, stop, cancel, toggle, supported, getStream };
 }

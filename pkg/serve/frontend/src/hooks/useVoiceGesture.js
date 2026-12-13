@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from "preact/hooks";
+import { useState, useRef, useCallback, useLayoutEffect } from "preact/hooks";
 import { useVoice } from "./useVoice.js";
 import {
   reduce, ev, INITIAL, isRecordingPhase, isTranscribingPhase,
@@ -24,18 +24,7 @@ import {
  * transcribing / supported), `cancel` for Esc, and toggleFromShortcut for
  * ⌘. / Alt+. — which is now the same action as a tap.
  */
-export function useVoiceGesture({ onTranscript, onError, onRecordingStart } = {}) {
-  // useVoice's error callback is routed through a ref so we can (a) reset the
-  // gesture machine to idle — a getUserMedia failure would otherwise leave the
-  // button stuck visually in `recording` — and (b) surface the message via the
-  // caller's onError. The ref is populated below, once dispatch exists.
-  const voiceErrorRef = useRef(onError);
-  const forwardVoiceError = useCallback((msg) => voiceErrorRef.current?.(msg), []);
-  const {
-    recording, transcribing, start: startVoice, stop: stopVoice,
-    cancel: cancelVoice, completion, supported, getStream,
-  } = useVoice(onTranscript, forwardVoiceError);
-
+export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingStart } = {}) {
   // The reducer state lives in a ref (read fresh inside handlers without stale
   // closures) mirrored by a state value that forces re-renders so the button
   // face follows the phase.
@@ -44,6 +33,22 @@ export function useVoiceGesture({ onTranscript, onError, onRecordingStart } = {}
   // Pointer down runs before the browser moves focus to the mic button. Keep
   // that element until the toggle decides whether this is actually a start.
   const pointerDownActiveElementRef = useRef(null);
+
+  // Recorder events can arrive without a stop gesture (e.g. audio interruption).
+  // Fold them synchronously while the controller still owns this attempt,
+  // not in a later effect which could reset the next session's recording.
+  const {
+    recording, transcribing, start: startVoice, stop: stopVoice,
+    cancel: cancelVoice, supported, getStream,
+  } = useVoice({
+    onTranscript,
+    onError(msg) {
+      dispatch(ev.reset());
+      onError?.(msg);
+    },
+    onTranscribing: () => dispatch(ev.transcribeStarted()),
+    onComplete: () => dispatch(isTranscribingPhase(stateRef.current) ? ev.transcribeDone() : ev.reset()),
+  });
 
   // dispatch — the single choke point: fold an event through the pure reducer,
   // apply the resulting state (ref + mirror), then run the emitted actions.
@@ -67,16 +72,6 @@ export function useVoiceGesture({ onTranscript, onError, onRecordingStart } = {}
     }
   }, [startVoice, stopVoice, cancelVoice, onRecordingStart]);
 
-  // Bind the voice-error handler now that dispatch exists: a recorder error
-  // (mic denied, no device, failed getUserMedia) must return the machine to
-  // idle so the button doesn't stay stuck, then surface the message to the
-  // caller. Kept in a ref so useVoice's callback identity is stable.
-  const handleVoiceError = useCallback((msg) => {
-    if (stateRef.current.phase !== "idle") dispatch(ev.reset());
-    onError?.(msg);
-  }, [dispatch, onError]);
-  voiceErrorRef.current = handleVoiceError;
-
   // One handler for every activation — touch, mouse and keyboard all arrive
   // here as a click, so tap-to-start / tap-to-stop needs nothing else.
   const onPointerDown = useCallback(() => {
@@ -99,22 +94,12 @@ export function useVoiceGesture({ onTranscript, onError, onRecordingStart } = {}
     dispatch(ev.cancel());
   }, [dispatch]);
 
-  // Every capture attempt reports completion exactly once, including recordings
-  // discarded for being short/empty. This is deterministic, unlike guessing
-  // from a timeout whether a transcription ever started.
-  const previousCompletionRef = useRef(completion);
-  useEffect(() => {
-    if (previousCompletionRef.current !== completion && isTranscribingPhase(stateRef.current)) {
-      dispatch(ev.transcribeDone());
-    }
-    previousCompletionRef.current = completion;
-  }, [completion, dispatch]);
-
-  // Cleanup on unmount: discard any active/pending recording and reset.
-  useEffect(() => () => {
+  // A mounted composer can switch sessions. Cancel in the commit that
+  // changes the draft owner, before the next paint or async response.
+  useLayoutEffect(() => {
+    pointerDownActiveElementRef.current = null;
     cancelVoice();
-    stateRef.current = INITIAL;
-  }, [cancelVoice]);
+  }, [sessionId, cancelVoice]);
 
   return {
     handlers: { onPointerDown, onClick },

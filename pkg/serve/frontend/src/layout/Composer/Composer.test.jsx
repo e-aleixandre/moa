@@ -738,6 +738,7 @@ test("dictation takes the footer, cancel discards, confirm transcribes into the 
   }
   try {
     const idle = render();
+    expect(voiceOptions.sessionId).toBe("s1");
     expect(idle.strip).toBeUndefined();
     idle.mic.handlers.onClick();
     const active = render();

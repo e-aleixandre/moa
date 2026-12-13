@@ -38,6 +38,7 @@ export const ev = {
   toggle: () => ({ type: "TOGGLE" }),
   // Abandon a live recording without transcribing it (Esc).
   cancel: () => ({ type: "CANCEL" }),
+  transcribeStarted: () => ({ type: "TRANSCRIBE_STARTED" }),
   transcribeDone: () => ({ type: "TRANSCRIBE_DONE" }),
   reset: () => ({ type: "RESET" }),
 };
@@ -60,6 +61,8 @@ export function reduce(state, event) {
       return { state: s, actions: [] };
 
     case "recording":
+      // MediaRecorder may stop itself. Never issue a second stop in response.
+      if (event.type === "TRANSCRIBE_STARTED") return { state: { phase: "transcribing" }, actions: [] };
       if (event.type === "TOGGLE") {
         return { state: { phase: "transcribing" }, actions: [{ type: "stop" }] };
       }

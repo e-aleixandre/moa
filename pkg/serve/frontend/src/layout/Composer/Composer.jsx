@@ -297,10 +297,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     autoResize();
   }, [sessionId, autoResize, writeComposer]);
 
-  // Restore the persisted draft on mount. The composer is keyed by session in
-  // the container, so a session switch remounts this component (tearing down
-  // in-flight file requests / attachment processing and clearing state) rather
-  // than mutating sessionId in place.
+  // Some hosts reuse the same composer when switching sessions.
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -962,6 +959,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     supported: voiceSupported, toggleFromShortcut, cancel: cancelVoice,
     getStream: getRecordingStream,
   } = useVoiceGesture({
+    sessionId,
     onTranscript: insertAtCursor,
     onError: onVoiceError,
     onRecordingStart: captureVoiceFocus,

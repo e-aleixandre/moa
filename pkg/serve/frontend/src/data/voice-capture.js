@@ -223,10 +223,6 @@ export class VoiceCaptureController {
     this.notifyState(attempt, { recording: true, transcribing: false });
   }
 
-  stop() {
-    this.finish(false);
-  }
-
   // The live microphone while a recording runs, for a level meter that reads
   // it alongside the recorder. Readers must not stop its tracks: the capture
   // owns them.
@@ -235,14 +231,25 @@ export class VoiceCaptureController {
     return attempt?.phase === 'recording' ? attempt.stream : null;
   }
 
+  // Discard synchronously, including after onstop has started an upload.
+  // Invalidate the attempt before any queued recorder/fetch callback can
+  // deliver a transcript to a composer now showing a different session.
   cancel() {
-    this.finish(true);
-  }
-
-  finish(discard) {
     const attempt = this.attempt;
     if (!attempt) return;
-    if (discard) attempt.discard = true;
+    attempt.discard = true;
+    this.notifyState(attempt, { recording: false, transcribing: false });
+    this.complete(attempt);
+    attempt.upload?.abort();
+    if (attempt.recorder && attempt.recorder.state !== 'inactive') attempt.recorder.stop();
+    stopTracks(attempt.stream);
+    this.releaseWakeClaim(attempt);
+    this.releaseLease(attempt);
+  }
+
+  stop() {
+    const attempt = this.attempt;
+    if (!attempt) return;
     attempt.phase = attempt.recorder ? 'stopping' : 'cancelled';
     this.releaseWakeClaim(attempt);
     this.notifyState(attempt, { recording: false, transcribing: false });
@@ -257,12 +264,10 @@ export class VoiceCaptureController {
   }
 
   async stopped(attempt, requestedMime) {
+    if (!this.isCurrent(attempt)) return;
     stopTracks(attempt.stream);
     this.releaseWakeClaim(attempt);
-    // onstop is the final MediaRecorder callback. Only now is another page
-    // attempt allowed to acquire the physical microphone.
     this.releaseLease(attempt);
-    if (!this.isCurrent(attempt)) return;
     this.notifyState(attempt, { recording: false, transcribing: false });
 
     const duration = this.now() - attempt.startedAt;
@@ -288,12 +293,13 @@ export class VoiceCaptureController {
     }
 
     attempt.phase = 'transcribing';
+    attempt.upload = new AbortController();
     this.notifyState(attempt, { recording: false, transcribing: true });
     try {
       const form = new this.FormData();
       form.append('audio', blob, `recording.${extension}`);
       const response = await this.fetch('/api/transcribe', {
-        method: 'POST', headers: { 'X-Moa-Request': '1' }, body: form,
+        method: 'POST', headers: { 'X-Moa-Request': '1' }, body: form, signal: attempt.upload.signal,
       });
       if (!this.isCurrent(attempt) || attempt.discard) return;
       if (!response.ok) {
@@ -318,18 +324,9 @@ export class VoiceCaptureController {
   }
 
   dispose() {
+    this.callbacks = {};
+    this.cancel();
     this.disposed = true;
-    const attempt = this.attempt;
-    if (!attempt) return;
-    attempt.discard = true;
-    attempt.phase = 'cancelled';
-    this.releaseWakeClaim(attempt);
-    if (!attempt.recorder) {
-      this.releaseLease(attempt);
-      this.attempt = null;
-      return;
-    }
-    if (attempt.recorder.state !== 'inactive') attempt.recorder.stop();
   }
 }
 

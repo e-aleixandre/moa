@@ -1,0 +1,10 @@
+import { expect, test } from 'bun:test';
+
+// Other suites mock hooks process-wide. Exercise the real Preact effects and
+// controller together, replacing only the browser's recorder and transport.
+for (const scenario of ['switch while recording', 'switch while transcribing', 'external stop', 'external stop without audio']) {
+  test(`dictation: ${scenario}`, () => {
+    const result = Bun.spawnSync([process.execPath, `${import.meta.dir}/useVoiceGesture.mount.js`, scenario]);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+  });
+}
