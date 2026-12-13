@@ -1057,6 +1057,9 @@ func TestStream_RefusalIsSubstantive(t *testing.T) {
 	if got != "I can't help with that." {
 		t.Errorf("refusal text = %q", got)
 	}
+	if final.StopReason != "refusal" {
+		t.Errorf("StopReason = %q, want refusal", final.StopReason)
+	}
 }
 
 // TestStream_EndTurnFalseContinues verifies response.completed with

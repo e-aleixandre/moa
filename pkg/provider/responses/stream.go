@@ -193,6 +193,7 @@ type slot struct {
 type streamState struct {
 	message           core.Message
 	started           bool
+	sawRefusal        bool
 	sanitizeErrors    bool
 	requestedPriority bool
 
@@ -442,6 +443,7 @@ func processEvent(state *streamState, ev *event, ch chan<- core.AssistantEvent) 
 				case "output_text":
 					text += c.Text
 				case "refusal":
+					state.sawRefusal = true
 					text += c.Refusal
 				}
 			}
@@ -619,8 +621,8 @@ func (s *streamState) finalizeToolCall(sl *slot, argsStr string, ch chan<- core.
 	return nil
 }
 
-// finalize handles response.completed or response.incomplete. Precedence,
-// matching the reference clients (codex): (1) incomplete → max_tokens;
+// finalize handles response.completed or response.incomplete. Precedence:
+// (1) incomplete → max_tokens, completed with explicit refusal → refusal;
 // (2) tool calls → tool_use;
 // (3) end_turn:false → "continue" (the backend wants the conversation resent
 // as-is to keep going — codex turn.rs:2298); (4) no substantive content and no
@@ -640,6 +642,9 @@ func (s *streamState) finalize(ev *event, ch chan<- core.AssistantEvent) bool {
 	if ev.Response != nil {
 		endTurn = ev.Response.EndTurn
 		s.message.StopReason = mapStatus(ev.Response.Status)
+		if ev.Response.Status == "completed" && s.sawRefusal {
+			s.message.StopReason = "refusal"
+		}
 		if ev.Response.Usage != nil {
 			u := ev.Response.Usage
 			// Responses API input_tokens INCLUDES both cached and
@@ -688,11 +693,10 @@ func (s *streamState) finalize(ev *event, ch chan<- core.AssistantEvent) bool {
 			s.message.Model = core.CanonicalModelID(ev.Response.Model)
 		}
 
-		// (1) A response that ran out of output budget (status "incomplete")
-		// did NOT finish the turn. Deliver it as Done with stop_reason
-		// max_tokens so the agent can persist/account for the partial response,
-		// avoid executing incomplete tool calls, and apply its bounded retry.
-		if ev.Response.Status == "incomplete" {
+		// (1) Neither a truncated response nor a refusal should execute
+		// pending tools. Let the agent close those calls and decide whether
+		// to retry (max_tokens only), even if the refusal text is empty.
+		if s.message.StopReason == "max_tokens" || s.message.StopReason == "refusal" {
 			s.ensureStarted(ch)
 			final := s.message
 			ch <- core.AssistantEvent{Type: core.ProviderEventDone, Message: &final}
