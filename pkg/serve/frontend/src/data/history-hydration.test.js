@@ -298,6 +298,37 @@ test('an offline close offers retry without waiting for another failure', () => 
   }
 });
 
+test('an offline failure keeps Retry across network return until a replacement delivers init', () => {
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true, writable: true });
+  try {
+    withSockets(({ socket, session, init }) => {
+      syncConnections(['s1']);
+      const offline = socket();
+      offline.close();
+      expect(session().historyStale).toBe(true);
+      expect(historyHydrationTailVisible(session())).toBe(true);
+
+      navigator.onLine = true;
+      reconnectAll();
+      expect(socket()).not.toBe(offline);
+      socket().close(); // No init, and no advance to the next backoff.
+      expect(session().historyStale).toBe(true);
+      expect(historyHydrationTailVisible(session())).toBe(true);
+
+      reconnectAll();
+      reconnectAll(); // Replace an in-flight retry as well as a queued one.
+      expect(session().historyStale).toBe(true);
+      init();
+      expect(session()).toMatchObject({ historyStale: false, historyHydrated: true });
+      expect(historyHydrationTailVisible(session())).toBe(false);
+    });
+  } finally {
+    if (previous) Object.defineProperty(navigator, 'onLine', previous);
+    else delete navigator.onLine;
+  }
+});
+
 test('a background timeout does not greet the returning reader with an error', () => {
   const previous = globalThis.document;
   try {

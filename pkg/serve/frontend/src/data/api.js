@@ -226,9 +226,12 @@ export function reconnectAll() {
   // a competing retry. Explicitly settle first: a superseded socket's close
   // handler deliberately bails out, but its hydration/timer must not leak
   // into the replacement socket's fresh grace window.
-  for (const [id, entry] of connections) settleAndClose(id, entry);
-  for (const id of pendingTimers.keys()) cancelReconnect(id);
-  for (const id of ids) openWs(id, 'reconnect');
+  // Network return is not proof of recovery. A confirmed failure stays
+  // visible through both queued and in-flight retries until an accepted init.
+  const stale = id => !!store.get().sessions[id]?.historyStale;
+  for (const [id, entry] of connections) settleAndClose(id, entry, { stale: stale(id) });
+  for (const id of pendingTimers.keys()) cancelReconnect(id, { stale: stale(id) });
+  for (const id of ids) openWs(id, stale(id) ? 'automatic' : 'reconnect');
 }
 
 // How long a probed socket has to show it still carries traffic. A live one
@@ -311,7 +314,8 @@ function clearHistoryHydrationTimer(sessionId) {
 // across the first backoff and its retry, without retaining read authority.
 function failHistoryHydration(sessionId, persistent) {
   clearHistoryHydrationTimer(sessionId);
-  if (!globalThis.document?.hidden && (persistent || globalThis.navigator?.onLine === false)) {
+  if (store.get().sessions[sessionId]?.historyStale ||
+      (!globalThis.document?.hidden && (persistent || globalThis.navigator?.onLine === false))) {
     finishHistoryHydration(sessionId, { stale: true });
     return;
   }
@@ -322,12 +326,12 @@ function failHistoryHydration(sessionId, persistent) {
 }
 
 // A pending retry now owns the hydration boundary even without a socket.
-function cancelReconnect(sessionId) {
+function cancelReconnect(sessionId, { stale = false } = {}) {
   const timer = pendingTimers.get(sessionId);
   if (timer === undefined) return;
   clearTimeout(timer);
   pendingTimers.delete(sessionId);
-  finishHistoryHydration(sessionId);
+  finishHistoryHydration(sessionId, { stale });
 }
 
 function scheduleReconnect(sessionId) {
@@ -365,13 +369,13 @@ export function retryHistoryHydration(sessionId, { fullInit = false } = {}) {
 // and timer, and closes it. Once ownership is removed the socket's own
 // onclose/onmessage handlers bail out, so nothing from it can leak into a
 // replacement connection.
-function settleAndClose(sessionId, entry) {
+function settleAndClose(sessionId, entry, { stale = false } = {}) {
   connections.delete(sessionId);
   const onTraffic = entry.onTraffic;
   entry.onTraffic = null;
   if (onTraffic) onTraffic(false);
   clearHistoryHydrationTimer(sessionId);
-  finishHistoryHydration(sessionId);
+  finishHistoryHydration(sessionId, { stale });
   try { entry.ws.close(); } catch (_) { /* a replacement or absence is fine */ }
 }
 
@@ -432,7 +436,7 @@ function readInitTransport(sessionId, entry, data) {
   return parts ? reject() : evt;
 }
 
-// Foreground and online replacements start fresh visually, not in the
+// Unconfirmed foreground and online replacements start fresh visually, not in the
 // transport backoff. Either kind of retry can confirm a persistent failure.
 function openWs(sessionId, reason = 'open') {
   const retry = reason === 'automatic' || reason === 'manual';
