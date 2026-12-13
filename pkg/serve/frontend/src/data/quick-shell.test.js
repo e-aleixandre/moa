@@ -88,7 +88,10 @@ test("pending fills the direct field, and only the next explicit submit runs it"
 
   await q.submit();
   expect(calls).toHaveLength(2);
-  expect(calls[1].body).toEqual({ cwd: "", mode: "command", text: "rm -rf build" });
+  expect(calls[1].body).toEqual({
+    cwd: "", mode: "command", text: "rm -rf build", originalRequest: "clean up",
+    history: [{ request: "clean up", steps: [] }],
+  });
 });
 
 test("preserve all lines of a pending proposal", async () => {
@@ -104,7 +107,7 @@ test("dictation always submits independently as natural, even literal-looking sp
   type(q, "git status");
   for (const text of ["ls", "!ls", "!", "mkdir foo", "$ rm tmp", "show files"]) {
     await q.submitVoice(` ${text} `);
-    expect(calls.at(-1).body).toEqual({ mode: "natural", cwd: "", text });
+    expect(calls.at(-1).body).toMatchObject({ mode: "natural", cwd: "", text });
   }
   await q.submitVoice("  ");
   expect(calls).toHaveLength(6);
@@ -128,7 +131,7 @@ test("typed input without ! always goes to the model, including former prefixes"
   const { q, calls } = shell({});
   for (const text of ["cuánta RAM queda", "ls -la", "git status", "./custom -v", "ls | wc -l", "$ rm tmp", "? git status"]) {
     type(q, `  ${text}  `); await q.submit();
-    expect(calls.at(-1).body).toEqual({ mode: "natural", cwd: "", text });
+    expect(calls.at(-1).body).toMatchObject({ mode: "natural", cwd: "", text });
   }
   expect(q.get().history).toEqual([]);
 });
@@ -159,7 +162,7 @@ test("editing a proposal uses only the visible prefix, even when replacing the e
   await q.submitVoice("create foo");
   expect(q.get().draft).toBe("! mkdir foo");
   type(q, "! touch bar"); await q.submit();
-  expect(calls[1].body).toMatchObject({ mode: "command", text: "touch bar" });
+  expect(calls[1].body).toEqual({ mode: "command", cwd: "", text: "touch bar" });
   type(q, "mkdir foo");
   expect(q.get().pending).toBe("");
   await q.submit();
@@ -261,4 +264,56 @@ test("opening again after dismissal starts with no transcript, draft or history"
     openQuickShell();
     expect(quickShell.get()).toMatchObject({ cwd: "", entries: [], history: [], draft: "", pending: "" });
   } finally { closeQuickShell(); }
+});
+
+test("a failed voice proposal keeps the original request but needs another Run for the correction", async () => {
+  const request = "create Ano in Dev";
+  const replies = [
+    { pending: "mkdir ~/Dev/Ano" },
+    { steps: [step({ command: "mkdir ~/Dev/Ano", stdout: "", stderr: "not found", exitCode: 1 }),
+      step({ command: "ls", stdout: "dev" })], pending: "mkdir ~/dev/Ano" },
+    { steps: [step({ command: "mkdir ~/dev/Ano", stdout: "" })] },
+  ];
+  const { q, calls } = shell(() => replies.shift());
+  await q.submitVoice(request);
+  await q.submit();
+  expect(calls).toHaveLength(2);
+  expect(calls[1].body.originalRequest).toBe(request);
+  expect(q.get().draft).toBe("! mkdir ~/dev/Ano");
+  await q.submit();
+  expect(calls[2].body.originalRequest).toBe(request);
+  expect(calls[2].body.history.at(-1).steps).toEqual([
+    { command: "mkdir ~/Dev/Ano", stdout: "", stderr: "not found", exitCode: 1 },
+    { command: "ls", stdout: "dev", stderr: "", exitCode: 0 },
+  ]);
+  q.recall(-1);
+  await q.submit();
+  expect(calls[3].body).toEqual({ cwd: "", mode: "command", text: "mkdir ~/dev/Ano" });
+});
+
+test("natural follow-ups include only recent, bounded scrollback until reset or close", async () => {
+  const long = "x".repeat(8192);
+  const { q, calls } = shell({ steps: [step(), step(), step({ command: "ls", stdout: long, stderr: long, exitCode: 1 })] });
+  for (let i = 0; i < 8; i++) await q.submitVoice(`request ${i}`);
+  type(q, "what failed?"); await q.submit();
+  const history = calls.at(-1).body.history;
+  expect(history.map((e) => e.request)).toEqual([2, 3, 4, 5, 6, 7].map((i) => `request ${i}`));
+  expect(history[5].steps).toHaveLength(2);
+  expect(history[5].steps[1]).toEqual({ command: "ls", stdout: long.slice(0, 512), stderr: long.slice(0, 512), exitCode: 1 });
+  expect(q.get().entries[0].steps[2].stdout).toBe(long);
+  for (const clear of [q.reset, q.close]) {
+    clear();
+    await q.submitVoice("again");
+    expect(calls.at(-1).body).toEqual({ cwd: "", mode: "natural", text: "again" });
+  }
+});
+
+test("manual failures never opt in to recovery and raw literal text is not replayed", async () => {
+  const { q, calls } = shell({ steps: [step({ command: "echo [REDACTED_SECRET]", exitCode: 1 })] });
+  type(q, "!echo private"); await q.submit();
+  expect(calls).toHaveLength(1);
+  expect(calls[0].body).toEqual({ mode: "command", cwd: "", text: "echo private" });
+  await q.submitVoice("what happened?");
+  expect(JSON.stringify(calls[1].body)).not.toContain("private");
+  expect(calls[1].body.history[0].steps[0].command).toBe("echo [REDACTED_SECRET]");
 });

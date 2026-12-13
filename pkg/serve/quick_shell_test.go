@@ -107,10 +107,15 @@ func TestQuickShellRejectsUnsafeProposals(t *testing.T) {
 
 func TestQuickShellStepLimit(t *testing.T) {
 	more := simpleResponseHandler(`{"command":"pwd","safe":true,"more":true}`)
-	m, _ := quickFixture(t, more, more, more, more, more)
-	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "where"})
-	if len(out.Steps) != 4 || out.Error == "" {
-		t.Fatalf("%+v", out)
+	for _, req := range []quickRequest{
+		{Mode: "natural", Text: "where"},
+		{Mode: "command", Text: "false", OriginalRequest: "try"},
+	} {
+		m, _ := quickFixture(t, more, more, more, more, more, more, more)
+		out := postQuick(t, m, req)
+		if len(out.Steps) != 6 || !strings.Contains(out.Error, "six-step") {
+			t.Fatalf("%+v", out)
+		}
 	}
 }
 
@@ -189,5 +194,131 @@ func TestQuickShellNoFileContentsInModel(t *testing.T) {
 	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "read notes"})
 	if len(out.Steps) != 1 || out.Steps[0].Stdout != "private [REDACTED_SECRET]" || out.Error != "" {
 		t.Fatalf("%+v", out)
+	}
+}
+
+func TestQuickShellSafeFailureReplans(t *testing.T) {
+	m, _ := quickFixture(t,
+		simpleResponseHandler(`{"command":"wc -z","safe":true,"more":false}`),
+		func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+			var input struct{ Results []quickStep }
+			if json.Unmarshal([]byte(r.Messages[0].Content[0].Text), &input) != nil || len(input.Results) != 1 || input.Results[0].ExitCode != 1 || input.Results[0].Stderr == "" {
+				t.Fatalf("missing failure: %+v", input)
+			}
+			return simpleResponse(`{"command":"ls","safe":true,"more":true}`), nil
+		},
+		simpleResponseHandler(`{"command":"wc -l","safe":true,"more":false}`))
+	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "count lines"})
+	if len(out.Steps) != 3 || out.Steps[1].Command != "ls" || out.Steps[2].Command != "wc -l" || out.Steps[2].ExitCode != 0 || out.Error != "" {
+		t.Fatalf("%+v", out)
+	}
+}
+
+func TestQuickShellConfirmedFailureReplans(t *testing.T) {
+	const request = "create Ano in Dev"
+	m, home := quickFixture(t,
+		simpleResponseHandler(`{"command":"mkdir ~/Dev/Ano","safe":false}`),
+		func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+			var input struct {
+				Request string
+				Results []quickStep
+			}
+			if json.Unmarshal([]byte(r.Messages[0].Content[0].Text), &input) != nil || input.Request != request ||
+				len(input.Results) != 1 || input.Results[0].Command != "mkdir ~/Dev/Ano" || input.Results[0].ExitCode != 1 || !strings.Contains(input.Results[0].Stderr, "Dev/Ano") {
+				t.Fatalf("missing confirmed failure: %+v", input)
+			}
+			return simpleResponse(`{"command":"ls -la","safe":true,"more":true}`), nil
+		},
+		func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+			var input struct{ Results []quickStep }
+			if json.Unmarshal([]byte(r.Messages[0].Content[0].Text), &input) != nil || len(input.Results) != 2 || input.Results[0].ExitCode != 1 || !strings.Contains(input.Results[1].Stdout, "dev") {
+				t.Fatalf("missing inspection: %+v", input)
+			}
+			// Even a mislabeled correction must require a fresh confirmation.
+			return simpleResponse(`{"command":"mkdir ~/dev/Ano","safe":true}`), nil
+		})
+	if err := os.Mkdir(filepath.Join(home, "dev"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	proposal := postQuick(t, m, quickRequest{Mode: "natural", Text: request})
+	if proposal.Pending != "mkdir ~/Dev/Ano" {
+		t.Fatalf("%+v", proposal)
+	}
+	out := postQuick(t, m, quickRequest{Mode: "command", Text: proposal.Pending, OriginalRequest: request})
+	if len(out.Steps) != 2 || out.Steps[0].ExitCode != 1 || out.Steps[1].Command != "ls -la" || out.Pending != "mkdir ~/dev/Ano" || out.Error != "" {
+		t.Fatalf("%+v", out)
+	}
+	if _, err := os.Stat(filepath.Join(home, "dev", "Ano")); !os.IsNotExist(err) {
+		t.Fatal("correction executed without review")
+	}
+}
+
+func TestQuickShellInformativeFailure(t *testing.T) {
+	const secret = "sk-0123456789abcdefghijk"
+	m, _ := quickFixture(t, func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+		data := r.Messages[0].Content[0].Text
+		var input struct{ Results []quickStep }
+		if json.Unmarshal([]byte(data), &input) != nil || strings.Contains(data, secret) || len(input.Results) != 1 ||
+			!strings.HasPrefix(input.Results[0].Stderr, "failed [REDACTED_SECRET]") || len(input.Results[0].Stderr) != 1024 {
+			t.Fatalf("bad diagnostics: %s", data)
+		}
+		return simpleResponse(`{"command":"","safe":false,"more":false}`), nil
+	})
+	out := postQuick(t, m, quickRequest{Mode: "command", OriginalRequest: "test", Text: `printf 'failed ` + secret + ` %02000d' 1 >&2; exit 1`})
+	if len(out.Steps) != 1 || len(out.Steps[0].Stderr) <= 1024 || out.Pending != "" || out.Error != "" {
+		t.Fatalf("%+v", out)
+	}
+}
+
+func TestQuickShellLiteralFailureAndSuccessfulConfirmationSkipModel(t *testing.T) {
+	m, _ := quickFixture(t, func(_ context.Context, _ core.Request) (<-chan core.AssistantEvent, error) {
+		t.Fatal("unexpected planner call")
+		return nil, nil
+	})
+	for _, req := range []quickRequest{
+		{Mode: "command", Text: "exit 1", History: []quickHistoryEntry{{Request: "prior request"}}},
+		{Mode: "command", Text: "true", OriginalRequest: "run it"},
+	} {
+		out := postQuick(t, m, req)
+		if len(out.Steps) != 1 || out.Error != "" || out.Pending != "" {
+			t.Fatalf("%+v", out)
+		}
+	}
+}
+
+func TestQuickShellHistoryIsRedactedBoundedAndRequestLocal(t *testing.T) {
+	const secret = "sk-0123456789abcdefghijk"
+	m, _ := quickFixture(t, func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+		data := r.Messages[0].Content[0].Text
+		var input struct{ History []quickHistoryEntry }
+		if json.Unmarshal([]byte(data), &input) != nil || len(input.History) != 6 || strings.Contains(data, secret) || strings.Contains(data, "private") {
+			t.Fatalf("bad history: %s", data)
+		}
+		entry := input.History[5]
+		if entry.Request != "inspect [REDACTED_SECRET]" || len(entry.Steps) != 2 || entry.Steps[0].Command != "cat [REDACTED_SECRET]" || entry.Steps[0].Stdout != "" {
+			t.Fatalf("bad entry: %+v", entry)
+		}
+		if step := entry.Steps[1]; step.ExitCode != 1 || step.Command != "ls" || !strings.HasPrefix(step.Stdout, "[REDACTED_SECRET]") || len(step.Stdout) > 512 || step.Stderr != "failed [REDACTED_SECRET]" {
+			t.Fatalf("bad step: %+v", step)
+		}
+		return simpleResponse(`{"command":"pwd","safe":true}`), nil
+	}, func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+		if strings.Contains(r.Messages[0].Content[0].Text, "history") {
+			t.Fatal("history leaked into next request")
+		}
+		return simpleResponse(`{"command":"pwd","safe":true}`), nil
+	})
+	history := make([]quickHistoryEntry, 7)
+	history[0].Request = "private"
+	history[1].Steps = []quickStep{{Command: "ls; cat notes", Stdout: "private"}, {Command: "ls ~/.ssh", Stdout: "private"}}
+	history[6] = quickHistoryEntry{Request: "inspect " + secret, Steps: []quickStep{
+		{Command: "private"}, {Command: "cat " + secret, Stdout: "private"},
+		{Command: "ls", Stdout: secret + " " + strings.Repeat("é", 3000), Stderr: "failed " + secret, ExitCode: 1},
+	}}
+	for _, h := range [][]quickHistoryEntry{history, nil} {
+		out := postQuick(t, m, quickRequest{Mode: "natural", Text: "what happened?", History: h})
+		if len(out.Steps) != 1 || out.Error != "" {
+			t.Fatalf("%+v", out)
+		}
 	}
 }

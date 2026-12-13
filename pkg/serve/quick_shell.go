@@ -19,13 +19,20 @@ import (
 const (
 	quickTimeout  = 30 * time.Second
 	quickOutput   = 24 * 1024 // per stream
-	quickMaxSteps = 4
+	quickMaxSteps = 6
 )
 
 type quickRequest struct {
-	Mode string `json:"mode"`
-	Text string `json:"text"`
-	Cwd  string `json:"cwd"`
+	Mode            string              `json:"mode"`
+	Text            string              `json:"text"`
+	Cwd             string              `json:"cwd"`
+	OriginalRequest string              `json:"originalRequest,omitempty"` // unchanged confirmation only
+	History         []quickHistoryEntry `json:"history,omitempty"`
+}
+
+type quickHistoryEntry struct {
+	Request string      `json:"request,omitempty"`
+	Steps   []quickStep `json:"steps,omitempty"`
 }
 
 type quickStep struct {
@@ -50,8 +57,10 @@ func handleQuickShell(m *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		var req quickRequest
-		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
-		if err != nil || json.Unmarshal(b, &req) != nil || (req.Mode != "command" && req.Mode != "natural") || strings.TrimSpace(req.Text) == "" || strings.ContainsRune(req.Text, 0) {
+		// Allow room for scrollback without increasing the command limit.
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 128<<10))
+		if err != nil || json.Unmarshal(b, &req) != nil || len(req.Text) > 16<<10 || len(req.OriginalRequest) > 16<<10 ||
+			(req.Mode != "command" && req.Mode != "natural") || strings.TrimSpace(req.Text) == "" || strings.ContainsRune(req.Text, 0) {
 			http.Error(w, "Invalid terminal request.", 400)
 			return
 		}
@@ -71,9 +80,12 @@ func handleQuickShell(m *Manager) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 80*time.Second)
 		defer cancel()
 		if req.Mode == "command" {
-			out.run(ctx, home, req.Text, req.Text, quickTimeout)
+			step := out.run(ctx, home, req.Text, req.Text, quickTimeout)
+			if strings.TrimSpace(req.OriginalRequest) != "" && step.ExitCode != 0 && !step.TimedOut && ctx.Err() == nil {
+				m.planQuickShell(ctx, home, req.OriginalRequest, req.History, &out)
+			}
 		} else {
-			m.planQuickShell(ctx, home, req.Text, &out)
+			m.planQuickShell(ctx, home, req.Text, req.History, &out)
 		}
 		if out.Cwd == home {
 			out.Cwd = ""
@@ -100,17 +112,20 @@ func (out *quickResponse) run(ctx context.Context, home, command, script string,
 	}
 	step := quickStep{Command: recall.RedactArchiveText(command), ExitCode: result.ExitCode, TimedOut: result.TimedOut, Truncated: result.Truncated}
 	clean := func(s string) string {
-		s = recall.RedactArchiveText(tool.StripANSI(strings.ToValidUTF8(s, "")))
-		if len(s) > quickOutput {
-			step.Truncated = true
-			s = strings.ToValidUTF8(s[:quickOutput], "")
-		}
-		return strings.Map(func(r rune) rune {
+		s = tool.StripANSI(strings.ToValidUTF8(s, ""))
+		s = strings.Map(func(r rune) rune {
 			if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
 				return -1
 			}
 			return r
 		}, s)
+		// Redact the visible text before any output or history truncation.
+		s = recall.RedactArchiveText(s)
+		if len(s) > quickOutput {
+			step.Truncated = true
+			s = strings.ToValidUTF8(s[:quickOutput], "")
+		}
+		return s
 	}
 	step.Stdout, step.Stderr = clean(result.Stdout), clean(result.Stderr)
 	out.Steps = append(out.Steps, step)
@@ -121,6 +136,10 @@ func (out *quickResponse) run(ctx context.Context, home, command, script string,
 // switches and a small set of inspections; anything else stays editable.
 var quickWords = regexp.MustCompile(`^[a-zA-Z0-9_./~ -]+$`)
 var quickSensitive = regexp.MustCompile(`(?i)(^|/)\.[^/]|^/(proc|sys|dev|run)(/|$)|^/etc/|secret|credential|token|password|auth\.json|\.pem|\.key|id_rsa|id_ed25519`)
+
+func quickGitStatus(command string) bool {
+	return command == "git status" || command == "git status -s" || command == "git status --short"
+}
 
 func quickInspection(command, cwd, home string) string {
 	if !quickWords.MatchString(command) {
@@ -139,7 +158,7 @@ func quickInspection(command, cwd, home string) string {
 		}
 		return ""
 	case "git":
-		if command == "git status" || command == "git status -s" || command == "git status --short" {
+		if quickGitStatus(command) {
 			// A repository can configure executable filters, hooks and external
 			// helpers. Don't invoke them or write the optional index refresh.
 			return `export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1

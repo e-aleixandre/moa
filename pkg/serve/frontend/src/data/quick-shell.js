@@ -47,9 +47,23 @@ export function typedRequest(draft) {
 
 const commandDraft = (text) => `! ${text}`;
 
+// This is model context, separate from up/down recall. Use the server's
+// redacted steps, never the raw typed command or an unexecuted draft.
+function recentContext(entries) {
+  return entries.filter((e) => e.steps.length || (e.mode === "natural" && !e.error)).slice(-6).map((e) => ({
+    // Omit oversized raw requests rather than splitting a possible secret.
+    ...(e.mode === "natural" && e.text.length <= 1024 ? { request: e.text } : {}),
+    steps: e.steps.slice(-2).map(({ command, exitCode, stdout, stderr }) => ({
+      command: command.slice(0, 512), exitCode,
+      stdout: command.length <= 512 ? stdout.slice(0, 512) : "",
+      stderr: stderr.slice(0, 512),
+    })),
+  }));
+}
+
 function initial() {
   return {
-    cwd: "", draft: "", pending: "",
+    cwd: "", draft: "", pending: "", pendingRequest: "",
     entries: [], busy: false, history: [], histPos: -1,
   };
 }
@@ -81,7 +95,15 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
     if (!text || state.busy) return;
     // Only the typed draft can be restored. Stopping or retrying dictation
     // must never put the transcript into a potentially executable prompt.
-    retry = { draft: state.draft, pending: state.pending, histPos: state.histPos };
+    const { draft, pending, pendingRequest, histPos } = state;
+    retry = { draft, pending, pendingRequest, histPos };
+    const body = { cwd: state.cwd, mode, text };
+    const request = mode === "natural" ? text : text === pending ? pendingRequest : "";
+    if (mode === "command" && request) body.originalRequest = request;
+    if (request) {
+      const context = recentContext(state.entries);
+      if (context.length) body.history = context;
+    }
     const id = nextId++;
     const mine = ++gen;
     controller = new AbortController();
@@ -94,16 +116,16 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
       : state.history;
     set({
       busy: true, history, histPos: -1,
-      ...(voice ? {} : { draft: "", pending: "" }),
+      ...(voice ? {} : { draft: "", pending: "", pendingRequest: "" }),
       entries: [...state.entries, { id, mode, text, cwd: state.cwd, steps: [], error: "", running: true }].slice(-ENTRY_LIMIT),
     });
     try {
-      const reply = await post({ cwd: state.cwd, mode, text }, signal);
+      const reply = await post(body, signal);
       if (mine !== gen) return;
       const patch = { busy: false };
       if (typeof reply?.cwd === "string") patch.cwd = reply.cwd;
       const pending = typeof reply?.pending === "string" ? reply.pending.trim() : "";
-      if (pending) Object.assign(patch, { draft: commandDraft(pending), pending });
+      if (pending) Object.assign(patch, { draft: commandDraft(pending), pending, pendingRequest: request });
       state = { ...state, ...patch };
       patchEntry(id, {
         running: false,
@@ -125,7 +147,9 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     setDraft(draft) {
       if (state.busy) return;
-      set({ draft, pending: typedRequest(draft).mode === "command" ? state.pending : "", histPos: -1 });
+      const { mode, text } = typedRequest(draft);
+      set({ draft, histPos: -1, pending: mode === "command" ? state.pending : "",
+        pendingRequest: mode === "command" && text === state.pending ? state.pendingRequest : "" });
     },
     submit() { return run(typedRequest(state.draft)); },
     submitVoice(text) { return run({ mode: "natural", text: text.trim() }, true); },
@@ -137,7 +161,7 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
       else if (pos < 0) return;
       else pos += 1;
       const command = state.history[pos];
-      set({ histPos: command ? pos : -1, draft: command || "", pending: "" });
+      set({ histPos: command ? pos : -1, draft: command || "", pending: "", pendingRequest: "" });
     },
     stop() {
       if (!state.busy) return;
