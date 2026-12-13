@@ -108,18 +108,33 @@ func (c *rpcConn) readLoop(r io.Reader) {
 }
 
 func (c *rpcConn) write(v any) error {
+	return c.writeIf(v, nil)
+}
+
+func (c *rpcConn) writeIf(v any, guard func() error) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if guard != nil {
+		if err := guard(); err != nil {
+			return err
+		}
+	}
 	_, err = c.w.Write(append(b, '\n'))
 	return err
 }
 
 // call sends a request and waits for its response, or for ctx.
 func (c *rpcConn) call(ctx context.Context, method string, params, result any) error {
+	return c.callIf(ctx, method, params, result, nil)
+}
+
+// callIf checks guard under the writer lock so a concurrent session/cancel
+// cannot get between the final check and the prompt on the wire.
+func (c *rpcConn) callIf(ctx context.Context, method string, params, result any, guard func() error) error {
 	id := c.nextID.Add(1)
 	ch := make(chan rpcResponse, 1)
 	c.mu.Lock()
@@ -129,7 +144,7 @@ func (c *rpcConn) call(ctx context.Context, method string, params, result any) e
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()
-	if err := c.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+	if err := c.writeIf(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}, guard); err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()

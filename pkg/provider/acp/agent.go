@@ -62,6 +62,9 @@ type Agent struct {
 	// DefaultModel is the model value a session on the default model asks
 	// for; empty keeps the agent's own default.
 	DefaultModel string
+	// StaleModelError identifies a prompt rejected before execution because
+	// the agent must resolve its model again. Nil disables prompt replay.
+	StaleModelError func(string) bool
 	// CompactCommand is the prompt that has the agent compact its context.
 	// Empty: "/compact" when the agent advertises a "compact" command.
 	CompactCommand string

@@ -33,6 +33,7 @@ type agentSession struct {
 	// sent it clears it. gen numbers the prompts; the output of every prompt
 	// up to dropGen (a stopped turn) is discarded.
 	turn    bool
+	output  bool // this turn has produced output or started a tool, even if not yet relayed
 	gen     int
 	dropGen int
 	// waiting is the prompt that arrived during a turn, sent when it ends.
@@ -52,8 +53,9 @@ type agentSession struct {
 }
 
 type prompt struct {
-	blocks []any
-	mark   string
+	blocks          []any
+	mark            string
+	model, thinking string
 }
 
 type turnEvent struct {
@@ -179,6 +181,7 @@ type toolUpdate struct {
 }
 
 func (s *agentSession) mergeTool(u toolUpdate) *toolState {
+	s.output = true // pending calls and permission requests also preclude replay
 	t := s.tool(u.ToolCallID)
 	if u.Title != nil {
 		t.title = *u.Title
@@ -222,13 +225,16 @@ func (s *agentSession) onMessage(m rpcMessage) {
 		}
 		_ = json.Unmarshal(p.Update, &head)
 		switch head.SessionUpdate {
-		case "agent_message_chunk":
+		case "agent_message_chunk", "agent_thought_chunk":
+			s.mu.Lock()
+			s.output = true // even content moa doesn't render precludes replay
+			s.mu.Unlock()
 			if head.Content.Type == "text" && head.Content.Text != "" {
-				s.push(turnEvent{kind: "text", text: head.Content.Text})
-			}
-		case "agent_thought_chunk":
-			if head.Content.Type == "text" && head.Content.Text != "" {
-				s.push(turnEvent{kind: "thought", text: head.Content.Text})
+				kind := "text"
+				if head.SessionUpdate == "agent_thought_chunk" {
+					kind = "thought"
+				}
+				s.push(turnEvent{kind: kind, text: head.Content.Text})
 			}
 		case "available_commands_update":
 			var u struct {
@@ -322,16 +328,14 @@ func (s *agentSession) answer(t *toolState, allow bool) {
 // relay. Caller holds s.mu.
 func (s *agentSession) startPrompt(p prompt) {
 	s.turn = true
+	s.output = false
 	s.gen++
 	gen := s.gen
 	s.mark = p.mark
 	key, acpID, mark, done := s.key, s.id, s.mark, s.conn.done
 	go func() {
 		s.agent.saveMarkForSession(key, acpID, mark, done)
-		var res struct {
-			StopReason string `json:"stopReason"`
-		}
-		err := s.conn.call(context.Background(), "session/prompt", map[string]any{"sessionId": s.id, "prompt": p.blocks}, &res)
+		stop, err := s.sendPrompt(p, gen)
 		s.mu.Lock()
 		s.turn = false
 		next := s.waiting
@@ -361,7 +365,7 @@ func (s *agentSession) startPrompt(p prompt) {
 		stopped := gen <= s.dropGen
 		s.mu.Unlock()
 		if !stopped || next != nil {
-			s.push(turnEvent{kind: "done", stop: res.StopReason, err: err})
+			s.push(turnEvent{kind: "done", stop: stop, err: err})
 		}
 		// After the push: a watch released here lets the loop ask for the
 		// rest of the message, which must find the turn's end queued.
@@ -407,44 +411,109 @@ func (s *agentSession) stop() {
 	}
 }
 
-// setOption applies a session config option (model, thought level) by its
-// category when value is one of its choices and not already current.
-func (s *agentSession) setOption(ctx context.Context, category, value string) error {
-	for i, o := range s.options {
-		if o.Category != category || o.CurrentValue == value {
-			continue
-		}
-		known := false
-		for _, c := range o.Options {
-			known = known || c.Value == value
-		}
-		if !known {
-			return nil
-		}
+// Retry a rejected prompt inside its original turn, without moving the mark,
+// rebuilding the blocks or disturbing a waiting prompt. Never recurse.
+func (s *agentSession) sendPrompt(p prompt, gen int) (string, error) {
+	params := map[string]any{"sessionId": s.id, "prompt": p.blocks}
+	send := func(guard func() error) (string, error) {
 		var res struct {
-			ConfigOptions []configOption `json:"configOptions"`
+			StopReason string `json:"stopReason"`
 		}
-		if err := s.conn.call(ctx, "session/set_config_option", map[string]any{"sessionId": s.id, "configId": o.ID, "value": value}, &res); err != nil {
-			return fmt.Errorf("set %s: %w", category, err)
+		err := s.conn.callIf(context.Background(), "session/prompt", params, &res, guard)
+		return res.StopReason, err
+	}
+	stop, err := send(nil)
+	re, ok := err.(*rpcError)
+	if !ok || s.agent.StaleModelError == nil || !s.agent.StaleModelError(re.Error()) || !s.canRepair(gen) {
+		return stop, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	repairErr := s.configure(ctx, p.model, p.thinking, true)
+	cancel()
+	if repairErr != nil {
+		return "", fmt.Errorf("%w; refreshing model: %w", err, repairErr)
+	}
+	return send(func() error {
+		if !s.canRepair(gen) {
+			return err
 		}
-		// the agent answers with every option as it now stands: a model brings its
-		// own thought levels.
-		if len(res.ConfigOptions) > 0 {
-			s.options = res.ConfigOptions
-			return nil
+		return nil
+	})
+}
+
+// The reader processes updates in wire order before delivering the RPC
+// error. Check again after configuring in case Stop arrived meanwhile.
+func (s *agentSession) canRepair(gen int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return gen > s.dropGen && !s.output && findOption(s.options, "model") != nil
+}
+
+// configure applies the requested model, then selects the thought level
+// from that model's options. Only the turn owner touches options during a
+// prompt; Stream configures them only between turns.
+func (s *agentSession) configure(ctx context.Context, model, thinking string, refresh bool) error {
+	o := findOption(s.options, "model")
+	if refresh && model == "" && o != nil {
+		model = o.CurrentValue // refresh the agent's own default
+		if model == "" {
+			return fmt.Errorf("agent did not report a model to refresh")
 		}
-		s.options[i].CurrentValue = value
+	}
+	// Never fall back to another model: it may use a different quota.
+	if o != nil && model != "" && !o.offers(model) {
+		return fmt.Errorf("%s doesn't offer the model %q right now: pick one of its models", s.agent.Label, model)
+	}
+	setModel := o != nil && model != "" && (refresh || o.CurrentValue != model)
+	if setModel {
+		if refresh && o.CurrentValue == model {
+			s.switchAway(ctx, o)
+		}
+		if err := s.setOption(ctx, o, model); err != nil {
+			// Don't trust a cached selection after a failed restore.
+			o.CurrentValue = ""
+			return err
+		}
+		if got := findOption(s.options, "model"); refresh && (got == nil || got.CurrentValue != model) {
+			return fmt.Errorf("agent did not restore model %q", model)
+		}
+	}
+	if lvl := thoughtLevel(s, thinking); lvl != "" {
+		o := findOption(s.options, "thought_level")
+		// Setting the model can reset the effective thought level.
+		if setModel || o.CurrentValue != lvl {
+			return s.setOption(ctx, o, lvl)
+		}
 	}
 	return nil
 }
 
-// offers reports whether the option of category offers value, true when the
-// agent has no such option (nothing to check against).
-func (s *agentSession) offers(category, value string) bool {
-	o := findOption(s.options, category)
-	if o == nil {
-		return true
+// An agent can ignore an unchanged selection. As in model discovery, switch
+// away without prompting the other model. Even if this is rejected the caller
+// always sets the target, also covering agents with just one model.
+func (s *agentSession) switchAway(ctx context.Context, o *configOption) {
+	for _, c := range o.Options {
+		if c.Value != "" && c.Value != o.CurrentValue {
+			_, _ = s.setConfigOption(ctx, o.ID, c.Value)
+			return
+		}
 	}
+}
+
+func (s *agentSession) setOption(ctx context.Context, o *configOption, value string) error {
+	opts, err := s.setConfigOption(ctx, o.ID, value)
+	if err != nil {
+		return fmt.Errorf("set %s: %w", o.Category, err)
+	}
+	if len(opts) > 0 {
+		s.options = opts
+	} else {
+		o.CurrentValue = value
+	}
+	return nil
+}
+
+func (o *configOption) offers(value string) bool {
 	for _, c := range o.Options {
 		if c.Value == value {
 			return true
@@ -453,8 +522,8 @@ func (s *agentSession) offers(category, value string) bool {
 	return false
 }
 
-// setModel sets the agent's model and returns the options that come with it.
-func (s *agentSession) setModel(ctx context.Context, configID, value string) ([]configOption, error) {
+// setConfigOption returns the options that come with the new selection.
+func (s *agentSession) setConfigOption(ctx context.Context, configID, value string) ([]configOption, error) {
 	var res struct {
 		ConfigOptions []configOption `json:"configOptions"`
 	}

@@ -101,6 +101,9 @@ func Serve() {
 	mode := os.Getenv("FAKE_AGY_MODE")
 	generic = os.Getenv("FAKE_ACP_GENERIC") == "1"
 	prompts := 0
+	// A resumed executor can have a stale key even when configOptions
+	// reports Neon. Another prompt alone must not repair the binding.
+	stale := strings.HasPrefix(mode, "stale")
 	for in.Scan() {
 		var m message
 		_ = json.Unmarshal(in.Bytes(), &m)
@@ -122,6 +125,22 @@ func Serve() {
 		if mode != "" && m.Method == "session/prompt" {
 			prompts++
 			switch {
+			case stale:
+				msg := "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M533: model not found"
+				switch mode {
+				case "stale-key":
+					msg = "unknown model key retired-key: model not found"
+				case "stale-text", "stale-thought":
+					kind := "agent_message_chunk"
+					if mode == "stale-thought" {
+						kind = "agent_thought_chunk"
+					}
+					update(map[string]any{"sessionUpdate": kind, "content": map[string]any{"type": "text", "text": "partial"}})
+				case "stale-tool":
+					update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "status": "pending"})
+				}
+				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32603, "message": msg}})
+				continue
 			case mode == "stream" && prompts == 1:
 				// A long turn: one chunk, then wait for session/cancel.
 				promptID = m.ID
@@ -223,6 +242,9 @@ func Serve() {
 		switch m.Method {
 		case "initialize":
 			caps := map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}}}
+			if _, ok := os.LookupEnv("FAKE_ACP_LOAD_MODEL"); ok {
+				caps = map[string]any{"loadSession": true}
+			}
 			if slices.Contains(os.Args, "--process-per-session") {
 				caps["mcpCapabilities"] = map[string]any{"http": true}
 			}
@@ -244,6 +266,9 @@ func Serve() {
 				},
 			})
 		case "session/load":
+			if current, ok := os.LookupEnv("FAKE_ACP_LOAD_MODEL"); ok {
+				model = current
+			}
 			// The history comes back as updates before the answer.
 			update(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "old question"}})
 			update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "replayed"}})
@@ -269,7 +294,18 @@ func Serve() {
 		case "session/set_config_option":
 			switch m.Params.ConfigID {
 			case "model":
+				previous := model
 				model = strings.TrimPrefix(m.Params.Value, "vendor/")
+				// Simulate an agent that ignores setting an unchanged model.
+				if stale && previous != model && model == "neon" && mode != "stale-always" {
+					stale = false
+					if mode == "stale-late" {
+						update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "late"}})
+					}
+					if mode == "stale-restore-failed" {
+						model = previous // the agent silently kept the temporary selection
+					}
+				}
 				if !slices.Contains(modelLevels[model], level) {
 					level = "high"
 				}

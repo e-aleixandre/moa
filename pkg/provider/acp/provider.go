@@ -115,19 +115,10 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 	if idle && next == nil {
 		return nil, core.NoAutoRetry(p.labeled(ErrNothingToSend))
 	}
+	model := a.modelValue(req.Model.ID)
 	if !s.turnRunning() && next != nil {
-		// A model picked by name runs on that model or not at all: running
-		// the agent's current one instead could spend another plan's quota.
-		if value := a.modelValue(req.Model.ID); value != "" && !s.offers("model", value) {
-			return nil, core.NoAutoRetry(fmt.Errorf("%s doesn't offer the model %q right now: pick one of its models", a.Label, value))
-		}
-		if err := s.setOption(ctx, "model", a.modelValue(req.Model.ID)); err != nil {
+		if err := s.configure(ctx, model, req.Options.ThinkingLevel, false); err != nil {
 			return nil, core.NoAutoRetry(p.labeled(err))
-		}
-		if lvl := thoughtLevel(s, req.Options.ThinkingLevel); lvl != "" {
-			if err := s.setOption(ctx, "thought_level", lvl); err != nil {
-				return nil, core.NoAutoRetry(p.labeled(err))
-			}
 		}
 	}
 	if next != nil {
@@ -142,18 +133,18 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 				return nil, core.NoAutoRetry(p.labeled(err))
 			}
 		}
-		switch {
-		case next == nil:
-		case s.turn:
+		if next != nil {
 			next = s.withFallbackSystem(next)
-			// A message that arrives during a turn waits for it to end: a
-			// session/prompt sent mid-turn can kill the session
-			// (antigravity-cli #1448). It replaces an earlier waiting one,
-			// since it carries every message after the mark.
-			s.waiting = next
-		default:
-			next = s.withFallbackSystem(next)
-			s.startPrompt(*next)
+			next.model, next.thinking = model, req.Options.ThinkingLevel
+			if s.turn {
+				// A message that arrives during a turn waits for it to end: a
+				// session/prompt sent mid-turn can kill the session
+				// (antigravity-cli #1448). It replaces an earlier waiting one,
+				// since it carries every message after the mark.
+				s.waiting = next
+			} else {
+				s.startPrompt(*next)
+			}
 		}
 		s.mu.Unlock()
 	}

@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 
 	"github.com/e-aleixandre/moa/pkg/provider/acp"
@@ -56,13 +57,21 @@ func Agent() acp.Agent {
 			}
 			return agyBinary(), args
 		},
-		SessionMeta:    sessionMeta,
-		SystemNote:     systemNote,
-		CompactCommand: "/compact",
-		QuestionTitle:  "Run ask_question",
-		StartHint:      "install Antigravity CLI and run `agy acp --login`",
-		SignInHint:     "the Antigravity CLI is not signed in: run `agy acp --login` on the server",
+		SessionMeta:     sessionMeta,
+		StaleModelError: staleModelError,
+		SystemNote:      systemNote,
+		CompactCommand:  "/compact",
+		QuestionTitle:   "Run ask_question",
+		StartHint:       "install Antigravity CLI and run `agy acp --login`",
+		SignInHint:      "the Antigravity CLI is not signed in: run `agy acp --login` on the server",
 	}
+}
+
+// A reopened agy conversation can still name the right model in
+// configOptions while the executor holds a retired internal key.
+func staleModelError(message string) bool {
+	_, key, ok := strings.Cut(message, "unknown model key ")
+	return ok && (strings.HasPrefix(key, "MODEL_PLACEHOLDER_") || strings.Contains(key, "model not found"))
 }
 
 // sessionMeta passes moa's context through agy's systemPrompt.append when agy

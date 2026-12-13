@@ -70,23 +70,29 @@ func (s *agentSession) learnModels(ctx context.Context) {
 		levels = map[string][]string{}
 	}
 	current := model.CurrentValue
-	levels[a.ModelPrefix+current] = levelNames(s.options)
-	levels[a.Name] = levelNames(s.options)
+	// Never probe by switching away from a model we can't restore (e.g.
+	// session/load returned an empty or retired key). Stream will select
+	// the requested model directly from the advertised choices.
+	canRestore := current != "" && model.offers(current)
+	if canRestore {
+		levels[a.ModelPrefix+current] = levelNames(s.options)
+		levels[a.Name] = levelNames(s.options)
+	}
 	probed := false
 	var models []core.Model
 	for _, c := range model.Options {
 		id := a.ModelPrefix + c.Value
 		models = append(models, core.Model{ID: id, Provider: a.Name, Name: displayName(c.Name, c.Value) + " (" + a.Label + ")", Pricing: &core.Pricing{}})
-		if _, known := levels[id]; known {
+		if _, known := levels[id]; known || !canRestore {
 			continue
 		}
-		if opts, err := s.setModel(ctx, model.ID, c.Value); err == nil {
+		if opts, err := s.setConfigOption(ctx, model.ID, c.Value); err == nil {
 			levels[id] = levelNames(opts)
 			probed = true
 		}
 	}
 	if probed {
-		if opts, err := s.setModel(ctx, model.ID, current); err == nil {
+		if opts, err := s.setConfigOption(ctx, model.ID, current); err == nil {
 			s.options = opts
 		}
 	}
