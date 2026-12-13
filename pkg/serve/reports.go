@@ -21,6 +21,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/owner"
+	"github.com/e-aleixandre/moa/pkg/session"
 )
 
 // reportSource is the custom envelope every delivered batch carries. The
@@ -32,9 +33,8 @@ const reportSource = "report"
 // the user's own words in a session the owner launched (owner_hears_user.go).
 const reportStatusUserSaid = "user_said"
 
-// reportBatchWindow coalesces the reports of a codebase: a session finishing is
-// rarely urgent on its own, and an owner woken once per child would spend its
-// context on interruptions. Overridden in tests.
+// reportBatchWindow coalesces bursts of messages, restart notices and
+// outcomes while other children are still working. Overridden in tests.
 var reportBatchWindow = 60 * time.Second
 
 // reportConfirmTimeout bounds the wait for the delivered message to appear in
@@ -590,17 +590,34 @@ func (c *reportCoordinator) release(key string, batch *reportBatch, rep owner.Re
 	// The report owns the next heartbeat even if this status flushes it now.
 	// Set this before delivery, which can block awaiting the owner transcript.
 	batch.deferNextHeartbeat = true
-	// A session that failed or is stuck waiting for an answer is not worth
-	// batching: it is exactly what the owner has to act on now. What the user
-	// said is information, not an alarm: it rides the window so a burst of
-	// messages is one wake-up. So does a follow-up, even a failed one: the
-	// owner already read its turn and was told this conclusion would come.
-	if rep.Status == callbackStatusDone || rep.Status == reportStatusUserSaid || rep.Status == reportStatusRestart ||
-		rep.FollowUpOf != "" {
+	// User messages and restart notices arrive in bursts. A completion (even
+	// a failed follow-up) only needs the window while another child could
+	// join it. Failures and requests for input otherwise need action now.
+	completion := rep.Status == callbackStatusDone || rep.FollowUpOf != ""
+	if rep.Status == reportStatusUserSaid || rep.Status == reportStatusRestart ||
+		(completion && c.mgr.otherChildWorking(key, rep.SessionID)) {
 		c.arm(key, batch)
 		return false
 	}
 	return c.flush(key, batch)
+}
+
+// otherChildWorking mirrors the owner roster's working tally (ownerChildRow):
+// running, or idle with live bash jobs or async subagents. The observer already
+// gave the reporting child's own jobs a chance to settle; they can produce a
+// follow-up, but shouldn't delay news of this turn.
+func (m *Manager) otherChildWorking(key, reporterID string) bool {
+	for _, s := range m.liveSessionsExcept(reporterID) {
+		if s.Kind == session.KindOwner || s.ownerDetached.Load() {
+			continue
+		}
+		state := s.runtime.State.Current()
+		working := state == bus.StateRunning || (state == bus.StateIdle && s.runtime.BackgroundJobs() > 0)
+		if working && m.ownerRefFor(s.CWD).key == key {
+			return true
+		}
+	}
+	return false
 }
 
 // queue adds a report to the batch and tries to persist the outbox, returning

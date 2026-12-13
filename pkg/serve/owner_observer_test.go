@@ -87,27 +87,21 @@ func publishRunEnd(sess *ManagedSession, gen uint64, finalText string) {
 // the incident: the report used to wait for a quiescence that never came. It
 // must arrive, say what is still running, and leave the job alone.
 func TestTurnWithEndlessBackgroundJobIsStillReported(t *testing.T) {
-	shortReportWindow(t, time.Hour) // nothing is delivered; the outbox is the assertion
+	shortReportWindow(t, time.Hour)
 	shortOwnerQuiescence(t, 200*time.Millisecond)
 	ctx := context.Background()
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
-	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	_, own := ownerWithSession(t, mgr, root, "Winerim")
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
 	child.runtime.Bus.Publish(bus.BashJobStarted{SessionID: child.ID, JobID: "bash-endless", Command: "node catalog-serve.mjs"})
 	publishRunEnd(child, 1, "the catalog server is up on :4317")
 
-	got := waitForOutbox(t, mgr, info.CodebaseKey, 1)
-	if len(got) != 1 {
-		t.Fatalf("expected exactly one report, got %d", len(got))
-	}
-	if !strings.Contains(got[0].FinalText, "catalog server is up") {
-		t.Fatalf("the report lost the turn's conclusion: %+v", got[0])
-	}
-	if got[0].BackgroundCount != 1 {
-		t.Fatalf("background count = %d, want 1", got[0].BackgroundCount)
+	got := waitForOwnerReports(t, own, 1)
+	if len(got) != 1 || !strings.Contains(got[0], "catalog server is up") || !strings.Contains(got[0], "1 background job still running") {
+		t.Fatalf("expected the turn and its live job immediately after the grace period: %v", got)
 	}
 	// The job is reported, not killed: the session keeps serving.
 	if n := child.runtime.BackgroundWork(); n != 1 {
@@ -115,7 +109,7 @@ func TestTurnWithEndlessBackgroundJobIsStillReported(t *testing.T) {
 	}
 	// And the wait does not produce a second one.
 	time.Sleep(3 * ownerReportQuiescenceTimeout)
-	if got := outbox(t, mgr, info.CodebaseKey); len(got) != 1 {
+	if got := ownerReportText(own); len(got) != 1 {
 		t.Fatalf("the turn was reported %d times, want once", len(got))
 	}
 }
@@ -131,6 +125,7 @@ func TestLateBashCompletionIsAFollowUpOfTheReportedTurn(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -164,6 +159,7 @@ func TestLateSubagentCompletionIsAFollowUpOfTheReportedTurn(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -190,6 +186,7 @@ func TestBackgroundWorkFinishingInTimeGivesOneCompleteReport(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -225,6 +222,7 @@ func TestAnExplicitTurnReportsWhileAnOldJobKeepsRunning(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -267,6 +265,7 @@ func TestUnknownProvenanceStartsItsOwnTurn(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -292,6 +291,7 @@ func TestDeletingASessionDropsItsUnreportedTurn(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -540,6 +540,7 @@ func TestThreeExplicitTurnsReportOnceEachDespiteALateContinuation(t *testing.T) 
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	// T1: explicit, starts a long-lived job.
@@ -601,6 +602,7 @@ func TestRunEndedResolvesByItsOwnGenerationNotTheCurrentTurn(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	// Two explicit turns are admitted before either ends.
@@ -634,6 +636,7 @@ func TestContinueCurrentDoesNotOpenANewTurn(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -661,6 +664,7 @@ func TestFailedLateContinuationIsAFollowUpOfTheReportedTurn(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -718,6 +722,7 @@ func TestNeedsInputIsReportedEvenForAnAlreadyReportedTurn(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -868,6 +873,7 @@ func TestCoordinatorPostRacesCloseWithoutLosingReports(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	coord := mgr.reports
 
 	const senders = 32
@@ -926,6 +932,7 @@ func TestGoalStartOpensItsOwnTurnAfterAReportedOne(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	// An ordinary instruction, reported.
@@ -967,6 +974,7 @@ func TestObserverSyncProvesItsSubscriberCaughtUp(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	observer := child.ownerObserver
@@ -1115,6 +1123,7 @@ func TestCloseSessionKeepsAnUnreportedTurn(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
@@ -1138,6 +1147,7 @@ func TestCloseSessionRefusedWhileBackgroundWorkRuns(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	publishRunStart(child, 1, bus.RunOrigin{Explicit: true})

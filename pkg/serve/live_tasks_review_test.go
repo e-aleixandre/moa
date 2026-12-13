@@ -23,6 +23,7 @@ func reviewLinkedChild(t *testing.T) (*Manager, owner.Owner, *ManagedSession, ta
 	m := newOwnerTestManager(t, context.Background())
 	root := t.TempDir()
 	info, ownSess := ownerWithSession(t, m, root, "Review owner")
+	keepReportWindowOpen(t, m, root)
 	own := owner.Owner{ID: info.ID, SessionID: ownSess.ID, CodebaseKey: info.CodebaseKey}
 	child := ownerChild(t, m, root, "review child")
 	task := liveOwnerTask(t, m, ownSess, "Live task")
@@ -64,6 +65,7 @@ func TestReviewRestartedExecutorCannotBeMarkedStoppedByPriorReport(t *testing.T)
 	defer close(release)
 	root := t.TempDir()
 	info, ownSess := ownerWithSession(t, m, root, "Review owner")
+	keepReportWindowOpen(t, m, root)
 	own := owner.Owner{ID: info.ID, SessionID: ownSess.ID, CodebaseKey: info.CodebaseKey}
 	child := ownerChild(t, m, root, "review child")
 	task := liveOwnerTask(t, m, ownSess, "Live task")

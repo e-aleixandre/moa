@@ -74,6 +74,7 @@ func TestPendingReportsCountAndKeepTheirDueTimeUntilDelivered(t *testing.T) {
 	shortReportWindow(t, time.Hour)
 	mgr := newOwnerTestManager(t, context.Background())
 	info, ownerSess := ownerWithSession(t, mgr, t.TempDir(), "Winerim")
+	keepReportWindowOpen(t, mgr, info.Root)
 	roster, unsubscribe := mgr.rosterHub.subscribe()
 	defer unsubscribe()
 
@@ -129,6 +130,7 @@ func TestPendingReportsWithdrawnAtShutdownStayInTheOutbox(t *testing.T) {
 	shortReportWindow(t, time.Hour)
 	mgr := newOwnerTestManager(t, context.Background())
 	info, ownerSess := ownerWithSession(t, mgr, t.TempDir(), "Winerim")
+	keepReportWindowOpen(t, mgr, info.Root)
 	roster, unsubscribe := mgr.rosterHub.subscribe()
 	defer unsubscribe()
 
@@ -156,6 +158,7 @@ func TestPendingReportsInOwnerSocketSnapshots(t *testing.T) {
 	shortReportWindow(t, time.Hour)
 	mgr := newOwnerTestManager(t, context.Background())
 	info, sess := ownerWithSession(t, mgr, t.TempDir(), "Winerim")
+	keepReportWindowOpen(t, mgr, info.Root)
 	mgr.reports.add(info.CodebaseKey, doneReport("a", "sess-a", "finished a"))
 	srv := httptest.NewServer(NewServer(mgr))
 	defer srv.Close()

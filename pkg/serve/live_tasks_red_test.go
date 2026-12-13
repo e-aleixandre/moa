@@ -35,6 +35,7 @@ func TestLiveTasksLateContinuationReportsItsConclusion(t *testing.T) {
 				mgr := newOwnerTestManager(t, context.Background())
 				root := t.TempDir()
 				info, _ := ownerWithSession(t, mgr, root, "Winerim")
+				keepReportWindowOpen(t, mgr, root)
 				child := ownerChild(t, mgr, root, "background audit")
 				publishRunStart(child, 1, bus.RunOrigin{Explicit: true})
 				if kind == "bash" {
@@ -126,6 +127,9 @@ func TestLiveTasksShutdownExplainsInterruptedRun(t *testing.T) {
 			t.Cleanup(func() { cancel(); shutdown.Do(mgr.Shutdown) })
 			info, _ := ownerWithSession(t, mgr, root, "Winerim")
 			child := ownerChild(t, mgr, root, "interrupted child")
+			if path == "user_stop_control" {
+				keepReportWindowOpen(t, mgr, root)
+			}
 			terminal := make(chan bus.RunEnded, 1)
 			unsub := child.runtime.Bus.SubscribeAll(func(event any) {
 				if e, ok := event.(bus.RunEnded); ok {

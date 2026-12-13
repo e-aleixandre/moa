@@ -55,6 +55,7 @@ func TestDetachedSessionSendsNoReports(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child := ownerChild(t, mgr, root, "the child")
 
 	if _, err := mgr.SetOwnerDetached(child.ID, true); err != nil {
@@ -422,6 +423,7 @@ func TestOwnerLaunchedSessionCanBeDetached(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, ownerSess := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	child, err := mgr.CreateSession(CreateOpts{CWD: root, Title: "audit", Origin: "owner"})
 	if err != nil {
 		t.Fatal(err)

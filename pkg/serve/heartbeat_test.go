@@ -171,6 +171,7 @@ func TestHeartbeatDefersToAPendingReport(t *testing.T) {
 	mgr := newOwnerTestManager(t, context.Background())
 	root := t.TempDir()
 	info, ownerSess := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	enableHeartbeat(t, mgr, info)
 	store, err := mgr.ownerStore()
 	if err != nil {

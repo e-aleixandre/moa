@@ -26,6 +26,17 @@ func shortReportWindow(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { reportBatchWindow = orig })
 }
 
+// keepReportWindowOpen gives tests that inspect a pending batch another
+// working child, so a completion won't immediately empty the outbox.
+func keepReportWindowOpen(t *testing.T, mgr *Manager, root string) {
+	t.Helper()
+	child := ownerChild(t, mgr, root, "still working")
+	child.runtime.Bus.Publish(bus.BashJobStarted{SessionID: child.ID, JobID: "busy"})
+	pollUntil(t, 2*time.Second, "a sibling's background job", func() bool {
+		return child.runtime.BackgroundJobs() == 1
+	})
+}
+
 // ownerReportText returns the text of the batches the owner has received.
 func ownerReportText(sess *ManagedSession) []string {
 	var out []string
@@ -63,7 +74,7 @@ func TestReportsDescribeSessionOrigin(t *testing.T) {
 }
 
 func TestChildRunReportsToItsOwner(t *testing.T) {
-	shortReportWindow(t, 50*time.Millisecond)
+	shortReportWindow(t, time.Hour)
 	ctx := context.Background()
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
@@ -83,21 +94,49 @@ func TestChildRunReportsToItsOwner(t *testing.T) {
 }
 
 func TestReportsFromSeveralSessionsArriveAsOneBatch(t *testing.T) {
-	shortReportWindow(t, 300*time.Millisecond)
-	ctx := context.Background()
-	mgr := newOwnerTestManager(t, ctx)
+	shortReportWindow(t, time.Hour)
+	t.Setenv("MOA_CONFIG_DIR", t.TempDir())
+	held, release := make(chan struct{}), make(chan struct{})
+	provider := newMockProvider(func(ctx context.Context, _ core.Request) (<-chan core.AssistantEvent, error) {
+		close(held)
+		select {
+		case <-release:
+			return simpleResponse("finished b"), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	mgr := newTestManager(t, context.Background(), provider)
 	root := t.TempDir()
 	info, ownerSess := ownerWithSession(t, mgr, root, "Winerim")
-
-	mgr.reports.add(info.CodebaseKey, doneReport("a:1:done", "sess-a", "finished a"))
-	mgr.reports.add(info.CodebaseKey, doneReport("b:1:done", "sess-b", "finished b"))
+	a := ownerChild(t, mgr, root, "A")
+	b := ownerChild(t, mgr, root, "B")
+	if _, _, _, err := mgr.Send(b.ID, "hold B", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("B never started")
+	}
+	if _, _, _, err := mgr.Send(a.ID, "finish A", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 5*time.Second, "A waiting in the batch while B runs", func() bool {
+		p := mgr.reports.pendingFor(info.CodebaseKey)
+		return p != nil && p.Count == 1 && p.DueAt > time.Now().UnixMilli()
+	})
+	if got := ownerReportText(ownerSess); len(got) != 0 {
+		t.Fatalf("A reached the owner while B was running: %v", got)
+	}
+	close(release)
 
 	got := waitForOwnerReports(t, ownerSess, 1)
 	if len(got) != 1 {
 		t.Fatalf("expected one batched message, got %d: %v", len(got), got)
 	}
 	if !strings.Contains(got[0], "Reports from 2 sessions") ||
-		!strings.Contains(got[0], "sess-a") || !strings.Contains(got[0], "sess-b") {
+		!strings.Contains(got[0], a.ID) || !strings.Contains(got[0], b.ID) {
 		t.Fatalf("batch did not coalesce both reports:\n%s", got[0])
 	}
 	for _, msg := range ownerSess.History() {
@@ -105,12 +144,79 @@ func TestReportsFromSeveralSessionsArriveAsOneBatch(t *testing.T) {
 			continue
 		}
 		sessions, ok := msg.Custom["sessions"].([]map[string]string)
-		if !ok || len(sessions) != 2 || sessions[0]["id"] != "sess-a" || sessions[0]["status"] != callbackStatusDone {
+		if !ok || len(sessions) != 2 || sessions[0]["id"] != a.ID || sessions[0]["status"] != callbackStatusDone {
 			t.Fatalf("report sessions custom = %#v", msg.Custom["sessions"])
 		}
 		return
 	}
 	t.Fatal("report custom message missing")
+}
+
+func TestReportWaitsForAnotherChildWithBackgroundJobs(t *testing.T) {
+	for _, job := range []string{"bash", "subagent"} {
+		t.Run(job, func(t *testing.T) {
+			shortReportWindow(t, time.Hour)
+			mgr := newOwnerTestManager(t, context.Background())
+			root := t.TempDir()
+			info, own := ownerWithSession(t, mgr, root, "Winerim")
+			a := ownerChild(t, mgr, root, "A")
+			b := ownerChild(t, mgr, root, "B")
+			if job == "bash" {
+				b.runtime.Bus.Publish(bus.BashJobStarted{SessionID: b.ID, JobID: job})
+			} else {
+				b.runtime.Bus.Publish(bus.SubagentStarted{SessionID: b.ID, JobID: job, Async: true})
+			}
+			if n := rosterJobs(t, mgr, b.ID, 1); n != 1 {
+				t.Fatalf("B has %d jobs, want 1", n)
+			}
+			mgr.reports.addFrom(info.CodebaseKey, doneReport("done", a.ID, "finished"), a)
+			if p := mgr.reports.pendingFor(info.CodebaseKey); p == nil || p.Count != 1 || p.DueAt <= time.Now().UnixMilli() {
+				t.Fatalf("expected a pending report while B has a live job: %+v", p)
+			}
+			if got := ownerReportText(own); len(got) != 0 {
+				t.Fatalf("unexpected delivery: %v", got)
+			}
+		})
+	}
+}
+
+func TestFollowUpIgnoresDetachedAndOtherProjectJobs(t *testing.T) {
+	shortReportWindow(t, time.Hour)
+	mgr := newOwnerTestManager(t, context.Background())
+	root, other := t.TempDir(), t.TempDir()
+	info, own := ownerWithSession(t, mgr, root, "Winerim")
+	ownerWithSession(t, mgr, other, "Other")
+	keepReportWindowOpen(t, mgr, other)
+	a := ownerChild(t, mgr, root, "A")
+	b := ownerChild(t, mgr, root, "B")
+	if _, err := mgr.SetOwnerDetached(b.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	b.runtime.Bus.Publish(bus.BashJobStarted{SessionID: b.ID, JobID: "job"})
+	if n := rosterJobs(t, mgr, b.ID, 1); n != 1 {
+		t.Fatalf("B has %d jobs, want 1", n)
+	}
+	mgr.reports.addFrom(info.CodebaseKey, owner.Report{
+		SessionID: a.ID, Status: callbackStatusFailed, FollowUpOf: time.Now().UTC().Format(time.RFC3339),
+	}, a)
+	if got := ownerReportText(own); len(got) != 1 || !strings.Contains(got[0], "follow-up") {
+		t.Fatalf("follow-up didn't arrive immediately: %v", got)
+	}
+}
+
+func TestUserSaidAndRestartUseWindowEvenWhenQuiet(t *testing.T) {
+	shortReportWindow(t, time.Hour)
+	mgr := newOwnerTestManager(t, context.Background())
+	info, own := ownerWithSession(t, mgr, t.TempDir(), "Winerim")
+	for i, status := range []string{reportStatusUserSaid, reportStatusRestart} {
+		mgr.reports.add(info.CodebaseKey, owner.Report{Status: status})
+		if p := mgr.reports.pendingFor(info.CodebaseKey); p == nil || p.Count != i+1 || p.DueAt <= time.Now().UnixMilli() {
+			t.Fatalf("%s did not wait for the batch: %+v", status, p)
+		}
+		if got := ownerReportText(own); len(got) != 0 {
+			t.Fatalf("%s delivered immediately: %v", status, got)
+		}
+	}
 }
 
 func TestBlockedSessionReportSkipsTheBatchingWindow(t *testing.T) {
@@ -135,6 +241,13 @@ func TestBlockedSessionReportSkipsTheBatchingWindow(t *testing.T) {
 }
 
 func TestReportsWaitForABusyOwnerInsteadOfSteeringIt(t *testing.T) {
+	for _, status := range []string{callbackStatusDone, callbackStatusFailed} {
+		t.Run(status, func(t *testing.T) { testBusyOwner(t, status) })
+	}
+}
+
+func testBusyOwner(t *testing.T, status string) {
+	t.Helper()
 	// The window is long enough that only the owner's own run ending can
 	// release the batch, which is what this asserts.
 	shortReportWindow(t, time.Hour)
@@ -177,8 +290,11 @@ func TestReportsWaitForABusyOwnerInsteadOfSteeringIt(t *testing.T) {
 	}
 
 	mgr.reports.add(info.CodebaseKey, owner.Report{
-		ID: "sess-a:1:failed", SessionID: "sess-a", Status: callbackStatusFailed, FinalText: "build broke",
+		ID: "sess-a:1", SessionID: "sess-a", Status: status, FinalText: "build result",
 	})
+	if p := pendingViews(t, mgr, info, ownerSess); p == nil || p.Count != 1 || p.DueAt <= time.Now().UnixMilli() {
+		t.Fatalf("busy owner did not retain the batch with a retry deadline: %+v", p)
+	}
 	// The batch must neither reach the running owner nor sit on its queue rail
 	// waiting to be spliced into the run it is holding. add waits for its
 	// immediate delivery attempt, so no timing delay is needed here.
@@ -198,9 +314,12 @@ func TestReportsWaitForABusyOwnerInsteadOfSteeringIt(t *testing.T) {
 	close(release)
 
 	got := waitForOwnerReports(t, ownerSess, 1)[0]
-	if !strings.Contains(got, "status: failed") || !strings.Contains(got, "build broke") {
+	if !strings.Contains(got, "status: "+status) || !strings.Contains(got, "build result") {
 		t.Fatalf("the retained batch arrived incomplete:\n%s", got)
 	}
+	pollUntil(t, 5*time.Second, "owner confirmed the retained batch", func() bool {
+		return mgr.reports.pendingFor(info.CodebaseKey) == nil && len(outbox(t, mgr, info.CodebaseKey)) == 0
+	})
 }
 
 // Owner event delivery now steers a busy owner exactly like any other
@@ -614,6 +733,7 @@ func TestTheSameOutcomeIsReportedOnce(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, ownerSess := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 
 	rep := doneReport("sess-a:1:done", "sess-a", "finished")
 	mgr.reports.add(info.CodebaseKey, rep)
@@ -714,6 +834,7 @@ func TestRecoveryReportsSurviveMalformedCanonicalOutbox(t *testing.T) {
 
 	// Once the recovered report is delivered, later reports still use a durable
 	// recovery lane rather than treating the malformed canonical as writable.
+	keepReportWindowOpen(t, restarted, root)
 	restarted.reports.add(info.CodebaseKey, doneReport("after-restart", "child", "still durable"))
 	pollUntil(t, 5*time.Second, "the new recovery lane being written", func() bool {
 		data, err := os.ReadFile(recovery)
@@ -733,6 +854,7 @@ func TestReportsWarnForEveryPreservedLane(t *testing.T) {
 	mgr := newOwnerTestManager(t, context.Background())
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	store, err := mgr.ownerStore()
 	if err != nil {
 		t.Fatal(err)
@@ -796,6 +918,7 @@ func TestIncomingReportWithoutIDGetsAnIdentityBeforeDedupe(t *testing.T) {
 	mgr := newOwnerTestManager(t, context.Background())
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	mgr.reports.add(info.CodebaseKey, owner.Report{SessionID: "child-a", Status: callbackStatusDone})
 	mgr.reports.add(info.CodebaseKey, owner.Report{SessionID: "child-b", Status: callbackStatusDone})
 	store, err := mgr.ownerStore()
@@ -813,6 +936,7 @@ func TestFirstReportReloadsLanesAfterEmptyNudge(t *testing.T) {
 	mgr := newOwnerTestManager(t, context.Background())
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	// This leaves the actor with a cached, empty batch.
 	mgr.reports.nudge(info.CodebaseKey)
 	store, err := mgr.ownerStore()
@@ -834,6 +958,7 @@ func TestFirstReportReloadsLanesAfterDelivery(t *testing.T) {
 	mgr := newOwnerTestManager(t, context.Background())
 	root := t.TempDir()
 	info, ownerSess := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	mgr.reports.add(info.CodebaseKey, doneReport("delivered", "child", "delivered first"))
 	mgr.reports.nudge(info.CodebaseKey)
 	waitForOwnerReports(t, ownerSess, 1)
@@ -862,6 +987,7 @@ func TestAcceptedReportsArePersistedBeforeDelivery(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, _ := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 
 	mgr.reports.add(info.CodebaseKey, doneReport("sess-a:1:done", "sess-a", "waiting in the outbox"))
 

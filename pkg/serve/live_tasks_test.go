@@ -164,6 +164,7 @@ func TestQuietExecutorReportNamesItsTaskOncePerStop(t *testing.T) {
 	mgr := newOwnerTestManager(t, ctx)
 	root := t.TempDir()
 	info, ownerSess := ownerWithSession(t, mgr, root, "Winerim")
+	keepReportWindowOpen(t, mgr, root)
 	task := liveOwnerTask(t, mgr, ownerSess, "Export invoices to CSV")
 	child := ownerChild(t, mgr, root, "csv")
 
