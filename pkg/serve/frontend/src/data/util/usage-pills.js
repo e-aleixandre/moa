@@ -8,7 +8,7 @@
 //     sessions), which also carries reset timestamps.
 //   • OpenAI/Codex (provider 'openai'): there is NO usage endpoint, so the
 //     5h/weekly meters come from the process-local provider snapshot assembled
-//     from response headers — percent only, no reset time.
+//     from response headers — percent plus reset time when the server knows it.
 //
 // usageForSession collapses both into ONE shape the StatusStrip renders without
 // caring which provider it came from:
@@ -31,12 +31,42 @@ export function usageLevel(pct) {
   return pct >= 80 ? "high" : pct >= 50 ? "med" : "low";
 }
 
+// resetMs parses a reset timestamp. Go's zero time (0001-01-01T00:00:00Z) is
+// what legacy windows carry for "unknown"; it is not a reset, so it yields null.
+export function resetMs(iso) {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  return Number.isFinite(t) && t > Date.UTC(2000, 0, 1) ? t : null;
+}
+
+const validReset = (iso) => (resetMs(iso) == null ? null : iso);
+
+/** fmtResetAt renders the local wall-clock time of a reset, as short as it can
+ *  be unambiguous: "2:05 PM" today, "Tue 2:05 PM" within a week, "14 Dec 2:05 PM"
+ *  beyond. Unknown/invalid → ''. */
+export function fmtResetAt(iso, now = Date.now()) {
+  const t = resetMs(iso);
+  if (t == null) return "";
+  const d = new Date(t);
+  const time = { hour: "numeric", minute: "2-digit" };
+  if (d.toDateString() === new Date(now).toDateString()) return d.toLocaleTimeString(undefined, time);
+  const day = t - now < 6 * 86400000 ? { weekday: "short" } : { day: "numeric", month: "short" };
+  return d.toLocaleString(undefined, { ...day, ...time }).replace(",", "");
+}
+
+/** fmtResetFull is the countdown plus the local time: "2d 3h · Tue 2:05 PM". */
+export function fmtResetFull(iso) {
+  const left = fmtReset(iso);
+  if (!left) return "";
+  const at = fmtResetAt(iso);
+  return at && left !== "now" ? `${left} · ${at}` : left;
+}
+
 /** fmtReset renders the time until an ISO reset timestamp as a compact
  *  "2d 3h" / "4h 5m" / "30m" / "now". A missing/invalid iso → ''. */
 export function fmtReset(iso) {
-  if (!iso) return "";
-  const t = new Date(iso).getTime();
-  if (!Number.isFinite(t)) return "";
+  const t = resetMs(iso);
+  if (t == null) return "";
   const ms = t - Date.now();
   if (!(ms > 0)) return "now";
   const m = Math.floor(ms / 60000);
@@ -138,13 +168,13 @@ export function usageForSession(session, globalUsage) {
 
   if (isOpenAI) {
     if (u?.five_hour && Number.isFinite(u.five_hour.utilization)) {
-      fiveHour = { pct: Math.round(u.five_hour.utilization), resetsAt: null, source: "openai" };
+      fiveHour = { pct: Math.round(u.five_hour.utilization), resetsAt: validReset(u.five_hour.resets_at), source: "openai" };
     } else if (typeof s.rlFiveHourPct === "number" && s.rlFiveHourPct >= 0) {
       // Kept as a compatibility fallback while an older server is upgraded.
       fiveHour = { pct: Math.round(s.rlFiveHourPct), resetsAt: null, source: "openai" };
     }
     if (u?.seven_day && Number.isFinite(u.seven_day.utilization)) {
-      week = { pct: Math.round(u.seven_day.utilization), resetsAt: null, source: "openai" };
+      week = { pct: Math.round(u.seven_day.utilization), resetsAt: validReset(u.seven_day.resets_at), source: "openai" };
     } else if (typeof s.rlSevenDayPct === "number" && s.rlSevenDayPct >= 0) {
       // Kept as a compatibility fallback while an older server is upgraded.
       week = { pct: Math.round(s.rlSevenDayPct), resetsAt: null, source: "openai" };

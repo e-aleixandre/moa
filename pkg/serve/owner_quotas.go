@@ -231,7 +231,7 @@ func (m *Manager) ownerQuotas(ctx context.Context) core.Result {
 			}
 			fmt.Fprintf(&sb, "    %s %d%%", quotaLabel(q, false), int(math.Round(*q.Utilization)))
 			if q.PeriodEnd != nil && !q.PeriodEnd.IsZero() {
-				fmt.Fprintf(&sb, " — resets %s", fmtReset(*q.PeriodEnd))
+				fmt.Fprintf(&sb, " — resets %s", q.PeriodEnd.Local().Format("Mon 2006-01-02 15:04 MST"))
 			}
 			sb.WriteString("\n")
 		}

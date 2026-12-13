@@ -6,6 +6,7 @@ import {
   usageForSession,
   usageLevel,
   fmtReset,
+  fmtResetFull,
   fmtCost,
   money,
 } from "../../data/util/usage-pills.js";
@@ -42,11 +43,11 @@ function Meter({ pct, level }) {
   );
 }
 
-// planReset renders the reset copy for a meter: Anthropic windows carry a reset
-// timestamp ("resets in 2h 10m"); OpenAI meters are percent-only (no reset).
+// planReset renders the reset copy for a meter ("resets in 2h 10m"); OpenAI
+// adds the local date/time of the reset.
 function planReset(m) {
-  if (m.resetsAt) return `resets in ${fmtReset(m.resetsAt)}`;
-  return "";
+  const left = m.source === "openai" ? fmtResetFull(m.resetsAt) : fmtReset(m.resetsAt);
+  return left ? `resets in ${left}` : "";
 }
 
 export function UsagePanel({ session, usage, ctxPercent, costUSD }) {

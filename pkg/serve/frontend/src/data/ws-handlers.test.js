@@ -2220,3 +2220,32 @@ test('an init with only outcomes keeps the title on the restored terminal card',
     id: 'sa-617bc98ea8ba', state: 'done', name: 'Review delivered files',
   })]);
 });
+
+test('OpenAI rate-limit event applies UNIX resets and keeps only future prior ones', () => {
+  const future = new Date(Date.now() + 3600e3).toISOString();
+  setState({
+    sessions: { s1: { id: 's1', provider: 'openai', subagents: {} } },
+    usage: { available: true, providers: { openai: {
+      five_hour: { utilization: 10, resets_at: future },
+      seven_day: { utilization: 20, resets_at: '2020-01-01T00:00:00Z' } } } },
+  });
+  // Absent resets: future survives, past is dropped.
+  handleWsRateLimit('s1', { five_hour_pct: 40, seven_day_pct: 51 });
+  let o = store.get().usage.providers.openai;
+  expect(o.five_hour).toEqual({ utilization: 40, resets_at: future });
+  expect(o.seven_day).toEqual({ utilization: 51 });
+  // Present resets (UNIX seconds) become ISO, on the global and session meter.
+  handleWsRateLimit('s1', { five_hour_pct: 41, seven_day_pct: 52, five_hour_reset_at: 1797200000, seven_day_reset_at: 1797800000 });
+  o = store.get().usage.providers.openai;
+  expect(o.five_hour.resets_at).toBe(new Date(1797200000e3).toISOString());
+  expect(o.seven_day.resets_at).toBe(new Date(1797800000e3).toISOString());
+  expect(store.get().sessions.s1.rlFiveHourResetAt).toBeUndefined();
+});
+
+test('first OpenAI rate-limit message with no prior usage carries resets', () => {
+  setState({ sessions: { s1: { id: 's1', provider: 'openai', subagents: {} } }, usage: null });
+  handleWsRateLimit('s1', { five_hour_pct: 5, seven_day_pct: 6, five_hour_reset_at: 1797200000 });
+  const o = store.get().usage.providers.openai;
+  expect(o.five_hour.resets_at).toBe(new Date(1797200000e3).toISOString());
+  expect(o.seven_day).toEqual({ utilization: 6 });
+});

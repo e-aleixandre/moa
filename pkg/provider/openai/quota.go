@@ -79,19 +79,19 @@ func quotaErrorFrom(resp *http.Response, body []byte) *core.QuotaExceededError {
 
 	setPrimary := func() {
 		qe.Window = windowLabel(headerInt(resp, "x-codex-primary-window-minutes"))
-		qe.ResetsIn = headerSeconds(resp, "x-codex-primary-reset-after-seconds")
-		qe.ResetsAt = headerUnix(resp, "x-codex-primary-reset-at")
+		qe.ResetsIn = headerSeconds(resp.Header, "x-codex-primary-reset-after-seconds")
+		qe.ResetsAt = headerUnix(resp.Header, "x-codex-primary-reset-at")
 	}
 	setSecondary := func() {
 		qe.Window = windowLabel(headerInt(resp, "x-codex-secondary-window-minutes"))
-		qe.ResetsIn = headerSeconds(resp, "x-codex-secondary-reset-after-seconds")
-		qe.ResetsAt = headerUnix(resp, "x-codex-secondary-reset-at")
+		qe.ResetsIn = headerSeconds(resp.Header, "x-codex-secondary-reset-after-seconds")
+		qe.ResetsAt = headerUnix(resp.Header, "x-codex-secondary-reset-at")
 	}
 
 	switch {
 	case primaryExhausted && secondaryExhausted:
-		if headerSeconds(resp, "x-codex-secondary-reset-after-seconds") >=
-			headerSeconds(resp, "x-codex-primary-reset-after-seconds") {
+		if headerSeconds(resp.Header, "x-codex-secondary-reset-after-seconds") >=
+			headerSeconds(resp.Header, "x-codex-primary-reset-after-seconds") {
 			setSecondary()
 		} else {
 			setPrimary()
@@ -150,25 +150,25 @@ func headerInt(resp *http.Response, key string) int {
 	return n
 }
 
-func headerSeconds(resp *http.Response, key string) time.Duration {
-	v := resp.Header.Get(key)
+func headerSeconds(h http.Header, key string) time.Duration {
+	v := h.Get(key)
 	if v == "" {
 		return 0
 	}
 	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || int64(n) > int64((1<<63-1)/time.Second) {
 		return 0
 	}
 	return time.Duration(n) * time.Second
 }
 
-func headerUnix(resp *http.Response, key string) time.Time {
-	v := resp.Header.Get(key)
+func headerUnix(h http.Header, key string) time.Time {
+	v := h.Get(key)
 	if v == "" {
 		return time.Time{}
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || time.Unix(n, 0).UTC().Year() > 9999 {
 		return time.Time{}
 	}
 	return time.Unix(n, 0)

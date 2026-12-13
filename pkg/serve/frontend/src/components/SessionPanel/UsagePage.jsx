@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import {
   usageForSession,
   fmtReset,
+  fmtResetFull,
   fmtCost,
   money,
 } from "../../data/util/usage-pills.js";
@@ -227,7 +228,7 @@ export function UsagePage({ session, usage, ctxPercent, costUSD }) {
   const planReset = (m, kind) => {
     const custom = session?.planResetNotes?.[kind];
     if (custom) return custom;
-    return m.resetsAt ? `resets in ${fmtReset(m.resetsAt)}` : "";
+    return m.resetsAt ? `resets in ${(m.source === "openai" ? fmtResetFull : fmtReset)(m.resetsAt)}` : "";
   };
 
   const buckets = (u.moneyBuckets || []).filter((b) => b.id !== "payg");

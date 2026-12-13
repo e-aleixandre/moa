@@ -6,6 +6,7 @@
 // them, and nothing here reaches for anything beyond state/kind/source/actions.
 
 import { attentionLabel } from "../../data/providers.js";
+import { resetMs } from "../../data/util/usage-pills.js";
 
 export const PROVIDER_ROWS = [
   { id: "anthropic", name: "Anthropic", flow: "paste_code_state" },
@@ -55,10 +56,10 @@ export function accountList(row) {
 
 // accountBars — the 5h and weekly readings of one entry of the accounts-usage
 // answer, or null when the account has none to show.
-export function accountBars(entry) {
+export function accountBars(entry, { withDate = false } = {}) {
   const usage = entry?.usage;
   if (!usage) return null;
-  const bar = (label, w) => (w && Number.isFinite(w.utilization) ? { label, pct: Math.round(w.utilization), resetsAt: w.resets_at || null } : null);
+  const bar = (label, w) => (w && Number.isFinite(w.utilization) ? { label, pct: Math.round(w.utilization), resetsAt: resetMs(w.resets_at) == null ? null : w.resets_at, ...(withDate ? { withDate } : {}) } : null);
   const bars = [bar("5h", usage.five_hour), bar("Week", usage.seven_day)].filter(Boolean);
   return bars.length ? bars : null;
 }

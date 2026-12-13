@@ -432,6 +432,8 @@ type RateLimitData struct {
 	RepresentativeClaim string `json:"representative_claim,omitempty"`
 	OnOverage           bool   `json:"on_overage"`
 	FiveHourPct         int    `json:"five_hour_pct"`
+	FiveHourResetAt     int64  `json:"five_hour_reset_at,omitempty"`
+	SevenDayResetAt     int64  `json:"seven_day_reset_at,omitempty"`
 	SevenDayPct         int    `json:"seven_day_pct"`
 	OveragePct          int    `json:"overage_pct"`
 	// Provider identifies which provider served THIS request (e.g. "openai",

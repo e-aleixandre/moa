@@ -186,6 +186,22 @@ export function handleWsCacheUsage(id, data) {
 // has no usage endpoint, so its last observed account-wide windows are kept in
 // the global snapshot. Anthropic also patches its global plan snapshot here so
 // the widget does not lag the 60s poll; extra-usage spend (€) stays poller-owned.
+// unixToIso converts the optional UNIX-seconds reset of a ratelimit event.
+function unixToIso(sec) {
+  return Number.isFinite(sec) && sec > 0 ? new Date(sec * 1000).toISOString() : '';
+}
+
+// openaiWindow builds a window from a live reading. A reset carried by the
+// event wins; otherwise the previous one survives only while still in the
+// future, so a passed reset never lingers as "now".
+function openaiWindow(prior, utilization, resetSec) {
+  const win = { ...prior, utilization };
+  const fresh = unixToIso(resetSec);
+  if (fresh) win.resets_at = fresh;
+  else if (!(Date.parse(win.resets_at) > Date.now())) delete win.resets_at;
+  return win;
+}
+
 export function handleWsRateLimit(id, data) {
   const sess = store.get().sessions[id];
   // A request's headers can arrive after the session has already switched to
@@ -225,8 +241,8 @@ export function handleWsRateLimit(id, data) {
       auth_kind: 'oauth',
       stability: 'response_headers',
     };
-    if (data.five_hour_pct >= 0) openai.five_hour = { utilization: data.five_hour_pct };
-    if (data.seven_day_pct >= 0) openai.seven_day = { utilization: data.seven_day_pct };
+    if (data.five_hour_pct >= 0) openai.five_hour = openaiWindow(prior.five_hour, data.five_hour_pct, data.five_hour_reset_at);
+    if (data.seven_day_pct >= 0) openai.seven_day = openaiWindow(prior.seven_day, data.seven_day_pct, data.seven_day_reset_at);
     setState({ usage: {
       ...current,
       available: true,

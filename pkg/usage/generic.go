@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/provider/xai"
 )
 
@@ -272,6 +273,12 @@ type ProviderStatus struct {
 // a partial header set cannot erase useful telemetry from an earlier request.
 // Values are fractions in [0,1], matching core.RateLimit.
 func (m *MultiPoller) ObserveRateLimit(provider, authKind string, fiveHour, sevenDay float64) {
+	m.ObserveRateLimitWindows(provider, authKind, core.RateLimit{FiveHourUtil: fiveHour, SevenDayUtil: sevenDay})
+}
+
+// ObserveRateLimitWindows keeps each window's reset paired with its reading.
+func (m *MultiPoller) ObserveRateLimitWindows(provider, authKind string, rl core.RateLimit) {
+	fiveHour, sevenDay := rl.FiveHourUtil, rl.SevenDayUtil
 	if m == nil || (fiveHour < 0 && sevenDay < 0) {
 		return
 	}
@@ -290,19 +297,28 @@ func (m *MultiPoller) ObserveRateLimit(provider, authKind string, fiveHour, seve
 	next.AuthKind = authKind
 	next.Stability = "response_headers"
 	next.FetchedAt = time.Now()
-	if fiveHour >= 0 {
-		next.FiveHour = &Window{Utilization: fiveHour * 100}
-	}
-	if sevenDay >= 0 {
-		next.SevenDay = &Window{Utilization: sevenDay * 100}
-	}
 	next.Quotas = next.Quotas[:0]
-	if next.FiveHour != nil {
-		next.Quotas = append(next.Quotas, Quota{ID: "five_hour", Label: "5h", Utilization: floatp(next.FiveHour.Utilization), PeriodKind: "five_hour"})
+	observe := func(previous *Window, util float64, reset int64, id, label, kind string) *Window {
+		w := previous
+		if util >= 0 {
+			w = &Window{Utilization: util * 100}
+			if reset > 0 {
+				w.ResetsAt = time.Unix(reset, 0).UTC()
+			} else if previous != nil && previous.ResetsAt.After(next.FetchedAt) {
+				w.ResetsAt = previous.ResetsAt
+			}
+		}
+		if w != nil {
+			q := Quota{ID: id, Label: label, PeriodKind: kind, Utilization: floatp(w.Utilization)}
+			if !w.ResetsAt.IsZero() {
+				q.PeriodEnd = timep(w.ResetsAt)
+			}
+			next.Quotas = append(next.Quotas, q)
+		}
+		return w
 	}
-	if next.SevenDay != nil {
-		next.Quotas = append(next.Quotas, Quota{ID: "seven_day", Label: "week", Utilization: floatp(next.SevenDay.Utilization), PeriodKind: "week"})
-	}
+	next.FiveHour = observe(next.FiveHour, fiveHour, rl.FiveHourResetAt, "five_hour", "5h", "five_hour")
+	next.SevenDay = observe(next.SevenDay, sevenDay, rl.SevenDayResetAt, "seven_day", "week", "week")
 	m.observed[provider] = &next
 }
 

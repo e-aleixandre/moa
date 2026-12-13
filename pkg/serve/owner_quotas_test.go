@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/usage"
 )
 
@@ -158,7 +159,7 @@ func TestSessionsToolQuotas(t *testing.T) {
 	}
 
 	// With data.
-	mgr.usagePoller.ObserveRateLimit("openai", "oauth", 0.1, 0.31)
+	mgr.usagePoller.ObserveRateLimitWindows("openai", "oauth", core.RateLimit{FiveHourUtil: 0.1, SevenDayUtil: 0.31, FiveHourResetAt: time.Date(2026, 12, 16, 10, 35, 0, 0, time.Local).Unix(), SevenDayResetAt: time.Date(2026, 12, 17, 14, 0, 0, 0, time.Local).Unix()})
 	for _, params := range []map[string]any{
 		{"action": "list"},
 		{"action": "new", "cwd": root, "text": "again", "task": "none"},
@@ -172,7 +173,7 @@ func TestSessionsToolQuotas(t *testing.T) {
 		}
 	}
 	got := toolText(runSessionsTool(t, ownerSess, map[string]any{"action": "quotas"}))
-	for _, want := range []string{"Provider quotas:", "- openai (read just now)", "5h 10%", "week 31%"} {
+	for _, want := range []string{"Provider quotas:", "- openai (read just now)", "5h 10% — resets Wed 2026-12-16 10:35", "week 31% — resets Thu 2026-12-17 14:00"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("quotas lacks %q:\n%s", want, got)
 		}

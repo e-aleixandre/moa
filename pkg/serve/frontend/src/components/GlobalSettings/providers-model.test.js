@@ -180,3 +180,15 @@ test("the group's reading says how many are connected and how many to fix", () =
   expect(providersGroupValue(status([row({ state: "missing" })], 0))).toBe("None connected");
   expect(providersGroupValue(status([row(), row({ id: "xai", state: "reconnect" })], 1))).toBe("2 connected · 1 to fix");
 });
+
+import { accountBars as _ab } from "./providers-model.js";
+test("accountBars keeps reset times, drops Go zero time and flags withDate", () => {
+  const usage = {
+    five_hour: { utilization: 30.4, resets_at: "2026-12-14T10:00:00Z" },
+    seven_day: { utilization: 60, resets_at: "0001-01-01T00:00:00Z" } };
+  expect(_ab({ usage }, { withDate: true })).toEqual([
+    { label: "5h", pct: 30, resetsAt: "2026-12-14T10:00:00Z", withDate: true },
+    { label: "Week", pct: 60, resetsAt: null, withDate: true }]);
+  expect(_ab({ usage })[0].withDate).toBeUndefined();
+  expect(_ab({})).toBeNull();
+});

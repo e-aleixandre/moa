@@ -1,6 +1,6 @@
 // usage-pills.test.js — run with `bun test`
 import { test, expect } from "bun:test";
-import { usageForSession, usageLevel, fmtReset, money, fmtCost } from "./usage-pills.js";
+import { usageForSession, usageLevel, fmtReset, fmtResetAt, fmtResetFull, money, fmtCost } from "./usage-pills.js";
 
 // --- usageLevel thresholds ---------------------------------------------------
 
@@ -229,4 +229,27 @@ test('usageForSession: a Gemini session reads its 5h and weekly quota, then the 
   expect(u.week).toMatchObject({ pct: 16, label: null, resetsAt: '2026-12-03T08:08:42Z' });
   expect(u.moreQuotas).toEqual([{ id: '3p-5h', pct: 25, label: 'Claude/GPT 5h', resetsAt: '2026-11-30T10:00:00Z' }]);
   expect(usageForSession({ provider: 'anthropic' }, globalUsage).moreQuotas).toBeUndefined();
+});
+
+// --- OpenAI reset time -------------------------------------------------------
+test("openai windows carry resets_at; Go zero time is unknown", () => {
+  const snap = { available: true, providers: { openai: {
+    five_hour: { utilization: 30, resets_at: "2026-12-14T10:00:00Z" },
+    seven_day: { utilization: 60, resets_at: "0001-01-01T00:00:00Z" },
+  } } };
+  const out = usageForSession({ provider: "openai" }, snap);
+  expect(out.fiveHour.resetsAt).toBe("2026-12-14T10:00:00Z");
+  expect(out.week.resetsAt).toBeNull();
+});
+
+test("fmtResetAt shows local date/time, keeps countdown in fmtResetFull", () => {
+  const iso = new Date(Date.now() + 2 * 86400000 + 3 * 3600000).toISOString();
+  const at = fmtResetAt(iso);
+  expect(at).toMatch(/\d{1,2}:\d{2}|\d{2}\.\d{2}/);
+  expect(at.length).toBeGreaterThan(5);
+  expect(fmtResetFull(iso)).toBe(`${fmtReset(iso)} · ${at}`);
+  expect(fmtReset("0001-01-01T00:00:00Z")).toBe("");
+  expect(fmtResetAt("0001-01-01T00:00:00Z")).toBe("");
+  expect(fmtResetFull("0001-01-01T00:00:00Z")).toBe("");
+  expect(fmtResetFull(new Date(Date.now() - 1000).toISOString())).toBe("now");
 });

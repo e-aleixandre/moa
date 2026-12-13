@@ -7,7 +7,7 @@ import { loadUsage } from "../../data/session-actions.js";
 import { useStore } from "../../hooks/useStore.js";
 import { createRowController, IDLE, newRowScope } from "./provider-row-controller.js";
 import { PROGRESS_INTERVAL_MS, accountsUsage, copyText, listProviders } from "./providers-flow.js";
-import { fmtReset, usageLevel } from "../../data/util/usage-pills.js";
+import { fmtReset, fmtResetFull, usageLevel } from "../../data/util/usage-pills.js";
 import {
   PROVIDER_ROWS, accountBars, accountList, accountReading, accountUsageNote, antigravityQuotaView, antigravityStatusLine, removeAccountWarning, deadlineLabel, flowCopy, planKeyNote, replaceNotice, rowActions, rowKind, rowReading,
 } from "./providers-model.js";
@@ -58,7 +58,7 @@ function QuotaBars({ bars, label }) {
             <i class={`is-${usageLevel(bar.pct)}`} style={{ width: `${Math.min(100, bar.pct)}%` }} />
           </span>
           <span class="zl-prov-bar-v">{bar.pct}%</span>
-          <span class="zl-prov-bar-reset">{bar.resetsAt ? `Resets in ${fmtReset(bar.resetsAt)}` : ""}</span>
+          <span class="zl-prov-bar-reset">{bar.resetsAt ? `Resets in ${(bar.withDate ? fmtResetFull : fmtReset)(bar.resetsAt)}` : ""}</span>
         </span>
       ))}
     </span>
@@ -234,6 +234,11 @@ export function ProviderRow({ def, row, canAdmin, loading, focused, returnSessio
   if (!scopeRef.current) scopeRef.current = newRowScope();
   const inputRef = useRef(null);
   const hostRef = useRef(null);
+  const storeUsage = useStore((s) => s.usage);
+  const connected = row?.state === "ready" || row?.state === "saved";
+  const quotaBars = def.id === "openai" && connected
+    ? accountBars({ usage: storeUsage?.providers?.openai }, { withDate: true }) || []
+    : [];
 
   const set = (next) => {
     stateRef.current = next;
@@ -332,6 +337,8 @@ export function ProviderRow({ def, row, canAdmin, loading, focused, returnSessio
       {idle && state.message?.tone === "ok" && returnSessionId && onReturn && (
         <button type="button" class="zl-prov-btn" onClick={() => onReturn(returnSessionId)}>Return to session</button>
       )}
+
+      {idle && quotaBars.length > 0 && <QuotaBars bars={quotaBars} label="OpenAI" />}
 
       {idle && keyNote && <p class="zl-prov-msg is-warn" role="status">{keyNote}</p>}
 

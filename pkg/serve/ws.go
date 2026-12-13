@@ -342,6 +342,8 @@ func wsEventFromBus(event any) (Event, bool) {
 			RepresentativeClaim: rl.RepresentativeClaim,
 			OnOverage:           rl.OnOverage(),
 			FiveHourPct:         pctOf(rl.FiveHourUtil),
+			FiveHourResetAt:     rl.FiveHourResetAt,
+			SevenDayResetAt:     rl.SevenDayResetAt,
 			SevenDayPct:         pctOf(rl.SevenDayUtil),
 			OveragePct:          pctOf(rl.OverageUtil),
 			Provider:            e.Provider,

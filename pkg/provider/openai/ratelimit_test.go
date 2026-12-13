@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
 )
@@ -234,5 +235,35 @@ func TestStream_NoRateLimit_OAuthNoHeaders(t *testing.T) {
 	}
 	if rl := firstRateLimit(t, ch); rl != nil {
 		t.Fatalf("expected no rate-limit event without codex headers, got %+v", rl)
+	}
+}
+
+func TestCodexResetTimesFollowWindows(t *testing.T) {
+	h := http.Header{}
+	h.Set("x-codex-primary-used-percent", "0")
+	h.Set("x-codex-secondary-used-percent", "35")
+	h.Set("x-codex-primary-reset-at", "1800000000")
+	h.Set("x-codex-primary-reset-after-seconds", "60")
+	h.Set("x-codex-secondary-reset-at", "bad")
+	h.Set("x-codex-secondary-reset-after-seconds", "3600")
+	before := time.Now().Unix()
+	rl := parseRateLimit(h)
+	if rl.FiveHourResetAt != 1800000000 || rl.SevenDayResetAt < before+3600 || rl.SevenDayResetAt > time.Now().Unix()+3600 {
+		t.Fatalf("legacy slots: %+v", rl)
+	}
+	h.Set("x-codex-secondary-reset-at", "1799900000")
+	h.Set("x-codex-secondary-window-minutes", "300")
+	for _, minutes := range []string{"", "10080"} {
+		h.Set("x-codex-primary-window-minutes", minutes)
+		rl = parseRateLimit(h)
+		if rl.FiveHourResetAt != 1799900000 || rl.SevenDayResetAt != 1800000000 {
+			t.Fatalf("swapped slots: %+v", rl)
+		}
+	}
+	h.Set("x-codex-primary-window-minutes", "0")
+	h.Set("x-codex-secondary-reset-at", "-1")
+	h.Set("x-codex-secondary-reset-after-seconds", "bad")
+	if rl = parseRateLimit(h); rl.FiveHourResetAt != 0 || rl.SevenDayResetAt != 0 {
+		t.Fatalf("disabled or invalid: %+v", rl)
 	}
 }

@@ -339,3 +339,21 @@ test("AntigravityRow renders quota bars, signed_out, not_installed, unavailable,
   expect(text(reading)).toContain("Reading quota…");
   expect(buttons(reading)[0].props.disabled).toBe(true);
 });
+
+test("a connected OpenAI row shows both quota bars with countdown and local date/time", async () => {
+  const { setState } = await import("../../data/store.js");
+  const { fmtResetAt } = await import("../../data/util/usage-pills.js");
+  const iso5 = new Date(Date.now() + 3 * 3600e3).toISOString();
+  const iso7 = new Date(Date.now() + 3 * 86400e3).toISOString();
+  setState({ usage: { available: true, providers: { openai: {
+    five_hour: { utilization: 20, resets_at: iso5 },
+    seven_day: { utilization: 40, resets_at: iso7 } } } } });
+  const row = { id: "openai", source: "store", kind: "oauth", state: "ready", actions: [] };
+  const t = text(render("openai", { row }));
+  expect(t).toMatch(/Resets in [23]h \d+m/);
+  expect(t).toContain(fmtResetAt(iso5));
+  expect(t).toContain(fmtResetAt(iso7));
+  expect(t).toMatch(/Resets in [23]d/);
+  // Not connected: no bars.
+  expect(text(render("openai", { row: { ...row, state: "missing" } }))).not.toContain("Resets in");
+});

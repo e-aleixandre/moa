@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
 )
@@ -28,17 +29,16 @@ func parseRateLimit(h http.Header) *core.RateLimit {
 		return nil
 	}
 	rl := &core.RateLimit{FiveHourUtil: -1, SevenDayUtil: -1, OverageUtil: -1}
-	primaryUtil := parseUsedPercent(primary)
-	secondaryUtil := parseUsedPercent(secondary)
-	primaryMinutes, primaryDurationPresent := parseWindowMinutes(h.Get("x-codex-primary-window-minutes"))
-	secondaryMinutes, secondaryDurationPresent := parseWindowMinutes(h.Get("x-codex-secondary-window-minutes"))
+	now := time.Now()
+	first := parseCodexWindow(h, "x-codex-primary-", primary, now)
+	second := parseCodexWindow(h, "x-codex-secondary-", secondary, now)
 	// Prefer every declared duration before falling back to the historical slot
 	// order. This avoids an undated primary claim masking a secondary header
 	// that explicitly identifies itself as the 5h window.
-	assignDeclaredCodexWindow(rl, primaryUtil, primaryMinutes)
-	assignDeclaredCodexWindow(rl, secondaryUtil, secondaryMinutes)
-	assignFallbackCodexWindow(rl, primaryUtil, primaryDurationPresent, true)
-	assignFallbackCodexWindow(rl, secondaryUtil, secondaryDurationPresent, false)
+	first.assignDeclared(rl)
+	second.assignDeclared(rl)
+	first.assignFallback(rl, true)
+	second.assignFallback(rl, false)
 	return rl
 }
 
@@ -47,42 +47,52 @@ const (
 	sevenDayMinutes = 7 * 24 * 60
 )
 
-func assignDeclaredCodexWindow(rl *core.RateLimit, utilization float64, minutes int) {
-	if utilization < 0 {
+type codexWindow struct {
+	util            float64
+	resetAt         int64
+	minutes         int
+	durationPresent bool
+}
+
+func parseCodexWindow(h http.Header, prefix, used string, now time.Time) codexWindow {
+	minutes, present := parseWindowMinutes(h.Get(prefix + "window-minutes"))
+	w := codexWindow{util: parseUsedPercent(used), minutes: minutes, durationPresent: present}
+	if at := headerUnix(h, prefix+"reset-at"); !at.IsZero() {
+		w.resetAt = at.Unix()
+	} else if after := headerSeconds(h, prefix+"reset-after-seconds"); after > 0 {
+		w.resetAt = now.Add(after).Unix()
+	}
+	return w
+}
+
+func (w codexWindow) assignDeclared(rl *core.RateLimit) {
+	if w.util < 0 {
 		return
 	}
-	switch minutes {
+	switch w.minutes {
 	case fiveHourMinutes:
 		if rl.FiveHourUtil < 0 {
-			rl.FiveHourUtil = utilization
+			rl.FiveHourUtil, rl.FiveHourResetAt = w.util, w.resetAt
 		}
 	case sevenDayMinutes:
 		if rl.SevenDayUtil < 0 {
-			rl.SevenDayUtil = utilization
+			rl.SevenDayUtil, rl.SevenDayResetAt = w.util, w.resetAt
 		}
 	}
 }
 
-// assignFallbackCodexWindow keeps compatibility with older responses that
-// omitted duration headers. If the other header declared one window, its
-// unknown partner fills the remaining slot rather than overwriting it.
-func assignFallbackCodexWindow(rl *core.RateLimit, utilization float64, durationPresent, primary bool) {
-	if utilization < 0 || durationPresent {
+// A legacy window without a duration fills the remaining slot, preferring
+// the historical order when neither slot has been claimed.
+func (w codexWindow) assignFallback(rl *core.RateLimit, primary bool) {
+	if w.durationPresent {
 		return
 	}
-	if primary {
-		if rl.FiveHourUtil < 0 {
-			rl.FiveHourUtil = utilization
-		} else if rl.SevenDayUtil < 0 {
-			rl.SevenDayUtil = utilization
-		}
-		return
+	if primary && rl.FiveHourUtil < 0 || rl.SevenDayUtil >= 0 {
+		w.minutes = fiveHourMinutes
+	} else {
+		w.minutes = sevenDayMinutes
 	}
-	if rl.SevenDayUtil < 0 {
-		rl.SevenDayUtil = utilization
-	} else if rl.FiveHourUtil < 0 {
-		rl.FiveHourUtil = utilization
-	}
+	w.assignDeclared(rl)
 }
 
 // parseWindowMinutes distinguishes omitted legacy headers from a header that

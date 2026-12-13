@@ -37,7 +37,7 @@ func (m *Manager) subscribeUsageCache(sess *ManagedSession) {
 				sess.mu.Unlock()
 			}
 			if provider == "openai" {
-				m.usagePoller.ObserveRateLimit("openai", "oauth", event.RateLimit.FiveHourUtil, event.RateLimit.SevenDayUtil)
+				m.usagePoller.ObserveRateLimitWindows("openai", "oauth", event.RateLimit)
 			}
 		}
 	})
