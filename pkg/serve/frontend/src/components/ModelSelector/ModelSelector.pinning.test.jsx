@@ -456,3 +456,32 @@ test("the active spec gates Daybreak, even with a retained preference and other 
     }
   }
 });
+
+test("Pinned resumes a family's last exact route even when that version isn't pinned", async () => {
+  const models = deriveModelSpecs([
+    { id: "grok-4.7", name: "Grok 4.7", provider: "xai" },
+    { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", provider: "openai" },
+    { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "openai" },
+    { id: "gpt-5.6-sol", name: "GPT-5.6 Sol", provider: "openai" },
+  ]);
+  const pins = ["gpt-6.2-sol", "gpt-6.1-sol"];
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const memory = new Map([["moa.modelFamily.Sol", "openai/gpt-5.6-sol"]]);
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (key) => memory.get(key), setItem: (key, val) => memory.set(key, val) },
+  });
+  try {
+    const picked = await mountSelector(pins, { models, selected: models[0].id });
+    const sol = byClass("quick")[0];
+    expect(textOf(sol)).toContain("GPT-5.6");
+    await click(sol);
+    expect(picked).toEqual(["openai/gpt-5.6-sol"]);
+    expect(serverPins).toEqual(pins);
+    await click(modeButton());
+    expect(chips().map((n) => n.props["data-pick"])).toEqual(pins.map((id) => `openai/${id}`));
+  } finally {
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else delete globalThis.localStorage;
+  }
+});

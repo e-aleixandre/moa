@@ -279,6 +279,7 @@
 .model-selector .effort { position: relative; display: grid; grid-template-columns: repeat(var(--n),1fr); height: 63px; isolation: isolate; }
 .model-selector .effort button { display: flex; align-items: end; justify-content: center; padding-bottom: 7px; font-size: 13px; letter-spacing: -.012em; color: #adb3bd; font-weight: 485; min-width: 0; border-radius: 10px; }
 .model-selector .effort .active { color: var(--tone); font-weight: 590; }
+.model-selector .effort :is(.ruler, .cursor) { pointer-events: none; }
 .model-selector .effort .cursor { position: absolute; inset: 4px auto 4px 0; width: calc(100% / var(--n)); transform: translateX(calc(var(--step)*100%)); transition: transform var(--motion-fast) var(--motion-ease); }
 .model-selector .cursor::before { content: ''; position: absolute; top: 1px; left: calc(50% - 2px); width: 4px; height: 24px; border-radius: 5px; background: var(--tone); box-shadow: 0 0 0 3px #18191c; }
 .model-selector .ruler { position: absolute; left: 0; right: 0; top: 7px; display: flex; align-items: center; height: 20px; justify-content: space-between; }

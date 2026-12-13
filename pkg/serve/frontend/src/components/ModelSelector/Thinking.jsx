@@ -1,7 +1,29 @@
 import { useRef, useState } from "preact/hooks";
+import { addToast } from "../../data/notifications.js";
 import { tap } from "../../data/haptics.js";
 
 const MARKS_PER_STEP = 12;
+
+// The slider and the picker's arrow shortcuts need the same position while
+// configureSession is waiting for its PATCH. It updates the session before
+// resolving. An earlier reply must not clear a newer selection.
+export function useThinkingSelection(model, confirmed, onChange) {
+  const [pending, setPending] = useState(null);
+  const value = pending && pending.model === model ? pending.value : confirmed;
+  const select = async (next) => {
+    if (next === value || !onChange) return;
+    const request = { model, value: next };
+    setPending(request);
+    try {
+      await onChange(next);
+    } catch (error) {
+      addToast({ type: "error", title: "Could not change thinking", detail: error.message });
+    } finally {
+      setPending((current) => current === request ? null : current);
+    }
+  };
+  return [value, select];
+}
 
 // Thinking — a detented slider. Touch/mouse scrubbing previews a level locally
 // and ticks once per level change; onChange (the session write) fires only on

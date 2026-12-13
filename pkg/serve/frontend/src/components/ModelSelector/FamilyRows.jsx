@@ -48,9 +48,9 @@ function Routes({ items, action }) {
   );
 }
 
-export function FamilyRow({ family, provider, selected, blocked, action, open }) {
+export function FamilyRow({ family, catalog, provider, selected, blocked, action, open }) {
   const { name, releases } = family;
-  const m = preferred(family, selected, blocked);
+  const m = preferred(family, selected, blocked, catalog);
   const props = action(m);
   const current = props["aria-pressed"];
   const stack = releases.length > 1;

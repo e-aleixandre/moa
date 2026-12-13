@@ -12,7 +12,7 @@ mock.module("preact/hooks", () => ({
     return [
       cells[at].value,
       (v) => {
-        cells[at].value = v;
+        cells[at].value = typeof v === "function" ? v(cells[at].value) : v;
       },
     ];
   },
@@ -30,14 +30,15 @@ beforeEach(() => {
 });
 afterEach(() => tick.mockRestore());
 
-const { Thinking } = await import("./Thinking.jsx");
+const { Thinking, useThinkingSelection } = await import("./Thinking.jsx");
 
 const OPTIONS = ["off", "low", "medium", "high"].map((v) => ({ label: v, value: v }));
 const writes = [];
 let value = "low";
-const render = () => {
+const render = (save = (v) => writes.push(v)) => {
   cursor = 0;
-  return Thinking({ options: OPTIONS, value, onChange: (v) => writes.push(v) });
+  const [position, select] = useThinkingSelection("xai/grok-4.7", value, save);
+  return Thinking({ options: OPTIONS, value: position, onChange: select });
 };
 const box = { x: 0, width: 400 };
 const ev = (clientX, extra = {}) => ({
@@ -127,7 +128,7 @@ test("a drag can be repeated: ticks do not leak between gestures", () => {
   expect(writes).toEqual(["high"]);
 });
 
-test("arrow keys move focus and commit, clamped at the ends", () => {
+test("arrow keys move focus and commit, clamped at the ends", async () => {
   const focused = [];
   const els = OPTIONS.map((_, i) => ({ focus: () => focused.push(i) }));
   const key = (k) => ({ key: k, preventDefault() {}, currentTarget: { querySelectorAll: () => els } });
@@ -135,14 +136,15 @@ test("arrow keys move focus and commit, clamped at the ends", () => {
   expect(writes).toEqual(["medium"]);
   expect(focused).toEqual([2]);
   render().props.onKeyDown(key("Home"));
-  render().props.onKeyDown(key("ArrowLeft")); // value still "low": prev is off
-  expect(writes).toEqual(["medium", "off", "off"]);
+  render().props.onKeyDown(key("ArrowLeft")); // Home already selected off.
+  expect(writes).toEqual(["medium", "off"]);
+  await Promise.resolve();
   value = "high";
   render().props.onKeyDown(key("ArrowRight"));
-  expect(writes.length).toBe(3);
+  expect(writes.length).toBe(2);
   render().props.onKeyDown(key("a"));
-  expect(writes.length).toBe(3);
-  expect(ticks).toEqual(["select", "select", "select"]);
+  expect(writes.length).toBe(2);
+  expect(ticks).toEqual(["select", "select"]);
 });
 
 test("roving tabindex, aria and Enter/Space click on a radio", () => {
@@ -163,4 +165,54 @@ test("touches stop at the control so the sheet dismiss never starts", () => {
   p.onTouchMove({ stopPropagation: () => stopped++ });
   expect(stopped).toBe(2);
   expect(p.style.touchAction).toBe("none");
+});
+
+function press(x, save) {
+  const p = render(save).props;
+  p.onPointerDown(ev(x));
+  p.onPointerUp(ev(x));
+}
+
+test("a second High tap during a slow PATCH neither ticks nor writes again", async () => {
+  value = "medium";
+  const patch = Promise.withResolvers();
+  const save = (next) => {
+    writes.push(next);
+    return patch.promise;
+  };
+  press(350, save);
+  expect(render(save).props.style["--step"]).toBe(3);
+  expect(radios(render(save))[3].props["aria-checked"]).toBe(true);
+  press(350, save);
+  expect(writes).toEqual(["high"]);
+  expect(ticks).toEqual(["select"]);
+  value = "high";
+  patch.resolve();
+  await patch.promise;
+  expect(render().props.style["--step"]).toBe(3);
+  value = "medium"; // A later external update wins after confirmation.
+  expect(render().props.style["--step"]).toBe(2);
+});
+
+test("a rejected PATCH restores the confirmed position and permits retry", async () => {
+  value = "medium";
+  press(350, () => Promise.reject(new Error("offline")));
+  await Promise.resolve();
+  expect(render().props.style["--step"]).toBe(2);
+  press(350);
+  expect(writes).toEqual(["high"]);
+  expect(ticks).toEqual(["select", "select"]);
+});
+
+test("finishing an earlier PATCH does not clear a newer selection", async () => {
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  press(250, () => first.promise);
+  press(350, () => second.promise);
+  value = "medium";
+  first.resolve();
+  await first.promise;
+  expect(render().props.style["--step"]).toBe(3);
+  second.resolve();
+  await second.promise;
 });

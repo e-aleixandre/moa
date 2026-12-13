@@ -26,7 +26,7 @@ import { daybreakBlocks, supportsDaybreak } from "../Daybreak/daybreak-model.js"
 import { families, matchesSearch, providerName, remember, route } from "./families.js";
 import { Print, ink } from "./FamilyIcon.jsx";
 import { FamilyRow, ModelRow, Releases } from "./FamilyRows.jsx";
-import { Thinking } from "./Thinking.jsx";
+import { Thinking, useThinkingSelection } from "./Thinking.jsx";
 import "./ModelSelector.css";
 import "../Daybreak/Daybreak.css";
 
@@ -163,7 +163,11 @@ export function ModelSelector({
     return [...kept, ...pinned.filter((model) => !roster.includes(model.id))];
   }, [pinningActive, roster, pinned, models]);
   const thinkOpts = thinkingButtonsFor(selectedSpec, sessionProvider);
-  const thinkValue = thinkingPositionFor(thinking, selectedSpec, sessionProvider);
+  const [thinkValue, selectThinking] = useThinkingSelection(
+    selectedSpec?.id,
+    thinkingPositionFor(thinking, selectedSpec, sessionProvider),
+    onThinkingChange,
+  );
   const applyPinnedIDs = (ids) => {
     fetchedPinsRef.current = ids;
     setFetchedPins(ids);
@@ -368,7 +372,7 @@ export function ModelSelector({
       const next = thinkOpts[(i + n + (e.key === "ArrowRight" ? 1 : -1)) % n].value;
       if (next !== thinkValue) {
         tap("select");
-        onThinkingChange?.(next);
+        selectThinking(next);
       }
     } else if (!family && !typing && e.key.length === 1 && e.key !== " ") {
       input.current?.focus();
@@ -500,6 +504,7 @@ export function ModelSelector({
                       <FamilyRow
                         key={group.name}
                         family={group}
+                        catalog={home ? models : undefined}
                         provider={provider}
                         action={action}
                         selected={current}
@@ -536,7 +541,7 @@ export function ModelSelector({
           {showThinking && (
             <>
               <div class="thinking">Thinking</div>
-              <Thinking key={current} options={thinkOpts} value={thinkValue} onChange={onThinkingChange} />
+              <Thinking key={current} options={thinkOpts} value={thinkValue} onChange={selectThinking} />
             </>
           )}
           {(showFast || showDaybreak) && (

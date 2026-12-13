@@ -70,7 +70,7 @@ export function families(models) {
   }));
 }
 
-// Store the exact spec (version AND provider) on this device. A removed pin,
+// Store the exact spec (version AND provider) on this device. A removed route,
 // a retired model or an inaccessible storage area must never break selection.
 const memoryKey = (name) => `moa.modelFamily.${name}`;
 export function remember(model) {
@@ -81,7 +81,7 @@ export function remember(model) {
   }
 }
 
-export function preferred({ name, releases }, selected, blocked) {
+export function preferred({ name, releases }, selected, blocked, catalog) {
   const items = releases.flat();
   let last;
   try {
@@ -91,7 +91,9 @@ export function preferred({ name, releases }, selected, blocked) {
   }
   return (
     items.find((m) => m.id === selected) ||
-    items.find((m) => m.id === last && !blocked(m)) ||
+    // Pins determine which families appear, not which remembered route can
+    // be resumed. Provider pages still stay inside their own list.
+    (catalog || items).find((m) => m.id === last && familyName(m) === name && !blocked(m)) ||
     items.find((m) => !blocked(m)) ||
     items[0]
   );
