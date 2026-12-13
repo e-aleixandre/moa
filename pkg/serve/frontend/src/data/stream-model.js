@@ -334,6 +334,14 @@ export function projectStream(session) {
     return currentDoc;
   }
 
+  function addLedgerRow(doc, msg, index) {
+    if (!currentLedger) {
+      currentLedger = { type: 'ledger', id: blockID('ledger', msg, index), rows: [] };
+      doc.blocks.push(currentLedger);
+    }
+    currentLedger.rows.push(toLedgerRow(msg));
+  }
+
   function closeLedger() {
     currentLedger = null;
   }
@@ -410,6 +418,14 @@ export function projectStream(session) {
       if (msg.tool_name === 'subagent_wait') continue;
 
       const doc = ensureDoc(msg, i);
+
+      // Without a result, specialized cards could imply a delivery, a
+      // completed child or a diff we have not actually loaded.
+      if (msg.outputNotLoaded || msg.status === 'unknown') {
+        closeDelegation();
+        addLedgerRow(doc, msg, i);
+        continue;
+      }
 
       // A terminated subagent card folds into the turn's delegation block
       // (SUBAGENTS-REDESIGN-SPEC §1) — sync AND async alike. The sync/async
@@ -498,11 +514,7 @@ export function projectStream(session) {
         && ((msg.status === 'running' || msg.status === 'generating')
           || (msg.openQuestionId && msg.openQuestionId === session.pendingAsk.id));
       if (!file && !sessionMessage && !liveAskShownAsCard) {
-        if (!currentLedger) {
-          currentLedger = { type: 'ledger', id: blockID('ledger', msg, i), rows: [] };
-          doc.blocks.push(currentLedger);
-        }
-        currentLedger.rows.push(toLedgerRow(msg));
+        addLedgerRow(doc, msg, i);
       }
 
       // An edit carrying a real unified diff emits a sibling for fusion into
@@ -1332,6 +1344,7 @@ export function subagentLabel(sub, max = 40) {
 
 // mapStatus normalizes a tool_start status to the ledger row status class.
 function mapStatus(status) {
+  if (status === 'unknown') return 'unknown';
   if (status === 'error') return 'err';
   if (status === 'rejected') return 'warn';
   return 'ok'; // done, running, generating
@@ -1394,6 +1407,10 @@ function toLedgerRow(msg) {
     status,
     id: msg.tool_call_id,
   };
+  if (msg.outputNotLoaded || status === 'unknown') {
+    row.out = msg.outputNotLoaded ? 'Output not loaded' : 'Status unavailable';
+    return row;
+  }
   const echo = deriveEcho(measured);
   if (echo) row.echo = echo;
   if (PATH_ARG_TOOLS.has(name.toLowerCase())) row.argTail = true;

@@ -256,3 +256,33 @@ test('a slow ?around= answer overtaken by a later jump or by leaving is dropped'
   expect(await c).toBe('stale');
   expect(store.get().sessions.s1.historyWindow).toBe(null);
 });
+
+const parallel = {
+  role: 'assistant', msg_id: 'batch',
+  content: ['a', 'b'].map(id => ({ type: 'tool_call', tool_name: 'read', tool_call_id: id })),
+  custom: { omitted_tool_results: { a: 'done', b: 'error' } },
+};
+
+test('paging through a split run fills the unloaded rows without another request', async () => {
+  serve(path => ({ body: path.includes('around=')
+    ? { messages: [parallel], next_after: 'batch', has_newer: true }
+    : { messages: [
+      { ...raw('ra', 'tool_result', 'loaded'), tool_call_id: 'a' },
+      { ...raw('rb', 'tool_result', 'failed'), tool_call_id: 'b', is_error: true },
+    ] } }));
+  await openHistoryWindow('s1', 'batch');
+  const rows = () => streamSession(store.get().sessions.s1).messages;
+  expect(rows().map(m => m.status)).toEqual(['done', 'error']);
+  expect(rows().every(m => m.outputNotLoaded)).toBe(true);
+  await loadNewerHistory('s1');
+  expect(rows().map(m => m.result)).toEqual(['loaded', 'failed']);
+  expect(rows().some(m => m.outputNotLoaded)).toBe(false);
+  expect(requests).toHaveLength(2);
+});
+
+test('returning to the tail keeps the live phase for the same assistant and call', () => {
+  const call = { _type: 'tool_start', _msg_id: 'a', tool_call_id: 'b', status: 'unknown' };
+  const active = { ...call, status: 'running' };
+  expect(joinLive([call], [active])).toEqual([active]);
+  expect(joinLive([call], [{ ...active, _msg_id: 'other' }])).toEqual([call]);
+});

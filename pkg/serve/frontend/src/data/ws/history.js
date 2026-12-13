@@ -59,9 +59,9 @@ export function skillRow(data, text) {
 
 // --- Message normalization ---
 
-export function normalizeHistory(raw, liveSubagents = []) {
+export function normalizeHistory(raw, liveSubagents = [], unanswered = 'unknown') {
   const result = [];
-  const resultMap = {};
+  const resultMap = Object.create(null);
   const legacySubagentJobIds = legacySubagentJobIdsOf(raw, liveSubagents);
   for (const msg of raw) {
     if (msg.role === 'tool_result') {
@@ -84,7 +84,10 @@ export function normalizeHistory(raw, liveSubagents = []) {
           }
           const tr = resultMap[c.tool_call_id];
           let resultText = null;
-          let status = 'running';
+          // Only a live event or the init registry can establish activity.
+          const omitted = msg.custom?.omitted_tool_results?.[c.tool_call_id];
+          const unloaded = !tr && ['done', 'error', 'rejected'].includes(omitted);
+          let status = unloaded ? omitted : unanswered;
           if (tr) {
             resultText = (tr.content || []).filter(x => x.type === 'text').map(x => x.text).join('');
             if (tr.custom?.rejected === true) {
@@ -104,6 +107,7 @@ export function normalizeHistory(raw, liveSubagents = []) {
             args: c.arguments || {},
             status,
             result: resultText,
+            ...(unloaded ? { outputNotLoaded: true } : {}),
             images: toolImageRefs(tr?.content),
             note: extractToolNote(resultText, status === 'rejected'),
             // The subagent tool records the job it spawned on its result: the
@@ -341,8 +345,24 @@ export function normalizeHistory(raw, liveSubagents = []) {
 // history. Tool results are special: their matching assistant call may be in
 // that prefix, while normalizeHistory normally sees both at once.
 export function appendNormalizedHistoryDelta(prefix, raw, liveSubagents = []) {
+  attachHistoryResults(prefix, raw);
+  for (const row of normalizeHistory(raw, liveSubagents)) {
+    const duplicate = row._type === 'tool_start'
+      ? prefix.some(existing => existing?._type === 'tool_start' && existing.tool_call_id === row.tool_call_id)
+      : row._msg_id && prefix.some(existing => existing?._type !== 'tool_start' && existing._msg_id === row._msg_id);
+    if (!duplicate) prefix.push(row);
+  }
+  return prefix;
+}
+
+// A forward page can begin with results for the preceding page, just like
+// a reconnect delta. Patch only the caller-owned prefix, not a global ID map.
+export function attachHistoryResults(prefix, raw) {
   const toolResults = new Map();
   for (const msg of raw) {
+    // A notice can precede the results in a delta, but another assistant
+    // starts a different batch (and may reuse the same provider IDs).
+    if (msg?.role === 'assistant') break;
     if (msg?.role !== 'tool_result' || !msg.tool_call_id) continue;
     const result = (msg.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
     const update = {
@@ -350,6 +370,7 @@ export function appendNormalizedHistoryDelta(prefix, raw, liveSubagents = []) {
       images: toolImageRefs(msg.content),
       status: msg.custom?.rejected === true ? 'rejected' : msg.is_error ? 'error' : 'done',
       timestamp: msg.timestamp,
+      _result_msg_id: msg.msg_id,
     };
     // Carry the spawned job the same way normalizeHistory does when it sees the
     // call and its result together. A delta splits them: the launch row is
@@ -363,24 +384,18 @@ export function appendNormalizedHistoryDelta(prefix, raw, liveSubagents = []) {
     if (msg.custom?.call_request) update.callRequest = msg.custom.call_request;
     toolResults.set(msg.tool_call_id, update);
   }
-  for (let i = 0; i < prefix.length; i++) {
+  for (let i = prefix.length - 1; i >= 0 && toolResults.size; i--) {
     const row = prefix[i];
     const update = row?._type === 'tool_start' && toolResults.get(row.tool_call_id);
     if (!update) continue;
+    toolResults.delete(row.tool_call_id);
     prefix[i] = {
       ...row, ...update,
+      ...(row.outputNotLoaded ? { outputNotLoaded: false } : {}),
       note: extractToolNote(update.result, update.status === 'rejected'),
       timestamp: update.timestamp || row.timestamp,
     };
   }
-
-  for (const row of normalizeHistory(raw, liveSubagents)) {
-    const duplicate = row._type === 'tool_start'
-      ? prefix.some(existing => existing?._type === 'tool_start' && existing.tool_call_id === row.tool_call_id)
-      : row._msg_id && prefix.some(existing => existing?._type !== 'tool_start' && existing._msg_id === row._msg_id);
-    if (!duplicate) prefix.push(row);
-  }
-  return prefix;
 }
 
 // Match an old terminal card to a snapshot job only when the task identifies

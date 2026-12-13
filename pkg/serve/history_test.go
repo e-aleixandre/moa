@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/e-aleixandre/moa/pkg/core"
@@ -159,6 +160,128 @@ func TestHistoryEndpointSavedAndMissing(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		if rec.Code != test.code {
 			t.Fatalf("GET %s = %d, want %d: %s", test.path, rec.Code, test.code, rec.Body.String())
+		}
+	}
+}
+
+func TestHistoryOmittedToolResults(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		count, bytes int
+	}{
+		{"messages", initHistoryMaxMessages + 2, 1},
+		{"bytes", 20, historyContentMaxBytes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			messages := []core.AgentMessage{historyMessage("assistant", "batch")}
+			body := strings.Repeat("x", tc.bytes)
+			for i := range tc.count {
+				id := fmt.Sprintf("call-%d", i)
+				messages[0].Content = append(messages[0].Content, core.ToolCallContent(id, "read", nil))
+				res := core.WrapMessage(core.NewToolResultMessage(id, "read", []core.Content{core.TextContent(body)}, i%2 == 0))
+				res.MsgID = "result-" + id
+				messages = append(messages, res)
+			}
+			messages[0].Content = append(messages[0].Content, core.ToolCallContent("live", "read", nil))
+			messages[len(messages)-1].Custom = map[string]any{"rejected": true, "private": "private"}
+			page, _, _, ok := historyPage(messages, "", 1)
+			if !ok || len(page) >= len(messages) || len(page) > initHistoryMaxMessages || encodedHistorySize(page) > initHistoryMaxBytes {
+				t.Fatalf("expected bounded page, got %d messages, %d bytes", len(page), encodedHistorySize(page))
+			}
+			got, _ := page[0].Custom["omitted_tool_results"].(map[string]string)
+			if len(got) != len(messages)-len(page) {
+				t.Fatalf("%d results cut but %d statuses (page: %d messages, %d bytes)", len(messages)-len(page), len(got), len(page), encodedHistorySize(page))
+			}
+			for _, msg := range messages[len(page):] {
+				want := "done"
+				if msg.Custom["rejected"] == true {
+					want = "rejected"
+				} else if msg.IsError {
+					want = "error"
+				}
+				if got[msg.ToolCallID] != want {
+					t.Errorf("%s: got %q, want %q", msg.ToolCallID, got[msg.ToolCallID], want)
+				}
+			}
+			next, ok := historyAfter(messages, page[len(page)-1].MsgID, 1)
+			if !ok || len(next.Messages) == 0 {
+				t.Fatal("could not page into the split batch")
+			}
+			last := next.Messages[len(next.Messages)-1]
+			if last.Custom["rejected"] != true || len(last.Custom) != 1 {
+				t.Fatalf("loaded rejection: %v", last.Custom)
+			}
+			if messages[0].Custom != nil {
+				t.Fatal("projection changed the transcript")
+			}
+		})
+	}
+}
+
+func TestHistoryOmittedToolResultsAcrossInitAndBranch(t *testing.T) {
+	call := historyMessage("assistant", "shared")
+	call.Custom = map[string]any{"private": "do not project"}
+	messages := []core.AgentMessage{call}
+	for i := range initFullTailMaxMessages + 1 {
+		id := fmt.Sprintf("tool-%d", i)
+		messages[0].Content = append(messages[0].Content, core.ToolCallContent(id, "bash", nil))
+		result := historyMessage("tool_result", "r-"+id)
+		result.ToolCallID = id
+		messages = append(messages, result)
+	}
+	tail, truncated := limitInitTail(messages)
+	if !truncated || tail[0].Role != "tool_result" {
+		t.Fatal("fixture did not split the run")
+	}
+	page, _, _, ok := historyPage(messages, tail[0].MsgID, 1)
+	if !ok || len(page) != 2 {
+		t.Fatalf("page size: %d", len(page))
+	}
+	statuses := page[0].Custom["omitted_tool_results"].(map[string]string)
+	if len(statuses) != len(tail) || statuses[tail[0].ToolCallID] != "done" || len(page[0].Custom) != 1 || len(call.Custom) != 1 {
+		t.Fatalf("projected custom: %v, original: %v", page[0].Custom, call.Custom)
+	}
+	// Rewind to the same assistant, then fork with the same provider IDs.
+	if _, _, _, ok := historyPage(messages[:1], tail[0].MsgID, 1); ok {
+		t.Fatal("accepted old cursor")
+	}
+	if page := historyWindow(messages[:1], 0, 1); len(page.Messages[0].Custom) != 0 {
+		t.Fatal("rewind retained outcomes")
+	}
+	fork := append([]core.AgentMessage(nil), messages[:3]...)
+	fork[2].IsError = true
+	fork[2].MsgID = "other"
+	page, _, _, _ = historyPage(fork, "other", 1)
+	got := page[0].Custom["omitted_tool_results"].(map[string]string)
+	if len(got) != 1 || got[fork[2].ToolCallID] != "error" || statuses[fork[2].ToolCallID] != "done" {
+		t.Fatalf("mixed branch results: %v", got)
+	}
+}
+
+func TestHistoryWindowOversizedResult(t *testing.T) {
+	call := historyMessage("assistant", "call")
+	call.Content = []core.Content{core.ToolCallContent("a", "read", nil), core.ToolCallContent("b", "read", nil)}
+	large := historyMessage("tool_result", "result")
+	large.ToolCallID = "a"
+	for range 17 {
+		large.Content = append(large.Content, core.TextContent(strings.Repeat("x", historyContentMaxBytes)))
+	}
+	other := historyMessage("tool_result", "other")
+	other.ToolCallID = "b"
+	messages := []core.AgentMessage{historyMessage("user", "start"), call, large, historyMessage("assistant", "later"), other}
+	around, _ := historyAround(messages, "call", 1)
+	after, _ := historyAfter(messages, "start", 1)
+	for _, page := range []historyResponse{around, after} {
+		if len(page.Messages) != 1 || page.NextAfter != "call" {
+			t.Fatalf("bad cursor %q", page.NextAfter)
+		}
+		got := page.Messages[0].Custom["omitted_tool_results"].(map[string]string)
+		if len(got) != 1 || got["a"] != "done" {
+			t.Fatalf("crossed turn: %v", got)
+		}
+		next, ok := historyAfter(messages, page.NextAfter, 1)
+		if !ok || next.NextAfter != "result" || next.Messages[0].ToolCallID != "a" || encodedHistorySize(next.Messages) > initHistoryMaxBytes {
+			t.Fatal("oversized result lost cursor or identity")
 		}
 	}
 }

@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from 'bun:test';
 import { loadOlderHistory, seedOlderHistory } from './history-paging.js';
-import { handleWsInit } from './ws-handlers.js';
+import { handleWsCommand, handleWsInit } from './ws-handlers.js';
 import { setState, store } from './store.js';
 
 beforeEach(() => {
@@ -77,4 +77,18 @@ test('captures the prepend anchor after the page arrives, immediately before its
   await pending;
   expect(calls).toEqual([{ readerPosition: 47, loading: true, prependVersion: 0 }]);
   expect(store.get().sessions.s1.olderHistory.prependVersion).toBe(1);
+});
+
+test('a delayed bounded page cannot complete the same call ID on a different branch', async () => {
+  let release;
+  globalThis.fetch = () => new Promise(resolve => { release = resolve; });
+  setState({ sessions: { s1: session() } });
+  const pending = loadOlderHistory('s1');
+  const call = { role: 'assistant', msg_id: 'shared', content: [{ type: 'tool_call', tool_name: 'read', tool_call_id: 'tc' }] };
+  handleWsCommand('s1', { command: 'branch', messages: [call] });
+  release({ ok: true, status: 200, text: async () => JSON.stringify({
+    messages: [{ ...call, custom: { omitted_tool_results: { tc: 'error' } } }],
+  }) });
+  expect(await pending).toBe(false);
+  expect(store.get().sessions.s1.messages.map(m => m.status)).toEqual(['unknown']);
 });

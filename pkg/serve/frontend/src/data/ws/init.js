@@ -251,15 +251,14 @@ export function withLiveTools(messages, liveTools) {
   }
   // A call whose assistant message already closed IS in history (as a tool_call
   // with no result yet), so patch that row rather than appending a twin: it
-  // gains the server's start anchor, and its phase comes from the authoritative
-  // registry instead of history's "no result ⇒ running" guess.
+  // gains the server's start anchor and authoritative phase.
   const out = messages.map(m => {
     if (!m || m._type !== 'tool_start') return m;
     const t = byId.get(m.tool_call_id);
     if (!t) return m;
     byId.delete(m.tool_call_id);
     // History already holds the result: nothing the registry says is newer.
-    if (m.status !== 'running' && m.status !== 'generating') return m;
+    if (m.status !== 'unknown' && m.status !== 'running' && m.status !== 'generating') return m;
     return { ...m, ...liveToolRow(t), tool_name: t.tool_name || m.tool_name, args: t.args || m.args };
   });
   for (const t of byId.values()) out.push(liveToolRow(t));
@@ -267,6 +266,14 @@ export function withLiveTools(messages, liveTools) {
 }
 
 export function withLiveToolsInPlace(messages, liveTools) {
+  // The delta reuses cached rows. A pre-disconnect timer is not evidence
+  // that a call is still running at the new snapshot cut.
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m._type === 'tool_start' && m._msg_id && (m.status === 'running' || m.status === 'generating')) {
+      messages[i] = { ...m, status: 'unknown' };
+    }
+  }
   const reconciled = withLiveTools(messages, liveTools);
   if (reconciled !== messages) messages.splice(0, messages.length, ...reconciled);
   return messages;
@@ -324,7 +331,7 @@ export function initSubagents(raw) {
       async: !!sa.async,
       // A call that ended while a sibling in its batch still runs has no
       // result in the child's history yet; the snapshot sends it apart.
-      messages: withLiveTools(normalizeHistory(sa.messages || []), sa.live_tools),
+      messages: withLiveTools(normalizeHistory(sa.messages || [], [], 'running'), sa.live_tools),
       streamingText: null,
       thinkingText: null,
       // Reconnect-safe: preserve the started-at anchor and accumulated usage

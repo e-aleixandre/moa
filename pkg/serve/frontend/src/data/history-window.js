@@ -14,7 +14,7 @@
 
 import { receiveReactions } from './ws/reactions.js';
 import { api } from './api.js';
-import { normalizeHistory } from './ws-handlers.js';
+import { attachHistoryResults, normalizeHistory } from './ws/history.js';
 import { store, updateSession } from './store.js';
 import { settleFreshMarkers } from './start-fresh.js';
 import { isNewsRecord } from './read-cursor.js';
@@ -115,7 +115,17 @@ export function joinLive(windowMessages, live) {
   (live || []).forEach((m, i) => { const id = msgIdOf(m); if (id) at.set(id, i); });
   for (let i = windowMessages.length - 1; i >= 0; i--) {
     const id = msgIdOf(windowMessages[i]);
-    if (id && at.has(id)) return [...windowMessages.slice(0, i + 1), ...live.slice(at.get(id) + 1)];
+    if (!id || !at.has(id)) continue;
+    // The HTTP window has no live registry. Restore the overlapping batch's
+    // phase only for the same assistant message AND call, never by ID alone.
+    const joined = windowMessages.slice(0, i + 1);
+    for (let j = i; j >= 0 && msgIdOf(joined[j]) === id; j--) {
+      const row = joined[j];
+      if (row.status !== 'unknown') continue;
+      const current = live.find(m => msgIdOf(m) === id && m.tool_call_id === row.tool_call_id);
+      if (current?.status === 'running' || current?.status === 'generating') joined[j] = current;
+    }
+    return [...joined, ...live.slice(at.get(id) + 1)];
   }
   return windowMessages;
 }
@@ -202,7 +212,10 @@ export async function loadNewerHistory(id) {
     const now = store.get().sessions[id]?.historyWindow;
     if (!now || now.epoch !== epoch) return false;
     receiveReactions(id, res?.reactions);
-    const messages = settleFreshMarkers(appendDeduped(now.messages, normalizeHistory(res?.messages || [])));
+    const raw = res?.messages || [];
+    const prefix = now.messages.slice();
+    attachHistoryResults(prefix, raw);
+    const messages = settleFreshMarkers(appendDeduped(prefix, normalizeHistory(raw)));
     const next = { ...now, messages, loadingNewer: false, nextAfter: res?.next_after || '', hasNewer: !!res?.has_newer };
     if (!next.hasNewer) settleIntoLive(id, next);
     else updateSession(id, { historyWindow: next });

@@ -1589,27 +1589,89 @@ func historyPageStart(messages []core.AgentMessage, end, start int) int {
 	return start
 }
 
-// boundedHistoryRange applies the same aggregate bounds as an init payload.
-// If a parallel tool-result run exceeds them, it keeps the assistant call and
-// as many leading results as fit. The omitted results deliberately appear as
-// pending calls in the existing frontend projection rather than as orphaned
-// result rows or an unbounded response.
-func boundedHistoryRange(messages []core.AgentMessage) []core.AgentMessage {
-	selected := make([]core.AgentMessage, 0, len(messages))
+// boundedHistoryRange returns a bounded prefix of messages[:end]. Keep the
+// rest of this branch in view: even the before cursor can split a result run
+// when the newer page (notably a full init) could not fit its assistant.
+func boundedHistoryRange(messages []core.AgentMessage, end int) []core.AgentMessage {
+	selected := make([]core.AgentMessage, 0, min(end, initHistoryMaxMessages))
 	bytes := 0
-	for _, original := range messages {
+	for _, original := range messages[:min(end, initHistoryMaxMessages)] {
 		msg, size := sanitizeHistoryMessage(original)
-		if size > initHistoryMaxBytes {
-			msg = core.WrapMessage(core.Message{Role: original.Role, MsgID: original.MsgID, Content: []core.Content{core.TextContent("[historic message too large to load on this device]")}})
-			_, size = sanitizeHistoryMessage(msg)
-		}
-		if len(selected) > 0 && (len(selected) >= initHistoryMaxMessages || bytes+size > initHistoryMaxBytes) {
+		if encodedSliceSize(len(selected)+1, bytes+size) > initHistoryMaxBytes {
+			if len(selected) == 0 {
+				// Always advance the cursor, even for one oversized message.
+				msg = fitMessageWithin(msg, initHistoryMaxBytes-2)
+				selected = append(selected, msg)
+				bytes = encodedMessageSize(msg)
+			}
 			break
 		}
 		selected = append(selected, msg)
 		bytes += size
 	}
-	return selected
+	cut := len(selected)
+	if cut == 0 || cut == len(messages) || messages[cut].Role != "tool_result" {
+		return selected
+	}
+	// Only the assistant immediately owning this run can lose results. Never
+	// associate a reused call ID from a different turn, or copy result bodies.
+	at := cut - 1
+	for at > 0 && selected[at].Role == "tool_result" {
+		at--
+	}
+	call := &selected[at]
+	if call.Role != "assistant" {
+		return selected
+	}
+	ids := make(map[string]bool)
+	for _, c := range call.Content {
+		if c.Type == "tool_call" && c.ToolCallID != "" {
+			ids[c.ToolCallID] = true
+		}
+	}
+	statuses := make(map[string]string)
+	for _, result := range messages[at+1:] {
+		if result.Role != "tool_result" {
+			break
+		}
+		if !ids[result.ToolCallID] {
+			continue
+		}
+		status := conversationToolStatus(result)
+		if status == "ok" {
+			status = "done"
+		}
+		statuses[result.ToolCallID] = status
+	}
+	if len(statuses) == 0 {
+		return selected
+	}
+
+	// Reserve space for the whole run, then remove redundant entries. The
+	// sanitized custom map belongs to the projection, not the transcript.
+	bytes -= encodedMessageSize(*call)
+	if call.Custom == nil {
+		call.Custom = make(map[string]any)
+	}
+	call.Custom["omitted_tool_results"] = statuses
+	bytes += encodedMessageSize(*call)
+	for encodedSliceSize(cut, bytes) > initHistoryMaxBytes {
+		if cut == at+1 {
+			// No result bodies left to reclaim. Defer the whole batch if
+			// possible; otherwise fit its assistant so the cursor advances.
+			if at > 0 {
+				return selected[:at]
+			}
+			*call = fitMessageWithin(*call, initHistoryMaxBytes-2)
+			break
+		}
+		cut--
+		bytes -= encodedMessageSize(selected[cut])
+	}
+	for _, result := range selected[at+1 : cut] {
+		delete(statuses, result.ToolCallID)
+	}
+	return selected[:cut]
 }
 
 func sanitizeHistoryMessage(msg core.AgentMessage) (core.AgentMessage, int) {
@@ -1619,6 +1681,14 @@ func sanitizeHistoryMessage(msg core.AgentMessage) (core.AgentMessage, int) {
 	// events. Do not expose internal custom fields merely because this is an
 	// init snapshot.
 	copyMsg.Custom = projectWSMessageCustom(copyMsg.Custom)
+	// Loading a previously omitted rejection must not turn it into a
+	// generic error. Only project the boolean, never the private fields.
+	if msg.Role == "tool_result" && msg.Custom["rejected"] == true {
+		if copyMsg.Custom == nil {
+			copyMsg.Custom = make(map[string]any)
+		}
+		copyMsg.Custom["rejected"] = true
+	}
 	// Preserve the history cursor without exposing model input as chat prose
 	// (including to clients predating reaction support).
 	if msg.Role == "user" && copyMsg.Custom["source"] == core.SourceReaction {

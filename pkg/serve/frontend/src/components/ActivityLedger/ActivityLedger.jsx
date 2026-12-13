@@ -134,10 +134,11 @@ function detailNode(detail) {
   return detail;
 }
 
-const SR = { ok: "completed", err: "failed", warn: "rejected", live: "running" };
+const SR = { ok: "completed", err: "failed", warn: "rejected", live: "running", unknown: "status unavailable" };
 const STATUS_MARK_STROKE_WIDTH = "1.7";
 
 function StatusMark({ status, live }) {
+  if (status === "unknown") return null;
   const kind = live ? "live" : status === "err" ? "err" : status === "warn" ? "warn" : "ok";
   return (
     <span class={`zl-lg-mark is-${kind}`} aria-hidden="true">
