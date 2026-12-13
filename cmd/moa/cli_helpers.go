@@ -108,7 +108,7 @@ func compactSummarizerResolver(
 		if fallback != core.CompactModelFallbackNone {
 			return nil, core.Model{}, core.CompactModelFallbackNotice(fallback, configured, sessionModel)
 		}
-		if model.ID == sessionModel.ID {
+		if model.Provider == sessionModel.Provider && model.ID == sessionModel.ID {
 			return nil, core.Model{}, ""
 		}
 		prov, err := providerFactory(model)

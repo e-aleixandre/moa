@@ -34,3 +34,13 @@ test("specMatches searches codename, display name, alias, and provider", () => {
   expect(specMatches(models[2], "anthropic")).toBeTrue();
   expect(specMatches(models[2], "terra")).toBeFalse();
 });
+
+test("bare pins stay on the native model when another provider mirrors the same ID", () => {
+  const catalogId = "gpt-6.2-sol";
+  const native = { catalogId, provider: "openai", id: `openai/${catalogId}` };
+  const mirror = { catalogId, provider: "openrouter", providerName: "OpenRouter", id: `openrouter/${catalogId}` };
+  for (const list of [[native, mirror], [mirror, native]]) {
+    expect(pinnedModelSpecs(list, [catalogId])).toEqual([native]);
+    expect(pinnedModelSpecs(list, [mirror.id, catalogId])).toEqual([mirror, native]);
+  }
+});

@@ -485,3 +485,20 @@ test("Pinned resumes a family's last exact route even when that version isn't pi
     else delete globalThis.localStorage;
   }
 });
+
+test("pinning a mirror neither replaces nor unpins the native route", async () => {
+  const models = deriveModelSpecs([
+    { id: "gpt-6.2-sol", provider: "openai", name: "GPT-6.2 Sol" },
+    { id: "gpt-6.2-sol", provider: "openrouter", provider_name: "OpenRouter", name: "Router mirror" },
+  ]);
+  await mountSelector(["gpt-6.2-sol"], { models });
+  expect(chip("Sol").props["data-pick"]).toBe("openai/gpt-6.2-sol");
+  await click(modeButton());
+  props = { ...props, view: "openrouter", setView: () => {} };
+  await flush();
+  expect(chip("Router").props["aria-pressed"]).toBe(false);
+  await click(chip("Router"));
+  expect(serverPins).toEqual(["gpt-6.2-sol", "openrouter/gpt-6.2-sol"]);
+  await click(chip("Router"));
+  expect(serverPins).toEqual(["gpt-6.2-sol"]);
+});

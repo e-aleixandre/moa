@@ -62,7 +62,7 @@ func handleModelPreferencePatch(w http.ResponseWriter, r *http.Request, mgr *Man
 
 func isKnownModelID(id string) bool {
 	for _, entry := range core.ListModels() {
-		if entry.Model.ID == id {
+		if entry.Model.ID == id || entry.Model.Provider+"/"+entry.Model.ID == id {
 			return true
 		}
 	}

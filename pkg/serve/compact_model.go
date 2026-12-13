@@ -98,7 +98,12 @@ func (m *Manager) compactModelPolicy(spec string) compactModelPolicy {
 		return policy
 	}
 	usable := make(map[string]bool)
-	for _, e := range core.ListModels() {
+	entries := core.ListModels()
+	routes := make(map[string]int, len(entries))
+	for _, e := range entries {
+		routes[strings.ToLower(e.Model.ID)]++
+	}
+	for _, e := range entries {
 		provider := e.Model.Provider
 		if provider == "" {
 			continue
@@ -111,10 +116,21 @@ func (m *Manager) compactModelPolicy(spec string) compactModelPolicy {
 		}
 		// The alias is what a person recognises ('terra') and what reads best
 		// in the config file; the id is the fallback when there is none.
-		choice := compactModelChoice{Spec: e.Model.ID, Name: e.Model.Name, Provider: provider}
+		spec := e.Model.ID
 		if e.Alias != "" {
-			choice.Spec = e.Alias
+			spec = e.Alias
 		}
+		// A bare name is offered only for a unique native model that resolves
+		// back to the same provider and id. Custom-provider models, ids with
+		// slashes and ids shared by several routes (native included) are
+		// qualified so PATCH stores the exact route that was offered.
+		_, custom := core.CustomProviderFor(provider)
+		if custom || strings.Contains(e.Model.ID, "/") || routes[strings.ToLower(e.Model.ID)] > 1 {
+			spec = provider + "/" + e.Model.ID
+		} else if m, ok := core.ResolveModel(spec); !ok || m.Provider != provider || m.ID != e.Model.ID {
+			spec = provider + "/" + e.Model.ID
+		}
+		choice := compactModelChoice{Spec: spec, Name: e.Model.Name, Provider: provider}
 		policy.Choices = append(policy.Choices, choice)
 	}
 	return policy

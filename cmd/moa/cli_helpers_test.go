@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -145,5 +146,49 @@ func TestBuildProvider_ExpiredOAuthStillBuilds(t *testing.T) {
 	}
 	if built.Provider == nil {
 		t.Fatal("buildProvider returned no provider: the session would have nothing to send with")
+	}
+}
+
+// A custom provider that reuses the session's model id is a different model:
+// compaction must build its provider instead of treating it as the session's.
+func TestCompactSummarizerResolver_SameIDDifferentProvider(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MOA_CONFIG_DIR", dir)
+	t.Setenv("OPENROUTER_TEST_KEY", "k")
+	cfg := `{"custom_providers":[{"id":"openrouter","base_url":"https://example.test/api/v1/","api_key_env":"OPENROUTER_TEST_KEY","models":[{"id":"claude-opus-5"}]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	core.LoadGlobalConfig()
+	t.Cleanup(func() {
+		_ = os.Remove(filepath.Join(dir, "config.json"))
+		core.LoadGlobalConfig()
+	})
+
+	session, ok := core.ResolveModel("claude-opus-5")
+	if !ok || session.Provider != "anthropic" {
+		t.Fatalf("session model = %+v, ok=%v", session, ok)
+	}
+	var built []core.Model
+	factory := func(m core.Model) (core.Provider, error) {
+		built = append(built, m)
+		return nil, nil
+	}
+	store := newTestAuthStore(t)
+
+	resolve := compactSummarizerResolver(store, factory, func() string { return "openrouter/claude-opus-5" })
+	_, model, notice := resolve(session)
+	if notice != "" || model.Provider != "openrouter" || model.ID != "claude-opus-5" {
+		t.Fatalf("model=%+v notice=%q, want the openrouter model", model, notice)
+	}
+	if len(built) != 1 || built[0].Provider != "openrouter" {
+		t.Fatalf("provider built for %+v, want openrouter", built)
+	}
+
+	// Same provider and id still means "the session's own": no alternate.
+	built = nil
+	resolve = compactSummarizerResolver(store, factory, func() string { return "claude-opus-5" })
+	if prov, model, notice := resolve(session); prov != nil || model.ID != "" || notice != "" || len(built) != 0 {
+		t.Fatalf("same model must use the session's: prov=%v model=%+v notice=%q built=%v", prov, model, notice, built)
 	}
 }

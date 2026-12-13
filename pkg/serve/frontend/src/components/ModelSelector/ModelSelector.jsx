@@ -5,7 +5,7 @@ import { api } from "../../data/api.js";
 import { registerOverlay } from "../../data/overlays.js";
 import { addToast } from "../../data/notifications.js";
 import { thinkingOptionsFor, thinkingPositionFor } from "../../data/selectors.js";
-import { groupByProvider, pinnedModelSpecs } from "./model-selector-model.js";
+import { groupByProvider, pinIndex } from "./model-selector-model.js";
 import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
 import {
   ArrowDown,
@@ -61,14 +61,6 @@ export function thinkingButtonsFor(spec, sessionProvider) {
 
 function modelIsSelected(model, selected) {
   return model.id === selected || model.name === selected;
-}
-
-function modelIsPinned(model, ids) {
-  return ids.includes(model.catalogId) || ids.includes(model.id) || ids.includes(model.name);
-}
-
-function withoutModel(ids, model) {
-  return ids.filter((id) => id !== model.catalogId && id !== model.id && id !== model.name);
 }
 
 // useOpening counts the openings of a host that stays mounted to leave. A
@@ -150,12 +142,10 @@ export function ModelSelector({
       ),
     [models, selected, sessionProvider],
   );
+  const byPin = useMemo(() => pinIndex(models), [models]);
   const pinned = useMemo(
-    () =>
-      controlledPins
-        ? models.filter((model) => modelIsPinned(model, pinnedIDs))
-        : pinnedModelSpecs(models, pinnedIDs),
-    [models, pinnedIDs, controlledPins],
+    () => pinnedIDs.map((id) => byPin.get(id) || (controlledPins && models.find((m) => m.name === id))).filter(Boolean),
+    [models, byPin, pinnedIDs, controlledPins],
   );
   const pinnedGrid = useMemo(() => {
     if (!pinningActive || !roster) return pinned;
@@ -216,9 +206,10 @@ export function ModelSelector({
     // compute its list without the first one's model, dropping a pin the user
     // just made. The ref carries what the previous tap already applied.
     const current = controlledPins ? pinnedIDs : fetchedPinsRef.current || pinnedIDs;
-    const shouldPin = !modelIsPinned(model, current);
-    const key = model.catalogId || model.id;
-    const next = shouldPin ? [...withoutModel(current, model), key] : withoutModel(current, model);
+    const existing = current.find((id) => byPin.get(id) === model || (controlledPins && id === model.name));
+    const shouldPin = existing === undefined;
+    const key = existing ?? (byPin.get(model.catalogId) === model && !model.providerName ? model.catalogId : model.id);
+    const next = shouldPin ? [...current, key] : current.filter((id) => id !== key);
     if (controlledPins) {
       if (onPinnedChange) onPinnedChange(next);
       else setLabPins(next);
@@ -290,7 +281,7 @@ export function ModelSelector({
       "data-pick": m.id,
       disabled,
       "aria-label": (pinningActive ? "Pin " : "") + label + (disabled ? ", No Daybreak" : ""),
-      "aria-pressed": pinningActive ? modelIsPinned(m, pinnedIDs) : m.id === current,
+      "aria-pressed": pinningActive ? pinned.includes(m) : m.id === current,
       title: label,
       style: { "--ink": ink(m) },
       onClick: () => {

@@ -800,10 +800,6 @@ func AllowedModelAliases(allowedIDs []string) []string {
 	if len(allowedIDs) == 0 {
 		return ModelAliases()
 	}
-	allowed := make(map[string]bool, len(allowedIDs))
-	for _, id := range allowedIDs {
-		allowed[id] = true
-	}
 	seen := make(map[string]bool, len(allowedIDs))
 	var aliases []string
 	for _, entry := range ListModels() {
@@ -811,7 +807,7 @@ func AllowedModelAliases(allowedIDs []string) []string {
 			seen[daybreakSpec] = true
 			aliases = append(aliases, daybreakSpec)
 		}
-		if entry.Alias == "" || seen[entry.Alias] || !allowed[entry.Model.ID] {
+		if entry.Alias == "" || seen[entry.Alias] || !IsModelAllowed(entry.Model, allowedIDs) {
 			continue
 		}
 		seen[entry.Alias] = true
@@ -826,8 +822,14 @@ func IsModelAllowed(model Model, allowedIDs []string) bool {
 	if len(allowedIDs) == 0 {
 		return true
 	}
+	// A bare ID authorizes its canonical route only, never every endpoint
+	// that happens to offer that ID. A qualified ID selects a specific route.
 	for _, id := range allowedIDs {
-		if id == model.ID {
+		if id != model.ID && id != model.Provider+"/"+model.ID {
+			continue
+		}
+		allowed, ok := ResolveModel(id)
+		if ok && allowed.ID == model.ID && (allowed.Provider == "" || allowed.Provider == model.Provider) {
 			return true
 		}
 	}

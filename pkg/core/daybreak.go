@@ -98,7 +98,7 @@ func IsModelAllowedFor(model Model, daybreak bool, allowedIDs []string) bool {
 	if IsModelAllowed(model, allowedIDs) {
 		return true
 	}
-	if !daybreak || model.ID != DaybreakModelID {
+	if !daybreak || model.Provider != "openai" || model.ID != DaybreakModelID {
 		return false
 	}
 	for _, id := range allowedIDs {
@@ -113,7 +113,7 @@ func IsModelAllowedFor(model Model, daybreak bool, allowedIDs []string) bool {
 // spec through.
 func daybreakAllowed(allowedIDs []string) bool {
 	for _, id := range allowedIDs {
-		if id == DaybreakModelID || DaybreakSpec(id) {
+		if id == DaybreakModelID || id == "openai/"+DaybreakModelID || DaybreakSpec(id) {
 			return true
 		}
 	}

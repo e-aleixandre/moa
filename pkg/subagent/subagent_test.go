@@ -3569,3 +3569,28 @@ func TestFormatStatusFailedShowsContext(t *testing.T) {
 		t.Errorf("no-data failed status invented a context line:\n%s", out)
 	}
 }
+
+func TestResolveModelAllowlistScopesSharedIDToProvider(t *testing.T) {
+	t.Setenv("MOA_CONFIG_DIR", t.TempDir())
+	path := core.ConfigSubdir("config.json")
+	if err := os.WriteFile(path, []byte(`{"custom_providers":[{"id":"openrouter","base_url":"https://router.test/v1","models":[{"id":"gpt-6.2-sol"},{"id":"org/m1"}]}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	core.LoadGlobalConfig()
+	t.Cleanup(func() { _ = os.Remove(path); core.LoadGlobalConfig() })
+	for _, tc := range []struct {
+		allowed, request string
+		ok               bool
+	}{
+		{"gpt-6.2-sol", "openrouter/gpt-6.2-sol", false},
+		{"gpt-6.2-sol", "sol", true},
+		{"openrouter/gpt-6.2-sol", "sol", false},
+		{"openrouter/gpt-6.2-sol", "openrouter/gpt-6.2-sol", true},
+		{"openrouter/org/m1", "openrouter/org/m1", true},
+	} {
+		_, _, res := resolveModel(core.Model{}, false, map[string]any{"model": tc.request}, []string{tc.allowed})
+		if (res == nil) != tc.ok {
+			t.Errorf("allowlist %q, request %q: accepted=%t", tc.allowed, tc.request, res == nil)
+		}
+	}
+}

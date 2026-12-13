@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"testing"
 
 	"github.com/e-aleixandre/moa/pkg/core"
@@ -76,4 +77,18 @@ func assertModelPreferences(t *testing.T, resp *http.Response, want []string) {
 			t.Fatalf("pinned_models = %v, want %v", got.PinnedModels, want)
 		}
 	}
+}
+
+func TestModelPreferencesKeepsQualifiedMirror(t *testing.T) {
+	t.Setenv("MOA_CONFIG_DIR", t.TempDir())
+	path := core.ConfigSubdir("config.json")
+	if err := os.WriteFile(path, []byte(`{"pinned_models":["gpt-6.2-sol"],"custom_providers":[{"id":"openrouter","base_url":"https://router.test/v1","models":[{"id":"gpt-6.2-sol"}]}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path); core.LoadGlobalConfig() })
+	srv, _, cancel := newTestServer(t)
+	defer cancel()
+	defer srv.Close()
+	assertModelPreferences(t, apiReq(t, srv, "GET", "/api/model-preferences", ""), []string{"gpt-6.2-sol"})
+	assertModelPreferences(t, apiReq(t, srv, "PATCH", "/api/model-preferences", `{"model_id":"openrouter/gpt-6.2-sol","pinned":true}`), []string{"gpt-6.2-sol", "openrouter/gpt-6.2-sol"})
 }
