@@ -1,5 +1,6 @@
 import { test, expect } from "bun:test";
 import { partitionByAttention } from "../../data/util/project-sessions.js";
+import { spineSessions } from "./sessions.js";
 
 /* Spine renders through hooks and icons that need a DOM, so the group's
    contract is tested where it is decided: what lands in Needs attention, what
@@ -37,4 +38,17 @@ test("with nothing waiting the group is empty and Active keeps everything", () =
   const { needs, rest } = partitionByAttention(list);
   expect(needs).toHaveLength(0);
   expect(rest).toHaveLength(2);
+});
+
+test("owner children remain reachable in Active and Saved unless waiting for you", () => {
+  const { active, saved } = spineSessions({
+    review: S({ id: "review", origin: "owner", unseen: true }),
+    failed: S({ id: "failed", origin: "owner", state: "error" }),
+    ask: S({ id: "ask", origin: "owner", pendingPerm: true }),
+    parked: S({ id: "parked", origin: "owner", state: "saved", unseen: true }),
+  });
+  const { needs, rest } = partitionByAttention(active);
+  expect(needs.map((s) => s.id)).toEqual(["ask"]);
+  expect(rest.map((s) => s.id)).toEqual(["review", "failed"]);
+  expect(saved.map((s) => s.id)).toEqual(["parked"]);
 });

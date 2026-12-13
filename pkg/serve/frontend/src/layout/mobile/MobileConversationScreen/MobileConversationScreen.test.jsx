@@ -672,7 +672,7 @@ test('calling an owner from the drawer closes the drawer under the call screen',
   }
 });
 
-test('owners and the sessions they dispatched count in the burger badge, the active one does not', () => {
+test('the burger badge counts owners but not their unread results or the active session', () => {
   const sessions = {
     own: { id: 'own', kind: 'owner', state: 'idle', questionIds: ['q1'] },
     child: { id: 'child', origin: 'owner', ownerId: 'o1', state: 'idle', unseen: true },
@@ -680,9 +680,19 @@ test('owners and the sessions they dispatched count in the burger badge, the act
   };
   const attention = aggregateAttention(sessions, 'active');
   expect(attention.urgent).toBe(1);
-  expect(attention.unseen).toBe(1);
+  expect(attention.unseen).toBe(0);
   expect(mobileTitleChipPresentation(attention).hasAttention).toBe(true);
-  expect(mobileSessionsDoorLabel(attention)).toBe('Sessions; 2 other sessions need attention');
-  // viewing the owner itself leaves only its child
+  expect(mobileSessionsDoorLabel(attention)).toBe('Sessions; 1 other session need attention');
   expect(aggregateAttention(sessions, 'own').urgent).toBe(1);
+});
+
+test('only human waits from owner children count toward mobile attention', () => {
+  const sessions = [
+    { id: 'review', origin: 'owner', state: 'idle', unseen: true, unseenSeq: 20 },
+    { id: 'failed', origin: 'owner', state: 'error', attentionArrival: 30 },
+    { id: 'ask', origin: 'owner', state: 'permission', attentionArrival: 10 },
+  ];
+  expect(newResultSessions(sessions)).toEqual([]);
+  expect(aggregateAttention(sessions)).toEqual({ urgent: 1, permission: 1, error: 0, unseen: 0, arrival: 10 });
+  expect(mobileTitleChipPresentation(aggregateAttention(sessions, 'ask')).hasAttention).toBe(false);
 });

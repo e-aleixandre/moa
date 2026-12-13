@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import {
-  defaultProjectCollapsed, filterProjectSections, groupProjectSessions,
+  attentionKind, defaultProjectCollapsed, filterProjectSections, groupProjectSessions,
   hiddenProjectSavedCount, projectCollapsed, projectSectionOrder, pruneDrawerCollapsed,
   previewSavedSessions, SAVED_PREVIEW_LIMIT, sessionSearchMatch, visibleProjectSessions,
 } from "./project-sessions.js";
@@ -157,4 +157,12 @@ test("An owner whose project has no session still gets a group, open by default"
   expect(empty.hasOwner).toBe(true);
   expect(defaultProjectCollapsed(empty)).toBe(false);
   expect(sections.filter((s) => s.key === "/work/a")).toHaveLength(1);
+});
+
+test("owner-dispatched sessions only need attention when waiting for you", () => {
+  const child = { origin: "owner", state: "idle" };
+  expect(attentionKind({ ...child, unseen: true })).toBeNull();
+  expect(attentionKind({ ...child, state: "error" })).toBeNull();
+  expect(attentionKind({ ...child, state: "permission" })).toBe("permission");
+  expect(attentionKind({ ...child, pendingAsk: true, unseen: true })).toBe("permission");
 });
