@@ -387,4 +387,13 @@ type BranchPoint struct {
 	// subagent_parent…); empty for what the user typed. Injected messages are
 	// not the user's text to edit.
 	Source string `json:"source,omitempty"`
+	// ParentID is the nearest earlier point on this point's path that is
+	// also in the list (tool results, hidden entries and rejected targets in
+	// between are skipped); empty for the first point of a path. Unlike
+	// BranchCount, it describes the visible tree.
+	ParentID string `json:"parent_id,omitempty"`
+	// MidTurn is set on a user message sent while moa was working (alone or
+	// with other steers): rewinding it goes back to the last complete answer
+	// before it, not to its parent.
+	MidTurn bool `json:"mid_turn"`
 }

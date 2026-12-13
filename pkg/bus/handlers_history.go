@@ -697,6 +697,8 @@ func registerTreeHandlers(sctx *SessionContext) {
 				BranchCount:   target.Children,
 				IsCurrentPath: currentIDs[e.ID],
 				Source:        source,
+				ParentID:      target.Parent,
+				MidTurn:       target.MidTurn,
 			})
 		}
 		return points, nil

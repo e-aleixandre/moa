@@ -1,13 +1,5 @@
-// rewind-model.js — pure derivation for the Rewind timeline. Normalizes the
-// backend's snake_case BranchPoint shape into the fields the RewindTimeline
-// organism renders, and computes the header counter and "you are here"
-// marker. Kept side-effect free so it can be unit tested without a DOM.
-
-// normalizeBranchPoint maps one backend BranchPoint (entry_id, label, role,
-// timestamp, branch_count, is_current_path) to camelCase, with `timestamp`
-// coerced to milliseconds — the backend sends Unix seconds, but this stays
-// tolerant of a millisecond value too (anything already above ~year-2001 in
-// ms magnitude is assumed to already be ms).
+// The API is in log order, not display order. Resolve current position and
+// continuations once, before sorting, searching or paging the timeline.
 export function normalizeBranchPoint(raw) {
   const ts = typeof raw.timestamp === 'number' ? raw.timestamp : 0;
   const timestampMs = ts > 1e12 ? ts : ts * 1000;
@@ -24,27 +16,65 @@ export function normalizeBranchPoint(raw) {
     // transcript.
     editable: role === 'user' && (source === '' || source === 'skill'),
     timestampMs,
-    branchCount: raw.branch_count || 0,
+    parentId: raw.parent_id,
+    midTurn: !!raw.mid_turn,
     isCurrentPath: !!raw.is_current_path,
   };
 }
 
-// normalizeBranchPoints maps the whole list, tolerating a missing/empty
-// response (returns []).
-export function normalizeBranchPoints(list) {
-  if (!Array.isArray(list)) return [];
-  return list.map(normalizeBranchPoint);
+export function foldSearch(text) {
+  return text.normalize('NFD').replace(/\p{Mn}/gu, '').toLowerCase().replaceAll('\u00a0', ' ');
 }
 
-// rewindSummary computes the sheet header counter: total points, and how many
-// branches exist across them. A point's `branchCount` is its number of child
-// paths; summing it across all points gives the total number of branch paths
-// reachable from this timeline, which is more informative than just counting
-// points that have at least one branch.
-export function rewindSummary(points) {
-  const pointCount = points.length;
-  const branchCount = points.reduce((sum, p) => sum + (p.branchCount || 0), 0);
-  return { pointCount, branchCount };
+// branch_count counts *raw* children (including tools). Only continuations
+// backed by actual navigable points belong in a selector. A legacy response
+// without edges still supports every point, but can't advertise a fork.
+export function normalizeBranchPoints(list) {
+  if (!Array.isArray(list)) return [];
+  const points = list.map((raw) => ({
+    ...normalizeBranchPoint(raw),
+    search: foldSearch(raw.label || ''),
+    children: [],
+    endId: raw.entry_id,
+  }));
+  const byId = new Map(points.map(p => [p.entryId, p]));
+  for (const p of points) byId.get(p.parentId)?.children.push(p);
+  // Bottom up, follow the last continuation through nested forks. Switching
+  // resumes that branch at its tip, even if the tip is a user message.
+  for (let i = points.length - 1; i >= 0; i--) {
+    const p = points[i];
+    if (p.children.length) p.endId = p.children.at(-1).endId;
+  }
+  return points;
+}
+
+export function matchingPoints(points, filter, query, newest) {
+  const matches = points.filter(p =>
+    (filter !== 'You' || p.editable) && (filter !== 'Forked' || p.children.length > 1) &&
+    (!query || p.search.includes(query)));
+  // Stable sort then reverse also puts the later log entry first on ties.
+  matches.sort((a, b) => a.timestampMs - b.timestampMs);
+  return newest ? matches.reverse() : matches;
+}
+
+export function groupDays(points, now = Date.now()) {
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const days = [];
+  for (const p of points) {
+    const date = new Date(p.timestampMs);
+    const day = date.setHours(0, 0, 0, 0);
+    if (days.at(-1)?.day !== day) {
+      const title = !p.timestampMs ? 'Undated' : day === +today ? 'Today' : day === +yesterday ? 'Yesterday'
+        : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric',
+          year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+      days.push({ day, title, points: [] });
+    }
+    days.at(-1).points.push(p);
+  }
+  return days;
 }
 
 // currentPathTipId returns the entryId of the point that is both on the
@@ -67,22 +97,4 @@ export function currentPathTipId(points) {
 // message the provider just rejected.
 export function isJumpable(point, tipId) {
   return point.editable === true || point.entryId !== tipId;
-}
-
-// formatRelativeTime renders a coarse "Xm ago" / "Xh ago" / "Xd ago" string
-// from an epoch (ms). Falls back to "just now" for anything under a minute
-// and to a plain date past a week, mirroring the other relative-age helpers
-// in this codebase (format.js's relAge) but with the "ago" suffix the rewind
-// timeline's copy wants.
-export function formatRelativeTime(timestampMs, now = Date.now()) {
-  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return '';
-  const diff = Math.max(0, now - timestampMs);
-  const min = Math.floor(diff / 60000);
-  if (min < 1) return 'just now';
-  if (min < 60) return `${min}m ago`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  if (d < 7) return `${d}d ago`;
-  return new Date(timestampMs).toLocaleDateString();
 }

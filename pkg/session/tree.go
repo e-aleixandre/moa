@@ -335,6 +335,22 @@ func (t *Tree) validBranchTargetLocked(entryID string) error {
 type BranchTarget struct {
 	Entry    Entry
 	Children int
+	// Parent is the ID of the nearest ancestor that is itself a visible
+	// target (see branchVisible), skipping tool results, hidden roles,
+	// boundaries and entries Branch would reject; "" when there is none. Its
+	// raw child count can differ from the visible fan-out below it.
+	Parent string
+	// MidTurn is whether BranchBefore on this user message would not land on
+	// its parent but fall back to an earlier complete answer: the message was
+	// sent while moa was working, alone or with other steers. Always false
+	// for other roles.
+	MidTurn bool
+}
+
+// branchVisible reports whether a valid target is one a branch picker
+// shows: what the user wrote and moa's answers.
+func branchVisible(e *Entry) bool {
+	return e.Message.Role == "user" || e.Message.Role == "assistant"
 }
 
 // branchTargetCtxEvery is how many visited entries pass between context
@@ -380,6 +396,8 @@ func (t *Tree) BranchTargets(ctx context.Context) ([]BranchTarget, error) {
 	}
 
 	valid := make([]bool, n)
+	parent := make([]int, n)
+	midTurn := make([]bool, n)
 	var st branchWalk
 	visited := 0
 	for _, root := range roots {
@@ -394,7 +412,26 @@ func (t *Tree) BranchTargets(ctx context.Context) ([]BranchTarget, error) {
 					}
 				}
 				e := &t.entries[f.idx]
-				valid[f.idx] = e.Type == EntryMessage && e.Message.Role != "tool_result" && len(st.pending) == 0
+				// What cleanLandingLocked would answer for the parent, and
+				// the nearest visible target above: a root's parent is either
+				// none (a clean, empty landing) or an unknown ID (rejected).
+				above := branchLanding{vis: -1, up: e.ParentID == "", clean: e.ParentID == ""}
+				if len(st.frames) > 1 {
+					above = st.frames[len(st.frames)-2].landing
+				}
+				accepted := !(e.Type == EntryMessage && e.Message.Role == "tool_result") && len(st.pending) == 0
+				valid[f.idx] = e.Type == EntryMessage && accepted
+				isUser := e.Type == EntryMessage && e.Message.Role == "user"
+				parent[f.idx] = above.vis
+				midTurn[f.idx] = isUser && !above.clean
+				f.landing = branchLanding{vis: above.vis, up: accepted, clean: accepted}
+				if isUser {
+					f.landing.up = above.up
+					f.landing.clean = accepted && above.up
+				}
+				if valid[f.idx] && branchVisible(e) {
+					f.landing.vis = f.idx
+				}
 			}
 			if f.next < len(kids[f.idx]) {
 				child := kids[f.idx][f.next]
@@ -412,7 +449,11 @@ func (t *Tree) BranchTargets(ctx context.Context) ([]BranchTarget, error) {
 	var out []BranchTarget
 	for i := range t.entries {
 		if valid[i] {
-			out = append(out, BranchTarget{Entry: t.entries[i], Children: childCount[t.entries[i].ID]})
+			target := BranchTarget{Entry: t.entries[i], Children: childCount[t.entries[i].ID], MidTurn: midTurn[i]}
+			if parent[i] >= 0 {
+				target.Parent = t.entries[parent[i]].ID
+			}
+			out = append(out, target)
 		}
 	}
 	return out, nil
@@ -449,6 +490,20 @@ type branchFrame struct {
 	savedPending map[string]struct{}
 	replaced     bool
 	undoMark     int
+	// landing is set when the entry is first visited and read by its
+	// children.
+	landing branchLanding
+}
+
+// branchLanding is what BranchTargets knows about an entry for the entries
+// below it. vis is the index of the nearest visible target at or above it
+// (-1 for none). clean is cleanLandingLocked of the entry; up is the same
+// answer with consecutive user messages skipped and not checked themselves,
+// which is how cleanLandingLocked walks past the steers above a landing.
+type branchLanding struct {
+	vis   int
+	up    bool
+	clean bool
 }
 
 type pendingUndo struct {

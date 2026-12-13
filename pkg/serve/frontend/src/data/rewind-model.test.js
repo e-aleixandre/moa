@@ -1,8 +1,8 @@
 // rewind-model.test.js — run with `bun test`
 import { test, expect } from 'bun:test';
 import {
-  normalizeBranchPoint, normalizeBranchPoints, rewindSummary,
-  currentPathTipId, isJumpable, formatRelativeTime,
+  normalizeBranchPoint, normalizeBranchPoints, groupDays,
+  currentPathTipId, isJumpable,
 } from './rewind-model.js';
 
 test('normalizeBranchPoint maps snake_case to camelCase and coerces seconds to ms', () => {
@@ -12,7 +12,7 @@ test('normalizeBranchPoint maps snake_case to camelCase and coerces seconds to m
   });
   expect(p).toEqual({
     entryId: 'e1', label: 'hi', role: 'assistant', source: '', editable: false,
-    timestampMs: 1700000000000, branchCount: 2, isCurrentPath: true,
+    timestampMs: 1700000000000, parentId: undefined, midTurn: false, isCurrentPath: true,
   });
 });
 
@@ -20,7 +20,7 @@ test('normalizeBranchPoint defaults role to user and tolerates a missing timesta
   const p = normalizeBranchPoint({ entry_id: 'e2', label: '' });
   expect(p.role).toBe('user');
   expect(p.timestampMs).toBe(0);
-  expect(p.branchCount).toBe(0);
+  expect(p.midTurn).toBe(false);
   expect(p.isCurrentPath).toBe(false);
 });
 
@@ -30,15 +30,12 @@ test('normalizeBranchPoints tolerates a non-array (empty list)', () => {
   expect(normalizeBranchPoints([])).toEqual([]);
 });
 
-test('rewindSummary counts points and sums branch_count', () => {
-  const points = [
-    { branchCount: 0 }, { branchCount: 2 }, { branchCount: 1 },
-  ];
-  expect(rewindSummary(points)).toEqual({ pointCount: 3, branchCount: 3 });
-});
-
-test('rewindSummary on an empty list', () => {
-  expect(rewindSummary([])).toEqual({ pointCount: 0, branchCount: 0 });
+test('groups by calendar day across midnight and the new year', () => {
+  const now = new Date(2026, 0, 1, 0, 5).getTime();
+  const points = [0, 1, 10, 3000].map(minutes => ({ timestampMs: now - minutes * 60000 }));
+  const days = groupDays(points, now);
+  expect(days.map(d => d.title)).toEqual(['Today', 'Yesterday', 'Dec 29, 2025']);
+  expect(days[0].points).toHaveLength(2);
 });
 
 test('currentPathTipId picks the LAST current-path point (the tip)', () => {
@@ -62,19 +59,6 @@ test('isJumpable rejects an assistant tip and accepts everything else', () => {
 
 test('isJumpable accepts a user message even as the tip: rewinding goes before it', () => {
   expect(isJumpable({ entryId: 'c', role: 'user', editable: true }, 'c')).toBe(true);
-});
-
-test('formatRelativeTime renders coarse buckets', () => {
-  const now = Date.now();
-  expect(formatRelativeTime(now - 5000, now)).toBe('just now');
-  expect(formatRelativeTime(now - 5 * 60000, now)).toBe('5m ago');
-  expect(formatRelativeTime(now - 2 * 3600000, now)).toBe('2h ago');
-  expect(formatRelativeTime(now - 3 * 86400000, now)).toBe('3d ago');
-});
-
-test('formatRelativeTime tolerates an invalid timestamp', () => {
-  expect(formatRelativeTime(0)).toBe('');
-  expect(formatRelativeTime(NaN)).toBe('');
 });
 
 test('a point carries its source and only the user\'s own messages are editable', () => {

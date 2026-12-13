@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -287,6 +288,71 @@ func TestHandler_BranchTo_RejectsDanglingToolCall(t *testing.T) {
 		if p.EntryID == acID {
 			t.Fatalf("GetBranchPoints must not offer an entry with a dangling tool call: %+v", p)
 		}
+	}
+}
+
+// GetBranchPoints links each point to the nearest earlier point on its path,
+// across the tool calls and results in between, and flags the steer whose
+// rewind falls back past the unfinished turn.
+func TestHandler_GetBranchPoints_ParentAndMidTurn(t *testing.T) {
+	b := NewLocalBus()
+	defer b.Close()
+	sctx := newTestSessionContextWithState(b, &fakeAgent{})
+
+	tree := session.NewTree()
+	msg := func(m core.Message) string {
+		return tree.Append(session.Entry{Type: session.EntryMessage, Message: core.WrapMessage(m)})
+	}
+	text := func(role, s string) string {
+		return msg(core.Message{Role: role, Content: []core.Content{core.TextContent(s)}})
+	}
+	u1 := text("user", "first")
+	a1 := text("assistant", "answer")
+	u2 := text("user", "run it")
+	msg(core.Message{Role: "assistant", Content: []core.Content{core.ToolCallContent("tc1", "bash", nil)}})
+	msg(core.NewToolResultMessage("tc1", "bash", []core.Content{core.TextContent("ok")}, false))
+	steer := text("user", "steer")
+	a2 := text("assistant", "done")
+	sctx.Tree = tree
+	RegisterHandlers(sctx)
+
+	points, err := QueryTyped[GetBranchPoints, []BranchPoint](b, GetBranchPoints{})
+	if err != nil {
+		t.Fatalf("GetBranchPoints: %v", err)
+	}
+	want := []struct {
+		id, parent string
+		midTurn    bool
+	}{{u1, "", false}, {a1, u1, false}, {u2, a1, false}, {steer, u2, true}, {a2, steer, false}}
+	if len(points) != len(want) {
+		t.Fatalf("got %d points, want %d: %+v", len(points), len(want), points)
+	}
+	for i, w := range want {
+		p := points[i]
+		if p.EntryID != w.id || p.ParentID != w.parent || p.MidTurn != w.midTurn {
+			t.Fatalf("point %d = %s parent %q mid %v, want %s parent %q mid %v", i, p.EntryID, p.ParentID, p.MidTurn, w.id, w.parent, w.midTurn)
+		}
+	}
+
+	raw, err := json.Marshal(points[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first map[string]any
+	if err := json.Unmarshal(raw, &first); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := first["parent_id"]; ok {
+		t.Fatalf("a root point omits parent_id: %s", raw)
+	}
+	if v, ok := first["mid_turn"]; !ok || v != false {
+		t.Fatalf("mid_turn must always be present: %s", raw)
+	}
+	raw, _ = json.Marshal(points[3])
+	var steerJSON map[string]any
+	_ = json.Unmarshal(raw, &steerJSON)
+	if steerJSON["parent_id"] != u2 || steerJSON["mid_turn"] != true || steerJSON["branch_count"] != float64(1) {
+		t.Fatalf("steer point JSON = %s", raw)
 	}
 }
 

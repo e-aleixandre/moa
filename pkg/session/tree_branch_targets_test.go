@@ -22,9 +22,34 @@ func legacyBranchTargets(t *Tree) []BranchTarget {
 		if err := t.ValidBranchTarget(e.ID); err != nil {
 			continue
 		}
-		out = append(out, BranchTarget{Entry: e, Children: len(t.Children(e.ID))})
+		out = append(out, BranchTarget{Entry: e, Children: len(t.Children(e.ID)), Parent: legacyVisibleParent(t, e), MidTurn: legacyMidTurn(t, e)})
 	}
 	return out
+}
+
+// legacyVisibleParent walks up from e to the first ancestor a picker shows.
+func legacyVisibleParent(t *Tree, e Entry) string {
+	for cur := e.ParentID; cur != ""; {
+		pe, ok := t.Entry(cur)
+		if !ok {
+			return ""
+		}
+		if pe.Type == EntryMessage && branchVisible(&pe) && t.ValidBranchTarget(cur) == nil {
+			return cur
+		}
+		cur = pe.ParentID
+	}
+	return ""
+}
+
+// legacyMidTurn is the condition under which BranchBefore falls back.
+func legacyMidTurn(t *Tree, e Entry) bool {
+	if e.Message.Role != "user" {
+		return false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return !t.cleanLandingLocked(e.ParentID)
 }
 
 func assertSameTargets(t *testing.T, label string, tree *Tree) {
@@ -38,9 +63,11 @@ func assertSameTargets(t *testing.T, label string, tree *Tree) {
 		t.Fatalf("%s: %d targets, legacy %d", label, len(got), len(want))
 	}
 	for i := range want {
-		if got[i].Entry.ID != want[i].Entry.ID || got[i].Children != want[i].Children {
-			t.Fatalf("%s: target %d = %s/%d, legacy %s/%d", label, i,
-				got[i].Entry.ID, got[i].Children, want[i].Entry.ID, want[i].Children)
+		if got[i].Entry.ID != want[i].Entry.ID || got[i].Children != want[i].Children ||
+			got[i].Parent != want[i].Parent || got[i].MidTurn != want[i].MidTurn {
+			t.Fatalf("%s: target %d = %s/%d parent %q mid %v, legacy %s/%d parent %q mid %v", label, i,
+				got[i].Entry.ID, got[i].Children, got[i].Parent, got[i].MidTurn,
+				want[i].Entry.ID, want[i].Children, want[i].Parent, want[i].MidTurn)
 		}
 	}
 }
@@ -148,6 +175,74 @@ func TestBranchTargets_MatchesOnHandBuiltTree(t *testing.T) {
 	targets, err := tree.BranchTargets(context.Background())
 	if err != nil || len(targets) == 0 {
 		t.Fatalf("expected targets, got %d, %v", len(targets), err)
+	}
+}
+
+// A picker rebuilds the visible tree from Parent: tool results, hidden roles
+// and boundaries between two points are skipped, and a steer reports that
+// rewinding it falls back past the unfinished turn.
+func TestBranchTargets_VisibleParentAndMidTurn(t *testing.T) {
+	tree := NewTree()
+	u1 := tree.Append(userEntry("u1"))
+	a1 := tree.Append(assistantEntry("a1"))
+	u2 := tree.Append(userEntry("u2"))
+	call := tree.Append(assistantToolCallEntry("tc1"))
+	tree.Append(toolResultEntry("tc1", "bash", "done"))
+	steer1 := tree.Append(userEntry("steer one"))
+	steer2 := tree.Append(userEntry("steer two"))
+	a2 := tree.Append(assistantEntry("a2"))
+	comp := tree.Append(compactionEntry("summary", a2, 100))
+	tree.Append(Entry{Type: EntryMessage, Message: core.AgentMessage{Message: core.Message{Role: "compaction_summary", Content: []core.Content{core.TextContent("s")}}}})
+	u3 := tree.Append(userEntry("after compaction"))
+	if err := tree.Branch(a1); err != nil {
+		t.Fatal(err)
+	}
+	u2b := tree.Append(userEntry("u2 edited"))
+	assertSameTargets(t, "visible parent", tree)
+
+	targets, err := tree.BranchTargets(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]BranchTarget{}
+	for _, target := range targets {
+		got[target.Entry.ID] = target
+	}
+	if _, ok := got[comp]; ok {
+		t.Fatal("a compaction is not a message target")
+	}
+	for _, c := range []struct {
+		id, parent string
+		midTurn    bool
+	}{
+		{u1, "", false},
+		{a1, u1, false},
+		{u2, a1, false},
+		{call, "", false}, // not a target: its call is unresolved
+		{steer1, u2, true},
+		{steer2, steer1, true},
+		{a2, steer2, false},
+		{u3, a2, false},
+		{u2b, a1, false},
+	} {
+		target, ok := got[c.id]
+		if c.id == call {
+			if ok {
+				t.Fatal("an unresolved tool call is not a target")
+			}
+			continue
+		}
+		if !ok || target.Parent != c.parent || target.MidTurn != c.midTurn {
+			t.Fatalf("%s: present %v parent %q mid %v, want parent %q mid %v", c.id, ok, target.Parent, target.MidTurn, c.parent, c.midTurn)
+		}
+	}
+	if got[a1].Children != 2 {
+		t.Fatalf("a1 children = %d, want 2 (raw count unchanged)", got[a1].Children)
+	}
+	for _, steer := range []string{steer1, steer2} {
+		if leaf, err := tree.BranchBefore(steer); err != nil || leaf == got[steer].Entry.ParentID {
+			t.Fatalf("mid-turn %s: BranchBefore landed on %q, %v", steer, leaf, err)
+		}
 	}
 }
 
