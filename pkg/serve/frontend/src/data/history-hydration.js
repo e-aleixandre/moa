@@ -7,8 +7,7 @@ import { store, updateSession } from './store.js';
 // apparent before it feels stalled.
 export const HISTORY_HYDRATION_GRACE_MS = 300;
 // A resumed delta normally arrives in one fast round trip. Give it a longer
-// chance to confirm its cached base before exposing the stale-history tail;
-// a full-init fallback explicitly releases this wait below.
+// chance to confirm its cached base before showing the tail.
 export const HISTORY_DELTA_HYDRATION_GRACE_MS = 1500;
 
 const tailTimers = new Map();
@@ -53,18 +52,24 @@ function cachedTranscriptMayBeBehind(session) {
 // A roster entry retains its last rendered messages while its socket is away.
 // Mark the brief interval from opening that socket through its init snapshot so
 // the stream can distinguish a useful cached view from authoritative history.
-export function beginHistoryHydration(id, { deltaResume = false } = {}) {
+export function beginHistoryHydration(id, {
+  deltaResume = false, reconnecting = false, automaticRetry = false,
+} = {}) {
   const session = store.get().sessions[id];
-  if (!session || session.historyPending) return false;
+  if (!session) return false;
+  // A transient disconnect can make even a previously current cache
+  // uncertain. Never restart a grace period already running or visible.
+  if (session.historyPending && (!reconnecting || session.historyTailNeeded)) return false;
   clearTailTimer(id);
   // since_msg is only a request. A server may reject its base and send a full
   // init, so hiding a possibly missing tail before init confirms delta_base
   // would present stale cached history as current. A successful delta init
   // settles before the longer resume grace period in the usual case.
-  const historyTailNeeded = cachedTranscriptMayBeBehind(session);
+  const historyTailNeeded = reconnecting || cachedTranscriptMayBeBehind(session);
   updateSession(id, {
     historyPending: true,
-    historyStale: false,
+    // Keep Retry in place across background attempts, not manual retries.
+    historyStale: automaticRetry && !!session.historyStale,
     // These are display-only. Keep the acknowledgement cursor below separate:
     // historyHydrated still means exactly "this init was shown".
     historyTailNeeded,
@@ -86,16 +91,14 @@ export function beginHistoryHydration(id, { deltaResume = false } = {}) {
 
 // The init envelope is authoritative about whether the server accepted a
 // requested delta base. A confirmed delta makes the retained transcript
-// current before its rows are appended; a full fallback releases the normal
-// stale-tail presentation immediately rather than waiting out delta's grace.
+// current before its rows are appended. A full fallback keeps any visible
+// tail, but must not reveal one just as a fast init lands.
 export function confirmHistoryHydrationInit(id, { deltaBase = false } = {}) {
   const session = store.get().sessions[id];
   if (!session?.historyPending) return false;
   clearTailTimer(id);
   if (deltaBase) {
     updateSession(id, { historyTailNeeded: false, historyTailReady: false });
-  } else if (session.historyTailNeeded) {
-    updateSession(id, { historyTailReady: true });
   }
   return true;
 }

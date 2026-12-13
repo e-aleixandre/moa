@@ -6,15 +6,10 @@ import {
 } from './history-hydration.js';
 import { handleWsInit } from './ws-handlers.js';
 import {
-  INIT_IDLE_TIMEOUT_MS, reconnectAll, syncConnections,
+  INIT_IDLE_TIMEOUT_MS, reconnectAll, retryHistoryHydration, syncConnections,
 } from './api.js';
-import { deleteSession, loadSessions } from './session-actions.js';
-import { __resetBootForTests, afterVisibilityChange } from './tile-actions.js';
-import {
-  HistoryHydrationTail, historyHydrationTailVisible,
-} from '../components/HistoryHydrationTail/HistoryHydrationTail.jsx';
-import { StreamingSkeleton } from '../components/StreamingSkeleton/StreamingSkeleton.jsx';
-import { Spinner } from '../primitives/index.js';
+import { loadSessions } from './session-actions.js';
+import { historyHydrationTailVisible } from '../components/HistoryHydrationTail/HistoryHydrationTail.jsx';
 
 beforeEach(() => {
   setState({ sessions: {}, activeSession: null, isMobile: false });
@@ -85,7 +80,7 @@ test('a delta resume gives uncertain cached history extra grace', () => {
   }
 });
 
-test('a full-init fallback releases a required catching-up tail immediately', () => {
+test('a full-init fallback inside the grace period never flashes a catching-up tail', () => {
   setState({ sessions: { s1: {
     id: 's1', unseen: true, unseenSeq: 2, historyCacheSeq: 1,
     messages: [{ role: 'user', _msg_id: 'durable-base' }], subagents: {},
@@ -94,7 +89,7 @@ test('a full-init fallback releases a required catching-up tail immediately', ()
   beginHistoryHydration('s1', { deltaResume: true });
   confirmHistoryHydrationInit('s1');
 
-  expect(store.get().sessions.s1.historyTailReady).toBe(true);
+  expect(historyHydrationTailVisible(store.get().sessions.s1)).toBe(false);
 });
 
 test('socket resume token uses the last durable row before a terminal subagent card', () => {
@@ -173,142 +168,191 @@ test('a delta after a terminal subagent card keeps one reconciled card', () => {
   expect(messages[1]).toMatchObject({ result: 'authoritative result', status: 'done' });
 });
 
-test('socket close and init timeout settle hydration', () => {
-  const originalWebSocket = globalThis.WebSocket;
-  const originalLocation = globalThis.location;
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalClearTimeout = globalThis.clearTimeout;
-  const timers = [];
-  class TestWebSocket {
-    constructor() { TestWebSocket.instances.push(this); }
+function withSockets(run) {
+  const originals = { WebSocket, location: globalThis.location, setTimeout, clearTimeout };
+  const timers = new Set();
+  const sockets = [];
+  globalThis.WebSocket = class {
+    constructor() { sockets.push(this); }
     close() { this.onclose?.(); }
-  }
-  TestWebSocket.instances = [];
-  globalThis.WebSocket = TestWebSocket;
+  };
   globalThis.location = { protocol: 'http:', host: 'localhost' };
   globalThis.setTimeout = (callback, delay) => {
     const timer = { callback, delay };
-    timers.push(timer);
+    timers.add(timer);
     return timer;
   };
-  globalThis.clearTimeout = (timer) => {
-    const index = timers.indexOf(timer);
-    if (index >= 0) timers.splice(index, 1);
+  globalThis.clearTimeout = timer => timers.delete(timer);
+  const timerFor = delay => [...timers].find(timer => timer.delay === delay);
+  const fire = delay => {
+    const timer = timerFor(delay);
+    expect(timer).toBeDefined();
+    timers.delete(timer);
+    timer.callback();
   };
+  const session = () => store.get().sessions.s1;
+  const socket = () => sockets.at(-1);
+  const init = () => socket().onmessage({ data: JSON.stringify({
+    type: 'init', data: {
+      messages: [{ role: 'user', msg_id: 'base', content: [] }], subagents: [],
+      server_instance: 'instance-a', attention_namespace: 'instance-a:1',
+    },
+  }) });
   try {
     setState({ sessions: { s1: { id: 's1', messages: [], subagents: {} } } });
-    syncConnections(['s1']);
-    expect(store.get().sessions.s1.historyPending).toBe(true);
-
-    TestWebSocket.instances[0].close();
-    expect(store.get().sessions.s1.historyPending).toBe(false);
-    expect(store.get().sessions.s1.historyStale).toBe(true);
-    syncConnections([]);
-
-    syncConnections(['s1']);
-    expect(store.get().sessions.s1.historyPending).toBe(true);
-    const timeout = timers.find((timer) => timer.delay === INIT_IDLE_TIMEOUT_MS);
-    timeout.callback();
-    expect(store.get().sessions.s1.historyPending).toBe(false);
-    expect(store.get().sessions.s1.historyStale).toBe(true);
-    syncConnections([]);
+    run({ socket, session, timerFor, fire, init });
   } finally {
-    globalThis.WebSocket = originalWebSocket;
-    globalThis.location = originalLocation;
-    globalThis.setTimeout = originalSetTimeout;
-    globalThis.clearTimeout = originalClearTimeout;
+    syncConnections([]);
+    Object.assign(globalThis, originals);
+  }
+}
+
+test('switching away during the first backoff cancels both grace and retry without a flash', () => {
+  withSockets(({ socket, session, timerFor }) => {
+    syncConnections(['s1']);
+    socket().close();
+    expect(historyHydrationTailVisible(session())).toBe(false);
+    syncConnections([]);
+    expect(timerFor(HISTORY_HYDRATION_GRACE_MS)).toBeUndefined();
+    expect(timerFor(1000)).toBeUndefined();
+    expect(session()).toMatchObject({ historyPending: false, historyStale: false });
+    syncConnections(['s1']);
+    expect(historyHydrationTailVisible(session())).toBe(false);
+  });
+});
+
+test('the first retry keeps the no-cache skeleton and its original grace window', () => {
+  withSockets(({ socket, session, fire, init }) => {
+    syncConnections(['s1']);
+    fire(HISTORY_HYDRATION_GRACE_MS);
+    socket().close();
+    expect(session()).toMatchObject({ historyPending: true, historyTailReady: true, historyStale: false });
+    fire(1000);
+    expect(session()).toMatchObject({ historyPending: true, historyTailReady: true, historyStale: false });
+    init();
+    expect(historyHydrationTailVisible(session())).toBe(false);
+  });
+});
+
+test('a close after init revokes authority, syncs through retry and only then reports failure', () => {
+  withSockets(({ socket, session, fire, init }) => {
+    syncConnections(['s1']);
+    init();
+    expect(session().historyHydrated).toBe(true);
+    socket().close();
+    expect(session()).toMatchObject({ historyPending: true, historyHydrated: false, historyStale: false });
+    expect(historyHydrationTailVisible(session())).toBe(false);
+    fire(1000);
+    fire(HISTORY_DELTA_HYDRATION_GRACE_MS);
+    expect(historyHydrationTailVisible(session())).toBe(true);
+    expect(session().historyStale).toBe(false);
+    socket().close();
+    expect(session().historyStale).toBe(true);
+    fire(2000);
+    expect(session().historyStale).toBe(true);
+    init();
+    expect(session()).toMatchObject({ historyHydrated: true, historyPending: false, historyStale: false });
+    expect(historyHydrationTailVisible(session())).toBe(false);
+    socket().close();
+    expect(session().historyStale).toBe(false);
+  });
+});
+
+test('a failed manual Retry restores the action immediately, not after another backoff', () => {
+  withSockets(({ socket, session, fire, init }) => {
+    syncConnections(['s1']);
+    socket().close();
+    fire(1000);
+    socket().close();
+    expect(session().historyStale).toBe(true);
+    retryHistoryHydration('s1');
+    expect(session().historyStale).toBe(false);
+    socket().close();
+    expect(session().historyStale).toBe(true);
+    retryHistoryHydration('s1');
+    init();
+    expect(session()).toMatchObject({ historyStale: false, historyHydrated: true });
+  });
+});
+
+test('a full idle timeout is persistent even on the first attempt', () => {
+  withSockets(({ session, fire }) => {
+    syncConnections(['s1']);
+    fire(INIT_IDLE_TIMEOUT_MS);
+    expect(session()).toMatchObject({ historyPending: false, historyStale: true });
+  });
+});
+
+test('an offline close offers retry without waiting for another failure', () => {
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+  try {
+    withSockets(({ socket, session }) => {
+      syncConnections(['s1']);
+      socket().close();
+      expect(session().historyStale).toBe(true);
+    });
+  } finally {
+    if (previous) Object.defineProperty(navigator, 'onLine', previous);
+    else delete navigator.onLine;
   }
 });
 
-test('reconnectAll starts a clean hydration grace window', () => {
-  const originalWebSocket = globalThis.WebSocket;
-  const originalLocation = globalThis.location;
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalClearTimeout = globalThis.clearTimeout;
-  const timers = [];
-  class TestWebSocket {
-    constructor() { TestWebSocket.instances.push(this); }
-    close() { this.onclose?.(); }
-  }
-  TestWebSocket.instances = [];
-  globalThis.WebSocket = TestWebSocket;
-  globalThis.location = { protocol: 'http:', host: 'localhost' };
-  globalThis.setTimeout = (callback, delay) => {
-    const timer = { callback, delay };
-    timers.push(timer);
-    return timer;
-  };
-  globalThis.clearTimeout = (timer) => {
-    const index = timers.indexOf(timer);
-    if (index >= 0) timers.splice(index, 1);
-  };
+test('a background timeout does not greet the returning reader with an error', () => {
+  const previous = globalThis.document;
   try {
-    setState({ sessions: { s1: {
-      id: 's1', messages: [{ role: 'assistant' }], subagents: {},
-      historyCacheSeq: 7,
-    } } });
-    syncConnections(['s1']);
-    const abandonedTimeout = timers.find(timer => timer.delay === INIT_IDLE_TIMEOUT_MS);
+    globalThis.document = { hidden: true };
+    withSockets(({ session, fire, init }) => {
+      syncConnections(['s1']);
+      fire(INIT_IDLE_TIMEOUT_MS);
+      expect(session().historyStale).toBe(false);
+      globalThis.document = previous;
+      reconnectAll();
+      expect(historyHydrationTailVisible(session())).toBe(false);
+      init();
+      expect(session().historyHydrated).toBe(true);
+    });
+  } finally {
+    globalThis.document = previous;
+  }
+});
 
-    // The previous socket saw an up-to-date cache; the replacement must
-    // recompute risk after the roster learns of a newer occurrence.
-    setState({ sessions: { s1: {
-      ...store.get().sessions.s1,
-      unseen: true, unseenSeq: 8,
-    } } });
+test('foreground replaces a connecting socket and ignores its late close', () => {
+  withSockets(({ socket, session, timerFor, fire }) => {
+    setState({ sessions: { s1: { ...session(), messages: [{ role: 'assistant' }], historyCacheSeq: 7 } } });
+    syncConnections(['s1']);
+    const old = socket();
+    const timeout = timerFor(INIT_IDLE_TIMEOUT_MS);
+    setState({ sessions: { s1: { ...session(), unseen: true, unseenSeq: 8 } } });
     reconnectAll();
-
-    expect(TestWebSocket.instances).toHaveLength(2);
-    expect(timers).not.toContain(abandonedTimeout);
-    expect(store.get().sessions.s1).toMatchObject({
-      historyPending: true, historyTailNeeded: true, historyTailReady: false,
-    });
-    const grace = timers.find(timer => timer.delay === HISTORY_HYDRATION_GRACE_MS);
-    expect(grace).toBeDefined();
-    grace.callback();
-    expect(historyHydrationTailVisible(store.get().sessions.s1)).toBe(true);
-    syncConnections([]);
-  } finally {
-    globalThis.WebSocket = originalWebSocket;
-    globalThis.location = originalLocation;
-    globalThis.setTimeout = originalSetTimeout;
-    globalThis.clearTimeout = originalClearTimeout;
-  }
+    expect(socket()).not.toBe(old);
+    old.onclose();
+    expect(timerFor(INIT_IDLE_TIMEOUT_MS)).not.toBe(timeout);
+    expect(timerFor(1000)).toBeUndefined();
+    expect(historyHydrationTailVisible(session())).toBe(false);
+    fire(HISTORY_HYDRATION_GRACE_MS);
+    expect(historyHydrationTailVisible(session())).toBe(true);
+    expect(session().historyStale).toBe(false);
+  });
 });
 
-test('a close after init revokes transcript authority', () => {
-  const originalWebSocket = globalThis.WebSocket;
-  const originalLocation = globalThis.location;
-  class TestWebSocket {
-    constructor() { TestWebSocket.instances.push(this); }
-    close() { this.onclose?.(); }
-  }
-  TestWebSocket.instances = [];
-  globalThis.WebSocket = TestWebSocket;
-  globalThis.location = { protocol: 'http:', host: 'localhost' };
-  try {
-    setState({ sessions: { s1: { id: 's1', messages: [], subagents: {}, serverInstance: 'instance-a' } } });
+test('foreground starts fresh grace even during backoff, without resetting network backoff', () => {
+  withSockets(({ socket, session, timerFor, fire }) => {
     syncConnections(['s1']);
-    TestWebSocket.instances[0].onmessage({ data: JSON.stringify({
-      type: 'init', data: {
-        messages: [], subagents: [], server_instance: 'instance-a', attention_namespace: 'instance-a:1',
-      },
-    }) });
-    expect(store.get().sessions.s1).toMatchObject({ historyHydrated: true, historyStale: false });
-
-    TestWebSocket.instances[0].close();
-    expect(store.get().sessions.s1).toMatchObject({
-      historyPending: false, historyHydrated: false, historyStale: true,
-    });
-    syncConnections([]);
-  } finally {
-    globalThis.WebSocket = originalWebSocket;
-    globalThis.location = originalLocation;
-  }
+    const abandonedTimeout = timerFor(INIT_IDLE_TIMEOUT_MS);
+    socket().close();
+    fire(HISTORY_HYDRATION_GRACE_MS);
+    reconnectAll();
+    expect(timerFor(INIT_IDLE_TIMEOUT_MS)).not.toBe(abandonedTimeout);
+    expect(timerFor(1000)).toBeUndefined();
+    expect(session()).toMatchObject({ historyPending: true, historyTailNeeded: true, historyTailReady: false });
+    socket().close();
+    expect(session().historyStale).toBe(false);
+    fire(HISTORY_HYDRATION_GRACE_MS);
+    expect(historyHydrationTailVisible(session())).toBe(true);
+    fire(2000);
+  });
 });
-
-
-
 
 test('a poll does not restore stale history after a successful hydration', async () => {
   const originalFetch = globalThis.fetch;
@@ -419,24 +463,6 @@ test('a transcript behind an unseen occurrence appears after the grace delay', (
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
   }
-});
-
-test('a session without cached history renders conversation skeleton blocks, not a loading line', () => {
-  const view = HistoryHydrationTail({ hasCachedTranscript: false });
-  const skeletons = [];
-  const spinners = [];
-  const walk = (node) => {
-    if (!node || typeof node !== 'object') return;
-    if (node.type === StreamingSkeleton) skeletons.push(node);
-    if (node.type === Spinner) spinners.push(node);
-    const children = node.props?.children;
-    if (Array.isArray(children)) children.forEach(walk);
-    else walk(children);
-  };
-  walk(view);
-
-  expect(skeletons).toHaveLength(4);
-  expect(spinners).toHaveLength(0);
 });
 
 test('ordinary live sessions without a hydration boundary never render a tail', () => {

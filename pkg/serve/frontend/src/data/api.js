@@ -145,7 +145,7 @@ watchPresence({
 });
 const attentionAcknowledgements = new Map(); // occurrence → confirmed POST
 // Delay before the next automatic retry. It survives replacements that open a
-// socket at once (foreground, network return, Retry now), so a link that keeps
+// socket at once (foreground, network return, Retry), so a link that keeps
 // failing still backs off; only an accepted init resets it.
 const retryBackoff = new Map(); // sessionId → ms
 const INITIAL_BACKOFF = 1000;
@@ -169,10 +169,9 @@ export function syncConnections(visibleIds) {
   for (const [id, entry] of connections) {
     if (!wantedIds.has(id)) settleAndClose(id, entry);
   }
-  for (const [id, timer] of pendingTimers) {
+  for (const id of pendingTimers.keys()) {
     if (!wantedIds.has(id)) {
-      clearTimeout(timer);
-      pendingTimers.delete(id);
+      cancelReconnect(id);
     }
   }
   // A conversation opened again later starts with a quick first retry.
@@ -228,9 +227,8 @@ export function reconnectAll() {
   // handler deliberately bails out, but its hydration/timer must not leak
   // into the replacement socket's fresh grace window.
   for (const [id, entry] of connections) settleAndClose(id, entry);
-  for (const [, timer] of pendingTimers) clearTimeout(timer);
-  pendingTimers.clear();
-  for (const id of ids) openWs(id);
+  for (const id of pendingTimers.keys()) cancelReconnect(id);
+  for (const id of ids) openWs(id, 'reconnect');
 }
 
 // How long a probed socket has to show it still carries traffic. A live one
@@ -309,9 +307,27 @@ function clearHistoryHydrationTimer(sessionId) {
   hydrationTimers.delete(sessionId);
 }
 
-function failHistoryHydration(sessionId) {
+// A dropped live socket is not a failed refresh. Keep one grace window
+// across the first backoff and its retry, without retaining read authority.
+function failHistoryHydration(sessionId, persistent) {
   clearHistoryHydrationTimer(sessionId);
-  finishHistoryHydration(sessionId, { stale: true });
+  if (!globalThis.document?.hidden && (persistent || globalThis.navigator?.onLine === false)) {
+    finishHistoryHydration(sessionId, { stale: true });
+    return;
+  }
+  const messages = store.get().sessions[sessionId]?.messages;
+  beginHistoryHydration(sessionId, {
+    reconnecting: true, deltaResume: !!lastDurableHistoryAnchor(messages),
+  });
+}
+
+// A pending retry now owns the hydration boundary even without a socket.
+function cancelReconnect(sessionId) {
+  const timer = pendingTimers.get(sessionId);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  pendingTimers.delete(sessionId);
+  finishHistoryHydration(sessionId);
 }
 
 function scheduleReconnect(sessionId) {
@@ -321,7 +337,7 @@ function scheduleReconnect(sessionId) {
   const timer = setTimeout(() => {
     pendingTimers.delete(sessionId);
     if (wantedIds.has(sessionId) && !connections.has(sessionId)) {
-      openWs(sessionId);
+      openWs(sessionId, 'automatic');
     }
   }, delay);
   pendingTimers.set(sessionId, timer);
@@ -333,16 +349,15 @@ function scheduleReconnect(sessionId) {
 export function retryHistoryHydration(sessionId, { fullInit = false } = {}) {
   if (!wantedIds.has(sessionId)) return false;
   if (fullInit) forceFullInit.add(sessionId);
-  const timer = pendingTimers.get(sessionId);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    pendingTimers.delete(sessionId);
-  }
+  // Roster changes and forced full snapshots also use this path. Only an
+  // already failed refresh should return to Retry if this attempt fails.
+  const retrying = retryBackoff.has(sessionId) && store.get().sessions[sessionId]?.historyStale;
+  cancelReconnect(sessionId);
   const entry = connections.get(sessionId);
   // This close is intentionally superseded, so it cannot settle hydration
   // through onclose. Clear its boundary before opening the replacement.
   if (entry) settleAndClose(sessionId, entry);
-  openWs(sessionId);
+  openWs(sessionId, retrying ? 'manual' : 'reconnect');
   return true;
 }
 
@@ -369,7 +384,7 @@ function noteInitProgress(sessionId, entry) {
   hydrationTimers.set(sessionId, setTimeout(() => {
     if (connections.get(sessionId) !== entry) return;
     connections.delete(sessionId);
-    failHistoryHydration(sessionId);
+    failHistoryHydration(sessionId, true);
     try { entry.ws.close(); } catch (_) { /* already closing */ }
     scheduleReconnect(sessionId);
     flushAfterInits({ failed: true });
@@ -417,14 +432,21 @@ function readInitTransport(sessionId, entry, data) {
   return parts ? reject() : evt;
 }
 
-function openWs(sessionId) {
+// Foreground and online replacements start fresh visually, not in the
+// transport backoff. Either kind of retry can confirm a persistent failure.
+function openWs(sessionId, reason = 'open') {
+  const retry = reason === 'automatic' || reason === 'manual';
   pendingTimers.delete(sessionId);
   const cached = store.get().sessions[sessionId]?.messages || [];
   const cachedBase = lastDurableHistoryAnchor(cached)?.id;
   // delete() reports whether a full init was forced, consuming the flag.
   const skipDelta = forceFullInit.delete(sessionId);
   const useDeltaResume = !skipDelta && !!cachedBase;
-  beginHistoryHydration(sessionId, { deltaResume: useDeltaResume });
+  beginHistoryHydration(sessionId, {
+    deltaResume: useDeltaResume,
+    reconnecting: reason === 'reconnect' || reason === 'manual',
+    automaticRetry: reason === 'automatic',
+  });
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   let ws;
   try {
@@ -441,7 +463,7 @@ function openWs(sessionId) {
     // Preserve the forced-full decision for the retry: the flag was consumed
     // above but this attempt never reached the server.
     if (skipDelta) forceFullInit.add(sessionId);
-    failHistoryHydration(sessionId);
+    failHistoryHydration(sessionId, retry);
     scheduleReconnect(sessionId);
     flushAfterInits({ failed: true });
     return;
@@ -549,7 +571,7 @@ function openWs(sessionId) {
     current.onTraffic = null;
     if (onTraffic) onTraffic(false);
     if (!wantedIds.has(sessionId)) return; // intentionally removed
-    failHistoryHydration(sessionId);
+    failHistoryHydration(sessionId, retry && !current.initDone);
     scheduleReconnect(sessionId);
     flushAfterInits({ failed: true });
   };
