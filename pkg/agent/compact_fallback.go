@@ -97,7 +97,8 @@ func compactWithSessionFallback(
 	retryAllowed func() bool,
 ) (*compaction.Result, []core.AgentMessage, core.Model, string, error) {
 	result, compacted, err := compaction.Compact(ctx, sumProvider, sumModel, sumOpts, msgs, tokens, window, settings, focus)
-	if err == nil || sumModel.ID == sessModel.ID || ctx.Err() != nil || unrecoverableForOtherModel(err) {
+	sameModel := sumModel.Provider == sessModel.Provider && sumModel.ID == sessModel.ID
+	if err == nil || sameModel || ctx.Err() != nil || unrecoverableForOtherModel(err) {
 		return result, compacted, sumModel, notice, err
 	}
 	if retryAllowed != nil && !retryAllowed() {
@@ -105,7 +106,7 @@ func compactWithSessionFallback(
 	}
 	reason := fallbackReason(err)
 	slog.Warn("compaction summarizer unavailable; retrying with the session model",
-		"summarizer", sumModel.ID, "session_model", sessModel.ID, "reason", reason, "error", err)
+		"summarizer", sumModel.Provider+"/"+sumModel.ID, "session_model", sessModel.Provider+"/"+sessModel.ID, "reason", reason, "error", err)
 	result, compacted, err = compaction.Compact(ctx, sessProvider, sessModel, sessOpts, msgs, tokens, window, settings, focus)
 	return result, compacted, sessModel, core.CompactModelUnavailableNotice(sumModel, sessModel, reason), err
 }

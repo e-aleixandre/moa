@@ -87,10 +87,9 @@ export function strategyValue(strategy, loaded) {
 }
 
 // subagentValue — the allowlist, as one word plus a count when it is limited.
-// "All" is the unrestricted case and the stored list is empty for it, which is
-// exactly why the row may not print "0".
-export function subagentValue(allowed, total, loaded) {
+// A non-empty policy may match zero models in the current catalog.
+export function subagentValue({ allowed, models, loaded, scope }) {
   if (!loaded) return null;
-  if (!allowed || allowed.length === 0) return "All";
-  return `${allowed.length} of ${total}`;
+  if (scope === "all") return "All";
+  return `${allowed.length} of ${models.length}`;
 }

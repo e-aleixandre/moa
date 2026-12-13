@@ -42,10 +42,22 @@ func handleSubagentModelsPatch(w http.ResponseWriter, r *http.Request, mgr *Mana
 		http.Error(w, "allowed_models required", http.StatusBadRequest)
 		return
 	}
+	// A pin may use an upstream ID verbatim. A delegation permission must
+	// resolve to a catalog route: "org/m1" alone cannot grant "router/org/m1".
+	core.LoadGlobalConfig()
+	known := make(map[string]bool)
+	for _, entry := range core.ListModels() {
+		m := entry.Model
+		for _, spec := range []string{m.ID, m.Provider + "/" + m.ID} {
+			if core.IsModelAllowed(m, []string{spec}) {
+				known[spec] = true
+			}
+		}
+	}
 	models := make([]string, 0, len(*body.AllowedModels))
 	seen := make(map[string]bool, len(*body.AllowedModels))
 	for _, id := range *body.AllowedModels {
-		if !isKnownModelID(id) {
+		if !known[id] {
 			http.Error(w, "unknown model_id: "+id, http.StatusBadRequest)
 			return
 		}

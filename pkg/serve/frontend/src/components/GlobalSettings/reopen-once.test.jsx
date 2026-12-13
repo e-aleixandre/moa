@@ -132,3 +132,62 @@ test("reopening GlobalSettings does not re-fetch one-shot settings or drop a que
     uninstall();
   }
 });
+
+test("subagent switches keep bare Sol on OpenAI and PATCH independent OpenRouter routes", async () => {
+  const uninstall = installMiniDom();
+  const savedCatalog = store.get().modelCatalog;
+  setState({ modelCatalog: MODEL_CATALOG_IDLE });
+  const root = document.createElement("div");
+  const patches = [];
+  const sol = "gpt-6.2-sol";
+  const mirror = `openrouter/${sol}`;
+  const native = `openai/${sol}`;
+  const nested = "openrouter/org/m1";
+  const models = [
+    { id: sol, provider: "openrouter", provider_name: "OpenRouter", name: "Mirror", bare_id_matches: false },
+    { id: "org/m1", provider: "openrouter", provider_name: "OpenRouter", name: "Nested", bare_id_matches: false },
+    { id: sol, provider: "openai", name: "Sol", bare_id_matches: true },
+  ];
+  globalThis.fetch = async (url, init = {}) => {
+    if (url === "/api/models") return Response.json(models);
+    if (url !== "/api/subagent-models") return Response.json({});
+    if (init.method === "PATCH") {
+      const body = JSON.parse(init.body);
+      patches.push(body.allowed_models);
+      return Response.json(body);
+    }
+    return Response.json({ allowed_models: [sol] });
+  };
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const switches = () => root.all((n) => n.getAttribute("role") === "switch");
+  try {
+    render(h(GlobalSettings, { open: true, inline: true, initialPage: "subagent-models", onClose: () => {} }), root);
+    for (let i = 0; i < 100 && !root.byClass("zl-set-prov-row").length; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const [router, openai] = root.byClass("zl-set-prov-row");
+    expect(router.textContent).toContain("0/2");
+    expect(openai.textContent).toContain("1/1");
+    router.dispatch("click");
+    await tick();
+    expect(switches()[0].getAttribute("aria-checked")).toBe("false");
+    switches()[1].dispatch("click");
+    await tick();
+    expect(patches.at(-1)).toEqual([nested, native]);
+    const filter = root.all((n) => n.getAttribute("type") === "search")[0];
+    filter.value = "openrouter";
+    filter.dispatch("input");
+    await tick();
+    expect(switches().map((n) => n.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+    switches()[0].dispatch("click");
+    await tick();
+    expect(patches.at(-1)).toEqual([mirror, nested, native]);
+    switches()[0].dispatch("click");
+    await tick();
+    expect(patches.at(-1)).toEqual([nested, native]);
+  } finally {
+    render(null, root);
+    setState({ modelCatalog: savedCatalog });
+    uninstall();
+  }
+});

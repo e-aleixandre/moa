@@ -7,13 +7,30 @@ import {
   resetRememberedRestricted,
   selectedScopeList,
   scopeForAllowed,
+  selectedModels,
+  subagentChoices,
 } from "./subagent-models-model.js";
 
-const MODELS = [
+const MODELS = subagentChoices([
   { catalogId: "sol", provider: "openai" },
   { catalogId: "terra", provider: "anthropic" },
   { catalogId: "luna", provider: "anthropic" },
-];
+].map((m) => ({ ...m, id: `${m.provider}/${m.catalogId}` })));
+
+test("remembered grants use routes, not catalog order or the first slash", () => {
+  const routes = subagentChoices([
+    { catalogId: "same", providerName: "A", id: "a/same", bareIdMatches: false },
+    { catalogId: "same", providerName: "B", id: "b/same", bareIdMatches: true },
+    { catalogId: "org/m1", id: "openai/org/m1" },
+    { catalogId: "unique", providerName: "B", id: "b/unique" },
+  ]);
+  expect(selectedModels(routes, ["same", "b/same", "org/m1"])).toEqual(["b/same"]);
+  resetRememberedRestricted();
+  expect(selectedScopeList(routes)).toEqual(["a/same", "b/same", "openai/org/m1", "b/unique"]);
+  rememberRestricted(["same", "openai/org/m1"]);
+  expect(selectedScopeList(routes)).toEqual(["b/same", "openai/org/m1"]);
+  resetRememberedRestricted();
+});
 
 test("no stored policy means every model is allowed, not none", () => {
   expect(scopeForAllowed([])).toBe("all");
@@ -33,7 +50,7 @@ test("unchecking removes only that model", () => {
 
 test("allowedCount counts only the group's own models", () => {
   expect(allowedCount(MODELS, ["sol", "luna"])).toBe(2);
-  expect(allowedCount([{ catalogId: "terra" }], ["sol", "luna"])).toBe(0);
+  expect(allowedCount([MODELS[1]], ["sol", "luna"])).toBe(0);
   expect(allowedCount(MODELS, [])).toBe(0);
 });
 

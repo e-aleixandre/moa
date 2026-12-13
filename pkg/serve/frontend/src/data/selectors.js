@@ -63,6 +63,7 @@ export function deriveModelSpecs(models) {
     return {
       id: `${m.provider}/${m.id}`,
       catalogId: m.id,
+      ...(typeof m.bare_id_matches === 'boolean' ? { bareIdMatches: m.bare_id_matches } : {}),
       ...(m.route ? { route: m.route } : {}),
       name: m.name,
       provider: m.provider,

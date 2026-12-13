@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"slices"
 	"testing"
 
@@ -61,6 +62,54 @@ func TestSubagentModelsEndpointValidation(t *testing.T) {
 	}
 	if got := core.LoadGlobalConfig().SubagentAllowedModels; len(got) != 0 {
 		t.Fatalf("a rejected request still wrote %v", got)
+	}
+}
+
+func TestSubagentModelsEndpointRoutes(t *testing.T) {
+	t.Setenv("MOA_CONFIG_DIR", t.TempDir())
+	path := core.ConfigSubdir("config.json")
+	config := `{"custom_providers":[{"id":"openrouter","base_url":"https://router.test/v1","models":[{"id":"gpt-6.2-sol"},{"id":"org/m1"}]}]}`
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path); core.LoadGlobalConfig() })
+	srv, _, cancel := newTestServer(t)
+	defer cancel()
+	defer srv.Close()
+
+	resp := apiReq(t, srv, "GET", "/api/models", "")
+	defer resp.Body.Close() //nolint:errcheck // test cleanup
+	var models []struct {
+		ID, Provider  string
+		BareIDMatches bool `json:"bare_id_matches"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&models); err != nil {
+		t.Fatal(err)
+	}
+	var bare []string
+	for _, model := range models {
+		if model.ID == "gpt-6.2-sol" && model.BareIDMatches {
+			bare = append(bare, model.Provider)
+		}
+	}
+	if !slices.Equal(bare, []string{"openai"}) {
+		t.Fatalf("bare gpt-6.2-sol maps to %v, want only openai", bare)
+	}
+
+	const endpoint = "/api/subagent-models"
+	bad := apiReq(t, srv, "PATCH", endpoint, `{"allowed_models":["org/m1"]}`)
+	bad.Body.Close() //nolint:errcheck // test cleanup
+	if bad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unroutable bare id: got %d, want 400", bad.StatusCode)
+	}
+	want := []string{"gpt-6.2-sol", "openrouter/org/m1"}
+	assertSubagentModels(t, apiReq(t, srv, "PATCH", endpoint, `{"allowed_models":["gpt-6.2-sol","openrouter/org/m1"]}`), want)
+	assertSubagentModels(t, apiReq(t, srv, "GET", endpoint, ""), want)
+	policy := core.LoadGlobalConfig().SubagentAllowedModels
+	for route, allowed := range map[string]bool{"openai/gpt-6.2-sol": true, "openrouter/gpt-6.2-sol": false, "openrouter/org/m1": true} {
+		if model, ok := core.ResolveModel(route); !ok || core.IsModelAllowed(model, policy) != allowed {
+			t.Errorf("policy %v: expected %s allowed=%t", policy, route, allowed)
+		}
 	}
 }
 

@@ -149,6 +149,24 @@ func TestCompact_NonTemporaryErrorDoesNotFallBack(t *testing.T) {
 	}
 }
 
+func TestCompact_RetriesSameIDOnSessionProvider(t *testing.T) {
+	bad := &failingProvider{err: errors.New("openrouter: HTTP 503: unavailable")}
+	session := &recordingProvider{text: "## Goal\nsession summary"}
+	summarizer := core.Model{Provider: "openrouter", ID: "gpt-6.2-sol", MaxInput: 1000}
+	model := core.Model{Provider: "openai", ID: summarizer.ID, MaxInput: 1000}
+	settings := core.CompactionSettings{Enabled: true, ReserveTokens: 100, KeepRecent: 200}
+	result, _, used, _, err := compactWithSessionFallback(
+		context.Background(), bad, summarizer, core.StreamOptions{}, "",
+		session, model, core.StreamOptions{},
+		longHistory(), 900, 1000, settings, "", nil)
+	if err != nil || result == nil || used.Provider != model.Provider || used.ID != model.ID {
+		t.Fatalf("expected successful retry on openai/gpt-6.2-sol, got %s/%s, err=%v", used.Provider, used.ID, err)
+	}
+	if got := session.seen(); bad.count() != 1 || len(got) != 1 || got[0] != model.ID {
+		t.Fatalf("expected one attempt per provider, got openrouter=%d openai=%v", bad.count(), got)
+	}
+}
+
 func TestCompact_NoRetryWhenConfiguredModelIsTheSessionModel(t *testing.T) {
 	session := &failingProvider{err: errors.New("openai: HTTP 503: down"), event: true}
 	settings := core.CompactionSettings{Enabled: true, ReserveTokens: 100, KeepRecent: 200}

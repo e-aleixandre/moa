@@ -2,6 +2,33 @@
 // component so the "empty means everything" rule can be tested directly —
 // getting it backwards would silently forbid every delegation.
 
+import { pinIndex } from "../ModelSelector/model-selector-model.js";
+
+// Read legacy bare IDs on their canonical route only. Older catalogs lack
+// the server's resolution hint; prefer native routes there, as for pins.
+export function subagentChoices(models) {
+  const legacy = pinIndex(models);
+  const counts = new Map();
+  for (const { catalogId } of models) {
+    const key = catalogId.toLowerCase();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return models.map((model) => {
+    const { catalogId, providerName } = model;
+    const nested = catalogId.includes("/");
+    const bareIdMatches = model.bareIdMatches ?? (!nested && legacy.get(catalogId) === model);
+    const qualify = providerName || nested || !bareIdMatches || counts.get(catalogId.toLowerCase()) > 1;
+    return { ...model, bareIdMatches, policyId: qualify ? model.id : catalogId };
+  });
+}
+
+// A bare ID and its qualified spelling count as one grant, never two.
+export function selectedModels(models, allowed) {
+  const ids = new Set(allowed);
+  return models.filter((m) => ids.has(m.id) || (m.bareIdMatches && ids.has(m.catalogId)))
+    .map((m) => m.policyId);
+}
+
 // scopeForAllowed maps a stored policy onto the segmented control: an empty
 // (or missing) list is the unrestricted default, not an empty selection.
 export function scopeForAllowed(allowed) {
@@ -12,17 +39,15 @@ export function scopeForAllowed(allowed) {
 // rebuilt in catalog order so the saved policy reads like the list on screen
 // rather than in click order.
 export function nextAllowedModels(models, allowed, id, checked) {
-  return (models || [])
-    .filter((model) => (model.catalogId === id ? checked : (allowed || []).includes(model.catalogId)))
-    .map((model) => model.catalogId);
+  const selected = new Set(selectedModels(models, allowed));
+  return models.map((m) => m.policyId).filter((key) => key === id ? checked : selected.has(key));
 }
 
 // allowedCount reports how many of a provider's models are allowed, for the
 // "3/5" badge on the collapsed provider row — the only feedback the user gets
 // about a folded group.
 export function allowedCount(models, allowed) {
-  const ids = new Set(allowed || []);
-  return (models || []).filter((model) => ids.has(model.catalogId)).length;
+  return selectedModels(models, allowed).length;
 }
 
 // createAllowedModelsWriter serializes the PATCHes behind the allowlist.
@@ -113,9 +138,8 @@ export function recalledRestricted() {
 // selectedScopeList is the list to persist when switching to "Selected only":
 // the remembered selection minus models gone from the catalog, else everything.
 export function selectedScopeList(models) {
-  const known = new Set((models || []).map((model) => model.catalogId));
-  const kept = recalledRestricted().filter((id) => known.has(id));
-  return kept.length ? kept : (models || []).map((model) => model.catalogId);
+  const kept = selectedModels(models, recalledRestricted());
+  return kept.length ? kept : models.map((model) => model.policyId);
 }
 
 export function resetRememberedRestricted() {

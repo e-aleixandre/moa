@@ -25,7 +25,8 @@ import {
 } from "./compact-model-model.js";
 import { ROLES, choicesFor, chosen, defaultHint, patchFor, rowValue, withRole } from "./dreaming-models-model.js";
 import {
-  allowedCount, createAllowedModelsWriter, nextAllowedModels, rememberRestricted, scopeForAllowed, selectedScopeList,
+  allowedCount, createAllowedModelsWriter, nextAllowedModels, rememberRestricted,
+  scopeForAllowed, selectedModels, selectedScopeList, subagentChoices,
 } from "./subagent-models-model.js";
 import {
   ACTIVE, REVOKED, deviceKind, deviceLine, deviceState, devicesValue, expiringSoon,
@@ -382,7 +383,7 @@ function useSubagentModels(open) {
     ]).then(([list, policy]) => {
       if (!live) return;
       loadedRef.current = true;
-      setModels(list || []);
+      setModels(subagentChoices(list || []));
       const ids = policy?.allowed_models || [];
       rememberRestricted(ids);
       writer.reset(ids);
@@ -397,7 +398,7 @@ function useSubagentModels(open) {
   // overwriting the previous with an older snapshot.
   const toggle = (id, checked) => {
     writer.update((currentAllowed) => {
-      const base = currentAllowed.length ? currentAllowed : models.map((model) => model.catalogId);
+      const base = currentAllowed.length ? currentAllowed : models.map((model) => model.policyId);
       const ids = nextAllowedModels(models, base, id, checked);
       rememberRestricted(ids);
       return ids.length ? ids : null; // never persist "empty" — that means unrestricted
@@ -414,7 +415,7 @@ function useSubagentModels(open) {
     });
   };
 
-  return { models, allowed, loaded, toggle, setScope, scope: scopeForAllowed(allowed) };
+  return { models, allowed: selectedModels(models, allowed), loaded, toggle, setScope, scope: scopeForAllowed(allowed) };
 }
 
 // The paired devices. Unlike every other setting here this one is a LIST the
@@ -864,8 +865,8 @@ function SubagentModelsPage({ state }) {
                   <ModelToggle
                     key={model.id}
                     model={model}
-                    allowed={allowed.includes(model.catalogId)}
-                    locked={locked && allowed.includes(model.catalogId)}
+                    allowed={allowed.includes(model.policyId)}
+                    locked={locked}
                     onToggle={toggle}
                     showProvider
                   />
@@ -907,8 +908,8 @@ function SubagentModelsPage({ state }) {
                           <ModelToggle
                             key={model.id}
                             model={model}
-                            allowed={allowed.includes(model.catalogId)}
-                            locked={locked && allowed.includes(model.catalogId)}
+                            allowed={allowed.includes(model.policyId)}
+                            locked={locked}
                             onToggle={toggle}
                           />
                         ))}
@@ -942,9 +943,9 @@ function ModelToggle({ model, allowed, locked, onToggle, showProvider }) {
       {showProvider && <span class="zl-set-model-prov">{model.provider}</span>}
       <Switch
         on={allowed}
-        disabled={locked}
+        disabled={locked && allowed}
         label={`${allowed ? "Disallow" : "Allow"} ${label} for subagents`}
-        onChange={(next) => onToggle(model.catalogId, next)}
+        onChange={(next) => onToggle(model.policyId, next)}
       />
     </div>
   );
@@ -1835,7 +1836,7 @@ export function GlobalSettings({
             <Row
               label="Subagents may use"
               hint="Anything else is refused."
-              value={subagentValue(subagents.allowed, subagents.models.length, subagents.loaded)}
+              value={subagentValue(subagents)}
               loading={!subagents.loaded}
               onOpen={() => goTo("subagent-models")}
               pageLabel={SETTINGS_PAGES["subagent-models"]}

@@ -506,6 +506,8 @@ func handleListModels(mgr *Manager) http.HandlerFunc {
 		Alias            string   `json:"alias,omitempty"`
 		MaxInput         int      `json:"max_input,omitempty"`
 		ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
+		// Catalog order cannot tell clients which route a legacy bare ID authorizes.
+		BareIDMatches bool `json:"bare_id_matches"`
 		// NoThinking marks a model that offers no thinking levels at all, so
 		// the selector offers none.
 		NoThinking bool `json:"no_thinking,omitempty"`
@@ -535,6 +537,7 @@ func handleListModels(mgr *Manager) http.HandlerFunc {
 			models[i] = modelInfo{
 				ProviderName: p.Name, Thinking: core.CustomThinking(e.Model),
 				ID:                e.Model.ID,
+				BareIDMatches:     core.IsModelAllowed(e.Model, []string{e.Model.ID}),
 				Name:              e.Model.Name,
 				Provider:          e.Model.Provider,
 				Alias:             e.Alias,
