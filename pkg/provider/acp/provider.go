@@ -116,7 +116,8 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 		return nil, core.NoAutoRetry(p.labeled(ErrNothingToSend))
 	}
 	model := a.modelValue(req.Model.ID)
-	if !s.turnRunning() && next != nil {
+	deferConfig := s.turnRunning()
+	if !deferConfig && next != nil {
 		if err := s.configure(ctx, model, req.Options.ThinkingLevel, false); err != nil {
 			return nil, core.NoAutoRetry(p.labeled(err))
 		}
@@ -135,7 +136,8 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 		}
 		if next != nil {
 			next = s.withFallbackSystem(next)
-			next.model, next.thinking = model, req.Options.ThinkingLevel
+			next.ctx, next.model, next.thinking = ctx, model, req.Options.ThinkingLevel
+			next.deferConfig = deferConfig
 			if s.turn {
 				// A message that arrives during a turn waits for it to end: a
 				// session/prompt sent mid-turn can kill the session
@@ -151,17 +153,10 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 	// The run's context ends with the run. If the agent's turn is still open then
 	// (Stop, even on an approval card, an error, a deleted session), cancel
 	// it; after a normal end there is no turn and this does nothing.
-	context.AfterFunc(ctx, func() {
-		s.mu.Lock()
-		mine := s.turn && s.runSeq == run
-		s.mu.Unlock()
-		if mine {
-			s.stop()
-		}
-	})
+	context.AfterFunc(ctx, func() { s.stop(run) })
 
 	ch := make(chan core.AssistantEvent, 64)
-	go p.relay(ctx, s, req.Model, ch)
+	go p.relay(ctx, s, run, req.Model, ch)
 	return ch, nil
 }
 
@@ -331,14 +326,14 @@ func (p *Provider) takeCall(sessionID, id string) (call, bool) {
 }
 
 // relay turns the agent's events into one assistant message.
-func (p *Provider) relay(ctx context.Context, s *agentSession, model core.Model, ch chan<- core.AssistantEvent) {
+func (p *Provider) relay(ctx context.Context, s *agentSession, run int, model core.Model, ch chan<- core.AssistantEvent) {
 	defer close(ch)
 	emit := func(ev core.AssistantEvent) bool {
 		select {
 		case ch <- ev:
 			return true
 		case <-ctx.Done():
-			s.stop()
+			s.stop(run)
 			return false
 		}
 	}
@@ -406,7 +401,7 @@ func (p *Provider) relay(ctx context.Context, s *agentSession, model core.Model,
 		ev, err := s.next(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
-				s.stop()
+				s.stop(run)
 				return
 			}
 			emit(core.AssistantEvent{Type: core.ProviderEventError, Error: core.NoAutoRetry(fmt.Errorf("%s: %w", p.agent.Name, err))})
@@ -494,6 +489,7 @@ func (p *Provider) watch(ctx context.Context, id string) (core.Result, error) {
 	}
 	s := c.s
 	s.mu.Lock()
+	run := s.runSeq
 	t := s.tools[c.toolID]
 	s.mu.Unlock()
 	if t == nil {
@@ -533,7 +529,7 @@ func (p *Provider) watch(ctx context.Context, id string) (core.Result, error) {
 		case <-s.conn.done:
 			return core.ErrorResult(p.agent.Label + " stopped."), nil
 		case <-ctx.Done():
-			s.stop()
+			s.stop(run)
 			return core.Result{}, ctx.Err()
 		}
 	}
@@ -1019,13 +1015,15 @@ func (p *Provider) CompactContext(ctx context.Context, key string) error {
 		return fmt.Errorf("nothing to compact: %s has not received a message yet", label)
 	}
 	s.lastUsed = time.Now()
-	s.startPrompt(prompt{blocks: []any{map[string]any{"type": "text", "text": command}}, mark: s.mark})
+	s.runSeq++
+	run := s.runSeq
+	s.startPrompt(prompt{ctx: ctx, blocks: []any{map[string]any{"type": "text", "text": command}}, mark: s.mark})
 	s.mu.Unlock()
 	for {
 		ev, err := s.next(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
-				s.stop()
+				s.stop(run)
 			}
 			return err
 		}

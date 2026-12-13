@@ -144,11 +144,25 @@ func (c *rpcConn) callIf(ctx context.Context, method string, params, result any,
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()
-	if err := c.writeIf(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}, guard); err != nil {
+	check := func() error {
+		if guard != nil {
+			if err := guard(); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	}
+	if err := c.writeIf(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}, check); err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
 		return err
+	}
+	// Once a prompt is on the wire, session/cancel must drain its response
+	// before the next turn. Updates carry no prompt ID to disambiguate them.
+	done := ctx.Done()
+	if method == "session/prompt" {
+		done = nil
 	}
 	select {
 	case resp := <-ch:
@@ -159,7 +173,7 @@ func (c *rpcConn) callIf(ctx context.Context, method string, params, result any,
 			return json.Unmarshal(resp.result, result)
 		}
 		return nil
-	case <-ctx.Done():
+	case <-done:
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
@@ -167,8 +181,8 @@ func (c *rpcConn) callIf(ctx context.Context, method string, params, result any,
 	}
 }
 
-func (c *rpcConn) notify(method string, params any) error {
-	return c.write(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+func (c *rpcConn) notifyIf(method string, params any, guard func() error) error {
+	return c.writeIf(map[string]any{"jsonrpc": "2.0", "method": method, "params": params}, guard)
 }
 
 func (c *rpcConn) reply(id json.RawMessage, result any) error {

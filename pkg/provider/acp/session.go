@@ -53,9 +53,11 @@ type agentSession struct {
 }
 
 type prompt struct {
+	ctx             context.Context
 	blocks          []any
 	mark            string
 	model, thinking string
+	deferConfig     bool // Stream couldn't configure while the previous turn was active
 }
 
 type turnEvent struct {
@@ -121,8 +123,12 @@ func (s *agentSession) push(ev turnEvent) {
 		s.mu.Unlock()
 		return
 	}
-	s.queue = append(s.queue, ev)
+	s.pushLocked(ev)
 	s.mu.Unlock()
+}
+
+func (s *agentSession) pushLocked(ev turnEvent) {
+	s.queue = append(s.queue, ev)
 	select {
 	case s.signal <- struct{}{}:
 	default:
@@ -133,6 +139,10 @@ func (s *agentSession) push(ev turnEvent) {
 func (s *agentSession) next(ctx context.Context) (turnEvent, error) {
 	for {
 		s.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			s.mu.Unlock()
+			return turnEvent{}, err
+		}
 		if len(s.queue) > 0 {
 			ev := s.queue[0]
 			s.queue[0] = turnEvent{}
@@ -340,36 +350,23 @@ func (s *agentSession) startPrompt(p prompt) {
 		s.turn = false
 		next := s.waiting
 		s.waiting = nil
-		if next != nil && err == nil {
-			// The turn's reply ends here: what follows answers the prompt
-			// that waited, and goes in a message of its own. Queued before
-			// that prompt is sent, so it precedes all of its output.
-			boundary := gen > s.dropGen
-			if boundary {
-				s.queue = append(s.queue, turnEvent{kind: "next"})
+		stopped := gen <= s.dropGen || p.ctx.Err() != nil
+		if stopped {
+			s.dropGen = gen
+			s.queue = nil
+		}
+		// Stop may have been followed by a new run while the old RPC was
+		// unwinding. Its prompt owns a separate context and must not inherit
+		// the old error or a reply boundary.
+		if next != nil && next.ctx.Err() == nil && (err == nil || stopped) {
+			if !stopped {
+				s.pushLocked(turnEvent{kind: "next"})
 			}
 			s.startPrompt(*next)
-			s.orphanOpenCalls(gen)
-			s.mu.Unlock()
-			if boundary {
-				select {
-				case s.signal <- struct{}{}:
-				default:
-				}
-			}
-			return
+		} else if !stopped {
+			// Publish the end before releasing a tool watcher or a new turn.
+			s.pushLocked(turnEvent{kind: "done", stop: stop, err: err})
 		}
-		// A waiting prompt is not sent after an error: it stays after the
-		// mark and goes with the next message. A stopped turn nobody waits
-		// on ends silently.
-		stopped := gen <= s.dropGen
-		s.mu.Unlock()
-		if !stopped || next != nil {
-			s.push(turnEvent{kind: "done", stop: stop, err: err})
-		}
-		// After the push: a watch released here lets the loop ask for the
-		// rest of the message, which must find the turn's end queued.
-		s.mu.Lock()
 		s.orphanOpenCalls(gen)
 		s.mu.Unlock()
 	}()
@@ -389,9 +386,14 @@ func (s *agentSession) orphanOpenCalls(gen int) {
 // stop ends what moa waits on (Stop): it cancels the agent's turn, answers its
 // pending permission requests "cancelled" as ACP asks, and drops the prompt
 // that waited and the stopped turn's remaining output.
-func (s *agentSession) stop() {
+func (s *agentSession) stop(run int) {
 	s.mu.Lock()
-	turn := s.turn
+	// The callback and relay can both outlive the Stream that owns them.
+	if s.runSeq != run {
+		s.mu.Unlock()
+		return
+	}
+	turn, gen := s.turn && s.gen > s.dropGen, s.gen
 	s.dropGen = s.gen
 	s.queue = nil
 	s.waiting = nil
@@ -404,7 +406,14 @@ func (s *agentSession) stop() {
 	}
 	s.mu.Unlock()
 	if turn {
-		_ = s.conn.notify("session/cancel", map[string]any{"sessionId": s.id})
+		_ = s.conn.notifyIf("session/cancel", map[string]any{"sessionId": s.id}, func() error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if gen != s.gen {
+				return context.Canceled
+			}
+			return nil
+		})
 	}
 	for _, perm := range pending {
 		_ = s.conn.reply(perm.rpcID, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
@@ -414,27 +423,33 @@ func (s *agentSession) stop() {
 // Retry a rejected prompt inside its original turn, without moving the mark,
 // rebuilding the blocks or disturbing a waiting prompt. Never recurse.
 func (s *agentSession) sendPrompt(p prompt, gen int) (string, error) {
+	// A stopped repair may have left the agent on the temporary model.
+	if p.deferConfig {
+		if err := s.configure(p.ctx, p.model, p.thinking, false); err != nil {
+			return "", err
+		}
+	}
 	params := map[string]any{"sessionId": s.id, "prompt": p.blocks}
 	send := func(guard func() error) (string, error) {
 		var res struct {
 			StopReason string `json:"stopReason"`
 		}
-		err := s.conn.callIf(context.Background(), "session/prompt", params, &res, guard)
+		err := s.conn.callIf(p.ctx, "session/prompt", params, &res, guard)
 		return res.StopReason, err
 	}
 	stop, err := send(nil)
 	re, ok := err.(*rpcError)
-	if !ok || s.agent.StaleModelError == nil || !s.agent.StaleModelError(re.Error()) || !s.canRepair(gen) {
+	if !ok || s.agent.StaleModelError == nil || !s.agent.StaleModelError(re.Error()) || !s.canRepair(p.ctx, gen) {
 		return stop, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(p.ctx, 30*time.Second)
 	repairErr := s.configure(ctx, p.model, p.thinking, true)
 	cancel()
 	if repairErr != nil {
 		return "", fmt.Errorf("%w; refreshing model: %w", err, repairErr)
 	}
 	return send(func() error {
-		if !s.canRepair(gen) {
+		if !s.canRepair(p.ctx, gen) {
 			return err
 		}
 		return nil
@@ -443,10 +458,10 @@ func (s *agentSession) sendPrompt(p prompt, gen int) (string, error) {
 
 // The reader processes updates in wire order before delivering the RPC
 // error. Check again after configuring in case Stop arrived meanwhile.
-func (s *agentSession) canRepair(gen int) bool {
+func (s *agentSession) canRepair(ctx context.Context, gen int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return gen > s.dropGen && !s.output && findOption(s.options, "model") != nil
+	return ctx.Err() == nil && gen > s.dropGen && !s.output && findOption(s.options, "model") != nil
 }
 
 // configure applies the requested model, then selects the thought level

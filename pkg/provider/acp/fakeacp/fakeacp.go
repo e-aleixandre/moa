@@ -129,7 +129,7 @@ func Serve() {
 				msg := "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M533: model not found"
 				switch mode {
 				case "stale-key":
-					msg = "unknown model key retired-key: model not found"
+					msg = "unknown model key foo: model not found"
 				case "stale-text", "stale-thought":
 					kind := "agent_message_chunk"
 					if mode == "stale-thought" {
@@ -315,6 +315,20 @@ func Serve() {
 					continue
 				}
 				level = m.Params.Value
+				if mode == "stale-gate" && prompts == 1 && level == "high" {
+					// Hold the final repair response while still serving the new run.
+					id, opts := m.ID, configOptions(model, level)
+					go func() {
+						for {
+							if _, err := os.Stat(os.Getenv("FAKE_GATE_DIR") + "/release"); err == nil {
+								send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"configOptions": opts}})
+								return
+							}
+							time.Sleep(5 * time.Millisecond)
+						}
+					}()
+					continue
+				}
 			}
 			send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"configOptions": configOptions(model, level)}})
 		case "session/prompt":

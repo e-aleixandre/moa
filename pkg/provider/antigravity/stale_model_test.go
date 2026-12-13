@@ -21,7 +21,7 @@ func TestStaleModelOnReopen(t *testing.T) {
 		wantErr string
 	}{
 		{"stale", true, ""},
-		{"stale-key", true, ""},
+		{"stale-key", false, "unknown model key foo: model not found"},
 		{"stale-always", true, "unknown model key"},
 		{"stale-restore-failed", false, "unknown model key"},
 		{"stale-late", false, "unknown model key"},

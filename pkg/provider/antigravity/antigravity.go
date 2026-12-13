@@ -70,8 +70,8 @@ func Agent() acp.Agent {
 // A reopened agy conversation can still name the right model in
 // configOptions while the executor holds a retired internal key.
 func staleModelError(message string) bool {
-	_, key, ok := strings.Cut(message, "unknown model key ")
-	return ok && (strings.HasPrefix(key, "MODEL_PLACEHOLDER_") || strings.Contains(key, "model not found"))
+	_, key, ok := strings.Cut(message, "unknown model key MODEL_PLACEHOLDER_")
+	return ok && strings.Contains(key, ": model not found")
 }
 
 // sessionMeta passes moa's context through agy's systemPrompt.append when agy
