@@ -132,13 +132,14 @@ export function MobileStatusLine({ session, usage }) {
           {(v) => (
             <ModelSelector
               models={specs}
-              selected={matchSelectedModel(specs, session.model)}
+              selected={matchSelectedModel(specs, session.model, session.provider)}
               thinking={thinking}
               embedded
               sessionModel={session.model || ""}
               sessionProvider={session.provider}
               view={v.view}
               setView={v.setView}
+              onClose={v.onClose}
               onSelect={(spec) => {
                 configureSession(session.id, { model: spec })
                   .then(() => setSessionOpen(false))

@@ -356,7 +356,7 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
   ) : null;
 
   const specs = catalog.entries || [];
-  const selectedModel = matchSelectedModel(specs, session.model);
+  const selectedModel = matchSelectedModel(specs, session.model, session.provider);
   const modelPopoverPresence = usePresence(modelOpen);
   useEffect(() => {
     if (!modelPopoverPresence.mounted) setModelPopoverPosition(null);
@@ -384,6 +384,7 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
           sessionProvider={session.provider}
           view={v.view}
           setView={v.setView}
+          onClose={v.onClose}
           onSelect={(spec) => {
             configureSession(session.id, { model: spec })
               .then(() => setModelOpen(false))

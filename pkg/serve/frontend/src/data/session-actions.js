@@ -13,7 +13,6 @@ import { attentionArrival, forgetAttentionArrival, retainAttentionArrivals } fro
 import { loadEvents } from './events.js'; // wake-on-event
 import { closeArtifactsForMissingOwner, closeArtifactsForSession } from './artifacts.js';
 import { closeSessionPanelForSession } from './session-panel.js';
-import { DAYBREAK_SWITCH_SPEC } from '../components/Daybreak/daybreak-model.js';
 import { beginOperation, endOperation, restoreDiscarded } from './steer-restore.js';
 import { canRedirectSteer } from './composer-queue.js';
 import { setSubagentQueue, subagentComposerKey, subagentQueue } from './subagent-queue.js';
@@ -1443,22 +1442,12 @@ export async function setSessionDaybreak(id, daybreak) {
 }
 
 // daybreakSelectorProps wires a session's Daybreak into the model selector.
-// "Switch to GPT-6 Sol" is one configuration change: the daybreak spec moves
-// the session to GPT-6 Sol with Daybreak on and keeps its thinking level.
 export function daybreakSelectorProps(session) {
   return {
     daybreak: !!session.daybreak,
-    daybreakSupported: !!session.daybreakSupported,
     onDaybreakChange: (value) => {
       setSessionDaybreak(session.id, value).catch((error) => addToast({
         title: 'Could not change Daybreak',
-        detail: String(error.message || error),
-        type: 'error',
-      }));
-    },
-    onDaybreakSwitch: () => {
-      configureSession(session.id, { model: DAYBREAK_SWITCH_SPEC }).catch((error) => addToast({
-        title: 'Could not switch to GPT-6 Sol',
         detail: String(error.message || error),
         type: 'error',
       }));

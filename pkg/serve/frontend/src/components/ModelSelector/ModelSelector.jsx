@@ -1,154 +1,61 @@
 import { Fragment } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { tap } from "../../data/haptics.js";
 import { api } from "../../data/api.js";
 import { registerOverlay } from "../../data/overlays.js";
 import { addToast } from "../../data/notifications.js";
 import { thinkingOptionsFor, thinkingPositionFor } from "../../data/selectors.js";
 import { groupByProvider, pinnedModelSpecs } from "./model-selector-model.js";
 import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
-import { SunriseIcon } from "../Daybreak/SunriseIcon.jsx";
-import { DAYBREAK_MODEL_NAME, daybreakBlocks, daybreakOffered, daybreakToggle } from "../Daybreak/daybreak-model.js";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  CornerDownLeft,
+  Search,
+  SearchX,
+  Sunrise,
+  X,
+  Zap,
+} from "lucide-preact";
+import { Field } from "../../primitives/Field/Field.jsx";
+import { daybreakBlocks, supportsDaybreak } from "../Daybreak/daybreak-model.js";
+import { families, matchesSearch, providerName, remember, route } from "./families.js";
+import { Print, ink } from "./FamilyIcon.jsx";
+import { FamilyRow, ModelRow, Releases } from "./FamilyRows.jsx";
+import { Thinking } from "./Thinking.jsx";
 import "./ModelSelector.css";
 import "../Daybreak/Daybreak.css";
 
-// ModelSelector — the catalogue's model picker, MOVED
-// (catalog/zones-lab.jsx `ModelPicker` / `Popover` / `Sheet`, zones-lab.css the
-// `.zl-pick*` / `.zl-pop` / `.zl-sheet` block), not translated. The classes
-// travelled with the rules, so the picker IS the accepted design instead of a
-// dressing of the old ModelSelector. The catalogue imports this component now,
-// which is what makes one definition rather than two.
-//
-// What is NOT the catalogue's is everything the prototype never had, grafted
-// on top: the real /api/models catalog, thinkingOptionsFor / thinkingPositionFor
-// (Astra's "low" is position zero), pinned IDs from /api/model-preferences,
-// session writes, the busy/disabled lock, Escape and swipe on the
-// phone sheet, and the house rule that a missing datum hides its segment
-// rather than drawing a zero.
-//
-// The prototype's search box and "show more" fold are not here: they were a
-// different navigation. The accepted design pushes providers inside the same
-// surface the panel uses for its pages (eyebrow → back + title).
-//
-// Pinning is written through a MODE, not a star on each chip. On a phone a
-// chip is tapped to pick a model, so a second target inside it (or a
-// long-press nobody finds) makes every tap a guess. `Edit` on the Pinned
-// header turns the chips into pin toggles everywhere in the sheet, providers'
-// pages included, and picking is off until `Done`: one meaning per tap. The
-// mode is state of this opening only, so a closed sheet never reopens in it.
-
-const HUES = [210, 265, 170, 320, 40, 190];
-
-function hueFor(name) {
-  const s = String(name || "");
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return HUES[h % HUES.length];
-}
-
-function BackIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-    </svg>
-  );
-}
-
-function GoIcon() {
-  return (
-    <svg class="zl-go" viewBox="0 0 12 12" aria-hidden="true">
-      <path d="M4 2.5L7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-    </svg>
-  );
-}
-
-function Switch({ on, onChange, label, disabled }) {
+function Toggle({ name, note, on, change }) {
   return (
     <button
       type="button"
-      class={`zl-switch${on ? " is-on" : ""}`}
       role="switch"
+      aria-label={name}
       aria-checked={on}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onChange ? () => onChange(!on) : undefined}
+      class="toggle"
+      onClick={() => change(!on)}
     >
-      <span class="zl-switch-track" aria-hidden="true"><span class="zl-switch-knob" /></span>
-    </button>
-  );
-}
-
-function PinMark() {
-  return (
-    <svg class="zl-mchip-pin" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 17v5" />
-      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-    </svg>
-  );
-}
-
-// In the pinning mode the chip is a toggle for its pin, so what it reports as
-// pressed is the pin, and the pin mark leads the chip: the trailing check is
-// still "the model you are on", and the two must never read as one mark.
-//
-// `blocked` is a model Daybreak rules out: drawn faded with "No Daybreak" and
-// not pickable. Pinning still works on it; that is not a model change.
-function ModelChip({ model, on, onPick, pinning = false, pinned = false, onTogglePin, blocked = false }) {
-  const name = model.codename || model.name;
-  const refused = blocked && !pinning;
-  return (
-    <button
-      type="button"
-      class={`zl-mchip${on ? " is-on" : ""}${pinning ? " is-pinning" : ""}${pinning && pinned ? " is-pinned" : ""}${refused ? " is-blocked" : ""}`}
-      onClick={() => (pinning ? onTogglePin(model) : (refused ? undefined : onPick(model.id)))}
-      aria-pressed={pinning ? pinned : on}
-      aria-disabled={refused ? "true" : undefined}
-      aria-label={pinning ? `Pin ${name}` : (refused ? `${name}, no Daybreak` : undefined)}
-    >
-      {pinning && <PinMark />}
-      <span class="zl-mchip-txt">
-        <span class="zl-mchip-name">{name}</span>
-        {refused
-          ? <span class="zl-mchip-sub zl-mchip-note">No Daybreak</span>
-          : model.sub && <span class="zl-mchip-sub zl-data">{model.sub}</span>}
+      {name === "Fast" ? <Zap size={15} /> : <Sunrise size={16} />}
+      <span>
+        {name}
+        <small>{note}</small>
       </span>
-      {on && (
-        <svg class="zl-mchip-check" viewBox="0 0 12 12" aria-hidden="true">
-          <path d="M2.5 6.5l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      )}
+      <i />
     </button>
-  );
-}
-
-function SubHead({ title, count, onBack }) {
-  return (
-    <>
-      <button type="button" class="zl-back" onClick={onBack} aria-label="Back">
-        <BackIcon />
-      </button>
-      <span class="zl-side-title is-page" key={title}>
-        {title}{count != null && <span class="zl-group-n zl-data"> {count}</span>}
-      </span>
-    </>
   );
 }
 
 const PICK_TITLES = { model: "Model", perm: "Permissions" };
 
-const POSITION_LABELS = {
-  off: "off",
-  low: "low",
-  medium: "med",
-  high: "high",
-  xhigh: "xhigh",
-};
-
 export function thinkingButtonsFor(spec, sessionProvider) {
-  const options = thinkingOptionsFor(spec, sessionProvider);
-  const custom = spec?.reasoningEfforts?.length > 0;
-  return options.map((option) => ({
+  return thinkingOptionsFor(spec, sessionProvider).map((option) => ({
     ...option,
-    label: custom ? option.label : (POSITION_LABELS[option.value] || option.label),
+    label: option.label === "xhigh" ? "Extra" : option.label.charAt(0).toUpperCase() + option.label.slice(1),
   }));
 }
 
@@ -177,24 +84,12 @@ function useOpening(leaving) {
   return opening;
 }
 
-// usePickView — the host's second-level navigation. The model picker's
-// provider list is a PUSH inside the popover/sheet, the same idiom the
-// session panel uses for its pages, so the HOST's head swaps eyebrow for
-// back + title. Permissions have no second level.
-export function usePickView(kind, models = []) {
+export function usePickView(kind) {
   const [view, setView] = useState("root");
-  useEffect(() => { setView("root"); }, [kind]);
-  const groups = useMemo(() => groupByProvider(models), [models]);
-  const head = view === "root"
-    ? <span class="zl-side-title is-eyebrow">{PICK_TITLES[kind] || kind}</span>
-    : view === "providers"
-      ? <SubHead title="All models" count={models.length} onBack={() => setView("root")} />
-      : <SubHead
-          title={view}
-          count={groups.find((g) => g.provider === view)?.items.length}
-          onBack={() => setView("providers")}
-        />;
-  return { view, setView, head, sub: view !== "root" };
+  useEffect(() => {
+    setView("root");
+  }, [kind]);
+  return { view, setView, head: <span class="zl-side-title is-eyebrow">{PICK_TITLES[kind] || kind}</span> };
 }
 
 export function ModelSelector({
@@ -205,9 +100,8 @@ export function ModelSelector({
   fastSupported = false,
   fastNote = "",
   daybreak = false,
-  daybreakSupported = false,
   onDaybreakChange,
-  onDaybreakSwitch,
+  onClose,
   onSelect,
   onThinkingChange,
   onFastChange,
@@ -233,9 +127,6 @@ export function ModelSelector({
   const preferenceRevisionRef = useRef(0);
   const preferenceQueueRef = useRef(Promise.resolve());
   const [pinning, setPinning] = useState(false);
-  // The "doesn't support Daybreak" offer, open after the switch was turned on
-  // with a model that can't carry it. Nothing changed yet.
-  const [daybreakOffer, setDaybreakOffer] = useState(false);
   // The Pinned grid while pinning: what was pinned on entry stays put, so an
   // unpinned chip does not vanish from under the finger and the next tap does
   // not land on its neighbour. Undoing a mis-tap is the same tap again.
@@ -246,19 +137,24 @@ export function ModelSelector({
   // must retain their one meaning, choosing a model, in that render too.
   const pinningActive = pinning && !modelOnly;
   const pinnedIDs = controlledPins
-    ? (onPinnedChange ? pinnedIDsProp : (labPins ?? pinnedIDsProp))
-    : (fetchedPins || []);
+    ? onPinnedChange
+      ? pinnedIDsProp
+      : (labPins ?? pinnedIDsProp)
+    : fetchedPins || [];
   const pinsLoaded = controlledPins || fetchedPins !== null;
 
-  const groups = useMemo(() => groupByProvider(models), [models]);
   const selectedSpec = useMemo(
-    () => models.find((model) => modelIsSelected(model, selected)),
-    [models, selected],
+    () =>
+      models.find(
+        (model) => (!sessionProvider || model.provider === sessionProvider) && modelIsSelected(model, selected),
+      ),
+    [models, selected, sessionProvider],
   );
   const pinned = useMemo(
-    () => (controlledPins
-      ? models.filter((model) => modelIsPinned(model, pinnedIDs))
-      : pinnedModelSpecs(models, pinnedIDs)),
+    () =>
+      controlledPins
+        ? models.filter((model) => modelIsPinned(model, pinnedIDs))
+        : pinnedModelSpecs(models, pinnedIDs),
     [models, pinnedIDs, controlledPins],
   );
   const pinnedGrid = useMemo(() => {
@@ -266,27 +162,8 @@ export function ModelSelector({
     const kept = roster.map((id) => models.find((model) => model.id === id)).filter(Boolean);
     return [...kept, ...pinned.filter((model) => !roster.includes(model.id))];
   }, [pinningActive, roster, pinned, models]);
-  const currentName = selectedSpec
-    ? (selectedSpec.codename || selectedSpec.name)
-    : (sessionModel || selected || "");
-  const currentSub = selectedSpec
-    ? [selectedSpec.provider, selectedSpec.sub].filter(Boolean).join(" · ")
-    : (sessionModel || selected ? "custom · not in catalog" : "");
   const thinkOpts = thinkingButtonsFor(selectedSpec, sessionProvider);
   const thinkValue = thinkingPositionFor(thinking, selectedSpec, sessionProvider);
-  const providerGroup = groups.find((group) => group.provider === view);
-  const showDaybreak = !!onDaybreakChange && daybreakOffered(models, daybreak);
-  const daybreakActive = !!daybreak && !!daybreakSupported;
-  const blocked = (m) => daybreakBlocks(m, models, daybreak);
-  const toggleDaybreak = (on) => {
-    if (daybreakToggle(on, selectedSpec, models, sessionProvider) === "propose") {
-      setDaybreakOffer(true);
-      return;
-    }
-    setDaybreakOffer(false);
-    onDaybreakChange?.(on);
-  };
-
   const applyPinnedIDs = (ids) => {
     fetchedPinsRef.current = ids;
     setFetchedPins(ids);
@@ -305,7 +182,9 @@ export function ModelSelector({
       .catch(() => {
         if (live && revision === preferenceRevisionRef.current) applyPinnedIDs([]);
       });
-    return () => { live = false; };
+    return () => {
+      live = false;
+    };
   }, [modelOnly, controlledPins]);
 
   useEffect(() => {
@@ -313,8 +192,6 @@ export function ModelSelector({
     setPinning(false);
     setRoster(null);
   }, [modelOnly]);
-
-  const pick = (id) => onSelect?.(id);
 
   const togglePinning = () => {
     setRoster(pinning ? null : pinned.map((model) => model.id));
@@ -334,7 +211,7 @@ export function ModelSelector({
     // same frame both see the same stale render, and the second one would
     // compute its list without the first one's model, dropping a pin the user
     // just made. The ref carries what the previous tap already applied.
-    const current = controlledPins ? pinnedIDs : (fetchedPinsRef.current || pinnedIDs);
+    const current = controlledPins ? pinnedIDs : fetchedPinsRef.current || pinnedIDs;
     const shouldPin = !modelIsPinned(model, current);
     const key = model.catalogId || model.id;
     const next = shouldPin ? [...withoutModel(current, model), key] : withoutModel(current, model);
@@ -373,225 +250,335 @@ export function ModelSelector({
       });
   };
 
-  const showRoot = () => setView("root");
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [detail, setDetail] = useState(null);
+  const input = useRef(null);
+  const root = useRef(null);
+  const list = useRef(null);
+  const scroll = useRef(0);
+  const start = useRef(null);
+  const searching = searchOpen || !!query.trim();
+  const home = view === "root" && !modelOnly && !searching;
+  const current = selectedSpec?.id;
+  const extra = home && !pinningActive && selectedSpec && !pinned.includes(selectedSpec);
+  const entries = searching
+    ? models.filter((m) => matchesSearch(m, query))
+    : home
+      ? extra
+        ? [selectedSpec, ...pinnedGrid]
+        : pinnedGrid
+      : view === "providers" || view === "root"
+        ? models
+        : models.filter((m) => m.provider === view);
+  const exact = pinningActive || searching;
+  const sections = !home && !searching ? groupByProvider(entries) : [{ items: entries }];
+  const rows = sections.map(({ provider, items }) => ({ provider, items, groups: exact ? [] : families(items) }));
+  const family =
+    detail && rows.find((row) => row.provider === detail.provider)?.groups.find((g) => g.name === detail.name);
+  const first = family?.releases[0][0];
+  const blocked = (m) => !pinningActive && daybreakBlocks(m, models, daybreak);
+  const action = (m) => {
+    const disabled = blocked(m);
+    const label = `${m.name} · ${route(m)}`;
+    return {
+      type: "button",
+      "data-pick": m.id,
+      disabled,
+      "aria-label": (pinningActive ? "Pin " : "") + label + (disabled ? ", No Daybreak" : ""),
+      "aria-pressed": pinningActive ? modelIsPinned(m, pinnedIDs) : m.id === current,
+      title: label,
+      style: { "--ink": ink(m) },
+      onClick: () => {
+        if (pinningActive) return togglePin(m);
+        if (disabled) return;
+        remember(m);
+        onSelect?.(m.id);
+      },
+    };
+  };
+  const navigate = (next) => {
+    input.current?.blur();
+    setQuery("");
+    setSearchOpen(false);
+    setDetail(null);
+    setView(next);
+  };
+  const edit = () => {
+    togglePinning();
+    if (pinningActive) navigate("root");
+  };
+  const back = () => {
+    setDetail(null);
+    requestAnimationFrame(() => {
+      if (!list.current) return;
+      list.current.scrollTop = scroll.current;
+      const trigger = [...list.current.querySelectorAll(".show-versions")].find(
+        (el) => el.dataset.family === detail.name && el.dataset.provider === (detail.provider || ""),
+      );
+      trigger?.focus({ preventScroll: true });
+    });
+  };
+  const showThinking = !modelOnly && thinkOpts.length > 0;
+  const showFast = !!selectedSpec && fastSupported && !!onFastChange;
+  const showDaybreak = supportsDaybreak(selectedSpec) && !!onDaybreakChange;
+  const prefs = !modelOnly && !pinningActive && (showThinking || showFast || showDaybreak);
+  useEffect(() => {
+    if (!root.current) return;
+    if (root.current.closest(".zl-pop")) input.current?.focus({ preventScroll: true });
+    else if (onClose) root.current.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [query, view, pinningActive, searchOpen]);
+  useEffect(() => {
+    if (family) root.current?.querySelector(".back")?.focus({ preventScroll: true });
+  }, [detail]);
 
-  const unhostedHead = !hosted && view !== "root" && (
-    view === "providers"
-      ? <SubHead title="All models" count={models.length} onBack={showRoot} />
-      : <SubHead
-          title={view}
-          count={providerGroup?.items.length}
-          onBack={() => setView("providers")}
-        />
+  function key(e) {
+    if (e.isComposing || e.defaultPrevented) return;
+    const typing = e.target === input.current;
+    if (e.key === "Escape") {
+      if (family) back();
+      else if (searching || view !== "root") navigate("root");
+      else if (pinningActive) edit();
+      else return; // the host closes the dialog
+    } else if (family && e.key === "ArrowLeft") back();
+    else if ((!typing && e.key === "/") || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) {
+      if (family) setDetail(null);
+      requestAnimationFrame(() => input.current?.focus());
+    } else if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest(".effort")) return;
+    else if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+      const buttons = [...root.current.querySelectorAll("[data-pick]:not(:disabled)")];
+      const i = buttons.indexOf(e.target);
+      const down = e.key === "ArrowDown";
+      const next =
+        i < 0 ? (down ? 0 : buttons.length - 1) : (i + (down ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next]?.focus();
+    } else if (typing && e.key === "Enter") root.current.querySelector("[data-pick]:not(:disabled)")?.click();
+    else if (
+      !family &&
+      !pinningActive &&
+      showThinking &&
+      !(typing && query) &&
+      ["ArrowLeft", "ArrowRight"].includes(e.key)
+    ) {
+      const i = thinkOpts.findIndex((t) => t.value === thinkValue);
+      const n = thinkOpts.length;
+      const next = thinkOpts[(i + n + (e.key === "ArrowRight" ? 1 : -1)) % n].value;
+      if (next !== thinkValue) {
+        tap("select");
+        onThinkingChange?.(next);
+      }
+    } else if (!family && !typing && e.key.length === 1 && e.key !== " ") {
+      input.current?.focus();
+      setQuery(query + e.key);
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  const edgeSwipe = family
+    ? {
+        onTouchStart: (e) => {
+          const t = e.touches[0];
+          start.current = t.clientX - e.currentTarget.getBoundingClientRect().left < 30 ? t : null;
+        },
+        onTouchEnd: (e) => {
+          const a = start.current,
+            t = e.changedTouches[0];
+          if (a && t.clientX - a.clientX > 55 && Math.abs(t.clientY - a.clientY) < 38) back();
+          start.current = null;
+        },
+      }
+    : {};
+  const heading = pinningActive
+    ? "Edit pins"
+    : searching && query.trim()
+      ? "Results"
+      : !home
+        ? "All models"
+        : extra
+          ? "Current & pinned"
+          : "Pinned";
+  const close = onClose && (
+    <button type="button" class="x" aria-label="Close" onClick={onClose}>
+      <X size={18} />
+    </button>
   );
-
   return (
     <div
-      class={`zl-pick model-selector${embedded ? " model-selector--embedded" : ""}`}
+      class={`model-selector ${searching ? "filtering" : ""} ${home && !pinningActive ? "pinned" : ""}`}
+      ref={root}
+      tabIndex={-1}
+      onKeyDown={key}
+      style={{ "--tone": ink(selectedSpec || {}) }}
       {...rest}
     >
-      {unhostedHead && <div class={`zl-side-head is-pop is-sub`}>{unhostedHead}</div>}
-
-      {view === "providers" ? (
-        <div class="zl-kv is-flush">
-          {groups.map((group) => {
-            const items = group.items;
-            const has = items.some((m) => modelIsSelected(m, selected));
-            return (
-              <button
-                type="button"
-                class="zl-kv-row is-btn zl-prov"
-                key={group.provider}
-                onClick={() => setView(group.provider)}
-              >
-                <span class="zl-mono is-sm" style={`--h:${hueFor(group.provider)}`} aria-hidden="true">
-                  {(group.provider || "?").slice(0, 1)}
-                </span>
-                <span class="zl-prov-txt">
-                  <span class="zl-kv-k is-strong">
-                    {group.provider}
-                    {has && <span class="zl-prov-cur" aria-label="contains the current model" />}
-                  </span>
-                  <span class="zl-prov-sub">{items.map((m) => m.codename || m.name).join(", ")}</span>
-                </span>
-                <span class="zl-kv-hint zl-data">{items.length}</span>
-                <GoIcon />
-              </button>
-            );
-          })}
-        </div>
-      ) : view !== "root" ? (
-        <>
-          {pinningActive && (
-            // The Done that ends the mode lives on the Pinned header, which is
-            // a page back from here. Repeat it on the instruction line so the
-            // way out is wherever the mode is announced.
-            <p class="zl-pin-hint is-row">
-              <span>Tap a model to pin or unpin it.</span>
-              <button
-                type="button"
-                class="zl-group-act"
-                onClick={togglePinning}
-                aria-label="Done pinning models"
-              >
-                Done
-              </button>
-            </p>
-          )}
-          <div class="zl-chips">
-            {(providerGroup?.items || []).map((m) => (
-              <ModelChip
-                model={m}
-                on={modelIsSelected(m, selected)}
-                onPick={pick}
-                pinning={pinningActive}
-                pinned={modelIsPinned(m, pinnedIDs)}
-                onTogglePin={togglePin}
-                blocked={blocked(m)}
-                key={m.id}
-              />
-            ))}
+      {family ? (
+        <div class="versions" {...edgeSwipe}>
+          <div class="pick-head">
+            <button type="button" class="back" aria-label="Back to models" onClick={back}>
+              <ChevronLeft size={22} />
+            </button>
+            <Print m={first} />
+            <h2>{family.name}</h2>
+            <span>{providerName(first.provider)}</span>
+            {close}
           </div>
-        </>
+          <Releases family={family} selected={current} action={action} />
+        </div>
       ) : (
         <>
-          {/* The model you are on, as a STATEMENT. It used to be a button that
-              jumped into its provider's page: the one element that answers
-              "what am I running?" also navigated somewhere else, and the
-              chevron promised a destination nobody was looking for. Picking is
-              what the rest of this sheet is for -- Pinned right below, every
-              provider one row further down. */}
-          {!modelOnly && (currentName || sessionModel) && (
-            <div class="zl-pick-cur">
-              <span class="zl-pick-cur-txt">
-                <span class="zl-pick-cur-name">
-                  {currentName}
-                  {daybreakActive && <SunriseIcon />}
-                </span>
-                <span class="zl-pick-cur-sub zl-data">{currentSub}</span>
-              </span>
-            </div>
-          )}
-          {!modelOnly && (
-            <>
-              <div class="zl-group is-pinned">
-                <span>Pinned</span>
-                {pinsLoaded && <span class="zl-group-n zl-data">{pinned.length}</span>}
-                {pinsLoaded && (
-                  <button
-                    type="button"
-                    class="zl-group-act"
-                    onClick={togglePinning}
-                    aria-label={pinningActive ? "Done pinning models" : "Edit pinned models"}
-                  >
-                    {pinningActive ? "Done" : "Edit"}
-                  </button>
-                )}
+          <div class="pick-head">
+            <h2>Model</h2>
+            {!modelOnly && (
+              <button type="button" class="see-all" onClick={() => navigate(home ? "providers" : "root")}>
+                {home ? "All models" : "Pinned"}
+                <ChevronRight size={14} />
+              </button>
+            )}
+            {close}
+          </div>
+          <Field
+            variant="inset"
+            class="search"
+            inputRef={input}
+            type="search"
+            value={query}
+            aria-label="Search models"
+            leading={<Search size={19} />}
+            spellcheck={false}
+            autocapitalize="off"
+            autocomplete="off"
+            enterKeyHint="search"
+            placeholder={`Search ${models.length} models`}
+            onFocus={() => {
+              if (!root.current.closest(".zl-pop")) setSearchOpen(true);
+            }}
+            onClick={() => setSearchOpen(true)}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            trailing={
+              searching ? (
+                <button type="button" class="clear" aria-label="Clear search" onClick={() => navigate("root")}>
+                  <X size={15} />
+                </button>
+              ) : (
+                <kbd>⌘ K</kbd>
+              )
+            }
+          />
+          <div class="group-title">
+            {heading}
+            {(!home || pinningActive) && (
+              <span class="count">{pinningActive ? pinned.length : entries.length}</span>
+            )}
+            {pinningActive && <span class="edit-hint">Tap to pin or unpin</span>}
+            {!modelOnly && pinsLoaded && (
+              <button
+                type="button"
+                class="link"
+                aria-label={pinningActive ? "Done pinning models" : "Edit pinned models"}
+                onClick={edit}
+              >
+                {pinningActive ? "Done" : "Edit"}
+              </button>
+            )}
+          </div>
+          <div class="list" ref={list}>
+            {home && !selectedSpec && (sessionModel || selected) && (
+              <div class="custom">
+                {sessionModel || selected}
+                <small>Not in catalog</small>
               </div>
-              {pinningActive ? (
-                <p class="zl-pin-hint">
-                  {pinnedGrid.length > 0 ? "Tap a model to pin or unpin it." : "Open All models and tap one to pin it."}
-                </p>
-              ) : pinsLoaded && pinned.length === 0 && (
-                <p class="zl-pin-hint">Tap Edit to keep your go-to models here.</p>
-              )}
-              {pinnedGrid.length > 0 && (
-                <div class="zl-chips">
-                  {pinnedGrid.map((m) => (
-                    <ModelChip
-                      model={m}
-                      on={modelIsSelected(m, selected)}
-                      onPick={pick}
-                      pinning={pinningActive}
-                      pinned={modelIsPinned(m, pinnedIDs)}
-                      onTogglePin={togglePin}
-                      blocked={blocked(m)}
-                      key={m.id}
-                    />
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-          <button type="button" class="zl-pick-all" onClick={() => setView("providers")}>
-            <span class="zl-pick-all-t">All models</span>
-            <span class="zl-kv-hint zl-data">{models.length} · {groups.length} providers</span>
-            <GoIcon />
-          </button>
-          {!modelOnly && thinkOpts.length > 0 && (
-            <>
-              <div class="zl-group"><span>Thinking</span><span class="zl-group-n zl-data">{thinkValue}</span></div>
-              <div class="zl-seg" role="radiogroup" aria-label="Thinking level">
-                {thinkOpts.map((t) => (
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={thinkValue === t.value}
-                    class={`zl-seg-opt${thinkValue === t.value ? " is-on" : ""}`}
-                    onClick={() => onThinkingChange?.(t.value)}
-                    key={t.value}
-                  >
-                    <span class="zl-seg-bars" aria-hidden="true">
-                      {t.bars === 0
-                        ? <i class="is-none" />
-                        : [1, 2, 3, 4].map((k) => <i class={k <= t.bars ? "" : "is-off"} key={k} />)}
-                    </span>
-                    <span class="zl-seg-l">{t.label}</span>
-                  </button>
-                ))}
+            )}
+            {rows.map(({ provider, items, groups }) => (
+              <Fragment key={provider || "results"}>
+                {provider && <div class="provider">{providerName(provider)}</div>}
+                {exact
+                  ? items.map((m) => <ModelRow key={m.id} model={m} editing={pinningActive} action={action} />)
+                  : groups.map((group) => (
+                      <FamilyRow
+                        key={group.name}
+                        family={group}
+                        provider={provider}
+                        action={action}
+                        selected={current}
+                        blocked={blocked}
+                        open={() => {
+                          scroll.current = list.current?.scrollTop || 0;
+                          setDetail({ provider, name: group.name });
+                        }}
+                      />
+                    ))}
+              </Fragment>
+            ))}
+            {home && pinsLoaded && !pinnedGrid.length && (
+              <p class="hint">
+                {pinningActive
+                  ? "Open All models and tap one to pin it."
+                  : "Tap Edit to keep your go-to models here."}
+              </p>
+            )}
+            {!home && !entries.length && (
+              <div class="empty">
+                <SearchX size={24} />
+                No models found
+                <button type="button" onClick={() => navigate("providers")}>
+                  Browse all {models.length} models
+                </button>
               </div>
-              <div class="zl-fast">
-                <span class="zl-fast-txt">
-                  <span class="zl-fast-k">Fast</span>
-                  <span class="zl-fast-d">
-                    {fastSupported
-                      ? (fastNote || "Same model, less waiting · billed at a premium rate")
-                      : "Not available on this model"}
-                  </span>
-                </span>
-                <Switch
-                  on={!!fast && fastSupported}
-                  onChange={onFastChange}
-                  label="Fast mode"
-                  disabled={!fastSupported || !onFastChange}
-                />
-              </div>
-              {showDaybreak && (
-                <div class="zl-fast">
-                  <span class="zl-fast-txt">
-                    <span class="zl-fast-k">Daybreak</span>
-                    <span class="zl-fast-d">
-                      {daybreak && !daybreakSupported
-                        ? "Not applied on this model"
-                        : "Applies from the next request"}
-                    </span>
-                  </span>
-                  <Switch
-                    on={!!daybreak || daybreakOffer}
-                    onChange={toggleDaybreak}
-                    label="Daybreak"
-                  />
-                </div>
-              )}
-              {daybreakOffer && !daybreak && (
-                <div class="zl-db-offer" role="group" aria-label="Daybreak">
-                  <p>{selectedSpec?.name || currentName} doesn't support Daybreak.</p>
-                  <div class="zl-db-offer-acts">
-                    <button type="button" onClick={() => setDaybreakOffer(false)}>Cancel</button>
-                    <button
-                      type="button"
-                      class="is-primary"
-                      onClick={() => { setDaybreakOffer(false); onDaybreakSwitch?.(); }}
-                    >
-                      Switch to {DAYBREAK_MODEL_NAME}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
+            )}
+          </div>
         </>
       )}
+      {prefs && (
+        <div class="prefs">
+          {showThinking && (
+            <>
+              <div class="thinking">Thinking</div>
+              <Thinking key={current} options={thinkOpts} value={thinkValue} onChange={onThinkingChange} />
+            </>
+          )}
+          {(showFast || showDaybreak) && (
+            <div class="toggles">
+              {showFast && (
+                <Toggle
+                  name="Fast"
+                  note={fastNote || "Billed at a premium rate"}
+                  on={fast}
+                  change={onFastChange}
+                />
+              )}
+              {showDaybreak && (
+                <Toggle
+                  name="Daybreak"
+                  note="Applies from the next request"
+                  on={daybreak}
+                  change={onDaybreakChange}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      <div class="keyhelp">
+        <span>
+          <ArrowUp />
+          <ArrowDown /> Move
+        </span>
+        <span>
+          <CornerDownLeft /> {pinningActive ? "Pin" : "Select"}
+        </span>
+        {prefs && showThinking && !family && (
+          <span>
+            <ArrowLeft />
+            <ArrowRight /> Thinking
+          </span>
+        )}
+        <span>
+          <kbd>esc</kbd> {family || !home || pinningActive ? "Back" : "Close"}
+        </span>
+      </div>
     </div>
   );
 }
@@ -610,23 +597,25 @@ export function PickerPopover({
   popoverRef,
   leaving = false,
 }) {
-  const v = usePickView(kind, models);
+  const v = { ...usePickView(kind), onClose };
   const opening = useOpening(leaving);
   useEffect(() => {
     if (!onClose) return undefined;
-    const k = (e) => { if (e.key === "Escape") onClose(); };
+    const k = (e) => {
+      if (e.key === "Escape") onClose();
+    };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
   return (
     <div
-      class={`zl-pop${extraClass ? ` ${extraClass}` : ""}${leaving ? " is-leaving" : ""}`}
+      class={`zl-pop${kind === "model" ? " model-host" : ""}${extraClass ? ` ${extraClass}` : ""}${leaving ? " is-leaving" : ""}`}
       role="dialog"
       aria-label={PICK_TITLES[kind] || kind}
       style={style}
       ref={popoverRef}
     >
-      <div class={`zl-side-head is-pop${v.sub ? " is-sub" : ""}`}>{v.head}</div>
+      {kind !== "model" && <div class="zl-side-head is-pop">{v.head}</div>}
       <Fragment key={opening}>{typeof children === "function" ? children(v) : children}</Fragment>
     </div>
   );
@@ -647,7 +636,7 @@ export function PickerSheet({
   leaving = false,
   children,
 }) {
-  const v = usePickView(kind, models);
+  const v = { ...usePickView(kind), onClose };
   const opening = useOpening(leaving);
   const dismiss = useSheetDismiss({ onClose: dismissible ? onClose : undefined });
   useEffect(() => {
@@ -659,7 +648,10 @@ export function PickerSheet({
   // A dismissible sheet is a real overlay: visible to the registry (so the
   // native Back button closes it through the Escape above) until it starts
   // leaving.
-  useEffect(() => (dismissible && onClose && !leaving ? registerOverlay(`picker-sheet-${kind}`) : undefined), [dismissible, onClose, leaving, kind]);
+  useEffect(
+    () => (dismissible && onClose && !leaving ? registerOverlay(`picker-sheet-${kind}`) : undefined),
+    [dismissible, onClose, leaving, kind],
+  );
   return (
     <>
       {includeScrim && (
@@ -670,23 +662,23 @@ export function PickerSheet({
         />
       )}
       <div
-        class={`zl-sheet${leaving ? " is-leaving" : ""}`}
+        class={`zl-sheet${kind === "model" ? " model-host" : ""}${leaving ? " is-leaving" : ""}`}
         role="dialog"
         aria-label={PICK_TITLES[kind] || kind}
         ref={dismissible ? dismiss.sheetRef : undefined}
         {...(dismissible ? dismiss.dragBind : {})}
       >
         <span class="zl-grab" aria-hidden="true" />
-        <div
-          class={`zl-side-head is-sheet${v.sub ? " is-sub" : ""}`}
-        >
-          {v.head}
-          <button type="button" class="zl-x" onClick={onClose} aria-label="Close">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </svg>
-          </button>
-        </div>
+        {kind !== "model" && (
+          <div class="zl-side-head is-sheet">
+            {v.head}
+            <button type="button" class="zl-x" onClick={onClose} aria-label="Close">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+        )}
         <div class="zl-sheet-body">
           <Fragment key={opening}>{typeof children === "function" ? children(v) : children}</Fragment>
         </div>

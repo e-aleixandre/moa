@@ -203,7 +203,7 @@ export function ConversationScreen() {
     const streamView = streamSession(session);
     const blocks = projectStream(streamView);
     const specs = catalog.entries || [];
-    const selectedModel = matchSelectedModel(specs, session.model);
+    const selectedModel = matchSelectedModel(specs, session.model, session.provider);
     const thinking = session.thinking === "none" ? "off" : (session.thinking || "off");
     const settingsBusy = busy;
     // When a subagent is being viewed, the SubagentView takes over the main
@@ -248,6 +248,7 @@ export function ConversationScreen() {
             sessionProvider={session.provider}
             view={v.view}
             setView={v.setView}
+            onClose={v.onClose}
             onSelect={(spec) => {
               configureSession(session.id, { model: spec })
                 .then(() => setModelOpen(false))

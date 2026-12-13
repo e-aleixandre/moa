@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { daybreakBlocks, daybreakOffered, daybreakToggle } from './daybreak-model.js';
+import { daybreakBlocks, supportsDaybreak } from './daybreak-model.js';
 import { deriveModelSpecs } from '../../data/selectors.js';
 import { daybreakMigrationLine, projectStream } from '../../data/stream-model.js';
 
@@ -17,21 +17,17 @@ describe('daybreak switch', () => {
     expect(sol61.daybreakSupported).toBe(false);
   });
 
-  test('offered only when the catalog has a Daybreak model, or it is already on', () => {
-    expect(daybreakOffered(models, false)).toBe(true);
-    expect(daybreakOffered(unknown, false)).toBe(false);
-    expect(daybreakOffered(unknown, true)).toBe(true);
+  test('only the selected OpenAI model can advertise the switch', () => {
+    expect(supportsDaybreak(sol)).toBe(true);
+    expect(supportsDaybreak(sol61)).toBe(false);
+    expect(supportsDaybreak(undefined)).toBe(false);
+    for (const provider of ['anthropic', 'xai', 'antigravity', 'opencode', 'google']) {
+      expect(supportsDaybreak({ ...sol, provider })).toBe(false);
+    }
   });
 
-  test('turning it on with an incompatible model proposes GPT-6 Sol instead', () => {
-    expect(daybreakToggle(true, sol, models, 'openai')).toBe('set');
-    expect(daybreakToggle(true, sol61, models, 'openai')).toBe('propose');
-    expect(daybreakToggle(true, opus, models, 'anthropic')).toBe('propose');
-    expect(daybreakToggle(false, sol61, models, 'openai')).toBe('set');
-  });
-
-  test('without a known catalog nothing is proposed or blocked', () => {
-    expect(daybreakToggle(true, unknown[0], unknown, 'openai')).toBe('set');
+  test('a cold catalog neither advertises nor blocks', () => {
+    expect(supportsDaybreak(unknown[0])).toBe(false);
     expect(daybreakBlocks(unknown[0], unknown, true)).toBe(false);
   });
 

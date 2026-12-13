@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { thinkingPositionFor } from "../../data/selectors.js";
 import { thinkingButtonsFor } from "./ModelSelector.jsx";
 
@@ -28,35 +27,69 @@ test("Astra low is the zero thinking position in the picker", () => {
   // which is Terra's picture and Astra's zero. The picker must select the
   // first position (bars === 0) whose label is the backend's "low".
   const option = selectedOption("low", ASTRA, "openai");
-  expect(option).toMatchObject({ value: "off", label: "low", bars: 0 });
+  expect(option).toMatchObject({ value: "off", label: "Low", bars: 0 });
 });
 
 test("an ordinary model keeps its own level in the picker", () => {
   const option = selectedOption("medium", TERRA, "openai");
-  expect(option).toMatchObject({ value: "medium", label: "med", bars: 2 });
+  expect(option).toMatchObject({ value: "medium", label: "Medium", bars: 2 });
 });
 
-// The current-model row is a STATEMENT, not a door. It used to be a button
-// that jumped into its provider's page, which read as "this is what you are
-// running" while behaving as "go somewhere else". Asserted against the source
-// because the row has no behaviour left to call: the proof is that it renders
-// no button, no chevron and no navigation handler.
-test("the current model is not a control", () => {
-  const src = readFileSync(new URL("./ModelSelector.jsx", import.meta.url), "utf8");
-  // The slice ends where the Pinned group begins: its Edit button is the
-  // next control down and is not part of the row.
-  const row = src.slice(src.indexOf('<div class="zl-pick-cur">'), src.indexOf('<div class="zl-group is-pinned">'));
-  expect(row).toContain('<div class="zl-pick-cur">');
-  expect(row).not.toContain("<GoIcon />");
-  expect(row).not.toContain("onClick");
-  expect(row).not.toContain("setView(selectedSpec");
+import { deriveModelSpecs, matchSelectedModel } from "../../data/selectors.js";
+import { families, matchesSearch, preferred, remember, route, version } from "./families.js";
+
+const neon = deriveModelSpecs([
+  { id: "agy.gemini-4-neon", name: "Gemini 4 Neon (Antigravity)", provider: "antigravity", max_input: 1000000 },
+  { id: "oc.google.gemini-4-neon", name: "Google AI Ultra plan · Gemini 4 Neon (OpenCode)", provider: "opencode" },
+  { id: "agy.orch", name: "Orchestrator (Neon) (Antigravity)", provider: "antigravity" },
+]);
+
+test("Neon has two routes for one release; its orchestrator stays separate", () => {
+  const groups = families(neon);
+  expect(groups.map((g) => g.name)).toEqual(["Neon", "Neon · Orch"]);
+  expect(groups[0].releases).toHaveLength(1);
+  expect(groups[0].releases[0].map(route)).toEqual(["Antigravity", "AI Ultra"]);
 });
 
-// Nothing may paint it as pressable either: a hover lift or a hand cursor is
-// the same promise made in CSS.
-test("the current model is not styled as pressable", () => {
-  const css = readFileSync(new URL("./ModelSelector.css", import.meta.url), "utf8");
-  expect(css).not.toContain(".zl-pick-cur:hover");
-  expect(css).not.toContain(".zl-pick-cur:focus-visible");
-  expect(css).toContain(".zl-pick-all { cursor: pointer; }");
+test("matching the session respects provider and exact ID even with identical display names", () => {
+  const specs = deriveModelSpecs([
+    { id: "claude-opus-5", name: "Claude Opus 5", provider: "anthropic" },
+    { id: "agy.claude-opus-5", name: "Claude Opus 5", provider: "antigravity" },
+  ]);
+  expect(matchSelectedModel(specs, "Claude Opus 5", "antigravity")).toBe(specs[1].id);
+  expect(matchSelectedModel(specs, "agy.claude-opus-5")).toBe(specs[1].id);
+  expect(matchSelectedModel(specs, "Claude Opus 5", "missing")).toBeUndefined();
+});
+
+test("search combines alias, route, provider, technical ID and version irrespective of punctuation", () => {
+  expect(neon.filter((m) => matchesSearch(m, "NEON ai ultra"))).toEqual([neon[1]]);
+  expect(neon.filter((m) => matchesSearch(m, "agy-gemini4"))).toEqual([neon[0]]);
+  expect(matchesSearch({ ...ASTRA, alias: "star" }, "star openai 6")).toBe(true);
+  expect(matchesSearch(ASTRA, "star openai 6")).toBe(false);
+});
+
+test("release sort is numeric; the last exact route is remembered per family, never overriding current or blocked", () => {
+  const sol = deriveModelSpecs(
+    ["6.9", "6.10", "6.3"].map((v) => ({ id: `gpt-${v}-sol`, name: `GPT-${v} Sol`, provider: "openai" })),
+  );
+  const [family, twins] = families([...sol, ...neon]);
+  expect(family.releases.map(([m]) => version(m))).toEqual(["GPT-6.10", "GPT-6.9", "GPT-6.3"]);
+  const prev = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const memory = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { setItem: (k, v) => memory.set(k, v), getItem: (k) => memory.get(k) },
+  });
+  try {
+    remember(neon[1]);
+    remember(sol[2]);
+    expect(preferred(family, null, () => false)).toBe(sol[2]);
+    expect(preferred(twins, null, () => false)).toBe(neon[1]);
+    expect(preferred(twins, neon[0].id, () => false)).toBe(neon[0]);
+    expect(preferred(family, null, (m) => m === sol[2])).toBe(sol[1]);
+    expect(preferred(families([sol[0]])[0], null, () => false)).toBe(sol[0]);
+  } finally {
+    if (prev) Object.defineProperty(globalThis, "localStorage", prev);
+    else delete globalThis.localStorage;
+  }
 });

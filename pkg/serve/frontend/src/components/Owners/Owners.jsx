@@ -360,6 +360,7 @@ export function NewOwner({ defaultDir = "", onCreate, phone = false, onCreated, 
       sessionProvider={modelSpec?.provider}
       view={v.view}
       setView={v.setView}
+      onClose={v.onClose}
       onSelect={(spec) => { setModel(spec); closeModel(); }}
       onThinkingChange={setThinking}
       fastSupported={false}

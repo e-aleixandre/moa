@@ -63,6 +63,7 @@ export function deriveModelSpecs(models) {
     return {
       id: `${m.provider}/${m.id}`,
       catalogId: m.id,
+      ...(m.route ? { route: m.route } : {}),
       name: m.name,
       provider: m.provider,
       codename,
@@ -190,9 +191,13 @@ export function clampThinkingLevel(level, levels) {
 // matchSelectedModel finds the spec whose display name matches the session's
 // current model string (session.model is the display name the backend reports,
 // e.g. "GPT-5.6 Sol" — not the "provider/id" spec).
-export function matchSelectedModel(specs, sessionModel) {
+export function matchSelectedModel(specs, sessionModel, provider) {
   if (!sessionModel) return undefined;
   const short = shortModel(sessionModel);
-  const found = specs.find((s) => s.name === sessionModel || s.name === short);
+  // An ACP route can advertise the native display name. Never light up the
+  // native route (or offer its modes) for a session on the agent.
+  const candidates = provider ? specs.filter(s => s.provider === provider) : specs;
+  const found = candidates.find(s => s.id === sessionModel || s.catalogId === sessionModel)
+    || candidates.find(s => s.name === sessionModel || s.name === short);
   return found?.id;
 }
