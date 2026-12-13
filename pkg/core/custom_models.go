@@ -74,7 +74,7 @@ func (p *CustomProvider) Normalize() error {
 		p.Name = p.ID
 	}
 	u, err := url.Parse(p.BaseURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(p.BaseURL, "#") {
 		return fmt.Errorf("base_url must be an HTTP(S) URL without credentials, query or fragment")
 	}
 	p.BaseURL = strings.TrimRight(p.BaseURL, "/")
@@ -122,6 +122,14 @@ func buildCustomCatalog(cfg MoaConfig) *customCatalog {
 	delete(reserved, "openrouter")
 	delete(reserved, "ollama")
 	reserved["openai-transcribe"] = true
+	// Validate model IDs only after seeing every provider, including those
+	// declared later in the file. An upstream namespace like org/model is
+	// fine, but a provider/model route must stay with its provider.
+	type modelList struct {
+		provider, path string
+		models         json.RawMessage
+	}
+	var lists []modelList
 	for id := range cfg.ACPAgents {
 		reserved[id] = true
 	}
@@ -138,17 +146,40 @@ func buildCustomCatalog(cfg MoaConfig) *customCatalog {
 		}
 		reserved[p.ID] = true
 		c.providers[p.ID] = p
-		configEntries(path+".models", entry.Models, func(m customModel, _ string) error {
-			if m.Provider != "" && m.Provider != p.ID {
-				return fmt.Errorf("provider must match %q", p.ID)
-			}
-			m.Provider = p.ID
-			return c.addModel(m)
-		})
+		lists = append(lists, modelList{p.ID, path + ".models", entry.Models})
 		return nil
 	})
-	configEntries("custom_models", cfg.CustomModels, func(m customModel, _ string) error { return c.addModel(m) })
+	lists = append(lists, modelList{"", "custom_models", cfg.CustomModels})
+	for _, list := range lists {
+		configEntries(list.path, list.models, func(m customModel, _ string) error {
+			if list.provider != "" {
+				if m.Provider != "" && m.Provider != list.provider {
+					return fmt.Errorf("provider must match %q", list.provider)
+				}
+				m.Provider = list.provider
+			}
+			if prefix, _, ok := strings.Cut(strings.ToLower(m.ID), "/"); ok && prefix != m.Provider {
+				_, agent := cfg.ACPAgents[prefix]
+				if agent || c.isProvider(prefix) {
+					return fmt.Errorf("model id %q conflicts with provider %q", m.ID, prefix)
+				}
+			}
+			return c.addModel(m)
+		})
+	}
 	return c
+}
+
+func (c *customCatalog) isProvider(id string) bool {
+	if _, ok := c.providers[id]; ok || IsAgentProvider(id) {
+		return true
+	}
+	for _, m := range knownModels {
+		if m.Provider == id {
+			return true
+		}
+	}
+	return id == "gemini" || id == "grok" || id == "muse"
 }
 
 func (c *customCatalog) addModel(d customModel) error {

@@ -72,13 +72,13 @@ func TestCustomModelsReload(t *testing.T) {
 
 func TestCustomProviderRoutes(t *testing.T) {
 	load := customConfigFile(t)
-	load(`{"custom_providers":[{"id":"openrouter","base_url":"https://example.test/api/v1/","models":[{"id":"anthropic/claude-opus-5","name":"Claude Opus 5"},{"id":"org/Case:free"}]}]}`)
+	load(`{"custom_providers":[{"id":"openrouter","base_url":"https://example.test/api/v1/","models":[{"id":"org/claude-opus-5","name":"Claude Opus 5"},{"id":"org/Case:free"}]}]}`)
 	for _, spec := range []string{"anthropic/claude-opus-5", "Claude Opus 5"} {
 		if m, ok := ResolveModel(spec); !ok || m.Provider != "anthropic" {
 			t.Fatalf("native route hijacked: %s %+v", spec, m)
 		}
 	}
-	for _, id := range []string{"anthropic/claude-opus-5", "org/Case:free"} {
+	for _, id := range []string{"org/claude-opus-5", "org/Case:free"} {
 		m, ok := ResolveModel("openrouter/" + id)
 		if !ok || m.Provider != "openrouter" || m.ID != id || CustomThinking(m) == nil {
 			t.Fatalf("missing route: %+v", m)
@@ -168,4 +168,52 @@ func TestCustomConfigConcurrentReaders(t *testing.T) {
 		load(`{}`)
 	}
 	wg.Wait()
+}
+
+func TestCustomModelsCannotClaimProviderRoutes(t *testing.T) {
+	load := customConfigFile(t)
+	var warnings bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&warnings, nil)))
+	defer slog.SetDefault(old)
+	load(`{"custom_providers":[
+   {"id":"review","base_url":"https://example.test/v1","models":[
+     {"id":"openai/review-unlisted"},{"id":"Later/not-listed"},{"id":"org/allowed"}]},
+   {"id":"later","base_url":"https://later.test/v1"}],
+   "custom_models":[{"provider":"review","id":"Anthropic/foo"}]}`)
+	for _, spec := range []string{"openai/review-unlisted", "later/not-listed", "anthropic/foo"} {
+		provider, id, _ := strings.Cut(spec, "/")
+		if m, ok := ResolveModel(spec); ok || m.Provider != provider || m.ID != id {
+			t.Errorf("%q hijacked: %+v, known=%t", spec, m, ok)
+		}
+		if _, ok := ResolveModel("review/" + spec); ok {
+			t.Errorf("registered conflicting ID %q", spec)
+		}
+	}
+	for _, field := range []string{"custom_providers[0].models[0]", "custom_providers[0].models[1]", "custom_models[0]"} {
+		if !strings.Contains(warnings.String(), field) {
+			t.Errorf("missing warning for %s: %s", field, warnings.String())
+		}
+	}
+	if m, ok := ResolveModel("review/org/allowed"); !ok || m.Provider != "review" || m.ID != "org/allowed" {
+		t.Errorf("lost valid model: %+v", m)
+	}
+}
+
+func TestCustomProviderRejectsEmptyFragment(t *testing.T) {
+	load := customConfigFile(t)
+	var warnings bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&warnings, nil)))
+	defer slog.SetDefault(old)
+	load(`{"custom_providers":[{"id":"bad","base_url":"https://example.com/v1#","models":[{"id":"bad-chat"}]}]}`)
+	if _, ok := CustomProviderFor("bad"); ok {
+		t.Error("registered endpoint with empty fragment")
+	}
+	if _, ok := ResolveModel("bad-chat"); ok {
+		t.Error("registered model of invalid provider")
+	}
+	if !strings.Contains(warnings.String(), "custom_providers[0]") || !strings.Contains(warnings.String(), "base_url") {
+		t.Errorf("missing endpoint warning: %s", warnings.String())
+	}
 }
