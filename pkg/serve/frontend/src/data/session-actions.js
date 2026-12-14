@@ -14,7 +14,7 @@ import { loadEvents } from './events.js'; // wake-on-event
 import { closeArtifactsForMissingOwner, closeArtifactsForSession } from './artifacts.js';
 import { closeSessionPanelForSession } from './session-panel.js';
 import { beginOperation, endOperation, restoreDiscarded } from './steer-restore.js';
-import { canRedirectSteer } from './composer-queue.js';
+import { canRedirectSteer, ownQueue } from './composer-queue.js';
 import { setSubagentQueue, subagentComposerKey, subagentQueue } from './subagent-queue.js';
 import { rewoundFiles, placeRewoundMessage } from './rewind-edit.js';
 import { rehydrateQuotes } from './quotes.js';
@@ -1053,7 +1053,9 @@ const queuedRecalls = new Map();
 // combineQueueText did, and `focus: true` puts the caret back in the box.
 export function recallQueuedSteers(id) {
   if (!id) return false;
-  const queued = (store.get().sessions[id]?.pendingSteers || []).filter(Boolean);
+  // Incoming items (events, scheduled runs, other owners, reports) are not
+  // the owner's to bring back: with only those queued there is nothing to do.
+  const queued = ownQueue(store.get().sessions[id]?.pendingSteers);
   if (queued.length === 0) {
     queuedRecalls.delete(id);
     return false;

@@ -59,3 +59,14 @@ test('a reconnect snapshot keeps the line non-recallable', () => {
     { id: 'st-1', text: queued.text, command: false, images: 0, non_recallable: true, confirmed: true },
   ]);
 });
+
+test('an incoming event joins the queue live, by its label, as a system item', () => {
+  setState({ sessions: { s1: { messages: [], pendingSteers: null } } });
+  handleWsSteerQueued('s1', { id: 'ev-1', text: 'tareas-winerim · message.posted', label: 'tareas-winerim · message.posted', system: true, non_recallable: true });
+  expect(sess().pendingSteers).toEqual([{ id: 'ev-1', text: 'tareas-winerim · message.posted', confirmed: true, non_recallable: true, system: true, label: 'tareas-winerim · message.posted' }]);
+});
+
+test('a reconnect keeps an incoming item\'s system flag and label', () => {
+  const merged = mergeSteers([{ id: 'ev-1', text: 'Report', label: 'Report', system: true, non_recallable: true, automatic: true }], null);
+  expect(merged[0]).toMatchObject({ id: 'ev-1', system: true, label: 'Report', non_recallable: true });
+});

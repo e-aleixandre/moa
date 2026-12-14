@@ -129,6 +129,13 @@ type PendingSteerData struct {
 	// report notice): the server never marks it, so clients must not count it
 	// when they offer "Redirect now" or show "redirecting".
 	Automatic bool `json:"automatic,omitempty"`
+	// System marks an incoming item (an Events webhook, a task notice — a
+	// scheduled run, another owner's message — or a report): not the user's
+	// text, so it is listed apart, a recall leaves it queued and a Stop never
+	// hands it to the composer. Text then holds its short Label instead of
+	// the prompt the agent reads, and NonRecallable is set for older clients.
+	System bool   `json:"system,omitempty"`
+	Label  string `json:"label,omitempty"`
 }
 
 // LiveToolInitData is one tool call that is still generating its arguments or
@@ -489,6 +496,9 @@ type SteerQueuedData struct {
 	Text          string `json:"text"`
 	NonRecallable bool   `json:"non_recallable,omitempty"`
 	Redirect      bool   `json:"redirect,omitempty"`
+	// System and Label: see PendingSteerData.
+	System bool   `json:"system,omitempty"`
+	Label  string `json:"label,omitempty"`
 }
 
 // CommandQueuedData is sent when a slash command is enqueued as a barrier in the

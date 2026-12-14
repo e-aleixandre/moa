@@ -284,6 +284,23 @@ type SteerItem struct {
 // (a turn barrier) rather than a steer injected into the current run.
 func (it SteerItem) IsBarrier() bool { return it.Command != "" }
 
+// IsIncoming reports whether a queued item is something that arrived for the
+// agent on its own — an Events webhook, a task notice (a scheduled run, another
+// owner's message, a task change) or a report — rather than words the user, a
+// parent or an owner wrote. Such items are not the user's to recall: bringing
+// the queue back to the composer leaves them queued for the agent
+// (decisions/la-cola-no-se-gestiona.md, 14/12).
+func (it SteerItem) IsIncoming() bool {
+	if it.Internal || it.IsBarrier() {
+		return false
+	}
+	switch it.Custom["source"] {
+	case "event", "report":
+		return true
+	}
+	return false
+}
+
 // NewSteerID mints a random identifier for a steer item, using the same
 // crypto/rand mechanism as Message.EnsureMsgID.
 func NewSteerID() string {

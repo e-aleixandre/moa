@@ -39,6 +39,9 @@ export function mergeSteers(snapshot, local) {
     ...(s.redirect ? { redirect: true } : {}),
     // A notice no redirect acts on (event, schedule, report).
     ...(s.automatic ? { automatic: true } : {}),
+    // Arrived on its own (event, scheduled run, another owner, report): shown
+    // by its label in the incoming list, never brought back to the input.
+    ...(s.system ? { system: true, label: s.label || s.text } : {}),
     confirmed: true,
   }));
   const serverIds = new Set(server.map(s => s.id));

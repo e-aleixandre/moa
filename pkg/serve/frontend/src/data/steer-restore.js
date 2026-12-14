@@ -57,7 +57,7 @@ function restoreSteers(sessionId, steers) {
     seen = new Set();
     restoredIDs.set(sessionId, seen);
   }
-  const fresh = steers.filter((s) => !s.non_recallable && !seen.has(s.id));
+  const fresh = steers.filter((s) => !s.non_recallable && !s.system && !seen.has(s.id));
   if (fresh.length === 0) return;
   fresh.forEach((s) => seen.add(s.id));
   // A queued message carries its mentions block; the composer gets the comment

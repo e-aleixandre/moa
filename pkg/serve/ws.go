@@ -408,6 +408,10 @@ func wsEventFromBus(event any) (Event, bool) {
 		}
 		return Event{Type: "user_message", Data: data}, true
 	case bus.SteerQueued:
+		if e.Incoming {
+			label := incomingLabel(e.Custom)
+			return Event{Type: "steer_queued", Data: SteerQueuedData{ID: e.ID, Text: label, NonRecallable: true, System: true, Label: label}}, true
+		}
 		return Event{Type: "steer_queued", Data: SteerQueuedData{ID: e.ID, Text: truncateHistoryString(e.Text), NonRecallable: !e.Recallable, Redirect: e.Redirect}}, true
 	case bus.CommandQueued:
 		return Event{Type: "command_queued", Data: CommandQueuedData{ID: e.ID, Raw: e.Raw}}, true
@@ -1091,6 +1095,12 @@ func buildInitData(sess *ManagedSession, streaming bus.StreamingAggregate, liveT
 				SessionMentions: steerSessionMentions(s),
 				Redirect:        s.Redirect,
 				Automatic:       !s.IsBarrier() && !agent.IsInstruction(s),
+			}
+			if s.IsIncoming() {
+				// The agent's prompt (with its "arrived from outside moa"
+				// preamble) never reaches the queue marker.
+				entry.Label = incomingLabel(s.Custom)
+				entry.Text, entry.System, entry.NonRecallable = entry.Label, true, true
 			}
 			if label, ok := voiceQueuedText(s.Custom); ok {
 				// The call's records read as what they are, never as the

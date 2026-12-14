@@ -455,7 +455,7 @@ function chronologicalSubagentOutcomes(outcomes) {
 }
 
 // handleWsSteerQueued puts a message another party queued behind the running
-// turn (a voice call's relay or question) in this client's queue, so it shows
+// turn (a voice call's relay or question, an incoming event) in this client's queue, so it shows
 // before the agent reads it. The steer event that delivers it carries the same
 // ID and retires the line; it can overtake this frame, so a message already
 // delivered under that ID is not queued again.
@@ -466,7 +466,11 @@ export function handleWsSteerQueued(id, data) {
   const steers = sess.pendingSteers || [];
   if (steers.some(s => s.id === data.id)) return;
   updateSession(id, {
-    pendingSteers: [...steers, { id: data.id, text: data.text || '', confirmed: true, non_recallable: !!data.non_recallable }],
+    pendingSteers: [...steers, {
+      id: data.id, text: data.text || '', confirmed: true, non_recallable: !!data.non_recallable,
+      // An event, scheduled run, other owner or report: listed by its label.
+      ...(data.system ? { system: true, label: data.label || data.text || '' } : {}),
+    }],
   });
 }
 

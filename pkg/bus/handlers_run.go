@@ -87,6 +87,7 @@ func registerRunControlHandlers(sctx *SessionContext) {
 			AttachmentIDs: steerAttachmentIDs(discarded),
 			SteerIDs:      visibleSteerIDs(discarded),
 			StopID:        stopID,
+			Incoming:      incomingSteers(discarded),
 		})
 		return nil
 	}
@@ -116,9 +117,11 @@ func registerRunControlHandlers(sctx *SessionContext) {
 		if cmd.ID == "" {
 			cmd.ID = core.NewSteerID()
 		}
-		if err := trySteer(sctx.Agent, core.SteerItem{ID: cmd.ID, Text: cmd.Text, Custom: cmd.Custom, MsgID: cmd.MsgID, Content: cmd.Content, Internal: cmd.Internal, Redirect: cmd.Redirect}); err != nil {
+		item := core.SteerItem{ID: cmd.ID, Text: cmd.Text, Custom: cmd.Custom, MsgID: cmd.MsgID, Content: cmd.Content, Internal: cmd.Internal, Redirect: cmd.Redirect}
+		if err := trySteer(sctx.Agent, item); err != nil {
 			return err
 		}
+		announceIncoming(sctx, item)
 		// Kick the pump after enqueuing. While a run is in flight this is a
 		// no-op (the running agent drains the steer at its next turn boundary);
 		// but if the session is idle — e.g. the serve layer observed a
@@ -167,7 +170,9 @@ func registerCancelSteerHandler(sctx *SessionContext) {
 		return nil
 	})
 	b.OnCommand(func(cmd CancelSteer) error {
-		discarded := sctx.Agent.CancelSteer()
+		// A recall hands back what was written; incoming items (events, task
+		// notices, reports) stay queued for the run, untouched.
+		discarded := sctx.Agent.RecallSteers()
 		if cmd.DiscardedSteers != nil {
 			*cmd.DiscardedSteers = discarded
 		}
@@ -181,6 +186,28 @@ func registerCancelSteerHandler(sctx *SessionContext) {
 		})
 		return nil
 	})
+}
+
+// announceIncoming tells the session's clients that an incoming item (see
+// core.SteerItem.IsIncoming) joined the queue: unlike the owner's own steers,
+// no client queued it, so without this it would only show after a reconnect.
+// Called under abortMu, so it cannot trail the SteersCanceled of a Stop that
+// withdraws it.
+func announceIncoming(sctx *SessionContext, item core.SteerItem) {
+	if !item.IsIncoming() {
+		return
+	}
+	sctx.Bus.Publish(SteerQueued{SessionID: sctx.SessionID, ID: item.ID, Text: item.Text, Incoming: true, Custom: item.Custom})
+}
+
+func incomingSteers(items []core.SteerItem) []core.SteerItem {
+	var out []core.SteerItem
+	for _, item := range items {
+		if item.IsIncoming() {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func visibleSteerIDs(items []core.SteerItem) []string {
@@ -261,9 +288,11 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 			if custom == nil {
 				custom = core.HumanSessionMentionsCustom(cmd.HumanMentions)
 			}
-			if err := trySteer(sctx.Agent, core.SteerItem{ID: id, Text: cmd.Text, Custom: custom, MsgID: customMsgID(cmd), Redirect: cmd.Redirect}); err != nil {
+			item := core.SteerItem{ID: id, Text: cmd.Text, Custom: custom, MsgID: customMsgID(cmd), Redirect: cmd.Redirect}
+			if err := trySteer(sctx.Agent, item); err != nil {
 				return err
 			}
+			announceIncoming(sctx, item)
 			// Report the identity on the STEER rail: a chip ID must never be
 			// reported as a message ID, or the caller reconciles the wrong rail
 			// (the chip would be dropped and a phantom message kept).

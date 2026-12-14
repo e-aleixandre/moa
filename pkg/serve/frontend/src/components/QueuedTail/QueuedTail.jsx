@@ -1,5 +1,5 @@
 import { useRef } from "preact/hooks";
-import { queueRedirectState, recallActivates } from "../../data/composer-queue.js";
+import { incomingSummary, ownQueue, queueRedirectState, recallActivates } from "../../data/composer-queue.js";
 import { plainMessageText } from "../../data/util/mentions.js";
 import { quoteSummary } from "../../data/quotes.js";
 import "./QueuedTail.css";
@@ -34,13 +34,23 @@ import "./QueuedTail.css";
 // arming: the count side is the real control (the one with the label for
 // assistive tech and the keyboard), the label side is a pointer-only twin kept
 // out of the accessibility tree and the tab order.
+//
+// What arrived for the agent on its own — webhooks, scheduled runs, other
+// owners' messages, reports — is not what the owner said: it is listed apart,
+// above, as a plain receipt with no gesture at all ("13 incoming"), by label,
+// never by the prompt the agent reads. Bring back and Redirect never touch it
+// (decisions/la-cola-no-se-gestiona.md, 14/12).
 export function QueuedTail({ queue, onBringBack, onRedirect }) {
   // Kept before the empty return: this component remains mounted as the queue
   // changes, so its hook order cannot depend on whether there are items.
   const armedPointerId = useRef(null);
   const armedRedirectPointerId = useRef(null);
-  const items = (queue || []).filter(Boolean);
-  if (items.length === 0) return null;
+  const all = (queue || []).filter(Boolean);
+  const items = ownQueue(all);
+  const incoming = all.length - items.length;
+  if (all.length === 0) return null;
+  const incomingBlock = incoming > 0 && incomingReceipt(all, incoming);
+  if (items.length === 0) return <div class="zl-sys queued-tail">{incomingBlock}</div>;
   const n = items.length;
   const { redirecting, canRedirect } = queueRedirectState(items);
   // Short on purpose: "N messages queued · …" wraps to a second line at 390px,
@@ -69,6 +79,7 @@ export function QueuedTail({ queue, onBringBack, onRedirect }) {
   const showRedirect = canRedirect;
   return (
     <div class="zl-sys queued-tail">
+      {incomingBlock}
       <div class={`queued-row${showRedirect ? " has-redirect" : ""}`}>
         <button
           type="button"
@@ -126,6 +137,34 @@ export function QueuedTail({ queue, onBringBack, onRedirect }) {
           <span class="queued-text">{quoteSummary(plainMessageText(m.text))}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+// incomingReceipt — the receipt for what arrived on its own. Not a control: no
+// button, no target, nothing to recall. Identical labels fold into one row
+// with a count, and past four rows the rest is "+N more".
+function incomingReceipt(queue, n) {
+  const { rows, more } = incomingSummary(queue);
+  return (
+    <div class="queued-incoming" role="note" aria-label={`${n} incoming — the agent reads ${n === 1 ? "it" : "them"} at its next step`}>
+      <div class="queued-incoming-head zl-data">
+        {`${n} incoming`}
+        <span class="queued-count-more"> · waiting for the next step</span>
+      </div>
+      {rows.map((r) => (
+        <div class="queued-trace is-incoming" key={r.id}>
+          <span class="queued-prefix" aria-hidden="true">↳</span>
+          <span class="queued-text">{r.label}</span>
+          {r.count > 1 && <span class="queued-times">{`×${r.count}`}</span>}
+        </div>
+      ))}
+      {more > 0 && (
+        <div class="queued-trace is-incoming is-more">
+          <span class="queued-prefix" aria-hidden="true">↳</span>
+          <span class="queued-text">{`+${more} more`}</span>
+        </div>
+      )}
     </div>
   );
 }

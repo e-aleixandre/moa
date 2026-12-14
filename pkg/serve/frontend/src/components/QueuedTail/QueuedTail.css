@@ -101,3 +101,23 @@
   text-overflow: ellipsis;
 }
 .queued-trace.is-command { font-family: var(--mono); }
+
+/* Incoming — what arrived for the agent on its own. A receipt, never a
+   control: no 44px target, no hover, nothing peach (peach is the owner's
+   voice). It sits above the owner's own queue, the one he can act on. */
+.queued-incoming {
+  padding: 6px 0 4px;
+  font-family: var(--mono);
+  font-size: var(--zl-fs-micro);
+  letter-spacing: 0.01em;
+  color: var(--zl-t4);
+}
+.queued-incoming-head {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.5;
+  margin-bottom: 2px;
+}
+.queued-incoming + .queued-row { margin-top: 2px; }
+.queued-times { flex: none; }

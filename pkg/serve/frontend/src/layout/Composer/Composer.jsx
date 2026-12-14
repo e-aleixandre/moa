@@ -22,7 +22,7 @@ import { consumeComposerDrop } from "../../data/share.js";
 import { subagentComposerKey, subagentQueue } from "../../data/subagent-queue.js";
 import { appendSharedText } from "../../data/share-target.js";
 import { addToast } from "../../data/notifications.js";
-import { sendMayClear } from "../../data/composer-queue.js";
+import { ownQueue, sendMayClear } from "../../data/composer-queue.js";
 import {
   slashSuggestions, findMentionToken, computeMentionInsertion, normalizeDashes,
   ownerSuggestions, sessionSuggestions, flattenMentionGroups, computeLabelInsertion, pickMention,
@@ -1043,8 +1043,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   const handleKey = useCallback((e) => {
     // Alt+ArrowUp: dequeue pending steers to input (parity with TUI).
     if (e.key === "ArrowUp" && e.altKey) {
-      const queue = steerJobId ? subagentQueue(sessionId, steerJobId) : store.get().sessions[sessionId]?.pendingSteers;
-      if (queue?.length) {
+      const queue = ownQueue(steerJobId ? subagentQueue(sessionId, steerJobId) : store.get().sessions[sessionId]?.pendingSteers);
+      if (queue.length) {
         e.preventDefault();
         handleDequeueSteers({ fromKeyboard: true });
         return;

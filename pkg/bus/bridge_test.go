@@ -136,6 +136,21 @@ func (f *fakeAgent) CancelSteer() []core.SteerItem {
 	return items
 }
 
+func (f *fakeAgent) RecallSteers() []core.SteerItem {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var removed, kept []core.SteerItem
+	for _, it := range f.steerQueue {
+		if it.IsIncoming() {
+			kept = append(kept, it)
+		} else {
+			removed = append(removed, it)
+		}
+	}
+	f.steerQueue = kept
+	return removed
+}
+
 func (f *fakeAgent) DrainSteers() []core.SteerItem {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -3961,5 +3976,47 @@ func TestHandler_SendPrompt_QueuedEventKeepsMsgID(t *testing.T) {
 	}
 	if q[2].MsgID != "" {
 		t.Fatalf("typed steer MsgID = %q, want empty", q[2].MsgID)
+	}
+}
+
+// A recall leaves incoming items queued and broadcasts only the rest; a Stop
+// withdraws the whole queue and hands the incoming items to their producers
+// on SteersCanceled.Incoming, never as steer text to restore.
+func TestHandler_RecallKeepsIncomingStopReportsThem(t *testing.T) {
+	queue := func() []core.SteerItem {
+		return []core.SteerItem{
+			{ID: "ev", Custom: map[string]any{"source": "event"}},
+			{ID: "u1"},
+			{ID: "rep", Custom: map[string]any{"source": "report"}},
+		}
+	}
+	b := NewLocalBus()
+	defer b.Close()
+	fa := &fakeAgent{steerQueue: queue()}
+	sctx := newTestSessionContext(b, fa)
+	RegisterHandlers(sctx)
+	got := make(chan SteersCanceled, 2)
+	b.Subscribe(func(e SteersCanceled) { got <- e })
+
+	var recalled []core.SteerItem
+	if err := b.Execute(CancelSteer{DiscardedSteers: &recalled}); err != nil {
+		t.Fatal(err)
+	}
+	e := drainChan(got, b, t)
+	if len(recalled) != 1 || recalled[0].ID != "u1" || !reflect.DeepEqual(e.SteerIDs, []string{"u1"}) || len(e.Incoming) != 0 {
+		t.Fatalf("recall = %+v, event %+v", recalled, e)
+	}
+	if fa.steerQueue[0].ID != "ev" || fa.steerQueue[1].ID != "rep" || len(fa.steerQueue) != 2 {
+		t.Fatalf("queue after recall = %+v", fa.steerQueue)
+	}
+
+	fa.steerQueue = queue()
+	var stopped []core.SteerItem
+	if err := b.Execute(AbortAndRecall{DiscardedSteers: &stopped}); err != nil {
+		t.Fatal(err)
+	}
+	e = drainChan(got, b, t)
+	if len(stopped) != 3 || len(e.Incoming) != 2 || e.Incoming[0].ID != "ev" || e.Incoming[1].ID != "rep" {
+		t.Fatalf("stop = %+v, event %+v", stopped, e)
 	}
 }

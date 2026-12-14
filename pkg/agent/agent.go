@@ -262,6 +262,23 @@ func (q *steerQueue) clear() []core.SteerItem {
 	return items
 }
 
+// clearAuthored removes and returns every item except incoming ones (see
+// core.SteerItem.IsIncoming), which keep their place and order.
+func (q *steerQueue) clearAuthored() []core.SteerItem {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var removed, kept []core.SteerItem
+	for _, it := range q.items {
+		if it.IsIncoming() {
+			kept = append(kept, it)
+		} else {
+			removed = append(removed, it)
+		}
+	}
+	q.items = kept
+	return removed
+}
+
 // len returns the number of queued items (steers and barriers).
 func (q *steerQueue) len() int {
 	q.mu.Lock()
@@ -2117,6 +2134,16 @@ func (a *Agent) CancelSteer() []core.SteerItem {
 	a.steerMu.Lock()
 	defer a.steerMu.Unlock()
 	return a.steers.clear()
+}
+
+// RecallSteers is the queue recall: it drops and returns what was written for
+// the agent (the user's, a parent's or an owner's messages and queued
+// commands) and leaves incoming items — events, task notices, reports — queued
+// for the run to read. Same locking as CancelSteer.
+func (a *Agent) RecallSteers() []core.SteerItem {
+	a.steerMu.Lock()
+	defer a.steerMu.Unlock()
+	return a.steers.clearAuthored()
 }
 
 // DrainSteers removes and returns all steer messages still queued for

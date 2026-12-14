@@ -75,13 +75,52 @@ export function sendMayClear(sendEpoch, currentEpoch) {
   return sendEpoch === currentEpoch;
 }
 
+// isIncomingSteer says whether a queued item arrived for the agent on its own —
+// an Events webhook, a scheduled run, another owner's message, a report (the
+// server's `system`) — rather than words the owner wrote. It is listed apart,
+// never brought back to the input and never redirected
+// (decisions/la-cola-no-se-gestiona.md, 14/12).
+export function isIncomingSteer(s) {
+  return !!s?.system;
+}
+
+// ownQueue is the part of a queue the owner wrote: what Bring back, Alt+↑ and
+// the "N queued" marker act on.
+export function ownQueue(queue) {
+  return (queue || []).filter((s) => s && !isIncomingSteer(s));
+}
+
+// incomingSummary folds the incoming items into display rows: identical
+// labels become one row with a count, in first-arrival order, and past
+// `limit` rows the rest is one "+N more" (N counts items, not rows), so
+// thirteen webhooks never take over a phone screen.
+export function incomingSummary(queue, limit = 4) {
+  const rows = [];
+  const byLabel = new Map();
+  for (const s of queue || []) {
+    if (!isIncomingSteer(s)) continue;
+    const label = s.label || s.text || "Incoming";
+    const row = byLabel.get(label);
+    if (row) row.count++;
+    else {
+      const fresh = { id: s.id, label, count: 1 };
+      byLabel.set(label, fresh);
+      rows.push(fresh);
+    }
+  }
+  if (rows.length <= limit) return { rows, more: 0 };
+  const shown = rows.slice(0, limit - 1);
+  const more = rows.slice(limit - 1).reduce((n, r) => n + r.count, 0);
+  return { rows: shown, more };
+}
+
 // canRedirectSteer says whether a queued item is one the owner said and a
 // redirect can act on. Slash-command barriers, task notices and automatic
 // notices (the server's `automatic`: events, schedules, reports) are never
 // marked server-side, so they neither count toward "redirecting" nor keep the
 // offer to redirect alive.
 export function canRedirectSteer(s) {
-  return !!s && !s.command && !s.non_recallable && !s.automatic;
+  return !!s && !s.command && !s.non_recallable && !s.automatic && !s.system;
 }
 
 // queueRedirectState reads the queue for the marker and the composer. The queue

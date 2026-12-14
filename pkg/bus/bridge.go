@@ -38,6 +38,7 @@ type AgentController interface {
 	Steer(it core.SteerItem) bool
 	TrySteerIfWaiting(it core.SteerItem) (bool, error)
 	CancelSteer() []core.SteerItem
+	RecallSteers() []core.SteerItem
 	DrainSteers() []core.SteerItem
 	DrainUntilBarrier() []core.SteerItem
 	PushSteersFront(items []core.SteerItem)

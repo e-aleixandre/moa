@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -865,6 +866,75 @@ func (in eventInjection) accept(msgID string) {
 	if in.AcceptedMsgID != nil {
 		*in.AcceptedMsgID = msgID
 	}
+}
+
+// subscribeWithdrawnEvents keeps the Events webhooks a Stop withdrew from the
+// queue. A Stop ends the turn and starts none, so the event is appended to the
+// transcript, without a turn, once the session is idle: the agent reads it on
+// its next turn and the inbox's jump link (its MsgID) stays valid. Task
+// notices take the same path through their dispatcher; a recall never
+// withdraws either. A restart before that idle point loses the event, as it
+// loses any queued steer.
+func (m *Manager) subscribeWithdrawnEvents(sess *ManagedSession) {
+	var mu sync.Mutex
+	var owed []core.SteerItem
+	flush := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for len(owed) > 0 && !sess.closing.Load() {
+			if err := m.appendWithdrawnEvent(sess, owed[0]); err != nil {
+				// Still running (a new turn began): the next idle retries.
+				return
+			}
+			owed = owed[1:]
+		}
+	}
+	sess.runtime.Bus.Subscribe(func(e bus.SteersCanceled) {
+		var add []core.SteerItem
+		for _, it := range e.Incoming {
+			if it.Custom["source"] == "event" && !isTaskNotice(it.Custom) {
+				add = append(add, it)
+			}
+		}
+		if len(add) == 0 {
+			return
+		}
+		mu.Lock()
+		owed = append(owed, add...)
+		mu.Unlock()
+		flush()
+	})
+	sess.runtime.Bus.Subscribe(func(e bus.StateChanged) {
+		if e.State == string(bus.StateIdle) {
+			flush()
+		}
+	})
+}
+
+// appendWithdrawnEvent appends one withdrawn event the way an event that
+// arrives with autorun off is appended (see injectEvent).
+func (m *Manager) appendWithdrawnEvent(sess *ManagedSession, it core.SteerItem) error {
+	custom := make(map[string]any, len(it.Custom))
+	for k, v := range it.Custom {
+		custom[k] = v
+	}
+	delete(custom, "steer")
+	custom["autorun"] = false
+	msg := core.AgentMessage{Message: core.NewUserMessage(it.Text), Custom: custom}
+	if it.Content != nil {
+		msg.Message = core.NewUserMessageWithContent(it.Content)
+	}
+	msg.MsgID = it.MsgID
+	msg.EnsureMsgID()
+	if err := sess.runtime.Bus.Execute(bus.AppendToConversation{SessionID: sess.ID, Message: msg}); err != nil {
+		return err
+	}
+	sess.runtime.Bus.Publish(bus.CommandExecuted{
+		SessionID: sess.ID,
+		Command:   "event",
+		Messages:  sess.runtime.Context().Agent.Messages(),
+	})
+	return nil
 }
 
 func eventCustom(ev events.Event, autorun, steer bool) map[string]any {

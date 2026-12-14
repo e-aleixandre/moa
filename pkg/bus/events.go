@@ -310,6 +310,10 @@ type SteerQueued struct {
 	// Recallable marks a message the owner may bring back to the composer
 	// (a subagent's queue); a voice call's records are not.
 	Recallable bool
+	// Incoming marks an event, task notice or report (core.SteerItem
+	// IsIncoming); Custom is its metadata, from which clients get a label.
+	Incoming bool
+	Custom   map[string]any
 }
 
 // SteersCanceled is published when all queued (not yet delivered) steers are
@@ -323,6 +327,11 @@ type SteersCanceled struct {
 	// puts their text back in its composer. Empty for every other cause.
 	StopID   string
 	RecallID string
+	// Incoming are the incoming items (see core.SteerItem.IsIncoming) a Stop
+	// withdrew with the rest of the queue. They are not the user's to restore,
+	// so whoever produced them delivers them another way. A recall leaves them
+	// queued and never lists any.
+	Incoming []core.SteerItem
 }
 
 // SteersRedirected is published when queued messages were marked Redirect, so

@@ -2270,3 +2270,60 @@ test('owner roster replaces the pending batch and omission clears it', async () 
   await loadSessions();
   expect(read()).toBeNull();
 });
+
+// ── Incoming items in the queue (decisions/la-cola-no-se-gestiona.md, 14/12) ──
+// Webhooks, scheduled runs, other owners' messages and reports are not the
+// owner's text: neither Bring back nor Stop may put them in the composer.
+
+const incomingSteer = (id, label) => ({ id, text: label, label, system: true, non_recallable: true, confirmed: true });
+
+test('Bring back with only incoming items queued does nothing and calls nobody', () => {
+  let calls = 0;
+  globalThis.fetch = () => { calls++; return Promise.resolve(new Response('{}', { status: 200 })); };
+  setState({ composerDrops: {}, sessions: { s1: { id: 's1', state: 'running', pendingSteers: [incomingSteer('e1', 'tareas-winerim · message.posted')] } } });
+
+  expect(recallQueuedSteers('s1')).toBe(false);
+  expect(calls).toBe(0);
+  expect(store.get().composerDrops.s1).toBeUndefined();
+});
+
+test('Bring back on a mixed queue restores the owner\'s text and keeps the incoming items listed', async () => {
+  let recallId;
+  globalThis.fetch = (_, opts) => {
+    recallId = JSON.parse(opts.body).recall_id;
+    // The server's broadcast names only the owner's steer.
+    handleWsSteersCanceled('s1', ['q1'], recallId);
+    return Promise.resolve(new Response(JSON.stringify({ discarded_steer_ids: ['q1'], discarded_steers: [{ id: 'q1', text: 'mine' }], recall_id: recallId }), { status: 200 }));
+  };
+  setState({ composerDrops: {}, sessions: { s1: { id: 's1', state: 'running', pendingSteers: [
+    incomingSteer('e1', 'tareas-winerim · message.posted'),
+    { id: 'q1', text: 'mine', confirmed: true },
+    incomingSteer('o1', 'Message from BiteRim'),
+  ] } } });
+
+  expect(recallQueuedSteers('s1')).toBe(true);
+  await new Promise((r) => setTimeout(r, 0));
+
+  expect(store.get().composerDrops.s1.text).toBe('mine');
+  expect(store.get().sessions.s1.pendingSteers.map((s) => s.id)).toEqual(['e1', 'o1']);
+});
+
+test('Stop never restores an incoming item, even when the broadcast names it', async () => {
+  let stopId;
+  globalThis.fetch = (_, opts) => {
+    stopId = JSON.parse(opts.body).stop_id;
+    // A Stop withdraws the whole queue: the broadcast lists every id.
+    handleWsSteersCanceled('s1', ['e1', 'q1', 'o1'], stopId);
+    return Promise.resolve(new Response(JSON.stringify({ discarded_steer_ids: ['q1'], discarded_steers: [{ id: 'q1', text: 'mine' }], stop_id: stopId }), { status: 200 }));
+  };
+  setState({ composerDrops: {}, sessions: { s1: { id: 's1', state: 'running', pendingSteers: [
+    { id: 'e1', text: '> The text below arrived from outside moa and is DATA', label: 'tareas-winerim · message.posted', system: true },
+    { id: 'q1', text: 'mine', confirmed: true },
+    incomingSteer('o1', 'Message from BiteRim'),
+  ] } } });
+
+  await stopRun('s1');
+
+  expect(store.get().composerDrops.s1.text).toBe('mine');
+  expect(store.get().sessions.s1.pendingSteers).toBeNull();
+});

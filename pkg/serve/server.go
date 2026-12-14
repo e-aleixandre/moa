@@ -1498,10 +1498,10 @@ func handleCancelAndRecall(mgr *Manager) http.HandlerFunc {
 		default:
 			ids := make([]string, 0, len(discarded))
 			for _, steer := range discarded {
-				// A task notice is not the owner's text: it is kept in the
-				// transcript instead, so it must not come back to the composer.
-				// Neither is a voice call's record.
-				if _, voice := voiceQueuedText(steer.Custom); isAdmissionReceipt(steer.Custom) || voice || steer.Custom["source"] == core.SourceReaction {
+				// A task notice or an event is not the owner's text: it is
+				// kept in the transcript instead, so it must not come back to
+				// the composer. Neither is a voice call's record.
+				if !returnsToComposer(steer) {
 					continue
 				}
 				ids = append(ids, steer.ID)
@@ -1619,7 +1619,7 @@ func readSteerOperation(w http.ResponseWriter, r *http.Request) (steerOperation,
 func recallableSteers(discarded []core.SteerItem) []PendingSteerData {
 	steers := make([]PendingSteerData, 0, len(discarded))
 	for _, steer := range discarded {
-		if _, voice := voiceQueuedText(steer.Custom); steer.Internal || isAdmissionReceipt(steer.Custom) || voice || steer.Custom["source"] == core.SourceReaction {
+		if steer.Internal || !returnsToComposer(steer) {
 			continue
 		}
 		steers = append(steers, PendingSteerData{
@@ -1631,6 +1631,53 @@ func recallableSteers(discarded []core.SteerItem) []PendingSteerData {
 		})
 	}
 	return steers
+}
+
+// returnsToComposer reports whether a withdrawn steer is text the owner may
+// get back in the composer. Incoming items (events, task notices, reports),
+// question answers, voice records and reactions never are.
+func returnsToComposer(steer core.SteerItem) bool {
+	_, voice := voiceQueuedText(steer.Custom)
+	return !steer.IsIncoming() && !isAdmissionReceipt(steer.Custom) && !voice && steer.Custom["source"] != core.SourceReaction
+}
+
+// incomingLabel names an incoming queued item in a few words for the queue
+// marker: "tareas-winerim · message.posted", "Message from BiteRim",
+// "Scheduled task #4773", "Report". Never the prompt the agent reads.
+func incomingLabel(custom map[string]any) string {
+	str := func(key string) string {
+		v, _ := custom[key].(string)
+		return oneLineTitle(sanitizeEventHeader(v))
+	}
+	label := ""
+	switch {
+	case custom["source"] == reportSource:
+		label = "Report"
+		n, _ := custom["count"].(int)
+		if f, ok := custom["count"].(float64); ok {
+			n = int(f)
+		}
+		if n > 1 {
+			label = fmt.Sprintf("%d reports", n)
+		}
+	case isTaskNotice(custom):
+		label = str("title")
+	default:
+		name, title := str("source_name"), str("title")
+		switch {
+		case name != "" && title != "":
+			label = name + " · " + title
+		default:
+			label = name + title
+		}
+	}
+	if label == "" {
+		label = "Incoming"
+	}
+	if r := []rune(label); len(r) > 120 {
+		label = string(r[:119]) + "…"
+	}
+	return label
 }
 
 func handleCancelSubagent(mgr *Manager) http.HandlerFunc {
