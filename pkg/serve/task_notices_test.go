@@ -661,16 +661,17 @@ func TestNoticeSteerDiscardedByStopSurvivesUnwindFirst(t *testing.T) {
 	assertAppendedWithoutTurn(t, mgr, prov, sess, rec.ID, calls)
 }
 
-// Recalling the queue while the run goes on: the notice is not returned to
-// the composer and is appended once the run ends, without another turn.
-func TestNoticeSteerDiscardedByRecallIsAppendedAfterTheRun(t *testing.T) {
+// A recall is the owner taking back what he wrote: the notice is not his, so
+// it stays queued and the run reads it (decisions/la-cola-no-se-gestiona.md,
+// 14/12). It never comes back to the composer.
+func TestNoticeSteerSurvivesRecallAndTheRunReadsIt(t *testing.T) {
 	prov := newMockProvider(delayedResponseHandler(time.Second, "slow"))
 	srv, mgr := newNoticeTestServer(t, prov)
 	sess, err := mgr.CreateSession(CreateOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, _ := startAndSteerNotice(t, srv, mgr, sess)
+	rec, n := startAndSteerNotice(t, srv, mgr, sess)
 
 	req, _ := http.NewRequest("POST", srv.URL+"/api/sessions/"+sess.ID+"/steers/cancel", nil)
 	req.Header.Set("X-Moa-Request", "1")
@@ -686,8 +687,17 @@ func TestNoticeSteerDiscardedByRecallIsAppendedAfterTheRun(t *testing.T) {
 	if len(out.IDs) != 0 || len(out.Steers) != 0 {
 		t.Fatalf("recall returned the notice to the composer: %+v", out)
 	}
+	if !noticeQueued(sess, n) {
+		t.Fatal("recall withdrew the notice from the queue")
+	}
+	delivered := waitNoticeState(t, mgr, rec.ID, tasks.NoticeDelivered)
 	pollUntil(t, 5*time.Second, "run end", func() bool { return sessState(sess) == StateIdle })
-	assertAppendedWithoutTurn(t, mgr, prov, sess, rec.ID, 1)
+	if msgs := noticeMessages(sess.History(), delivered.ID); len(msgs) != 1 {
+		t.Fatalf("notice in history %d times, want once", len(msgs))
+	}
+	if !hasAssistantAfter(sess.History(), delivered.ID) {
+		t.Fatal("the run did not read the notice")
+	}
 }
 
 func setNoticeRow(t *testing.T, path, id, state, deliver string) {
