@@ -11,7 +11,7 @@ import {
 } from "../../data/voice-call-session.js";
 import { VoiceCallBar } from "../../components/VoiceCall/VoiceCall.jsx";
 import { ComposerAurora } from "./ComposerAurora.jsx";
-import { DictationStrip, LiveDraft, prepareDictationMeter } from "./DictationStrip.jsx";
+import { DictationStrip, prepareDictationMeter } from "./DictationStrip.jsx";
 import { useStore } from "../../hooks/useStore.js";
 import {
   sendMessage, stopRun, execCommand, execShell, newSteerId,
@@ -230,7 +230,6 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   // --- Slash command + @-mention suggestion state ---
   const [goalFlags, setGoalFlags] = useState([]);
   const [canTranscribe, setCanTranscribe] = useState(false);
-  const [canTranscribeLive, setCanTranscribeLive] = useState(false);
   const [cmdSuggestions, setCmdSuggestions] = useState(null); // null = hidden
   const [cmdCursor, setCmdCursor] = useState(0);
   // The @ menu: { owners, sessions, files } — each group arrives on its own —
@@ -276,7 +275,6 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
         if (!live) return;
         setGoalFlags(Array.isArray(caps.goal_flags) ? caps.goal_flags : []);
         setCanTranscribe(!!caps.transcribe);
-        setCanTranscribeLive(!!caps.transcribe_live);
       })
       .catch(() => {});
     return () => { live = false; };
@@ -982,12 +980,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     dispatchContentSendActivation(sendButtonEvent.keyActivate());
   }, [dispatchContentSendActivation]);
   // --- Voice / push-to-talk ---
-  // The draft and caret when recording began. The field is read-only while
-  // the live preview covers it, so the final transcript lands where the
-  // preview was shown, replacing it whole.
+  // The draft and caret when recording began, for the message ↑ sends.
   const voiceAnchorRef = useRef(null);
-  // The words heard so far (live preview), null when there is nothing to show.
-  const [livePreview, setLivePreview] = useState(null);
   // Voice messages on their way, per session: the server is transcribing and
   // sending them.
   const [voiceSending, setVoiceSending] = useState({});
@@ -1000,12 +994,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   const insertAtCursor = useCallback((text) => {
     const el = textareaRef.current;
     if (!el) return;
-    const anchor = voiceAnchorRef.current;
     voiceAnchorRef.current = null;
-    setLivePreview(null);
-    const held = anchor && anchor.value === el.value;
-    const start = held ? anchor.start : el.selectionStart;
-    const end = held ? anchor.end : el.selectionEnd;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
     const before = el.value.substring(0, start);
     const after = el.value.substring(end);
     const sep = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
@@ -1023,11 +1014,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     voiceAnchorRef.current = el
       ? { value: el.value, start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length }
       : null;
-    setLivePreview(null);
   }, []);
 
   const onVoiceError = useCallback((msg) => {
-    setLivePreview(null);
     addToast({ title: 'Voice input', detail: msg, type: 'error' });
   }, []);
 
@@ -1048,7 +1037,6 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     const sid = sessionId;
     const anchor = voiceAnchorRef.current;
     voiceAnchorRef.current = null;
-    setLivePreview(null);
     if (!el || !sid || steer) return;
     const value = el.value;
     const held = anchor && anchor.value === value;
@@ -1122,9 +1110,6 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     onError: onVoiceError,
     onRecordingStart: captureVoiceFocus,
     prepareMeter: prepareDictationMeter,
-    // Live text only where repeated transcriptions are free (the plan).
-    preview: canTranscribeLive,
-    onPreview: setLivePreview,
     onAudio: sendVoiceAudio,
   });
 
@@ -1137,13 +1122,11 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
 
   const handleVoiceCancel = useCallback(() => {
     voiceAnchorRef.current = null;
-    setLivePreview(null);
     cancelVoice();
   }, [cancelVoice]);
 
   const transcribing = uploading || finishing;
   const voicePending = !!voiceSending[sessionId];
-  const showLive = livePreview != null && (recording || transcribing);
 
   // Voice is usable only when the backend can transcribe AND the browser has a
   // MediaRecorder + mic (needs a secure context). Nothing else gates it: a
@@ -1613,7 +1596,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
           ))}
         </div>
       )}
-      <div class={`zl-composer-field${showLive ? " is-live" : ""}`}>
+      <div class="zl-composer-field">
         <MentionMirror text={mirrorText} mentions={draftMentions} mirrorRef={mirrorRef} />
       <textarea
         ref={textareaRef}
@@ -1629,10 +1612,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
         onPaste={handlePaste}
         onFocus={onFocusChange ? () => onFocusChange(true) : undefined}
         onBlur={onFocusChange ? () => onFocusChange(false) : undefined}
-        readOnly={contentSendPending || showLive}
+        readOnly={contentSendPending}
         onScroll={() => syncMirrorGeometry(textareaRef.current, mirrorRef.current)}
       />
-      {showLive && <LiveDraft anchor={voiceAnchorRef.current} text={livePreview} />}
       </div>
       {canRedirectSend && hasText && (
         <span class="steer-hint" aria-hidden="true">{`⏎ queue · ${REDIRECT_KEY} redirect now`}</span>

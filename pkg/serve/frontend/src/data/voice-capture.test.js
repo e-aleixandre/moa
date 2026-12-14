@@ -250,141 +250,44 @@ test('meter failure cannot prevent capture and a competing mic never prepares a 
   first.cancel();
 });
 
-// --- Live preview and send-now ---------------------------------------------
-
-function fakeTimers() {
-  const pending = new Map();
-  let next = 0;
-  return {
-    pending,
-    setTimeout: (fn, ms) => { const id = ++next; pending.set(id, { fn, ms }); return id; },
-    clearTimeout: (id) => { pending.delete(id); },
-    fire() {
-      const [[id, timer]] = pending;
-      pending.delete(id);
-      timer.fn();
-      return timer.ms;
-    },
-  };
-}
+// --- Send-now ---------------------------------------------------------------
 
 class RecordingFormData {
   static entries = [];
   append(name, value, filename) { RecordingFormData.entries.push({ name, value, filename }); }
 }
 
-async function recordingWithPreview(overrides = {}) {
-  const { VoiceCaptureController, PREVIEW_INTERVAL_MS } = await freshModule();
+async function recording(overrides = {}) {
+  const { VoiceCaptureController } = await freshModule();
   RecordingFormData.entries = [];
-  const timers = fakeTimers();
-  const events = { previews: [], transcripts: [], errors: [], audio: [], completes: 0 };
+  const events = { transcripts: [], errors: [], audio: [], completes: 0 };
   let clock = 0;
   const controller = new VoiceCaptureController(controllerOptions({
     getUserMedia: async () => stream(),
     FormData: RecordingFormData,
     now: () => clock,
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    onPreview: (text) => events.previews.push(text),
     onTranscript: (text) => events.transcripts.push(text),
     onError: (message) => events.errors.push(message),
     onAudio: (audio) => events.audio.push(audio),
     onComplete: () => { events.completes++; },
     ...overrides,
   }));
-  controller.start(undefined, { preview: true });
+  controller.start();
   await Promise.resolve();
   await Promise.resolve();
   const recorder = FakeRecorder.instances.at(-1);
-  return { controller, recorder, timers, events, PREVIEW_INTERVAL_MS, tick: (ms) => { clock += ms; } };
+  return { controller, recorder, events, tick: (ms) => { clock += ms; } };
 }
-
-test('the live preview sends the accumulated audio as one blob, one request at a time', async () => {
-  const requests = [];
-  const { controller, recorder, timers, events, PREVIEW_INTERVAL_MS, tick } = await recordingWithPreview({
-    fetch: (url, init) => { const d = deferred(); requests.push({ url, init, d }); return d.promise; },
-  });
-  expect(timers.pending.size).toBe(1);
-  recorder.data(300);
-  recorder.data(300);
-  tick(PREVIEW_INTERVAL_MS);
-  expect(timers.fire()).toBe(PREVIEW_INTERVAL_MS);
-  expect(requests).toHaveLength(1);
-  expect(requests[0].url).toBe('/api/transcribe');
-  expect(RecordingFormData.entries[0].value.size).toBe(600);
-  expect(RecordingFormData.entries[0].filename).toBe('recording.webm');
-  // In flight: no second tick is armed, so there is never a second request.
-  expect(timers.pending.size).toBe(0);
-  requests[0].d.resolve({ ok: true, status: 200, json: async () => ({ text: ' hola qué ' }) });
-  await new Promise((r) => setTimeout(r, 0));
-  expect(events.previews).toEqual(['hola qué']);
-  expect(timers.pending.size).toBe(1);
-
-  recorder.data(300);
-  timers.fire();
-  expect(requests).toHaveLength(2);
-  expect(RecordingFormData.entries.at(-1).value.size).toBe(900);
-  controller.cancel();
-  expect(requests[1].init.signal.aborted).toBe(true);
-  expect(timers.pending.size).toBe(0);
-});
-
-test('a failed preview is silent and keeps recording; a 429 backs off', async () => {
-  let answer = () => Promise.reject(new Error('offline'));
-  const { controller, recorder, timers, events, PREVIEW_INTERVAL_MS, tick } = await recordingWithPreview({
-    fetch: () => answer(),
-  });
-  recorder.data(300);
-  tick(PREVIEW_INTERVAL_MS);
-  timers.fire();
-  await new Promise((r) => setTimeout(r, 0));
-  expect(events.errors).toEqual([]);
-  expect([...timers.pending.values()][0].ms).toBe(PREVIEW_INTERVAL_MS);
-
-  answer = async () => ({ ok: false, status: 429, json: async () => ({}) });
-  timers.fire();
-  await new Promise((r) => setTimeout(r, 0));
-  expect([...timers.pending.values()][0].ms).toBe(PREVIEW_INTERVAL_MS * 2);
-  expect(events.errors).toEqual([]);
-  expect(events.previews).toEqual([]);
-  expect(controller.currentStream()).not.toBeNull();
-  controller.cancel();
-});
-
-test('stopping aborts the preview in flight and the whole recording replaces it', async () => {
-  const requests = [];
-  const { controller, recorder, timers, events, PREVIEW_INTERVAL_MS, tick } = await recordingWithPreview({
-    fetch: (url, init) => { const d = deferred(); requests.push({ init, d }); return d.promise; },
-  });
-  recorder.data(300);
-  tick(PREVIEW_INTERVAL_MS);
-  timers.fire();
-  recorder.data(300);
-  controller.stop();
-  expect(requests[0].init.signal.aborted).toBe(true);
-  expect(timers.pending.size).toBe(0);
-  const stopping = recorder.stopped();
-  await Promise.resolve();
-  // The aborted preview resolving late shows nothing.
-  requests[0].d.resolve({ ok: true, status: 200, json: async () => ({ text: 'stale' }) });
-  expect(requests).toHaveLength(2);
-  expect(RecordingFormData.entries.at(-1).value.size).toBe(600);
-  requests[1].d.resolve({ ok: true, status: 200, json: async () => ({ text: 'final text' }) });
-  await stopping;
-  expect(events.previews).toEqual([]);
-  expect(events.transcripts).toEqual(['final text']);
-});
 
 test('send-now hands the whole recording over instead of transcribing it here', async () => {
   let fetches = 0;
-  const { controller, recorder, timers, events, tick } = await recordingWithPreview({
+  const { controller, recorder, events, tick } = await recording({
     fetch: async () => { fetches++; return { ok: true, status: 200, json: async () => ({ text: 'x' }) }; },
   });
   recorder.data(300);
   recorder.data(300);
   tick(500);
   controller.stop({ send: true });
-  expect(timers.pending.size).toBe(0);
   await recorder.stopped();
   expect(fetches).toBe(0);
   expect(events.audio).toHaveLength(1);
@@ -394,39 +297,14 @@ test('send-now hands the whole recording over instead of transcribing it here', 
   expect(events.completes).toBe(1);
 });
 
-test('a recorder that stops by itself ends the preview and still transcribes what it heard', async () => {
-  const requests = [];
-  const { recorder, timers, events, PREVIEW_INTERVAL_MS, tick } = await recordingWithPreview({
-    fetch: (url, init) => { const d = deferred(); requests.push({ init, d }); return d.promise; },
+test('a plain stop still transcribes the whole recording here', async () => {
+  const { controller, recorder, events, tick } = await recording({
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ text: 'final text' }) }),
   });
   recorder.data(300);
-  tick(PREVIEW_INTERVAL_MS);
-  timers.fire();
-  recorder.state = 'inactive';
-  const stopping = recorder.stopped();
-  expect(requests[0].init.signal.aborted).toBe(true);
-  expect(timers.pending.size).toBe(0);
-  await Promise.resolve();
-  requests[1].d.resolve({ ok: true, status: 200, json: async () => ({ text: 'interrupted' }) });
-  await stopping;
-  expect(events.transcripts).toEqual(['interrupted']);
-});
-
-test('dispose clears the preview timer; without the option nothing previews', async () => {
-  const { controller, timers } = await recordingWithPreview();
-  expect(timers.pending.size).toBe(1);
-  controller.dispose();
-  expect(timers.pending.size).toBe(0);
-
-  const { VoiceCaptureController } = await freshModule();
-  const plain = fakeTimers();
-  const quiet = new VoiceCaptureController(controllerOptions({
-    getUserMedia: async () => stream(), setTimeout: plain.setTimeout, clearTimeout: plain.clearTimeout,
-    onPreview: () => { throw new Error('no preview expected'); },
-  }));
-  quiet.start();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(plain.pending.size).toBe(0);
-  quiet.cancel();
+  tick(500);
+  controller.stop();
+  await recorder.stopped();
+  expect(events.audio).toEqual([]);
+  expect(events.transcripts).toEqual(['final text']);
 });

@@ -14,6 +14,6 @@ test("the composer field wrapper has its own class, not SessionPanel's .zl-field
   const css = read("Composer.css");
   expect(jsx).not.toMatch(/class="zl-field"/);
   expect(css).not.toMatch(/\.zl-field\b(?!-)/);
-  expect(jsx).toContain('class={`zl-composer-field${');
+  expect(jsx).toContain('class="zl-composer-field"');
   expect(css).toContain(".zl-composer-field {");
 });

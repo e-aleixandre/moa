@@ -2,18 +2,6 @@ import { claimWakeLock } from './wake-lock.js';
 
 export const MIN_RECORDING_MS = 400;
 export const MIN_BLOB_BYTES = 256;
-// Live preview: while recording, the audio so far is transcribed every few
-// seconds, one request at a time, so the words show up as they are spoken.
-// The final transcription always uses the whole recording and replaces it.
-export const PREVIEW_INTERVAL_MS = 4000;
-// Under this much audio there is nothing worth showing yet.
-export const PREVIEW_MIN_MS = 1500;
-// Each preview re-sends the whole recording; past this a long dictation
-// stops previewing rather than uploading ever larger blobs.
-export const PREVIEW_MAX_MS = 180000;
-// A 429 doubles the wait, up to this.
-export const PREVIEW_MAX_BACKOFF_MS = 16000;
-
 let microphoneLease = null;
 let microphoneGeneration = 0;
 
@@ -97,8 +85,6 @@ export class VoiceCaptureController {
     this.now = options.now || Date.now;
     this.isAppleWebKit = options.isAppleWebKit ?? defaultAppleWebKit();
     this.claimWakeLock = options.claimWakeLock || claimWakeLock;
-    this.setTimeout = options.setTimeout || ((fn, ms) => globalThis.setTimeout(fn, ms));
-    this.clearTimeout = options.clearTimeout || ((id) => globalThis.clearTimeout(id));
     this.callbacks = {};
     this.setCallbacks(options);
     this.attempt = null;
@@ -106,8 +92,8 @@ export class VoiceCaptureController {
     this.disposed = false;
   }
 
-  setCallbacks({ onState, onTranscript, onError, onComplete, onPreview, onAudio } = {}) {
-    this.callbacks = { onState, onTranscript, onError, onComplete, onPreview, onAudio };
+  setCallbacks({ onState, onTranscript, onError, onComplete, onAudio } = {}) {
+    this.callbacks = { onState, onTranscript, onError, onComplete, onAudio };
   }
 
   isCurrent(attempt) {
@@ -142,80 +128,6 @@ export class VoiceCaptureController {
     }
   }
 
-  // Ends the live preview of an attempt: no further ticks, and a preview in
-  // flight is aborted so it can neither land late nor hold an upload slot the
-  // final transcription needs.
-  stopPreview(attempt) {
-    if (attempt.previewTimer != null) {
-      this.clearTimeout(attempt.previewTimer);
-      attempt.previewTimer = null;
-    }
-    attempt.previewUpload?.abort();
-    attempt.previewUpload = null;
-    attempt.preview = false;
-  }
-
-  schedulePreview(attempt, delay) {
-    if (!attempt.preview) return;
-    attempt.previewTimer = this.setTimeout(() => {
-      attempt.previewTimer = null;
-      this.runPreview(attempt);
-    }, delay);
-  }
-
-  // One preview: the chunks so far as one Blob. The first chunk carries the
-  // container header, so the accumulated Blob is a valid file in every
-  // browser (a lone later chunk is not, notably in iOS Safari). Every failure
-  // is silent: the recording, and the final transcription, are what count.
-  async runPreview(attempt) {
-    if (!this.isCurrent(attempt) || attempt.phase !== 'recording' || !attempt.preview) return;
-    const elapsed = this.now() - attempt.startedAt;
-    if (elapsed > PREVIEW_MAX_MS) {
-      this.stopPreview(attempt);
-      return;
-    }
-    const type = this.blobType(attempt);
-    const blob = attempt.chunks.length > 0 && elapsed >= PREVIEW_MIN_MS
-      ? new this.Blob(attempt.chunks.slice(), type ? { type } : {})
-      : null;
-    const extension = blob && extForType(type || blob.type);
-    if (!blob || blob.size < MIN_BLOB_BYTES || !extension) {
-      this.schedulePreview(attempt, PREVIEW_INTERVAL_MS);
-      return;
-    }
-    const upload = new AbortController();
-    attempt.previewUpload = upload;
-    const startedAt = this.now();
-    let delay = PREVIEW_INTERVAL_MS;
-    try {
-      const form = new this.FormData();
-      form.append('audio', blob, `recording.${extension}`);
-      const response = await this.fetch('/api/transcribe', {
-        method: 'POST', headers: { 'X-Moa-Request': '1' }, body: form, signal: upload.signal,
-      });
-      if (response.status === 429) {
-        attempt.previewBackoff = Math.min(PREVIEW_MAX_BACKOFF_MS, (attempt.previewBackoff || PREVIEW_INTERVAL_MS) * 2);
-        delay = attempt.previewBackoff;
-      } else if (response.ok) {
-        attempt.previewBackoff = 0;
-        const data = await response.json();
-        const text = (data?.text || '').trim();
-        if (text && attempt.previewUpload === upload && this.isCurrent(attempt) && attempt.phase === 'recording') {
-          this.callbacks.onPreview?.(text);
-        }
-      }
-    } catch { /* silent: aborted, offline or too short */ }
-    if (attempt.previewUpload !== upload) return;
-    attempt.previewUpload = null;
-    this.schedulePreview(attempt, Math.max(0, delay - (this.now() - startedAt)));
-  }
-
-  blobType(attempt, requestedMime = '') {
-    const chunkType = attempt.chunks.find((chunk) => isUsableMime(chunk.type))?.type || '';
-    const reportedType = isUsableMime(attempt.recorder?.mimeType) ? attempt.recorder.mimeType : '';
-    return chunkType || reportedType || (isUsableMime(requestedMime) ? requestedMime : '');
-  }
-
   releaseWakeClaim(attempt) {
     if (attempt.wakeClaim) {
       attempt.wakeClaim();
@@ -223,9 +135,7 @@ export class VoiceCaptureController {
     }
   }
 
-  // start(prepareMeter, { preview }) — preview asks for live text through
-  // onPreview while recording.
-  start(prepareMeter, { preview = false } = {}) {
+  start(prepareMeter) {
     if (this.disposed || this.attempt || !this.MediaRecorder || !this.getUserMedia) return;
     const attempt = {
       id: ++this.nextAttempt,
@@ -239,10 +149,6 @@ export class VoiceCaptureController {
       phase: 'opening',
       // 'insert' transcribes into the composer; 'send' hands the audio over.
       mode: 'insert',
-      preview: !!preview && !!this.callbacks.onPreview,
-      previewTimer: null,
-      previewUpload: null,
-      previewBackoff: 0,
     };
     if (!attempt.lease) {
       this.callbacks.onError?.('Microphone is already in use by another recording.');
@@ -303,7 +209,6 @@ export class VoiceCaptureController {
     recorder.onerror = (event) => {
       if (!this.isCurrent(attempt)) return;
       attempt.discard = true;
-      this.stopPreview(attempt);
       this.releaseMeter(attempt);
       this.releaseWakeClaim(attempt);
       this.notifyState(attempt, { recording: false, transcribing: false });
@@ -329,7 +234,6 @@ export class VoiceCaptureController {
     attempt.wakeClaim = this.claimWakeLock();
     attempt.phase = 'recording';
     this.notifyState(attempt, { recording: true, transcribing: false });
-    this.schedulePreview(attempt, PREVIEW_INTERVAL_MS);
   }
 
   // The live microphone while a recording runs, for a level meter that reads
@@ -351,7 +255,6 @@ export class VoiceCaptureController {
     const attempt = this.attempt;
     if (!attempt) return;
     attempt.discard = true;
-    this.stopPreview(attempt);
     this.notifyState(attempt, { recording: false, transcribing: false });
     this.complete(attempt);
     attempt.upload?.abort();
@@ -368,7 +271,6 @@ export class VoiceCaptureController {
     const attempt = this.attempt;
     if (!attempt) return;
     if (send) attempt.mode = 'send';
-    this.stopPreview(attempt);
     attempt.phase = attempt.recorder ? 'stopping' : 'cancelled';
     this.releaseMeter(attempt);
     this.releaseWakeClaim(attempt);
@@ -385,9 +287,6 @@ export class VoiceCaptureController {
 
   async stopped(attempt, requestedMime) {
     if (!this.isCurrent(attempt)) return;
-    // The recorder may stop on its own (an audio interruption): previews end
-    // with it, and what was recorded is transcribed as usual.
-    this.stopPreview(attempt);
     stopTracks(attempt.stream);
     this.releaseWakeClaim(attempt);
     this.releaseLease(attempt);
@@ -399,7 +298,9 @@ export class VoiceCaptureController {
       return;
     }
 
-    const effectiveType = this.blobType(attempt, requestedMime);
+    const chunkType = attempt.chunks.find((chunk) => isUsableMime(chunk.type))?.type || '';
+    const reportedType = isUsableMime(attempt.recorder.mimeType) ? attempt.recorder.mimeType : '';
+    const effectiveType = chunkType || reportedType || (isUsableMime(requestedMime) ? requestedMime : '');
     const blob = new this.Blob(attempt.chunks, effectiveType ? { type: effectiveType } : {});
     if (blob.size < MIN_BLOB_BYTES) {
       this.reportError(attempt, 'No audio captured. Make sure the mic isn\'t in use by another app, then try again.');

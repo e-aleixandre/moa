@@ -124,37 +124,6 @@
   width: 100%;
   box-sizing: border-box;
 }
-/* Dictating with a live preview: the field shows the draft plus the words
-   heard so far (LiveDraft), in flow so it grows like the textarea would. The
-   textarea keeps its value and caret underneath, invisible. */
-.zl-composer-field.is-live > .zl-ta:not(.zl-ta-mirror):not(.zl-ta-live) {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-.zl-composer-field.is-live > .zl-ta-mirror { visibility: hidden; }
-.zl-ta.zl-ta-live {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.zl-live-text { color: var(--zl-t3); }
-.zl-live-caret {
-  display: inline-block;
-  width: 2px;
-  height: 1.05em;
-  margin-left: 1px;
-  vertical-align: -.17em;
-  border-radius: 1px;
-  background: var(--zl-peach);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .zl-live-caret { animation: zl-live-caret 1s step-end infinite; }
-}
-@keyframes zl-live-caret { 50% { opacity: 0; } }
 .zl-ta.zl-ta-mirror {
   position: absolute;
   top: 0;

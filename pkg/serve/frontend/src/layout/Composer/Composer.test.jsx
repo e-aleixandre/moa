@@ -108,7 +108,7 @@ mock.module("../../data/session-actions.js", () => ({
 }));
 
 const { Composer, keepCommandSuggestionVisible } = await import("./Composer.jsx");
-const { DictationStrip, LiveDraft } = await import("./DictationStrip.jsx");
+const { DictationStrip } = await import("./DictationStrip.jsx");
 const { MicButton } = await import("../../components/MicButton/MicButton.jsx");
 const { ComposerAurora } = await import("./ComposerAurora.jsx");
 // The real store: the recall reads pendingSteers from it, so seeding it is
@@ -1271,7 +1271,6 @@ function dictating({ steer = null, value = "Contexto: PR 482.", caret = value.le
     return {
       nodes,
       strip: nodes.find(n => n.type === DictationStrip)?.props,
-      live: nodes.find(n => n.type === LiveDraft)?.props,
       field: nodes.find(n => typeof n.props?.class === "string" && n.props.class.startsWith("zl-composer-field")),
       textarea: nodes.find(n => n.type === "textarea"),
       status: nodes.find(n => n.props?.class === "zl-dictation-status").props.children,
@@ -1395,50 +1394,3 @@ test("a steer box dictates into itself only; a /command draft turns ↑ into ✓
   }
 });
 
-test("the live preview covers the field without the old label, and the final text replaces it", () => {
-  try {
-    const { draft, render } = dictating({ overrides: { livePreview: "revisa el login" } });
-    expect(voiceOptions.preview).toBe(false);
-    render().nodes.find(n => n.type === MicButton).props.voice.handlers.onClick();
-    const live = render();
-    expect(live.live.text).toBe("revisa el login");
-    expect(live.field.props.class).toBe("zl-composer-field is-live");
-    expect(live.textarea.props.readOnly).toBe(true);
-    const src = require("node:fs").readFileSync(new URL("./Composer.jsx", import.meta.url), "utf8")
-      + require("node:fs").readFileSync(new URL("./DictationStrip.jsx", import.meta.url), "utf8");
-    expect(src).not.toMatch(/provisional<|Live ·/);
-    // The preview never enters the textarea: the final transcript lands once,
-    // after the draft that was there.
-    voiceOptions.onRecordingStart(draft);
-    voiceOptions.onTranscript("revisa el login en Safari.");
-    expect(draft.value).toBe("Contexto: PR 482. revisa el login en Safari.");
-    dispatchVoice(ev.transcribeDone());
-    stateOverrides.clear();
-    gesture = INITIAL;
-    expect(dictating({ overrides: { livePreview: "stale" } }).render().live).toBeUndefined();
-  } finally {
-    stateOverrides.clear();
-    gesture = INITIAL;
-  }
-});
-
-test("live preview is asked for only where the server says it is free", () => {
-  try {
-    dictating({ overrides: { canTranscribeLive: true } }).render();
-    expect(voiceOptions.preview).toBe(true);
-    expect(voiceOptions.onPreview).toBeFunction();
-    dictating().render();
-    expect(voiceOptions.preview).toBe(false);
-  } finally {
-    stateOverrides.clear();
-  }
-});
-
-test("LiveDraft shows the draft around the provisional words, with a cursor", () => {
-  const tree = LiveDraft({ anchor: { value: "antes después", start: 5, end: 5 }, text: "hola" });
-  const flat = tree.props.children.flat();
-  expect(flat.filter(c => typeof c === "string").join("")).toBe("antes  después");
-  expect(flat.find(c => c?.props?.class === "zl-live-text").props.children).toBe("hola");
-  expect(flat.some(c => c?.props?.class === "zl-live-caret")).toBe(true);
-  expect(tree.props["aria-hidden"]).toBe("true");
-});

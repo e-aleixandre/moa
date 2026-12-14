@@ -86,7 +86,6 @@ func runServe(args []string) {
 		apiKeyTranscriber = openai.New(apiKey)
 	}
 	transcriber := apiKeyTranscriber
-	transcribeLive := false
 	if authStore.CredentialKind("openai") == "oauth" {
 		// ResolveSnapshot refreshes through the auth store, which serialises
 		// rotation with every other user of the credential.
@@ -101,7 +100,6 @@ func runServe(args []string) {
 			return snap.Token, snap.AccountID, nil
 		})
 		transcriber = &core.FallbackTranscriber{Primary: plan, Fallback: apiKeyTranscriber}
-		transcribeLive = true
 	}
 
 	// Web Push (optional): VAPID keys + subscription store live in the moa
@@ -142,7 +140,6 @@ func runServe(args []string) {
 			return build.Provider, nil
 		},
 		Transcriber:            transcriber,
-		TranscribeLive:         transcribeLive,
 		UsagePoller:            newAnthropicUsagePoller(authStore, nil),
 		PushStore:              pushStore,
 		PushDispatcher:         pushDispatcher,

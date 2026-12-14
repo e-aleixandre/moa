@@ -496,9 +496,6 @@ is busy, so locking the phone right after tapping it loses nothing. `Esc`
 discards a recording. `⌘.` / `Alt+.` does the same as ✓; with the focus on
 the strip, `⌘↩` / `Alt+↩` does the same as ↑.
 
-When the transcription goes through the ChatGPT plan, the words appear in the
-box as you speak, dimmed until you finish; the final pass over the whole
-recording replaces them.
 Dictation also works when steering a subagent.
 
 Agent questions (`ask_user`) take dictation the same way: with the free answer

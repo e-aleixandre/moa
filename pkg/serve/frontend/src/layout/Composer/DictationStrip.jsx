@@ -58,23 +58,6 @@ export function startDictation(svg, clock, getStream, meter, env) {
   };
 }
 
-// LiveDraft — what the field shows while dictating with a live preview: the
-// draft as it was when recording began, with the words heard so far at the
-// caret, provisional (dimmed, with a cursor) until the final transcription of
-// the whole recording replaces them.
-export function LiveDraft({ anchor, text }) {
-  const value = anchor?.value || '';
-  const before = value.slice(0, anchor?.start ?? value.length);
-  const after = value.slice(anchor?.end ?? value.length);
-  const lead = before && !/\s$/.test(before) ? ' ' : '';
-  const trail = after && !/^\s/.test(after) ? ' ' : '';
-  return (
-    <div class="zl-ta zl-ta-live" aria-hidden="true" ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}>
-      {before}{lead}<span class="zl-live-text">{text}</span><i class="zl-live-caret" />{trail}{after}
-    </div>
-  );
-}
-
 // onSend, when given, adds the ↑: stop and send the recording as it is.
 export function DictationStrip({ leaving, getStream, meter, onCancel, onConfirm, onSend }) {
   const ink = useRef(null);

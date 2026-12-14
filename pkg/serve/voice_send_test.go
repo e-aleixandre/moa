@@ -354,26 +354,3 @@ func TestJoinVoiceText(t *testing.T) {
 		}
 	}
 }
-
-func TestCapabilitiesAdvertiseLiveTranscriptionOnlyForThePlan(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		mgr  *Manager
-		want bool
-	}{
-		{"plan", &Manager{transcriber: &voiceStub{}, transcribeLive: true}, true},
-		{"api key", &Manager{transcriber: &voiceStub{}}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			handleCapabilities(tc.mgr)(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
-			var caps map[string]any
-			if err := json.Unmarshal(rec.Body.Bytes(), &caps); err != nil {
-				t.Fatal(err)
-			}
-			if caps["transcribe_live"] != tc.want || caps["transcribe"] != true {
-				t.Fatalf("caps = %v, want transcribe_live %v", caps, tc.want)
-			}
-		})
-	}
-}
