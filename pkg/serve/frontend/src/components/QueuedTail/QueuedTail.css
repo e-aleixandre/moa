@@ -102,22 +102,26 @@
 }
 .queued-trace.is-command { font-family: var(--mono); }
 
-/* Incoming — what arrived for the agent on its own. A receipt, never a
-   control: no 44px target, no hover, nothing peach (peach is the owner's
-   voice). It sits above the owner's own queue, the one he can act on. */
-.queued-incoming {
-  padding: 6px 0 4px;
-  font-family: var(--mono);
-  font-size: var(--zl-fs-micro);
-  letter-spacing: 0.01em;
-  color: var(--zl-t4);
-}
-.queued-incoming-head {
-  overflow: hidden;
+/* Horizon — what arrived for the agent on its own: a count between two fading
+   rules, never a control. */
+.queued-horizon {
+  display: flex;
+  align-items: center;
+  color: var(--zl-t3);
+  font-size: 13px;
+  line-height: 20px;
+  margin: 24px auto 4px;
+  max-width: 540px;
   white-space: nowrap;
-  text-overflow: ellipsis;
-  line-height: 1.5;
-  margin-bottom: 2px;
+  font-variant-numeric: tabular-nums;
 }
-.queued-incoming + .queued-row { margin-top: 2px; }
-.queued-times { flex: none; }
+.queued-horizon span { margin: 0 .28em 0 7px; color: var(--zl-t2); font-weight: 500; }
+.queued-horizon svg { color: var(--zl-accent); }
+.queued-horizon::before, .queued-horizon::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  margin-right: 14px;
+  background: linear-gradient(90deg, transparent, var(--zl-accent-line));
+}
+.queued-horizon::after { margin: 0 0 0 14px; transform: scaleX(-1); }

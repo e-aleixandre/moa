@@ -1,5 +1,6 @@
 import { useRef } from "preact/hooks";
-import { incomingSummary, ownQueue, queueRedirectState, recallActivates } from "../../data/composer-queue.js";
+import { Layers2 } from "lucide-preact";
+import { isIncomingSteer, ownQueue, queueRedirectState, recallActivates } from "../../data/composer-queue.js";
 import { plainMessageText } from "../../data/util/mentions.js";
 import { quoteSummary } from "../../data/quotes.js";
 import "./QueuedTail.css";
@@ -36,9 +37,10 @@ import "./QueuedTail.css";
 // out of the accessibility tree and the tab order.
 //
 // What arrived for the agent on its own — webhooks, scheduled runs, other
-// owners' messages, reports — is not what the owner said: it is listed apart,
-// above, as a plain receipt with no gesture at all ("13 incoming"), by label,
-// never by the prompt the agent reads. Bring back and Redirect never touch it
+// owners' messages, reports — is not what the owner said. It is not listed at
+// all: one faint horizon line at the very end of the thread says how many
+// updates the agent reads at its next step ("3 updates for the next step"), with
+// no gesture and no payloads. Bring back and Redirect never touch it
 // (decisions/la-cola-no-se-gestiona.md, 14/12).
 export function QueuedTail({ queue, onBringBack, onRedirect }) {
   // Kept before the empty return: this component remains mounted as the queue
@@ -47,10 +49,10 @@ export function QueuedTail({ queue, onBringBack, onRedirect }) {
   const armedRedirectPointerId = useRef(null);
   const all = (queue || []).filter(Boolean);
   const items = ownQueue(all);
-  const incoming = all.length - items.length;
+  const incoming = all.filter(isIncomingSteer).length;
   if (all.length === 0) return null;
-  const incomingBlock = incoming > 0 && incomingReceipt(all, incoming);
-  if (items.length === 0) return <div class="zl-sys queued-tail">{incomingBlock}</div>;
+  const horizon = incoming > 0 && <Horizon n={incoming} />;
+  if (items.length === 0) return horizon;
   const n = items.length;
   const { redirecting, canRedirect } = queueRedirectState(items);
   // Short on purpose: "N messages queued · …" wraps to a second line at 390px,
@@ -78,8 +80,8 @@ export function QueuedTail({ queue, onBringBack, onRedirect }) {
   const disarm = (ref) => () => { ref.current = null; };
   const showRedirect = canRedirect;
   return (
+    <>
     <div class="zl-sys queued-tail">
-      {incomingBlock}
       <div class={`queued-row${showRedirect ? " has-redirect" : ""}`}>
         <button
           type="button"
@@ -138,33 +140,18 @@ export function QueuedTail({ queue, onBringBack, onRedirect }) {
         </div>
       ))}
     </div>
+    {horizon}
+    </>
   );
 }
 
-// incomingReceipt — the receipt for what arrived on its own. Not a control: no
-// button, no target, nothing to recall. Identical labels fold into one row
-// with a count, and past four rows the rest is "+N more".
-function incomingReceipt(queue, n) {
-  const { rows, more } = incomingSummary(queue);
+// Horizon — the receipt for what arrived on its own: a count, not a control.
+function Horizon({ n }) {
+  const label = `${n} update${n === 1 ? "" : "s"} for the next step`;
   return (
-    <div class="queued-incoming" role="note" aria-label={`${n} incoming — the agent reads ${n === 1 ? "it" : "them"} at its next step`}>
-      <div class="queued-incoming-head zl-data">
-        {`${n} incoming`}
-        <span class="queued-count-more"> · waiting for the next step</span>
-      </div>
-      {rows.map((r) => (
-        <div class="queued-trace is-incoming" key={r.id}>
-          <span class="queued-prefix" aria-hidden="true">↳</span>
-          <span class="queued-text">{r.label}</span>
-          {r.count > 1 && <span class="queued-times">{`×${r.count}`}</span>}
-        </div>
-      ))}
-      {more > 0 && (
-        <div class="queued-trace is-incoming is-more">
-          <span class="queued-prefix" aria-hidden="true">↳</span>
-          <span class="queued-text">{`+${more} more`}</span>
-        </div>
-      )}
+    <div class="queued-horizon" role="note" aria-label={label}>
+      <Layers2 size={15} strokeWidth={1.7} aria-hidden="true" />
+      <span>{`${n} update${n === 1 ? "" : "s"}`}</span> for the next step
     </div>
   );
 }

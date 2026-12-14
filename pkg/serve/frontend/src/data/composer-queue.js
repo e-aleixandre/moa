@@ -90,30 +90,6 @@ export function ownQueue(queue) {
   return (queue || []).filter((s) => s && !isIncomingSteer(s));
 }
 
-// incomingSummary folds the incoming items into display rows: identical
-// labels become one row with a count, in first-arrival order, and past
-// `limit` rows the rest is one "+N more" (N counts items, not rows), so
-// thirteen webhooks never take over a phone screen.
-export function incomingSummary(queue, limit = 4) {
-  const rows = [];
-  const byLabel = new Map();
-  for (const s of queue || []) {
-    if (!isIncomingSteer(s)) continue;
-    const label = s.label || s.text || "Incoming";
-    const row = byLabel.get(label);
-    if (row) row.count++;
-    else {
-      const fresh = { id: s.id, label, count: 1 };
-      byLabel.set(label, fresh);
-      rows.push(fresh);
-    }
-  }
-  if (rows.length <= limit) return { rows, more: 0 };
-  const shown = rows.slice(0, limit - 1);
-  const more = rows.slice(limit - 1).reduce((n, r) => n + r.count, 0);
-  return { rows: shown, more };
-}
-
 // canRedirectSteer says whether a queued item is one the owner said and a
 // redirect can act on. Slash-command barriers, task notices and automatic
 // notices (the server's `automatic`: events, schedules, reports) are never

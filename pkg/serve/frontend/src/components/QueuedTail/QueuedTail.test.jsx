@@ -198,26 +198,32 @@ const allText = (tree) => descendants(tree)
   .flatMap((n) => (Array.isArray(n.props?.children) ? n.props.children : [n.props?.children]))
   .filter((c) => typeof c === "string").join("\n");
 const buttons = (tree) => descendants(tree).filter((n) => n.type === "button");
-const incomingRows = (tree) => descendants(tree)
-  .filter((n) => String(n.props?.class || "").includes("is-incoming"))
-  .map((row) => descendants(row).filter((n) => n.type === "span" && n.props?.class !== "queued-prefix").map((n) => n.props.children).join(" "));
+const horizon = (tree) => descendants(tree).find((n) => n.props?.class === "queued-horizon");
 
-test("only incoming items: a receipt with no Bring back, no Redirect, no button", () => {
+test("only incoming items: one horizon, no Bring back, no Redirect, no button, no payload", () => {
   const tree = QueuedTail({ queue: [incoming("e1", "tareas-winerim · message.posted"), incoming("s1", "Scheduled task #4773")] });
   expect(buttons(tree)).toHaveLength(0);
-  expect(allText(tree)).toContain("2 incoming");
-  expect(allText(tree)).not.toContain("queued");
-  expect(incomingRows(tree)).toEqual(["tareas-winerim · message.posted", "Scheduled task #4773"]);
+  expect(horizon(tree).props["aria-label"]).toBe("2 updates for the next step");
+  const text = allText(tree);
+  expect(text).toContain("2 updates");
+  expect(text).toContain("for the next step");
+  expect(text).not.toMatch(/queued|Bring back|Redirect|Alt\+|tareas-winerim|Scheduled/);
 });
 
-test("only the owner's messages: the marker is exactly as before", () => {
+test("a single incoming item is singular", () => {
+  const tree = QueuedTail({ queue: [incoming("e1", "stripe · invoice.paid")] });
+  expect(horizon(tree).props["aria-label"]).toBe("1 update for the next step");
+  expect(allText(tree)).toContain("1 update");
+  expect(allText(tree)).not.toContain("1 updates");
+});
+
+test("only the owner's messages: the marker is exactly as before, no horizon", () => {
   const tree = QueuedTail({ queue: [{ id: "q1", text: "mine" }] });
   expect(countText(tree)).toBe("1 queued · read at the next step");
-  expect(incomingRows(tree)).toHaveLength(0);
-  expect(descendants(tree).some((n) => n.props?.class === "queued-incoming")).toBe(false);
+  expect(horizon(tree)).toBeUndefined();
 });
 
-test("mixed: the gestures count and trace only the owner's messages", () => {
+test("mixed: the gestures count and trace only the owner's messages, the horizon counts the rest", () => {
   let brought = 0;
   const tree = QueuedTail({
     queue: [incoming("e1", "tareas-winerim · message.posted"), { id: "q1", text: "mine" }, incoming("o1", "Message from BiteRim")],
@@ -226,32 +232,24 @@ test("mixed: the gestures count and trace only the owner's messages", () => {
   expect(countText(tree)).toBe("1 queued · read at the next step");
   const line = marker(tree);
   expect(line.props["aria-label"]).toBe("1 queued message — bring it back to the input");
+  expect(line.props.title).toContain("Alt+↑");
   line.props.onKeyDown({ key: "Enter", preventDefault() {} });
   expect(brought).toBe(1);
   expect(descendants(tree).some((n) => n.type === "button" && n.props.class === "queued-redirect")).toBe(true);
-  const traces = descendants(tree).filter((n) => n.props?.class === "queued-trace");
-  expect(traces).toHaveLength(1);
-  expect(incomingRows(tree)).toEqual(["tareas-winerim · message.posted", "Message from BiteRim"]);
+  expect(descendants(tree).filter((n) => n.props?.class === "queued-trace")).toHaveLength(1);
+  expect(horizon(tree).props["aria-label"]).toBe("2 updates for the next step");
+  expect(allText(tree)).not.toMatch(/tareas-winerim|BiteRim/);
+  // The horizon closes the thread: it comes after the owner's marker.
+  const kids = tree.props.children.filter(Boolean);
+  expect(kids[kids.length - 1].type).toBeDefined();
+  expect(descendants(kids[kids.length - 1]).length).toBeGreaterThan(0);
 });
 
-test("many incoming items fold: repeated labels count, past four rows '+N more'", () => {
-  const queue = [
-    ...Array.from({ length: 7 }, (_, i) => incoming(`e${i}`, "tareas-winerim · message.posted")),
-    incoming("o1", "Message from BiteRim"),
-    incoming("s1", "Scheduled task #4773"),
-    incoming("r1", "Report"),
-    incoming("e8", "stripe · invoice.paid"),
-    incoming("e9", "github · push"),
-    incoming("e10", "github · push"),
-  ];
+test("many incoming items are a single count, never a list", () => {
+  const queue = Array.from({ length: 13 }, (_, i) => incoming(`e${i}`, i % 2 ? "stripe · invoice.paid" : "github · push"));
   const tree = QueuedTail({ queue });
-  expect(allText(tree)).toContain("13 incoming");
-  expect(incomingRows(tree)).toEqual([
-    "tareas-winerim · message.posted ×7",
-    "Message from BiteRim",
-    "Scheduled task #4773",
-    "+4 more",
-  ]);
+  expect(horizon(tree).props["aria-label"]).toBe("13 updates for the next step");
+  expect(descendants(tree).filter((n) => String(n.props?.class || "").startsWith("queued-trace"))).toHaveLength(0);
 });
 
 test("an incoming item never shows the agent's prompt, even from an old payload", () => {
