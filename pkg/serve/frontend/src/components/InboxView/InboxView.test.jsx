@@ -180,6 +180,33 @@ test("sending an event to the owner posts owner_id, not a session_id", () => {
   expect(onSendOwner).toHaveBeenCalledWith(EVENT.id, "own_1");
 });
 
+const TABLERIM = { id: "own_2", name: "Tablerim", codebase_key: "tablerim", session_state: "idle" };
+
+test("an unroutable event (no project, owner_unavailable) offers every owner and posts owner_id", () => {
+  const onSendOwner = mock(() => {});
+  const card = {
+    ...CARD, sessions: [], project: "", projectLabel: "", projectName: "",
+    owner: null, owners: [OWNER, TABLERIM],
+    event: { ...EVENT, project: "", pending_reason: "owner_unavailable" },
+  };
+  const nodes = render(OPEN, { cards: [card], onSendOwner });
+  const owners = byClasses(nodes, "zi-dest", "is-owner");
+  expect(owners).toHaveLength(2);
+  expect(text(owners[1])).toContain("Tablerim");
+  owners[1].props.onClick();
+  expect(onSendOwner).toHaveBeenCalledWith(EVENT.id, "own_2");
+});
+
+test("the project owner leads and another owner can still be chosen", () => {
+  const onSendOwner = mock(() => {});
+  const card = { ...CARD, owner: OWNER, owners: [OWNER, TABLERIM] };
+  const owners = byClasses(render(OPEN, { cards: [card], onSendOwner }), "zi-dest", "is-owner");
+  expect(text(owners[0])).toContain("Project owner");
+  expect(text(owners[1])).not.toContain("Project owner");
+  owners[1].props.onClick();
+  expect(onSendOwner).toHaveBeenCalledWith(EVENT.id, "own_2");
+});
+
 test("an event with no owner offers no owner destination", () => {
   const nodes = render(OPEN);
   expect(byClasses(nodes, "zi-dest", "is-owner")).toHaveLength(0);

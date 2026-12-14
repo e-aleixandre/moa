@@ -22,14 +22,12 @@ test('the sessions door announces how many other sessions need attention', () =>
   expect(mobileSessionsDoorLabel({ urgent: 1, unseen: 1 })).toBe('Sessions; 2 other sessions need attention');
 });
 
-test('the title chip names its session and the inbox it can reach', () => {
-  // The chip keeps the one count that is otherwise invisible without opening
-  // the drawer, and drops the cross-session attention it no longer shows.
-  // It says "this session" because that is now where it GOES: the crumb opens
-  // the session dossier, as the catalogue has it, not the list of sessions.
-  expect(mobileTitleChipLabel('Build', 0)).toBe('Build — this session');
-  expect(mobileTitleChipLabel('Build', 1)).toBe('Build — this session; 1 event waiting in Events');
-  expect(mobileTitleChipLabel('Build', 3)).toBe('Build — this session; 3 events waiting in Events');
+test('the title chip names only its own session; Events live on the ☰ door', () => {
+  expect(mobileTitleChipLabel('Build')).toBe('Build — this session');
+  expect(mobileTitleChipLabel('Build', 3)).toBe('Build — this session');
+  expect(mobileSessionsDoorLabel({}, 2)).toBe('Sessions; 2 events waiting in Events');
+  expect(mobileSessionsDoorLabel({ unseen: 1 }, 1)).toBe('Sessions; 1 other session need attention; 1 event waiting in Events');
+  expect(readFileSync(new URL('./MobileTitleChip.jsx', import.meta.url), 'utf8')).not.toContain('inboxCount');
 });
 
 test('quiet mobile title chips do not mount a ripple presentation', () => {
@@ -52,7 +50,7 @@ test('mobile title chip keeps its dialog ARIA and hides decorative marks', () =>
   expect(source).toContain('aria-expanded={open}');
   // The label is still built from mobileTitleChipLabel; an alerting session
   // appends its alarm to it rather than replacing it.
-  expect(source).toContain('mobileTitleChipLabel(title, inboxCount)');
+  expect(source).toContain('mobileTitleChipLabel(title)');
   expect(source).toContain('aria-hidden="true"');
 });
 

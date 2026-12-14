@@ -64,22 +64,21 @@ export function mobileTitleChipPresentation(attention = {}) {
 // the badge's home. Attention moved off the title with the badge — the sentence
 // "N other sessions need attention" describes where this button goes, not the
 // session whose name sits beside it.
-export function mobileSessionsDoorLabel(attention = {}) {
-  const { count, hasAttention } = mobileTitleChipPresentation(attention);
-  if (!hasAttention) return "Sessions";
-  return `Sessions; ${count} other session${count === 1 ? "" : "s"} need attention`;
+export function mobileSessionsDoorLabel(attention = {}, inboxCount = 0) {
+  const { count } = mobileTitleChipPresentation(attention);
+  const parts = ["Sessions"];
+  if (count > 0) parts.push(`${count} other session${count === 1 ? "" : "s"} need attention`);
+  // Events are global: the ☰ door leads to the drawer where Events lives.
+  if (inboxCount > 0) parts.push(`${inboxCount} event${inboxCount === 1 ? "" : "s"} waiting in Events`);
+  return parts.join("; ");
 }
 
 // The label of the header's MIDDLE capsule: the name of the session you are
 // reading, and the door to its panel — what it is and what it has done. It used
 // to open the session LIST, which is the left capsule's job; one door per
 // destination, and the name of a session belongs on the door to that session.
-export function mobileTitleChipLabel(title, inboxCount = 0) {
-  const parts = [`${title} — this session`];
-  // The chip is the only place the inbox count is legible without opening the
-  // drawer, so the accessible label has to name it too.
-  if (inboxCount > 0) parts.push(`${inboxCount} event${inboxCount === 1 ? "" : "s"} waiting in Events`);
-  return parts.join("; ");
+export function mobileTitleChipLabel(title) {
+  return `${title} — this session`;
 }
 
 export function nextMobileTitleRipple(previousArrival, previousRipple, attention) {

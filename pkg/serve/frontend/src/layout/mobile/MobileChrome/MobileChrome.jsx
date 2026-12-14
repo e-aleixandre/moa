@@ -60,7 +60,12 @@ export function MobileChrome({
   // onSearch — search inside this conversation; the bar takes this row's place.
   onSearch,
 }) {
-  const presentation = mobileTitleChipPresentation(attention);
+  const base = mobileTitleChipPresentation(attention);
+  // Events are global and wait in the drawer behind ☰, so they light its dot
+  // too (calm blue unless other sessions are already more urgent).
+  const presentation = inboxCount > 0 && !base.hasAttention
+    ? { ...base, hasAttention: true, tone: "unseen" }
+    : base;
   const doorPointer = useRef(null);
   const arrivalRef = useRef(0);
   const rippleRef = useRef(0);
@@ -82,7 +87,7 @@ export function MobileChrome({
         }}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={mobileSessionsDoorLabel(attention)}
+        aria-label={mobileSessionsDoorLabel(attention, inboxCount)}
       >
         <span class="zl-burger" aria-hidden="true" />
         {presentation.hasAttention && (
@@ -93,7 +98,6 @@ export function MobileChrome({
         title={title}
         open={panelOpen}
         onToggle={onPanel}
-        inboxCount={inboxCount}
         alert={alert}
         owner={owner}
       />

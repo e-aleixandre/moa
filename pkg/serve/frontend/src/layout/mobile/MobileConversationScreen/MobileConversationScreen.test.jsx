@@ -594,9 +594,15 @@ test('the title chip carries the waiting inbox count without opening the drawer'
 
   try {
     const chip = componentNode(MobileConversationScreen({}), 'MobileTitleChip');
-    expect(chip.props.inboxCount).toBe(2);
+    expect(chip.props.inboxCount).toBeUndefined();
     const rendered = JSON.stringify(chip.type(chip.props));
-    expect(rendered).toContain('zl-chip-inbox');
+    expect(rendered).not.toContain('zl-chip-inbox');
+    expect(rendered).not.toContain('waiting in Events');
+    const chrome = componentNode(MobileConversationScreen({}), 'MobileChrome');
+    expect(chrome.props.inboxCount).toBe(2);
+    const header = JSON.stringify(chrome.type(chrome.props));
+    expect(header).toContain('has-attention');
+    expect(header).toContain('2 events waiting in Events');
   } finally {
     setState(previous);
   }

@@ -431,12 +431,29 @@ export function inboxCards(sessions, events, owners = []) {
         unseen: projectOwner.unseen,
       }
       : null;
+    // Every owner with a conversation can receive any event (the server
+    // accepts any valid owner_id), so an event with no project — or whose
+    // project owner is gone — is never stuck. The project's own owner leads.
+    const ownerDests = owners
+      .filter((o) => o.session_id)
+      .map((o) => ({
+        id: o.id,
+        name: o.name,
+        avatar: o.avatar,
+        codebase_key: o.codebase_key,
+        session_state: o.session_state,
+        unseen: o.unseen,
+        isProject: Boolean(owner && o.id === owner.id),
+      }))
+      .sort((a, b) => (Number(b.isProject) - Number(a.isProject))
+        || String(a.name || '').localeCompare(String(b.name || '')));
     return {
       event,
       age: relAge(event.created),
       pending: (event.state || 'new') === 'new',
       sessions: targets,
       owner,
+      owners: ownerDests,
       project,
       projectLabel: projectLabel(event.project),
       // Last path segment: the row's meta line, so "moa/main" in a 272px
@@ -487,6 +504,7 @@ export function inboxSig(cards) {
       c.routedToAvailable ? 'available' : 'unavailable',
       c.sessions.map((s) => `${s.id}:${s.state}:${s.when}:${s.brief || ''}:${s.path || ''}:${s.origin || ''}`).join(','),
       c.owner ? `${c.owner.id}:${c.owner.name}:${c.owner.session_state || ''}:${c.owner.unseen ? '1' : '0'}` : '',
+      (c.owners || []).map((o) => `${o.id}:${o.name}:${o.session_state || ''}:${o.unseen ? '1' : '0'}`).join(','),
     ].join('\0'))
     .join('\n');
 }

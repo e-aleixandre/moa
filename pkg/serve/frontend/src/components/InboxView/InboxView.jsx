@@ -361,6 +361,8 @@ function Decide({ card, sameSource, models, defaultModel, override, onChange, on
     : event;
   const model = modelNameOf(createEvent.create_model || defaultModel, models);
   const thinking = createEvent.create_thinking || "low";
+  // Any owner with a conversation can take the event; the project's own leads.
+  const owners = card.owners || (card.owner ? [card.owner] : []);
   return (
     <fieldset class="zi-actions" disabled={busy}>
       {retry && (
@@ -369,19 +371,19 @@ function Decide({ card, sameSource, models, defaultModel, override, onChange, on
           <button type="button" class="zi-btn" onClick={() => act(...retry)}>Retry</button>
         </div>
       )}
-      <Group label="Send it to" n={card.sessions.length + (hasProject ? 1 : 0) + (card.owner ? 1 : 0)} />
+      <Group label="Send it to" n={card.sessions.length + (hasProject ? 1 : 0) + owners.length} />
       <div class="zi-dests">
-        {card.owner && (
-          <button type="button" class="zi-dest is-owner" onClick={() => act("owner")}>
-            <OwnerAvatarFor owner={card.owner} state={ownerState(card.owner)} size={28} />
+        {owners.map((o) => (
+          <button type="button" class="zi-dest is-owner" key={o.id} onClick={() => act("owner", o.id)}>
+            <OwnerAvatarFor owner={o} state={ownerState(o)} size={28} />
             <span class="zi-dest-main">
               <span class="zi-dest-l1">
-                <span class="zi-dest-t">{card.owner.name}</span>
+                <span class="zi-dest-t">{o.name}</span>
               </span>
-              <span class="zi-dest-b zi-data">Project owner</span>
+              <span class="zi-dest-b zi-data">{o.id === card.owner?.id ? "Project owner" : "Owner"}</span>
             </span>
           </button>
-        )}
+        ))}
         {card.sessions.map((s) => (
           <button type="button" class="zi-dest" key={s.id} onClick={() => act("send", s.id)}>
             <span class={`zi-dot is-${s.state}`} aria-hidden="true" />
@@ -395,7 +397,7 @@ function Decide({ card, sameSource, models, defaultModel, override, onChange, on
             </span>
           </button>
         ))}
-        {card.sessions.length === 0 && !card.owner && (
+        {card.sessions.length === 0 && owners.length === 0 && (
           <p class="zi-quiet">{hasProject ? `Nothing open in ${card.projectLabel}` : "Nothing open."}</p>
         )}
         {hasProject && (
@@ -534,7 +536,7 @@ export function InboxView({
     const event = card?.event;
     if (!event) return;
     const run = kind === "send" ? onSend?.(event.id, arg)
-      : kind === "owner" ? onSendOwner?.(event.id, card.owner?.id)
+      : kind === "owner" ? onSendOwner?.(event.id, arg || card.owner?.id)
         : kind === "new" ? onNewSession?.(event.id, eventCreateSpec(override
           ? { ...event, create_model: override.model, create_thinking: override.thinking }
           : event))

@@ -92,6 +92,20 @@ test("the project's owner is offered as a destination once it has its own conver
   expect(card.owner).toMatchObject({ id: "own_1", name: "Tienda" });
 });
 
+test("every owner with a conversation is offered, the project's first then alphabetical", () => {
+  const owners = [
+    owner({ id: "own_z", name: "Zeta", root: "/home/u/zeta" }),
+    owner({ id: "own_t", name: "Tablerim", root: "/home/u/tablerim" }),
+    owner({ id: "own_x", name: "NoConv", root: "/home/u/x", session_id: "" }),
+    owner(),
+  ];
+  const [card] = inboxCards(sessions, [event()], owners);
+  expect(card.owners.map((o) => o.name)).toEqual(["Tienda", "Tablerim", "Zeta"]);
+  const [orphan] = inboxCards(sessions, [event({ project: "", pending_reason: "owner_unavailable" })], owners);
+  expect(orphan.owner).toBeNull();
+  expect(orphan.owners.map((o) => o.name)).toEqual(["Tablerim", "Tienda", "Zeta"]);
+});
+
 test("an owner with no conversation yet is not offered", () => {
   const [card] = inboxCards(sessions, [event()], [owner({ session_id: "" })]);
   expect(card.owner).toBeNull();
