@@ -24,7 +24,7 @@ import {
  * transcribing / supported), `cancel` for Esc, and toggleFromShortcut for
  * ⌘. / Alt+. — which is now the same action as a tap.
  */
-export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingStart, prepareMeter } = {}) {
+export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingStart, prepareMeter, preview = false, onPreview, onAudio } = {}) {
   // The reducer state lives in a ref (read fresh inside handlers without stale
   // closures) mirrored by a state value that forces re-renders so the button
   // face follows the phase.
@@ -33,6 +33,8 @@ export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingS
   // Pointer down runs before the browser moves focus to the mic button. Keep
   // that element until the toggle decides whether this is actually a start.
   const pointerDownActiveElementRef = useRef(null);
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
 
   // Recorder events can arrive without a stop gesture (e.g. audio interruption).
   // Fold them synchronously while the controller still owns this attempt,
@@ -42,6 +44,8 @@ export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingS
     cancel: cancelVoice, supported, getStream, meter,
   } = useVoice({
     onTranscript,
+    onPreview,
+    onAudio,
     onError(msg) {
       dispatch(ev.reset());
       onError?.(msg);
@@ -62,10 +66,10 @@ export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingS
           const activeElement = pointerDownActiveElementRef.current
             ?? (typeof document !== "undefined" ? document.activeElement : null);
           onRecordingStart?.(activeElement);
-          startVoice(prepareMeter);
+          startVoice(prepareMeter, { preview: previewRef.current });
           break;
         }
-        case "stop": stopVoice(); break;
+        case "stop": stopVoice(a.send ? { send: true } : undefined); break;
         case "discard": cancelVoice(); break;
         default: break;
       }
@@ -87,6 +91,11 @@ export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingS
 
   // toggleFromShortcut — ⌘. / Alt+. is the same decision as a tap.
   const toggleFromShortcut = onClick;
+
+  // send — the strip's ↑: stop and hand the audio to onAudio.
+  const send = useCallback(() => {
+    dispatch(ev.send());
+  }, [dispatch]);
 
   // cancel — Esc while recording: stop the mic and throw the audio away, so an
   // abandoned recording never lands in the field.
@@ -110,6 +119,7 @@ export function useVoiceGesture({ sessionId, onTranscript, onError, onRecordingS
     finishing: isTranscribingPhase(uiState),
     supported,
     cancel,
+    send,
     toggleFromShortcut,
     // Real recorder state, unlike `recording` which includes the permission prompt.
     capturing: recording,

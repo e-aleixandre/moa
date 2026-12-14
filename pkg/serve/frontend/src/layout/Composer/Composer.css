@@ -124,6 +124,37 @@
   width: 100%;
   box-sizing: border-box;
 }
+/* Dictating with a live preview: the field shows the draft plus the words
+   heard so far (LiveDraft), in flow so it grows like the textarea would. The
+   textarea keeps its value and caret underneath, invisible. */
+.zl-composer-field.is-live > .zl-ta:not(.zl-ta-mirror):not(.zl-ta-live) {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.zl-composer-field.is-live > .zl-ta-mirror { visibility: hidden; }
+.zl-ta.zl-ta-live {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.zl-live-text { color: var(--zl-t3); }
+.zl-live-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 1px;
+  vertical-align: -.17em;
+  border-radius: 1px;
+  background: var(--zl-peach);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .zl-live-caret { animation: zl-live-caret 1s step-end infinite; }
+}
+@keyframes zl-live-caret { 50% { opacity: 0; } }
 .zl-ta.zl-ta-mirror {
   position: absolute;
   top: 0;
@@ -293,7 +324,11 @@
   color: var(--zl-t2);
 }
 .zl-dictation button:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
-.zl-dictation .zl-dictation-confirm { background: var(--zl-peach); color: var(--zl-peach-ink); }
+/* ✓ (edit first) is the quiet circle; ↑ (send now) is the primary action. */
+.zl-dictation .zl-dictation-confirm { background: var(--zl-control); color: var(--zl-t1); box-shadow: inset 0 0 0 1px var(--zl-line-2); }
+.zl-dictation .zl-dictation-send { background: var(--zl-peach); color: var(--zl-peach-ink); }
+/* Without a ↑ (a steer box), ✓ is the only way forward: it keeps the peach. */
+.zl-dictation .zl-dictation-confirm:last-child { background: var(--zl-peach); color: var(--zl-peach-ink); box-shadow: none; }
 .zl-voice-ink {
   flex: 1;
   min-width: 0;

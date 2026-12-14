@@ -952,6 +952,7 @@ type Manager struct {
 	// completion credential right now. nil = unknown.
 	providerCredentialAvailable func(provider string) bool
 	transcriber                 core.Transcriber         // nil when no speech-to-text is available
+	transcribeLive              bool                     // dictation may preview while recording (see ManagerConfig)
 	usagePoller                 *usage.MultiPoller       // nil when plan usage tracking is unavailable
 	quotaAccounts               func() []providerAccount // Anthropic accounts, for per-account quota lines; may be nil
 	pushStore                   *push.Store              // nil when Web Push is unavailable
@@ -1152,6 +1153,7 @@ func (m *Manager) deactivateAttentionRuntime(sess *ManagedSession) {
 type ManagerConfig struct {
 	ProviderFactory func(model core.Model) (core.Provider, error)
 	Transcriber     core.Transcriber   // optional; enables POST /api/transcribe
+	TranscribeLive  bool               // Transcriber is the ChatGPT plan: live dictation previews cost nothing
 	UsagePoller     *usage.MultiPoller // optional; enables GET /api/usage
 	PushStore       *push.Store        // optional; enables Web Push
 	PushDispatcher  *push.Dispatcher   // optional; enables Web Push
@@ -1309,6 +1311,7 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 		endRuns:                     endRuns,
 		providerFactory:             cfg.ProviderFactory,
 		transcriber:                 cfg.Transcriber,
+		transcribeLive:              cfg.Transcriber != nil && cfg.TranscribeLive,
 		usagePoller:                 cfg.UsagePoller,
 		pushStore:                   cfg.PushStore,
 		pushDispatcher:              cfg.PushDispatcher,

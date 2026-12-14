@@ -6,11 +6,11 @@ import { VoiceCaptureController } from '../data/voice-capture.js';
  * microphone arbitration, recorder callbacks, and transcription live in the
  * controller so they can be tested without rendering a component.
  */
-export function useVoice({ onTranscript, onError, onTranscribing, onComplete }) {
+export function useVoice({ onTranscript, onError, onTranscribing, onComplete, onPreview, onAudio }) {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const callbacksRef = useRef({});
-  callbacksRef.current = { onTranscript, onError, onTranscribing, onComplete };
+  callbacksRef.current = { onTranscript, onError, onTranscribing, onComplete, onPreview, onAudio };
 
   const controllerRef = useRef(null);
   if (!controllerRef.current) {
@@ -26,11 +26,13 @@ export function useVoice({ onTranscript, onError, onTranscribing, onComplete }) 
         else console.error('Voice:', message);
       },
       onComplete: () => callbacksRef.current.onComplete?.(),
+      onPreview: (text) => callbacksRef.current.onPreview?.(text),
+      onAudio: (audio) => callbacksRef.current.onAudio?.(audio),
     });
   }
 
-  const start = useCallback((prepareMeter) => controllerRef.current.start(prepareMeter), []);
-  const stop = useCallback(() => controllerRef.current.stop(), []);
+  const start = useCallback((prepareMeter, options) => controllerRef.current.start(prepareMeter, options), []);
+  const stop = useCallback((options) => controllerRef.current.stop(options), []);
   const cancel = useCallback(() => controllerRef.current.cancel(), []);
   const getStream = useCallback(() => controllerRef.current.currentStream(), []);
   const toggle = useCallback(() => {

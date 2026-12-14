@@ -11,11 +11,12 @@ import {
 } from "../../data/voice-call-session.js";
 import { VoiceCallBar } from "../../components/VoiceCall/VoiceCall.jsx";
 import { ComposerAurora } from "./ComposerAurora.jsx";
-import { DictationStrip, prepareDictationMeter } from "./DictationStrip.jsx";
+import { DictationStrip, LiveDraft, prepareDictationMeter } from "./DictationStrip.jsx";
 import { useStore } from "../../hooks/useStore.js";
 import {
   sendMessage, stopRun, execCommand, execShell, newSteerId,
   steerSubagent, recallQueuedSteers, recallSubagentQueue,
+  sendVoiceMessage, joinVoiceText,
 } from "../../data/session-actions.js";
 import { store, updateSession } from "../../data/store.js";
 import { consumeComposerDrop } from "../../data/share.js";
@@ -54,7 +55,7 @@ import { SendLater, SendLaterButton } from "../../components/Tasks/SendLater.jsx
 import { MobileSheet } from "../mobile/MobileSheet/MobileSheet.jsx";
 import { QuoteTray } from "../../components/Quote/Quote.jsx";
 import { PreviewRefTray } from "../../components/LivePreview/PreviewRefTray.jsx";
-import { clearPreviewRef } from "../../data/preview-ref.js";
+import { clearPreviewRef, setPreviewRef } from "../../data/preview-ref.js";
 import { feedbackMessage } from "../../data/util/preview-reference.js";
 import { serializeQuotes, clearQuotes, removeQuotes, addQuote, hydrateQuotes } from "../../data/quotes.js";
 import "./Composer.css";
@@ -229,6 +230,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   // --- Slash command + @-mention suggestion state ---
   const [goalFlags, setGoalFlags] = useState([]);
   const [canTranscribe, setCanTranscribe] = useState(false);
+  const [canTranscribeLive, setCanTranscribeLive] = useState(false);
   const [cmdSuggestions, setCmdSuggestions] = useState(null); // null = hidden
   const [cmdCursor, setCmdCursor] = useState(0);
   // The @ menu: { owners, sessions, files } — each group arrives on its own —
@@ -274,6 +276,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
         if (!live) return;
         setGoalFlags(Array.isArray(caps.goal_flags) ? caps.goal_flags : []);
         setCanTranscribe(!!caps.transcribe);
+        setCanTranscribeLive(!!caps.transcribe_live);
       })
       .catch(() => {});
     return () => { live = false; };
@@ -979,14 +982,30 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     dispatchContentSendActivation(sendButtonEvent.keyActivate());
   }, [dispatchContentSendActivation]);
   // --- Voice / push-to-talk ---
+  // The draft and caret when recording began. The field is read-only while
+  // the live preview covers it, so the final transcript lands where the
+  // preview was shown, replacing it whole.
+  const voiceAnchorRef = useRef(null);
+  // The words heard so far (live preview), null when there is nothing to show.
+  const [livePreview, setLivePreview] = useState(null);
+  // Voice messages on their way, per session: the server is transcribing and
+  // sending them.
+  const [voiceSending, setVoiceSending] = useState({});
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+
   // insertAtCursor drops transcribed text at the textarea caret (with a space
   // separator when needed), then fires input so drafts/hasText/autoResize/
   // suggestions stay in sync. Ported from InputBar.insertAtCursor.
   const insertAtCursor = useCallback((text) => {
     const el = textareaRef.current;
     if (!el) return;
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
+    const anchor = voiceAnchorRef.current;
+    voiceAnchorRef.current = null;
+    setLivePreview(null);
+    const held = anchor && anchor.value === el.value;
+    const start = held ? anchor.start : el.selectionStart;
+    const end = held ? anchor.end : el.selectionEnd;
     const before = el.value.substring(0, start);
     const after = el.value.substring(end);
     const sep = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
@@ -1000,25 +1019,131 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
 
   const captureVoiceFocus = useCallback((activeElement) => {
     restoreVoiceFocusRef.current = activeElement === textareaRef.current;
+    const el = textareaRef.current;
+    voiceAnchorRef.current = el
+      ? { value: el.value, start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length }
+      : null;
+    setLivePreview(null);
   }, []);
 
   const onVoiceError = useCallback((msg) => {
+    setLivePreview(null);
     addToast({ title: 'Voice input', detail: msg, type: 'error' });
   }, []);
+
+  const bumpVoiceSending = useCallback((sid, delta) => {
+    setVoiceSending((prev) => {
+      const next = { ...prev, [sid]: (prev[sid] || 0) + delta };
+      if (next[sid] <= 0) delete next[sid];
+      return next;
+    });
+  }, []);
+
+  // sendVoiceAudio — the strip's ↑. The message is the one an ordinary send
+  // would build (quotes, preview reference, @mention block) with the
+  // transcript at the caret; the server transcribes and sends it, so the box
+  // empties now. A failure puts everything back if the box is still empty.
+  const sendVoiceAudio = useCallback(async ({ blob, filename }) => {
+    const el = textareaRef.current;
+    const sid = sessionId;
+    const anchor = voiceAnchorRef.current;
+    voiceAnchorRef.current = null;
+    setLivePreview(null);
+    if (!el || !sid || steer) return;
+    const value = el.value;
+    const held = anchor && anchor.value === value;
+    const start = held ? anchor.start : value.length;
+    const end = held ? anchor.end : value.length;
+    const slot = '\u2063voice\u2063';
+    const text = (value.slice(0, start) + slot + value.slice(end)).trim();
+    const quotes = store.get().quoteDrafts?.[sid] || [];
+    const previewRef = store.get().previewRefs?.[sid] || null;
+    const typed = transformMessage ? transformMessage(text) : previewRef ? feedbackMessage(text, previewRef) : text;
+    const body = serializeQuotes(quotes, typed);
+    const mentions = withLiveMeta(draftMentionsRef.current, {
+      owners: store.get().owners?.list,
+      sessions: store.get().sessions,
+    });
+    const block = mentionsBlock(text, mentions, { ownerConversation: session?.kind === 'owner' });
+    const sessionIds = block ? sessionMentionIds(text, mentions) : [];
+    const [before, after = ''] = (block ? body.replace(/\s+$/, '') + block : body).split(slot);
+    const atts = attachments;
+    const heldMentions = draftMentionsRef.current;
+
+    writeComposer(el, '');
+    inputValueRef.current = '';
+    setDraftMentions([]);
+    saveDraft(sid, '');
+    setHasText(false);
+    setCmdSuggestions(null);
+    setMentionGroups(null);
+    setAttachments([]);
+    if (quotes.length > 0) removeQuotes(sid, quotes.map((x) => x.key));
+    if (previewRef) clearPreviewRef(sid);
+    autoResize();
+    const clearedEpoch = composerEpoch.current;
+
+    bumpVoiceSending(sid, 1);
+    try {
+      const res = await sendVoiceMessage(sid, {
+        audio: blob, filename, before, after, attachments: atts, sessionMentions: sessionIds,
+      });
+      const said = joinVoiceText(value.slice(0, start), res.text, value.slice(end)).trim();
+      if (said) pushHistory(said);
+      onSent?.();
+    } catch (e) {
+      // Only into a box nobody has written in since; otherwise the draft
+      // would overwrite what the user did next.
+      const here = sessionIdRef.current === sid && textareaRef.current === el;
+      if (here && sendMayClear(clearedEpoch, composerEpoch.current) && !el.value) {
+        writeComposer(el, value);
+        el.selectionStart = el.selectionEnd = value.length;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        setDraftMentions(heldMentions);
+        setAttachments(atts);
+      } else if (!here && value && !loadDraft(sid)) {
+        saveDraft(sid, value);
+      }
+      for (const q of quotes) addQuote(sid, q);
+      if (previewRef && !store.get().previewRefs?.[sid]) setPreviewRef(sid, previewRef);
+      addToast({ sessionId: sid, title: 'Voice message not sent', detail: String(e?.message || e), type: 'error' });
+    } finally {
+      bumpVoiceSending(sid, -1);
+    }
+  }, [sessionId, session?.kind, steer, attachments, transformMessage, onSent, pushHistory, autoResize, setDraftMentions, bumpVoiceSending]);
 
   const {
     handlers: voiceHandlers, recording, transcribing: uploading, finishing,
     supported: voiceSupported, toggleFromShortcut, cancel: cancelVoice,
-    getStream: getRecordingStream, capturing, meter,
+    send: sendVoice, getStream: getRecordingStream, capturing, meter,
   } = useVoiceGesture({
     sessionId,
     onTranscript: insertAtCursor,
     onError: onVoiceError,
     onRecordingStart: captureVoiceFocus,
     prepareMeter: prepareDictationMeter,
+    // Live text only where repeated transcriptions are free (the plan).
+    preview: canTranscribeLive,
+    onPreview: setLivePreview,
+    onAudio: sendVoiceAudio,
   });
 
+  // ↑ while the draft is a /command or !shell: those are not messages, so
+  // the recording is transcribed into the box instead.
+  const handleVoiceSend = useCallback(() => {
+    if (/^[/!]/.test((textareaRef.current?.value || '').trim())) voiceHandlers.onClick();
+    else sendVoice();
+  }, [voiceHandlers, sendVoice]);
+
+  const handleVoiceCancel = useCallback(() => {
+    voiceAnchorRef.current = null;
+    setLivePreview(null);
+    cancelVoice();
+  }, [cancelVoice]);
+
   const transcribing = uploading || finishing;
+  const voicePending = !!voiceSending[sessionId];
+  const showLive = livePreview != null && (recording || transcribing);
 
   // Voice is usable only when the backend can transcribe AND the browser has a
   // MediaRecorder + mic (needs a secure context). Nothing else gates it: a
@@ -1175,7 +1300,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     // thing to back out of.
     if (e.key === "Escape" && recording) {
       e.preventDefault();
-      cancelVoice();
+      handleVoiceCancel();
       return;
     }
 
@@ -1261,7 +1386,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   }, [
     sessionId, busy, steerJobId, canRedirectSend, mentionItems, mentionCursor, cmdSuggestions, cmdCursor, writeComposer,
     handleDequeueSteers, handleStop, dispatchContentSendActivation, acceptMention, acceptSuggestion,
-    cursorRow, totalRows, autoResize, updateSuggestions, recording, cancelVoice,
+    cursorRow, totalRows, autoResize, updateSuggestions, recording, handleVoiceCancel,
   ]);
 
   const handleInput = useCallback((e) => {
@@ -1488,7 +1613,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
           ))}
         </div>
       )}
-      <div class="zl-composer-field">
+      <div class={`zl-composer-field${showLive ? " is-live" : ""}`}>
         <MentionMirror text={mirrorText} mentions={draftMentions} mirrorRef={mirrorRef} />
       <textarea
         ref={textareaRef}
@@ -1504,15 +1629,16 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
         onPaste={handlePaste}
         onFocus={onFocusChange ? () => onFocusChange(true) : undefined}
         onBlur={onFocusChange ? () => onFocusChange(false) : undefined}
-        readOnly={contentSendPending}
+        readOnly={contentSendPending || showLive}
         onScroll={() => syncMirrorGeometry(textareaRef.current, mirrorRef.current)}
       />
+      {showLive && <LiveDraft anchor={voiceAnchorRef.current} text={livePreview} />}
       </div>
       {canRedirectSend && hasText && (
         <span class="steer-hint" aria-hidden="true">{`⏎ queue · ${REDIRECT_KEY} redirect now`}</span>
       )}
       <div class="zl-footer" ref={footerRef}>
-        <span class="zl-dictation-status" role="status">{recording ? "Recording" : transcribing ? "Transcribing…" : ""}</span>
+        <span class="zl-dictation-status" role="status">{recording ? "Recording" : transcribing ? "Transcribing…" : voicePending ? "Transcribing & sending…" : ""}</span>
         <div class="zl-controls" inert={recording}>
           {plusActions.length > 0 ? (
             <PlusSheet
@@ -1533,7 +1659,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
             </button>
           )}
           <span class="zl-controls-spring">
-            <span class="zl-transcribing" aria-hidden="true">{transcribing && "Transcribing…"}</span>
+            <span class="zl-transcribing" aria-hidden="true">{transcribing ? "Transcribing…" : voicePending ? "Transcribing & sending…" : ""}</span>
           </span>
           {canVoice && (
             <MicButton
@@ -1594,8 +1720,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
             leaving={dictation.leaving}
             getStream={capturing ? getRecordingStream : null}
             meter={meter}
-            onCancel={cancelVoice}
+            onCancel={handleVoiceCancel}
             onConfirm={voiceHandlers.onClick}
+            onSend={steer ? undefined : handleVoiceSend}
           />
         )}
       </div>

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { Check, X } from 'lucide-preact';
+import { ArrowUp, Check, X } from 'lucide-preact';
 import { prefersReducedMotion } from '../../hooks/motion.js';
 import { prepareLevelContext, startLevelLoop } from './aurora-wash.js';
 
@@ -58,7 +58,25 @@ export function startDictation(svg, clock, getStream, meter, env) {
   };
 }
 
-export function DictationStrip({ leaving, getStream, meter, onCancel, onConfirm }) {
+// LiveDraft — what the field shows while dictating with a live preview: the
+// draft as it was when recording began, with the words heard so far at the
+// caret, provisional (dimmed, with a cursor) until the final transcription of
+// the whole recording replaces them.
+export function LiveDraft({ anchor, text }) {
+  const value = anchor?.value || '';
+  const before = value.slice(0, anchor?.start ?? value.length);
+  const after = value.slice(anchor?.end ?? value.length);
+  const lead = before && !/\s$/.test(before) ? ' ' : '';
+  const trail = after && !/^\s/.test(after) ? ' ' : '';
+  return (
+    <div class="zl-ta zl-ta-live" aria-hidden="true" ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}>
+      {before}{lead}<span class="zl-live-text">{text}</span><i class="zl-live-caret" />{trail}{after}
+    </div>
+  );
+}
+
+// onSend, when given, adds the ↑: stop and send the recording as it is.
+export function DictationStrip({ leaving, getStream, meter, onCancel, onConfirm, onSend }) {
   const ink = useRef(null);
   const clock = useRef(null);
   useLayoutEffect(() => {
@@ -68,6 +86,7 @@ export function DictationStrip({ leaving, getStream, meter, onCancel, onConfirm 
   function onKeyDown(e) {
     if (e.key === 'Escape') onCancel();
     else if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key === '.') onConfirm();
+    else if (onSend && (e.metaKey || e.altKey) && !e.ctrlKey && e.key === 'Enter') onSend();
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -82,9 +101,14 @@ export function DictationStrip({ leaving, getStream, meter, onCancel, onConfirm 
         <line x1="47" x2="47" y1="8" y2="26" />
       </svg>
       <span class="zl-record-time" role="timer" ref={clock}>0:00</span>
-      <button type="button" class="zl-dictation-confirm" aria-label="Stop and transcribe" title="Stop and transcribe" onClick={onConfirm}>
-        <Check size={21} strokeWidth={2.5} aria-hidden="true" />
+      <button type="button" class="zl-dictation-confirm" aria-label="Stop and edit the text" title="Stop and edit the text" onClick={onConfirm}>
+        <Check size={20} strokeWidth={2.3} aria-hidden="true" />
       </button>
+      {onSend && (
+        <button type="button" class="zl-dictation-send" aria-label="Send now" title="Send now" onClick={onSend}>
+          <ArrowUp size={20} strokeWidth={2.4} aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }

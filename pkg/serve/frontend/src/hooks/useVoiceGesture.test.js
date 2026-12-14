@@ -11,3 +11,10 @@ for (const scenario of [
     expect(result.exitCode, result.stderr.toString()).toBe(0);
   });
 }
+
+for (const scenario of ['send now', 'switch', 'unmount', 'external stop']) {
+  test(`live preview: ${scenario}`, () => {
+    const result = Bun.spawnSync([process.execPath, `${import.meta.dir}/useVoiceGesture.preview.mount.js`, scenario]);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+  });
+}

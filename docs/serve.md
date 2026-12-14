@@ -487,9 +487,18 @@ would actually drop something, and at most once per expiry.
 
 Requires `moa --login openai-transcribe`. Browser microphone access usually needs HTTPS, so it works best on localhost or behind your own HTTPS setup.
 
-Tap the microphone (**Dictate**) to record and tap it again to stop; the
-transcript lands at the cursor, so you can dictate, fix a word and dictate
-more. `Esc` discards a recording. `⌘.` / `Alt+.` does the same as a tap.
+Tap the microphone (**Dictate**) to record. While it records, the strip
+offers three buttons: **✕** discards the recording, **✓** stops and puts the
+transcript at the cursor so you can edit it (dictate, fix a word, dictate
+more), and **↑** stops and sends it straight away. With ↑ the server
+transcribes and sends the message itself, queued like any other if the agent
+is busy, so locking the phone right after tapping it loses nothing. `Esc`
+discards a recording. `⌘.` / `Alt+.` does the same as ✓; with the focus on
+the strip, `⌘↩` / `Alt+↩` does the same as ↑.
+
+When the transcription goes through the ChatGPT plan, the words appear in the
+box as you speak, dimmed until you finish; the final pass over the whole
+recording replaces them.
 Dictation also works when steering a subagent.
 
 Agent questions (`ask_user`) take dictation the same way: with the free answer
@@ -1413,6 +1422,7 @@ Beyond the per-session WebSocket, Serve exposes a few global read/write endpoint
 | `GET /api/commands` | The built-in slash commands and their arguments |
 | `GET /api/attention` | Cross-session snapshot of unresolved attention items |
 | `POST /api/transcribe` | Speech-to-text for voice input |
+| `POST /api/sessions/{id}/voice-send` | Dictation's send-now: multipart `audio` plus `before`/`after` (the message text around the transcript), `msg_id`, `steer_id`, `session_mentions`, `attachments` and `redirect` as in `/send`. The server transcribes and sends even if the client disconnects after the upload; a retry with the same `msg_id` gets the first attempt's answer |
 | `POST /api/sessions/{id}/secrets` | Stage a short-lived secret batch; returns its directory and aliases, never values |
 | `GET /api/sessions/{id}/artifacts` | List the conversation's published artifacts, including saved conversations |
 | `GET /api/sessions/{id}/files/{fileID}` | Read or download a published artifact's current file contents |

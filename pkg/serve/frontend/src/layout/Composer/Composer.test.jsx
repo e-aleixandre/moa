@@ -18,6 +18,9 @@ const recalled = [];
 // Lets a test hold a send in flight, reproducing the window in which the box
 // can legitimately acquire other text before the server answers.
 let sendResult;
+// Voice messages handed to the server (the strip's ↑), and how it answers.
+const voiceSent = [];
+let voiceSendError = null;
 
 // Lets a test pin one useState slot (by call order within a render) to a value;
 // the counter restarts at every Composer() call via beginRender().
@@ -65,6 +68,7 @@ mock.module("../../hooks/useVoiceGesture.js", () => ({
     voiceOptions = options;
     return ({
       handlers: { onClick: () => dispatchVoice(ev.toggle()) },
+      send: () => dispatchVoice(ev.send()),
       recording: gesture.phase === "recording", finishing: gesture.phase === "transcribing", transcribing: false,
       supported: true, toggleFromShortcut() {}, cancel: () => dispatchVoice(ev.cancel()),
       capturing: gesture.phase === "recording", getStream: recordingStream,
@@ -81,6 +85,11 @@ const realSessionActions = await import("../../data/session-actions.js");
 mock.module("../../data/session-actions.js", () => ({
   ...realSessionActions,
   sendMessage: async (...args) => { sent.push(args); await sendResult; },
+  sendVoiceMessage: async (...args) => {
+    voiceSent.push(args);
+    if (voiceSendError) throw voiceSendError;
+    return { action: "send", text: "dictated" };
+  },
   newSteerId: () => "test-id",
   cancelRun: async () => ({}),
   cancelSteers: async () => {},
@@ -99,7 +108,7 @@ mock.module("../../data/session-actions.js", () => ({
 }));
 
 const { Composer, keepCommandSuggestionVisible } = await import("./Composer.jsx");
-const { DictationStrip } = await import("./DictationStrip.jsx");
+const { DictationStrip, LiveDraft } = await import("./DictationStrip.jsx");
 const { MicButton } = await import("../../components/MicButton/MicButton.jsx");
 const { ComposerAurora } = await import("./ComposerAurora.jsx");
 // The real store: the recall reads pendingSteers from it, so seeding it is
@@ -1236,4 +1245,200 @@ test("the phone's + sheet offers Paste as file, but a steer box does not", () =>
     .find((node) => node.type?.name === "PlusSheet");
   expect(sheet({}).props.actions.map((a) => a.label)).toEqual(["Attach files", "Paste as file", "Live preview"]);
   expect(sheet({ steer: { jobId: "J", name: "c" } }).props.actions.map((a) => a.label)).toEqual(["Attach files", "Live preview"]);
+});
+
+// The useState slot (by call order) a Composer declares `name` in, so a test
+// can pin it the way the dictation test pins canTranscribe.
+function stateSlot(name) {
+  const src = require("node:fs").readFileSync(new URL("./Composer.jsx", import.meta.url), "utf8");
+  // useStore holds a useState of its own.
+  const head = src.slice(src.indexOf("export function Composer("), src.indexOf(`const [${name},`));
+  return head.split("useState(").length - 1 + head.split("useStore(").length - 1;
+}
+
+function dictating({ steer = null, value = "Contexto: PR 482.", caret = value.length, overrides = {} } = {}) {
+  const draft = {
+    value, selectionStart: caret, selectionEnd: caret, style: {}, scrollHeight: 24,
+    events: 0, focus() {}, dispatchEvent() { this.events++; },
+  };
+  function render() {
+    refs.length = stateCalls = 0;
+    stateOverrides.clear();
+    stateOverrides.set(stateSlot("canTranscribe"), true);
+    for (const [name, v] of Object.entries(overrides)) stateOverrides.set(stateSlot(name), v);
+    const nodes = descendants(Composer({ sessionId: "s1", session: { state: "idle" }, steer }));
+    refs[0].current = draft;
+    return {
+      nodes,
+      strip: nodes.find(n => n.type === DictationStrip)?.props,
+      live: nodes.find(n => n.type === LiveDraft)?.props,
+      field: nodes.find(n => typeof n.props?.class === "string" && n.props.class.startsWith("zl-composer-field")),
+      textarea: nodes.find(n => n.type === "textarea"),
+      status: nodes.find(n => n.props?.class === "zl-dictation-status").props.children,
+      spring: nodes.find(n => n.props?.class === "zl-transcribing").props.children,
+    };
+  }
+  return { draft, render };
+}
+
+test("the strip offers ✕, ✓ and ↑: ✓ transcribes into the box, ↑ sends the recording", async () => {
+  voiceSent.length = 0;
+  try {
+    const { draft, render } = dictating();
+    render().nodes.find(n => n.type === MicButton).props.voice.handlers.onClick();
+    const strip = render().strip;
+    expect(strip.onCancel).toBeFunction();
+    expect(strip.onConfirm).toBeFunction();
+    expect(strip.onSend).toBeFunction();
+
+    // ✓: a plain stop, the transcript lands in the box.
+    strip.onConfirm();
+    expect(gesture.phase).toBe("transcribing");
+    expect(voiceSent).toHaveLength(0);
+    dispatchVoice(ev.transcribeDone());
+
+    // ↑: the audio goes to the server with the draft around the caret, and the
+    // box empties at once instead of waiting for the transcription.
+    render().nodes.find(n => n.type === MicButton).props.voice.handlers.onClick();
+    const live = render();
+    voiceOptions.onRecordingStart(draft);
+    live.strip.onSend();
+    expect(gesture.phase).toBe("transcribing");
+    const pending = voiceOptions.onAudio({ blob: { size: 900 }, filename: "recording.mp4" });
+    expect(draft.value).toBe("");
+    expect(voiceSent).toHaveLength(1);
+    const [sid, payload] = voiceSent[0];
+    expect(sid).toBe("s1");
+    expect(payload).toMatchObject({ audio: { size: 900 }, filename: "recording.mp4", before: "Contexto: PR 482.", after: "" });
+    await pending;
+    expect(draft.value).toBe("");
+    dispatchVoice(ev.transcribeDone());
+
+    // ✕ throws the recording away and leaves the draft as it was.
+    draft.value = "kept";
+    render().nodes.find(n => n.type === MicButton).props.voice.handlers.onClick();
+    render().strip.onCancel();
+    expect(gesture.phase).toBe("idle");
+    expect(draft.value).toBe("kept");
+    expect(voiceSent).toHaveLength(1);
+  } finally {
+    stateOverrides.clear();
+    gesture = INITIAL;
+  }
+});
+
+test("↑ keeps the transcript's place between the text around the caret", async () => {
+  voiceSent.length = 0;
+  try {
+    const { draft, render } = dictating({ value: "antes después", caret: 5 });
+    render().nodes.find(n => n.type === MicButton).props.voice.handlers.onClick();
+    render();
+    voiceOptions.onRecordingStart(draft);
+    await voiceOptions.onAudio({ blob: { size: 900 }, filename: "recording.webm" });
+    expect(voiceSent[0][1]).toMatchObject({ before: "antes", after: " después" });
+  } finally {
+    stateOverrides.clear();
+    gesture = INITIAL;
+  }
+});
+
+test("a voice message that fails puts the draft back and says so", async () => {
+  voiceSent.length = 0;
+  voiceSendError = Object.assign(new Error("No speech detected. Try again a bit closer to the mic."), { status: 422 });
+  try {
+    const { draft, render } = dictating();
+    render().nodes.find(n => n.type === MicButton).props.voice.handlers.onClick();
+    render();
+    voiceOptions.onRecordingStart(draft);
+    await voiceOptions.onAudio({ blob: { size: 900 }, filename: "recording.webm" });
+    expect(draft.value).toBe("Contexto: PR 482.");
+    const toast = getToasts().at(-1);
+    expect(toast.title).toBe("Voice message not sent");
+    expect(toast.detail).toContain("No speech detected");
+  } finally {
+    voiceSendError = null;
+    stateOverrides.clear();
+    gesture = INITIAL;
+  }
+});
+
+test("while a voice message is on its way the composer says it is transcribing and sending", () => {
+  try {
+    const { render } = dictating({ overrides: { voiceSending: { s1: 1 } } });
+    const view = render();
+    expect(view.status).toBe("Transcribing & sending…");
+    expect(view.spring).toBe("Transcribing & sending…");
+    const other = dictating({ overrides: { voiceSending: { s2: 1 } } }).render();
+    expect(other.status).toBe("");
+  } finally {
+    stateOverrides.clear();
+  }
+});
+
+test("a steer box dictates into itself only; a /command draft turns ↑ into ✓", () => {
+  voiceSent.length = 0;
+  try {
+    const steerBox = dictating({ steer: { jobId: "J1", name: "child" } });
+    steerBox.render().nodes.find(n => n.type === MicButton).props.voice.handlers.onClick();
+    expect(steerBox.render().strip.onSend).toBeUndefined();
+    gesture = INITIAL;
+
+    const command = dictating({ value: "/goal " });
+    command.render().nodes.find(n => n.type === MicButton).props.voice.handlers.onClick();
+    command.render().strip.onSend();
+    expect(gesture.phase).toBe("transcribing");
+    // A plain stop: no audio is handed over, so nothing is sent as a message.
+    expect(voiceSent).toHaveLength(0);
+  } finally {
+    stateOverrides.clear();
+    gesture = INITIAL;
+  }
+});
+
+test("the live preview covers the field without the old label, and the final text replaces it", () => {
+  try {
+    const { draft, render } = dictating({ overrides: { livePreview: "revisa el login" } });
+    expect(voiceOptions.preview).toBe(false);
+    render().nodes.find(n => n.type === MicButton).props.voice.handlers.onClick();
+    const live = render();
+    expect(live.live.text).toBe("revisa el login");
+    expect(live.field.props.class).toBe("zl-composer-field is-live");
+    expect(live.textarea.props.readOnly).toBe(true);
+    const src = require("node:fs").readFileSync(new URL("./Composer.jsx", import.meta.url), "utf8")
+      + require("node:fs").readFileSync(new URL("./DictationStrip.jsx", import.meta.url), "utf8");
+    expect(src).not.toMatch(/provisional<|Live ·/);
+    // The preview never enters the textarea: the final transcript lands once,
+    // after the draft that was there.
+    voiceOptions.onRecordingStart(draft);
+    voiceOptions.onTranscript("revisa el login en Safari.");
+    expect(draft.value).toBe("Contexto: PR 482. revisa el login en Safari.");
+    dispatchVoice(ev.transcribeDone());
+    stateOverrides.clear();
+    gesture = INITIAL;
+    expect(dictating({ overrides: { livePreview: "stale" } }).render().live).toBeUndefined();
+  } finally {
+    stateOverrides.clear();
+    gesture = INITIAL;
+  }
+});
+
+test("live preview is asked for only where the server says it is free", () => {
+  try {
+    dictating({ overrides: { canTranscribeLive: true } }).render();
+    expect(voiceOptions.preview).toBe(true);
+    expect(voiceOptions.onPreview).toBeFunction();
+    dictating().render();
+    expect(voiceOptions.preview).toBe(false);
+  } finally {
+    stateOverrides.clear();
+  }
+});
+
+test("LiveDraft shows the draft around the provisional words, with a cursor", () => {
+  const tree = LiveDraft({ anchor: { value: "antes después", start: 5, end: 5 }, text: "hola" });
+  const flat = tree.props.children.flat();
+  expect(flat.filter(c => typeof c === "string").join("")).toBe("antes  después");
+  expect(flat.find(c => c?.props?.class === "zl-live-text").props.children).toBe("hola");
+  expect(flat.some(c => c?.props?.class === "zl-live-caret")).toBe(true);
+  expect(tree.props["aria-hidden"]).toBe("true");
 });

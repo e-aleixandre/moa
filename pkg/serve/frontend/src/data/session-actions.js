@@ -963,6 +963,108 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
   }
 }
 
+// joinVoiceText mirrors the server's join (pkg/serve/voice_send.go): the
+// transcript between the composer text around the caret, with a space where
+// the two would otherwise touch.
+export function joinVoiceText(before, transcript, after) {
+  const head = before && !/\s$/.test(before) ? `${before} ` : before;
+  const tail = after && !/^\s/.test(after) ? ` ${after}` : after;
+  return `${head}${transcript}${tail}`;
+}
+
+// Retries of a voice send whose request never got an answer. Every retry
+// carries the same msg_id, so the server answers it with the first attempt's
+// outcome instead of sending the message twice.
+export const VOICE_SEND_RETRY_DELAYS_MS = [1000, 3000, 8000];
+
+// A locked phone suspends the page; a retry made while hidden would fail the
+// same way. Wait until it is visible (and online) again.
+function pageAwake() {
+  const doc = globalThis.document;
+  const online = () => globalThis.navigator?.onLine !== false;
+  if ((!doc || doc.visibilityState !== 'hidden') && online()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const check = () => {
+      if ((!doc || doc.visibilityState !== 'hidden') && online()) {
+        doc?.removeEventListener?.('visibilitychange', check);
+        globalThis.removeEventListener?.('online', check);
+        resolve();
+      }
+    };
+    doc?.addEventListener?.('visibilitychange', check);
+    globalThis.addEventListener?.('online', check);
+  });
+}
+
+// sendVoiceMessage is dictation's "send now": the recording and the rest of
+// the composer go to the server in one request, and the server transcribes
+// and sends it on the rail /send would use. `before` and `after` are the
+// composer's serialized message around the slot where the transcript goes.
+// There is no optimistic echo (the text is not known yet): the message shows
+// up from the server's broadcast, and the response is adopted the same way as
+// /send's in case it beats the socket. Resolves with { action, text }.
+export async function sendVoiceMessage(id, {
+  audio, filename, before = '', after = '', attachments = [], sessionMentions = [],
+}, { fetch: doFetch = (...args) => globalThis.fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)), awake = pageAwake } = {}) {
+  const steerId = newSteerId();
+  const msgId = newSteerId();
+  const form = () => {
+    const data = new FormData();
+    data.append('audio', audio, filename);
+    if (before) data.append('before', before);
+    if (after) data.append('after', after);
+    data.append('steer_id', steerId);
+    data.append('msg_id', msgId);
+    if (sessionMentions.length > 0) data.append('session_mentions', JSON.stringify(sessionMentions));
+    if (attachments.length > 0) {
+      data.append('attachments', JSON.stringify(attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data }))));
+    }
+    return data;
+  };
+  let response;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      response = await doFetch(`/api/sessions/${id}/voice-send`, {
+        method: 'POST', headers: { 'X-Moa-Request': '1' }, body: form(),
+      });
+      break;
+    } catch (e) {
+      // No answer at all: the audio may or may not have arrived. Ask again
+      // once the page is back; the msg_id makes the retry safe.
+      if (attempt >= VOICE_SEND_RETRY_DELAYS_MS.length) {
+        const error = new Error(`Connection lost before moa answered (${e?.message || e}).`);
+        error.status = null;
+        throw error;
+      }
+      await awake();
+      await wait(VOICE_SEND_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+  const body = await response.text();
+  if (!response.ok) {
+    const error = new Error(body.trim() || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  const res = body ? JSON.parse(body) : {};
+  const text = joinVoiceText(before, res.text || '', after);
+  if (res.action === 'steer') {
+    adoptSteerRail(id, {
+      optimisticMsg: null,
+      effSteerId: res.steer_id || steerId,
+      text,
+      images: attachments.filter((a) => a.isImage).length,
+      sessionMentions,
+    });
+  } else {
+    const local = attachments.map(attachmentToContent);
+    local.push({ type: 'text', text });
+    const content = durableAttachmentContent(local, res.attachments) || local;
+    adoptMessageRail(id, { optimisticMsg: null, msgId, effMsgId: res.msg_id || msgId, optimisticSteer: null, content });
+  }
+  return { action: res.action === 'steer' ? 'steer' : 'send', text: res.text || '' };
+}
+
 export async function cancelRun(id, stopId) {
   return api('POST', `/api/sessions/${id}/cancel-and-recall`, stopId ? { stop_id: stopId } : undefined);
 }

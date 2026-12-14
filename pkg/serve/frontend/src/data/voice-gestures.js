@@ -13,7 +13,8 @@
 // On every event the reducer returns the next state plus an ordered list of
 // `actions` the wrapper must perform:
 //   - "start"    begin recording (useVoice.start)
-//   - "stop"     stop + transcribe (useVoice.stop)
+//   - "stop"     stop + transcribe (useVoice.stop); with send: true the audio
+//                is handed over to be transcribed and sent by the server
 //   - "discard"  stop and throw the audio away (useVoice.cancel)
 // Sending a typed message is NOT this machine's business any more. The host
 // decides which control the button is: with a draft it is Send and wears the
@@ -38,6 +39,8 @@ export const ev = {
   toggle: () => ({ type: "TOGGLE" }),
   // Abandon a live recording without transcribing it (Esc).
   cancel: () => ({ type: "CANCEL" }),
+  // Finish a live recording and send it straight away (the strip's ↑).
+  send: () => ({ type: "SEND" }),
   transcribeStarted: () => ({ type: "TRANSCRIBE_STARTED" }),
   transcribeDone: () => ({ type: "TRANSCRIBE_DONE" }),
   reset: () => ({ type: "RESET" }),
@@ -65,6 +68,9 @@ export function reduce(state, event) {
       if (event.type === "TRANSCRIBE_STARTED") return { state: { phase: "transcribing" }, actions: [] };
       if (event.type === "TOGGLE") {
         return { state: { phase: "transcribing" }, actions: [{ type: "stop" }] };
+      }
+      if (event.type === "SEND") {
+        return { state: { phase: "transcribing" }, actions: [{ type: "stop", send: true }] };
       }
       if (event.type === "CANCEL") {
         // Esc drops the audio on the floor: back to idle with nothing to

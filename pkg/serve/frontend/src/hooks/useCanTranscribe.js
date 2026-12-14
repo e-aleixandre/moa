@@ -17,6 +17,7 @@ export function loadCapabilities() {
       .then((caps) => {
         cached = {
           transcribe: !!caps?.transcribe,
+          transcribe_live: !!caps?.transcribe_live,
           goal_flags: Array.isArray(caps?.goal_flags) ? caps.goal_flags : [],
         };
         return cached;
@@ -25,7 +26,7 @@ export function loadCapabilities() {
         // A failed probe means "no voice" for now, but must not be cached as a
         // permanent no: a later mount retries.
         inFlight = null;
-        return { transcribe: false, goal_flags: [] };
+        return { transcribe: false, transcribe_live: false, goal_flags: [] };
       })
       .then((value) => {
         subscribers.forEach((fn) => fn(value.transcribe));

@@ -174,6 +174,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("DELETE /api/sessions/{id}", handleDeleteSession(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/close", handleCloseSession(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/send", handleSend(manager))
+	mux.HandleFunc("POST /api/sessions/{id}/voice-send", handleVoiceSend(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/reactions", handleReaction(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/secrets", handleStashSecrets(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/steers/cancel", handleCancelSteers(manager))
@@ -1841,14 +1842,17 @@ func handleCapabilities(mgr *Manager) http.HandlerFunc {
 		// voice_live stays in the payload, always false: the browser Live
 		// call it advertised was retired for /api/voice/calls, and an
 		// installed client that still reads it must hide that button rather
-		// than offer a call whose route is gone.
+		// than offer a call whose route is gone. transcribe_live: dictation
+		// previews its text while recording only where the repeated
+		// transcriptions are free (the ChatGPT plan).
 		caps := map[string]any{
-			"transcribe":    mgr.transcriber != nil,
-			"voice_live":    false,
-			"workspaceRoot": mgr.workspaceRoot,
-			"homeDir":       userHomeDir(),
-			"defaultModel":  bootstrap.FullModelSpec(mgr.defaultModel),
-			"goal_flags":    goalFlags,
+			"transcribe":      mgr.transcriber != nil,
+			"transcribe_live": mgr.transcribeLive,
+			"voice_live":      false,
+			"workspaceRoot":   mgr.workspaceRoot,
+			"homeDir":         userHomeDir(),
+			"defaultModel":    bootstrap.FullModelSpec(mgr.defaultModel),
+			"goal_flags":      goalFlags,
 		}
 		writeJSON(w, http.StatusOK, caps)
 	}

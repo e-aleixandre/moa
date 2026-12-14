@@ -140,3 +140,18 @@ test("predicates tolerate a missing state", () => {
   expect(isRecordingPhase(undefined)).toBe(false);
   expect(isTranscribingPhase(null)).toBe(false);
 });
+
+test("send while recording stops with the audio handed over, then waits like a stop", () => {
+  const recording = reduce(INITIAL, ev.toggle()).state;
+  const sent = reduce(recording, ev.send());
+  expect(sent.actions).toEqual([{ type: "stop", send: true }]);
+  expect(sent.state.phase).toBe("transcribing");
+  expect(reduce(sent.state, ev.toggle()).actions).toEqual([]);
+  expect(reduce(sent.state, ev.transcribeDone()).state).toEqual(INITIAL);
+});
+
+test("send is a no-op unless a recording is live", () => {
+  expect(reduce(INITIAL, ev.send())).toEqual({ state: INITIAL, actions: [] });
+  const transcribing = { phase: "transcribing" };
+  expect(reduce(transcribing, ev.send())).toEqual({ state: transcribing, actions: [] });
+});
