@@ -980,6 +980,58 @@ func TestFirstReportReloadsLanesAfterDelivery(t *testing.T) {
 	}
 }
 
+func TestReportWaitsForDurableOutboxBeforeImmediateDelivery(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission failure requires unprivileged process")
+	}
+	shortReportWindow(t, time.Hour)
+	mgr := newOwnerTestManager(t, context.Background())
+	root := t.TempDir()
+	info, own := ownerWithSession(t, mgr, root, "Winerim")
+	child := ownerChild(t, mgr, root, "only child")
+	key := info.CodebaseKey
+	dir := mgr.reports.store.CodebaseDir(key)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(dir, 0o700) }()
+
+	rep := doneReport("done", child.ID, "finished despite disk failure")
+	durable := admitOwnerReportFrom(mgr.reports, child, key, rep)
+	if got := ownerReportText(own); durable || len(got) != 0 {
+		t.Fatalf("unwritable outbox: durable=%v, delivered=%v", durable, got)
+	}
+	if got := mgr.reports.heartbeat(key, nil); got != heartbeatDeferred {
+		t.Fatalf("heartbeat bypassed the pending report: %v", got)
+	}
+	if p := mgr.reports.pendingFor(key); p == nil || p.Count != 1 || p.DueAt <= time.Now().UnixMilli() {
+		t.Fatalf("missing retry after failed persistence: %+v", p)
+	}
+	if len(outbox(t, mgr, key)) != 0 || len(ownerReportText(own)) != 0 {
+		t.Fatal("heartbeat delivered a report without a writable outbox")
+	}
+
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Hold SendPrompt at the lifecycle gate so the outbox cannot already
+	// have been cleared by the time we inspect the successful retry.
+	func() {
+		own.lifecycle.Lock()
+		defer own.lifecycle.Unlock()
+		mgr.reports.nudge(key)
+		if got := waitForOutbox(t, mgr, key, 1); len(got) != 1 || got[0].ID != rep.ID {
+			t.Fatalf("retry persisted the wrong batch: %+v", got)
+		}
+	}()
+	if got := waitForOwnerReports(t, own, 1); len(got) != 1 || !strings.Contains(got[0], rep.FinalText) {
+		t.Fatalf("wrong batch delivered after repair: %v", got)
+	}
+	pollUntil(t, 5*time.Second, "confirmed report cleared", func() bool {
+		return mgr.reports.pendingFor(key) == nil && len(outbox(t, mgr, key)) == 0
+	})
+}
+
 func TestAcceptedReportsArePersistedBeforeDelivery(t *testing.T) {
 	// A window long enough that the batch is still pending when inspected.
 	shortReportWindow(t, time.Hour)

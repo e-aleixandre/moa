@@ -581,11 +581,8 @@ func (c *reportCoordinator) queueReport(batch *reportBatch, cmd reportCommand) (
 	})
 }
 
-// release decides when a report just queued leaves. The outbox was written
-// BEFORE the report was queued in memory, so a crash between the two leaves a
-// report that will be redelivered rather than one that was promised and then
-// forgotten. It returns whether the report reached the owner's flushed
-// transcript.
+// release decides when a newly queued report leaves. A report held only
+// in memory must reach the outbox before flush may deliver it.
 func (c *reportCoordinator) release(key string, batch *reportBatch, rep owner.Report) bool {
 	// The report owns the next heartbeat even if this status flushes it now.
 	// Set this before delivery, which can block awaiting the owner transcript.
@@ -640,6 +637,12 @@ func (c *reportCoordinator) queue(key string, batch *reportBatch, rep owner.Repo
 		}
 	}
 	batch.pending = append(batch.pending, rep)
+	return true, c.persistPending(key, batch)
+}
+
+// persistPending keeps retries on the same recovery lanes as the initial write.
+func (c *reportCoordinator) persistPending(key string, batch *reportBatch) bool {
+	rep := batch.pending[len(batch.pending)-1]
 	previous := batch.outbox
 	outbox, err := c.store.SaveReportsOutbox(key, batch.outbox, batch.pending)
 	if err != nil {
@@ -648,7 +651,7 @@ func (c *reportCoordinator) queue(key string, batch *reportBatch, rep owner.Repo
 			slog.Warn("owner reports: could not persist the outbox; keeping the reports in memory",
 				"codebase", key, "session", rep.SessionID, "error", err)
 		}
-		return true, false
+		return false
 	}
 	batch.outbox = outbox
 	batch.preservedPaths = c.warnPreserved(key, outbox, batch.preservedPaths)
@@ -657,7 +660,7 @@ func (c *reportCoordinator) queue(key string, batch *reportBatch, rep owner.Repo
 	}
 	batch.outboxFailed = false
 	slog.Info("owner report accepted in outbox", "codebase", key, "session", rep.SessionID, "owner", "", "status", rep.Status, "run_gen", 0, "batch", "", "n", len(batch.pending))
-	return true, true
+	return true
 }
 
 // arm keeps an already armed timer, and with it dueAt: a report joining the
@@ -751,6 +754,12 @@ func (c *reportCoordinator) anyPending() bool {
 func (c *reportCoordinator) flush(key string, batch *reportBatch) bool {
 	c.disarm(batch)
 	if len(batch.pending) == 0 {
+		return false
+	}
+	// An immediate release, heartbeat or nudge must not bypass a failed
+	// outbox write. Keep the whole batch pending until it is durable.
+	if batch.outboxFailed && !c.persistPending(key, batch) {
+		c.arm(key, batch)
 		return false
 	}
 	// The attempt's start is the batch's due time until it is confirmed or
