@@ -51,7 +51,7 @@ export function QueuedTail({ queue, onBringBack, onRedirect }) {
   const items = ownQueue(all);
   const incoming = all.filter(isIncomingSteer).length;
   if (all.length === 0) return null;
-  const horizon = incoming > 0 && <Horizon n={incoming} />;
+  const horizon = incoming > 0 && horizonNote(incoming);
   if (items.length === 0) return horizon;
   const n = items.length;
   const { redirecting, canRedirect } = queueRedirectState(items);
@@ -146,7 +146,7 @@ export function QueuedTail({ queue, onBringBack, onRedirect }) {
 }
 
 // Horizon — the receipt for what arrived on its own: a count, not a control.
-function Horizon({ n }) {
+function horizonNote(n) {
   const label = `${n} update${n === 1 ? "" : "s"} for the next step`;
   return (
     <div class="queued-horizon" role="note" aria-label={label}>
