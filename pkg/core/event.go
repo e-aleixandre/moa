@@ -15,6 +15,7 @@ type AgentEvent struct {
 	MsgID          string             // steer, user_message (MsgID of the user message, for client dedup)
 	AttachmentIDs  []string           // steers_canceled
 	SteerIDs       []string           // steers_canceled: IDs of the discarded user steers
+	Incoming       []SteerItem        // steers_canceled: discarded incoming items (SteerItem.IsIncoming)
 	ToolCallID     string             // tool_execution_*
 	ToolName       string             // tool_execution_*
 	Args           map[string]any     // tool_execution_start

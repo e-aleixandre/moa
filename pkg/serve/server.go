@@ -1541,8 +1541,9 @@ func handleRedirectSteers(mgr *Manager) http.HandlerFunc {
 	}
 }
 
-// handleCancelSteers drops all steer messages still queued (not yet delivered)
-// for a session's agent. Clients that opt in receive the exact items removed,
+// handleCancelSteers is the queue recall: it drops the steer messages and
+// commands still queued (not yet delivered) for a session's agent, leaving
+// incoming items (events, task notices, reports) queued for the run. Clients that opt in receive the exact items removed,
 // so a recall never loses a steer that arrived after their queue snapshot.
 // The historical 204 remains the default for installed and third-party clients.
 // An optional recall_id is echoed like cancel-and-recall's stop_id.

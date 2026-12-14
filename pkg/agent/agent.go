@@ -2684,10 +2684,17 @@ func (a *Agent) executeWithOptions(ctx context.Context, prepare, announce func()
 					steerIDs = append(steerIDs, item.ID)
 				}
 			}
+			var incoming []core.SteerItem
+			for _, item := range discarded {
+				if item.IsIncoming() {
+					incoming = append(incoming, item)
+				}
+			}
 			emitLifecycle(cfg, core.AgentEvent{
 				Type:          core.AgentEventSteersCanceled,
 				AttachmentIDs: steerAttachmentIDs(discarded),
 				SteerIDs:      steerIDs,
+				Incoming:      incoming,
 			})
 		}
 	}

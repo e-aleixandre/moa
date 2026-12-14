@@ -1333,7 +1333,7 @@ func bridgeEvent(sctx *SessionContext, e core.AgentEvent) {
 	// SteersCanceled applies to this session's queue. It must not go through
 	// TranslateAgentEvent, which is also used to forward child-agent events.
 	if e.Type == core.AgentEventSteersCanceled {
-		sctx.Bus.Publish(SteersCanceled{SessionID: sid, AttachmentIDs: e.AttachmentIDs, SteerIDs: discardedIDsNotLive(sctx, e.SteerIDs)})
+		sctx.Bus.Publish(SteersCanceled{SessionID: sid, AttachmentIDs: e.AttachmentIDs, SteerIDs: discardedIDsNotLive(sctx, e.SteerIDs), Incoming: e.Incoming})
 		return
 	}
 	sctx.addRunEvent(gen, e)

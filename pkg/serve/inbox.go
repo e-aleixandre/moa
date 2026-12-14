@@ -868,21 +868,22 @@ func (in eventInjection) accept(msgID string) {
 	}
 }
 
-// subscribeWithdrawnEvents keeps the Events webhooks a Stop withdrew from the
-// queue. A Stop ends the turn and starts none, so the event is appended to the
+// subscribeWithdrawnIncoming keeps the incoming items a Stop or a failed run
+// withdrew from the queue — Events webhooks and the restart notice to an
+// owner. That ends the turn and starts none, so each is appended to the
 // transcript, without a turn, once the session is idle: the agent reads it on
-// its next turn and the inbox's jump link (its MsgID) stays valid. Task
-// notices take the same path through their dispatcher; a recall never
-// withdraws either. A restart before that idle point loses the event, as it
-// loses any queued steer.
-func (m *Manager) subscribeWithdrawnEvents(sess *ManagedSession) {
+// its next turn and an event's inbox jump link (its MsgID) stays valid. Task
+// notices are left to their dispatcher, which re-appends them the same way;
+// a recall never withdraws any of them. A restart before that idle point
+// loses the item, as it loses any queued steer.
+func (m *Manager) subscribeWithdrawnIncoming(sess *ManagedSession) {
 	var mu sync.Mutex
 	var owed []core.SteerItem
 	flush := func() {
 		mu.Lock()
 		defer mu.Unlock()
 		for len(owed) > 0 && !sess.closing.Load() {
-			if err := m.appendWithdrawnEvent(sess, owed[0]); err != nil {
+			if err := m.appendWithdrawnIncoming(sess, owed[0]); err != nil {
 				// Still running (a new turn began): the next idle retries.
 				return
 			}
@@ -892,7 +893,7 @@ func (m *Manager) subscribeWithdrawnEvents(sess *ManagedSession) {
 	sess.runtime.Bus.Subscribe(func(e bus.SteersCanceled) {
 		var add []core.SteerItem
 		for _, it := range e.Incoming {
-			if it.Custom["source"] == "event" && !isTaskNotice(it.Custom) {
+			if !isTaskNotice(it.Custom) {
 				add = append(add, it)
 			}
 		}
@@ -905,25 +906,25 @@ func (m *Manager) subscribeWithdrawnEvents(sess *ManagedSession) {
 		flush()
 	})
 	sess.runtime.Bus.Subscribe(func(e bus.StateChanged) {
-		if e.State == string(bus.StateIdle) {
+		// A failed run settles in error, not idle; the agent is free then too.
+		if e.State == string(bus.StateIdle) || e.State == string(bus.StateError) {
 			flush()
 		}
 	})
 }
 
-// appendWithdrawnEvent appends one withdrawn event the way an event that
+// appendWithdrawnIncoming appends one withdrawn item the way an event that
 // arrives with autorun off is appended (see injectEvent).
-func (m *Manager) appendWithdrawnEvent(sess *ManagedSession, it core.SteerItem) error {
+func (m *Manager) appendWithdrawnIncoming(sess *ManagedSession, it core.SteerItem) error {
 	custom := make(map[string]any, len(it.Custom))
 	for k, v := range it.Custom {
 		custom[k] = v
 	}
 	delete(custom, "steer")
-	custom["autorun"] = false
-	msg := core.AgentMessage{Message: core.NewUserMessage(it.Text), Custom: custom}
-	if it.Content != nil {
-		msg.Message = core.NewUserMessageWithContent(it.Content)
+	if custom["source"] == "event" {
+		custom["autorun"] = false
 	}
+	msg := core.AgentMessage{Message: core.NewUserMessage(it.Text), Custom: custom}
 	msg.MsgID = it.MsgID
 	msg.EnsureMsgID()
 	if err := sess.runtime.Bus.Execute(bus.AppendToConversation{SessionID: sess.ID, Message: msg}); err != nil {

@@ -328,9 +328,9 @@ type SteersCanceled struct {
 	StopID   string
 	RecallID string
 	// Incoming are the incoming items (see core.SteerItem.IsIncoming) a Stop
-	// withdrew with the rest of the queue. They are not the user's to restore,
-	// so whoever produced them delivers them another way. A recall leaves them
-	// queued and never lists any.
+	// or a failed run withdrew with the rest of the queue. They are not the
+	// user's to restore, so whoever produced them delivers them another way.
+	// A recall leaves them queued and never lists any.
 	Incoming []core.SteerItem
 }
 

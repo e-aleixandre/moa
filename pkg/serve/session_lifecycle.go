@@ -888,7 +888,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	// the respective feature is unavailable).
 	m.subscribeAttachmentReleases(sess)
 	m.subscribeTaskNotices(sess)
-	m.subscribeWithdrawnEvents(sess)
+	m.subscribeWithdrawnIncoming(sess)
 	m.subscribePush(sess)
 	m.subscribeAutoTitle(sess)
 	m.subscribeSessionBrief(sess)

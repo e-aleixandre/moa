@@ -1,7 +1,9 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -204,6 +206,15 @@ func TestStopNeverHandsIncomingItemsToTheComposer(t *testing.T) {
 	if users != 1 || appended.Custom["autorun"] != false || appended.Custom["steer"] != nil {
 		t.Fatalf("appended event = %+v (count %d), want one, appended without a turn", appended.Custom, users)
 	}
+	reports := 0
+	for _, m := range sess.runtime.Context().Agent.Messages() {
+		if m.Custom["source"] == reportSource && m.Custom["batch"] == "b1" {
+			reports++
+		}
+	}
+	if reports != 1 {
+		t.Fatalf("withdrawn report appended %d times, want once", reports)
+	}
 	// Appending it started nothing.
 	time.Sleep(200 * time.Millisecond)
 	if st := sessState(sess); st != StateIdle {
@@ -297,4 +308,45 @@ func TestIncomingItemsAreAnnouncedLiveByLabel(t *testing.T) {
 		t.Fatalf("owner steer announced as well: %+v", e)
 	case <-time.After(300 * time.Millisecond):
 	}
+}
+
+// A run that fails clears its queue; the webhook it held is appended, not
+// lost, once the session settles.
+func TestFailedRunKeepsAQueuedEvent(t *testing.T) {
+	failing := func(ctx context.Context, _ core.Request) (<-chan core.AssistantEvent, error) {
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return errorHandler(errors.New("provider down"))(ctx, core.Request{})
+	}
+	prov := newMockProvider(failing)
+	_, mgr := newNoticeTestServer(t, prov)
+	sess, err := mgr.CreateSession(CreateOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := mgr.Send(sess.ID, "start", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 2*time.Second, "running", func() bool { return sessState(sess) == StateRunning })
+	if _, err := mgr.deliverEvent(sess.ID, events.Event{ID: "ev1", Source: "tareas-winerim", Title: "message.posted", Body: "b"}, true); err != nil {
+		t.Fatal(err)
+	}
+	var msgID string
+	for _, s := range sess.runtime.Context().Agent.PendingSteers() {
+		msgID = s.MsgID
+	}
+	if msgID == "" {
+		t.Fatal("event not queued")
+	}
+	pollUntil(t, 10*time.Second, "event appended after the failure", func() bool {
+		for _, m := range sess.runtime.Context().Agent.Messages() {
+			if m.MsgID == msgID {
+				return true
+			}
+		}
+		return false
+	})
 }
