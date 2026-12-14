@@ -116,7 +116,9 @@ func TestAutoNativeCompactionIsSaved(t *testing.T) {
 		if e.Err != nil || e.Payload == nil || e.Payload.TokensBefore != 400_000 || e.Payload.TokensAfter != 40_000 {
 			t.Fatalf("compaction = %+v", e)
 		}
-	default:
+	case <-time.After(2 * time.Second):
+		// Each subscriber is dispatched on its own goroutine, so RunEnded can
+		// arrive before CompactionEnded is delivered.
 		t.Fatal("no automatic compaction")
 	}
 	if len(compacted) != 0 {
