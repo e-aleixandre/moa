@@ -1,5 +1,5 @@
 import { useRef, useCallback, useEffect, useLayoutEffect, useState } from "preact/hooks";
-import { Paperclip, X, Loader2, PhoneCall, PhoneOff, TriangleAlert } from "lucide-preact";
+import { ClipboardPaste, Paperclip, Loader2, PhoneCall, PhoneOff, TriangleAlert } from "lucide-preact";
 import { MentionSuggestions } from "../../components/MentionSuggestions/MentionSuggestions.jsx";
 import { MentionMirror } from "./MentionMirror.jsx";
 import { PlusSheet } from "./PlusSheet.jsx";
@@ -36,6 +36,10 @@ import { interceptSecretCommand } from "../../data/secrets.js";
 import { loadDraft, saveDraft, loadDraftMentions, saveDraftMentions } from "../../data/composer-draft.js";
 import { classifyCommand, POLICY_QUEUE, POLICY_REJECT } from "../../data/util/command-policy.js";
 import { processFile } from "../../data/util/attachments.js";
+import {
+  buildPastedFile, insertLiteral, isLongPaste, pasteClipboardAsFile, renameAttachment,
+} from "./pasted-text.js";
+import { AttachChip } from "./AttachChip.jsx";
 import { formatShortcut, isMac } from "../../data/util/shortcut.js";
 import {
   SEND_BUTTON_INITIAL, sendButtonEvent, reduceContentSendActivation,
@@ -478,7 +482,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- Attachments ---
-  const addFiles = useCallback(async (fileList) => {
+  // `pastedText` marks the documents made from pasted text: they keep the
+  // original so "Paste as text" can hand it back.
+  const addFiles = useCallback(async (fileList, { pastedText } = {}) => {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
@@ -508,8 +514,43 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     } finally {
       attachInFlightRef.current -= toProcess.length;
     }
-    if (results.length > 0) setAttachments((prev) => [...prev, ...results]);
+    if (results.length > 0) {
+      const added = pastedText == null ? results : results.map((r) => ({ ...r, pastedText }));
+      setAttachments((prev) => [...prev, ...added]);
+    }
   }, [attachments.length]);
+
+  const renameAttachmentAt = useCallback((idx, typed) => {
+    setAttachments((prev) => renameAttachment(prev, idx, typed));
+  }, []);
+
+  // "Paste as text": drop the document and put the original text back at the
+  // caret, exactly as copied.
+  const pasteAttachmentAsText = useCallback((idx) => {
+    const a = attachments[idx];
+    const el = textareaRef.current;
+    if (!a || a.pastedText == null || !el) return;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    const next = insertLiteral(el.value, start, end, a.pastedText);
+    writeComposer(el, next.value);
+    el.selectionStart = el.selectionEnd = next.caret;
+    setAttachments((prev) => prev.filter((_, i) => i !== idx));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.focus();
+  }, [attachments, writeComposer]);
+
+  const attachTextAsFile = useCallback((text) => {
+    addFiles([buildPastedFile(text, attachments.map((a) => a.name))], { pastedText: text });
+  }, [addFiles, attachments]);
+
+  const handlePasteAsFile = useCallback(() => {
+    pasteClipboardAsFile({
+      clipboard: typeof navigator !== "undefined" ? navigator.clipboard : null,
+      attach: attachTextAsFile,
+      toast: addToast,
+    });
+  }, [attachTextAsFile]);
 
   const removeAttachment = useCallback((idx) => {
     setAttachments((prev) => prev.filter((_, i) => i !== idx));
@@ -584,6 +625,17 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       return;
     }
 
+    // A long text becomes a document. Not in a steer box (it sends no
+    // attachments), not when the message is already full, and not when it is
+    // a /secret command: those keep pasting inline, text intact.
+    const long = e.clipboardData?.getData("text/plain");
+    const hasRoom = attachments.length + attachInFlightRef.current < MAX_ATTACHMENTS;
+    if (!steer && hasRoom && isLongPaste(long) && interceptSecretCommand(long.trim()) === null) {
+      e.preventDefault();
+      attachTextAsFile(long);
+      return;
+    }
+
     // Native text pastes subsequently emit input, which performs the same
     // check. Remove an old draft now as well, before the browser inserts a
     // recognized /secret command into the textarea.
@@ -595,7 +647,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       const nextValue = el.value.slice(0, start) + pasted + el.value.slice(end);
       if (interceptSecretCommand(nextValue.trim()) !== null) saveDraft(sessionId, "");
     }
-  }, [addFiles, sessionId]);
+  }, [addFiles, attachTextAsFile, attachments.length, steer, sessionId]);
 
   // --- Send / enqueue ---
   // Ported from InputBar.handleSendInner. Slash commands and shell escapes are
@@ -1393,15 +1445,14 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       {attachments.length > 0 && (
         <div class="attach-preview-strip">
           {attachments.map((a, i) => (
-            <div class="attach-chip" key={i}>
-              {a.isImage
-                ? <img src={`data:${a.mime};base64,${a.data}`} alt={a.name} />
-                : <span class="attach-chip-name">📎 {a.name} <span class="attach-chip-size">({Math.max(1, Math.round(a.size / 1024))} kB)</span></span>
-              }
-              <button type="button" class="attach-chip-remove" onClick={() => removeAttachment(i)} title="Remove" disabled={contentSendPending}>
-                <X size={12} />
-              </button>
-            </div>
+            <AttachChip
+              key={i}
+              a={a}
+              disabled={contentSendPending}
+              onRemove={() => removeAttachment(i)}
+              onRename={(typed) => renameAttachmentAt(i, typed)}
+              onPasteAsText={() => pasteAttachmentAsText(i)}
+            />
           ))}
         </div>
       )}
@@ -1472,6 +1523,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
               disabled={contentSendPending}
               actions={[
                 { id: "attach", icon: Paperclip, label: "Attach files", onClick: handleAttachClick },
+                ...(steer ? [] : [{ id: "paste-file", icon: ClipboardPaste, label: "Paste as file", onClick: handlePasteAsFile }]),
                 ...plusActions,
               ]}
             />

@@ -556,6 +556,7 @@
 }
 .zl-composer .attach-chip {
   position: relative;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -579,6 +580,29 @@
   white-space: nowrap;
 }
 .zl-composer .attach-chip-size { color: var(--zl-t4); }
+.zl-composer .attach-chip:has(.attach-chip-astext) .attach-chip-name { display: flex; gap: 4px; min-width: 0; max-width: none; flex: 1 1 auto; }
+.zl-composer .attach-chip-rename-btn {
+  all: unset;
+  cursor: text;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zl-composer .attach-chip-size { flex: none; }
+.zl-composer .attach-chip-rename { min-width: 160px; }
+.zl-composer .attach-chip-astext {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  color: var(--zl-t2);
+  font: inherit;
+  padding: 6px 4px;
+  min-height: 32px;
+  white-space: nowrap;
+  flex: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .zl-composer .attach-chip-remove {
   color: var(--zl-t4);
   padding: 2px;

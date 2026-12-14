@@ -710,13 +710,13 @@ test("plusActions turn + into a sheet whose first entry is still Attach files", 
   const menu = nodes.find((node) => node.type?.name === "PlusSheet");
   expect(menu).toBeTruthy();
   expect(nodes.some((node) => node.type?.name === "ActionMenu")).toBe(false);
-  expect(menu.props.actions.map((a) => a.label)).toEqual(["Attach files", "Live preview"]);
+  expect(menu.props.actions.map((a) => a.label)).toEqual(["Attach files", "Paste as file", "Live preview"]);
 
   let clicked = 0;
   refs[1].current = { click() { clicked += 1; } };
   menu.props.actions[0].onClick();
   expect(clicked).toBe(1);
-  menu.props.actions[1].onClick();
+  menu.props.actions[2].onClick();
   expect(previewed).toBe(1);
 });
 
@@ -1186,4 +1186,54 @@ test("a subagent box takes only the drops addressed to it", async () => {
   const source = await Bun.file(new URL("./Composer.jsx", import.meta.url)).text();
   expect(source).toMatch(/const dropKey = sessionId && steerJobId \? subagentComposerKey\(sessionId, steerJobId\) : sessionId;/);
   expect(source).toMatch(/consumeComposerDrop\(dropKey\)/);
+});
+
+// handlePaste: long text is diverted into a document, everything else pastes
+// inline untouched. (The chip itself is state; the pure parts are covered in
+// pasted-text.test.js.)
+function pasteInto(props, text, files = []) {
+  refs.length = 0;
+  stateCalls = 0;
+  const tree = Composer({ sessionId: "s1", session: { state: "idle" }, ...props });
+  const textarea = descendants(tree).find((node) => node.type === "textarea");
+  refs[0].current = { value: "", selectionStart: 0, selectionEnd: 0, style: {}, scrollHeight: 24 };
+  let prevented = false;
+  textarea.props.onPaste({
+    preventDefault() { prevented = true; },
+    clipboardData: { files, getData: () => text },
+  });
+  return prevented;
+}
+
+test("a short paste goes inline; a long one (chars or lines) becomes a document", () => {
+  expect(pasteInto({}, "just a sentence")).toBe(false);
+  expect(pasteInto({}, "x".repeat(1999))).toBe(false);
+  expect(pasteInto({}, "x".repeat(2000))).toBe(true);
+  expect(pasteInto({}, Array(30).fill("line").join("\n"))).toBe(true);
+});
+
+test("a steer box keeps long pastes inline: it sends no attachments", () => {
+  expect(pasteInto({ steer: { jobId: "J1", name: "child" }, compact: true, session: { state: "running" } }, "x".repeat(5000))).toBe(false);
+});
+
+test("a full message (MAX_ATTACHMENTS) keeps the long paste inline, text intact", () => {
+  const src = require("node:fs").readFileSync(new URL("./Composer.jsx", import.meta.url), "utf8");
+  const slot = src.slice(0, src.indexOf("const [attachments")).split("useState(").length - 1;
+  stateOverrides.set(slot, Array.from({ length: 8 }, (_, i) => ({ name: `f${i}.txt`, size: 1, mime: "text/plain", data: "" })));
+  try {
+    expect(pasteInto({}, "x".repeat(5000))).toBe(false);
+  } finally {
+    stateOverrides.delete(slot);
+  }
+});
+
+test("a pasted /secret command is never turned into a file", () => {
+  expect(pasteInto({}, "/secret set KEY " + "x".repeat(3000))).toBe(false);
+});
+
+test("the phone's + sheet offers Paste as file, but a steer box does not", () => {
+  const sheet = (props) => descendants(Composer({ sessionId: "s1", session: { state: "idle" }, compact: true, plusActions: [{ id: "p", icon: () => null, label: "Live preview", onClick() {} }], ...props }))
+    .find((node) => node.type?.name === "PlusSheet");
+  expect(sheet({}).props.actions.map((a) => a.label)).toEqual(["Attach files", "Paste as file", "Live preview"]);
+  expect(sheet({ steer: { jobId: "J", name: "c" } }).props.actions.map((a) => a.label)).toEqual(["Attach files", "Live preview"]);
 });
