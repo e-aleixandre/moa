@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -116,9 +117,19 @@ func Serve() {
 		}
 		// FAKE_AGY_MODE scripts the first prompt of a process.
 		// agy expands slash commands: /compact shrinks the context.
+		// FAKE_ACP_COMPACT=fail answers it with an error, =hang holds it
+		// until session/cancel; FAKE_ACP_COMPACT_USED is the usage it leaves.
 		if m.Method == "session/prompt" && len(m.Params.Prompt) == 1 && m.Params.Prompt[0].Text == "/compact" {
+			switch os.Getenv("FAKE_ACP_COMPACT") {
+			case "fail":
+				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32603, "message": "compaction failed"}})
+				continue
+			case "hang":
+				promptID = m.ID
+				continue
+			}
 			update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "compacted"}})
-			update(map[string]any{"sessionUpdate": "usage_update", "used": 2000, "size": 100000})
+			update(map[string]any{"sessionUpdate": "usage_update", "used": envInt("FAKE_ACP_COMPACT_USED", 2000), "size": envInt("FAKE_ACP_SIZE", 100000)})
 			send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"stopReason": "end_turn"}})
 			continue
 		}
@@ -229,6 +240,9 @@ func Serve() {
 				continue
 			case mode != "":
 				update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "reply"}})
+				if _, ok := os.LookupEnv("FAKE_ACP_USED"); ok {
+					update(map[string]any{"sessionUpdate": "usage_update", "used": envInt("FAKE_ACP_USED", 25000), "size": envInt("FAKE_ACP_SIZE", 100000)})
+				}
 				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"stopReason": "end_turn"}})
 				continue
 			}
@@ -285,12 +299,12 @@ func Serve() {
 				continue
 			}
 			send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"sessionId": "s1", "configOptions": configOptions(model, level)}})
-			if generic {
+			if generic && os.Getenv("FAKE_ACP_NO_COMMANDS") != "1" {
 				update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{map[string]any{"name": "compact", "description": "compact the session"}}})
 			}
 			// Since agy 1.5.8: context usage at start, after each model call
 			// and after a model or thinking change.
-			update(map[string]any{"sessionUpdate": "usage_update", "used": 25000, "size": 100000})
+			update(map[string]any{"sessionUpdate": "usage_update", "used": envInt("FAKE_ACP_USED", 25000), "size": envInt("FAKE_ACP_SIZE", 100000)})
 		case "session/set_config_option":
 			switch m.Params.ConfigID {
 			case "model":
@@ -402,4 +416,12 @@ func printMode() {
 		}},
 	}}}})
 	fmt.Println(string(b))
+}
+
+// envInt is the integer in the environment variable name, or def.
+func envInt(name string, def int) int {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil {
+		return n
+	}
+	return def
 }

@@ -461,6 +461,11 @@ type Agent struct {
 	runTerminal bool       // rejects queued messages after the final drain, before run cleanup
 
 	lastRunCost float64 // USD cost of the most recent execute(), guarded by mu
+	// nativeCompactHold is the context usage an automatic native compaction
+	// left behind when it did not bring the backend under the threshold (or
+	// failed): no new attempt until usage grows well past it. 0 = no hold.
+	// Guarded by mu; see autoCompactNative.
+	nativeCompactHold int
 	// lastRunTimedOut records whether the most recent execute() ended because
 	// this run's own MaxRunDuration deadline tripped (ctx.Err() ==
 	// context.DeadlineExceeded), as opposed to a user abort or a provider error
@@ -1702,22 +1707,7 @@ func (a *Agent) compactNative(ctx context.Context, nc core.NativeContext, msgs [
 		return nil, err
 	}
 	after, _, _ := nc.ContextUsage(key)
-	note := core.AgentProviderLabel(a.Model().Provider) + " compacted its own context (/compact)."
-	summary := core.AgentMessage{Message: core.Message{
-		Role:      "compaction_summary",
-		Content:   []core.Content{core.TextContent(note)},
-		Timestamp: time.Now().Unix(),
-	}}
-	summary.EnsureMsgID()
-	compacted := append([]core.AgentMessage{summary}, msgs...)
-	payload := &core.CompactionPayload{
-		Summary:        note,
-		TokensBefore:   before,
-		TokensAfter:    after,
-		SummaryMsgID:   summary.MsgID,
-		FirstKeptMsgID: msgs[0].MsgID,
-		BoundaryID:     summary.MsgID,
-	}
+	compacted, payload := nativeCompaction(a.Model().Provider, msgs, before, after)
 	if commit != nil {
 		originals := append([]core.AgentMessage(nil), msgs...)
 		if err := commit(ctx, core.CompactionCommit{Originals: originals, Payload: payload, Trims: a.trimsEmitted.Load()}); err != nil {
@@ -1729,6 +1719,34 @@ func (a *Agent) compactNative(ctx context.Context, nc core.NativeContext, msgs [
 	a.state.CompactionEpoch++
 	a.mu.Unlock()
 	return payload, nil
+}
+
+// nativeCompaction is the record of a compaction a backend that keeps its
+// own context did itself: a note as the summary, followed by every message,
+// since moa's copy is not what the backend reads. A summary left at the front
+// by an earlier compaction is that compaction's boundary, not a tree entry, so
+// the cut starts after it: naming it would leave the new boundary unsaveable.
+func nativeCompaction(provider string, msgs []core.AgentMessage, before, after int) ([]core.AgentMessage, *core.CompactionPayload) {
+	first := 0
+	for first < len(msgs)-1 && msgs[first].Role == "compaction_summary" {
+		first++
+	}
+	note := core.AgentProviderLabel(provider) + " compacted its own context (/compact)."
+	summary := core.AgentMessage{Message: core.Message{
+		Role:      "compaction_summary",
+		Content:   []core.Content{core.TextContent(note)},
+		Timestamp: time.Now().Unix(),
+	}}
+	summary.EnsureMsgID()
+	compacted := append([]core.AgentMessage{summary}, msgs[first:]...)
+	return compacted, &core.CompactionPayload{
+		Summary:        note,
+		TokensBefore:   before,
+		TokensAfter:    after,
+		SummaryMsgID:   summary.MsgID,
+		FirstKeptMsgID: msgs[first].MsgID,
+		BoundaryID:     summary.MsgID,
+	}
 }
 
 // freshCutLocked is the index StartFresh would keep from, or 0 when there is

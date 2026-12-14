@@ -776,6 +776,17 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			checkedWindow = compactionWindow(settings)
 			checkedHard = hardCapacity(settings)
 		}
+		// A backend that keeps its own context is not measured by moa: the
+		// usage it reports is held against compact_at instead, and it is the
+		// backend that compacts.
+		if !justPaused && !cfg.ephemeralCompaction && compactionSettings != nil {
+			if nc, ok := core.AsNativeContext(cfg.provider); ok {
+				if err := autoCompactNative(ctx, cfg, nc, compactionSettings); err != nil {
+					loopErr = err
+					return loopErr
+				}
+			}
+		}
 		// The model whose window the check below judges the context against.
 		checkedFor := cfg.model
 		if !justPaused && compactionSettings != nil && compactionSettings.Enabled && cfg.model.MaxInput > 0 {
