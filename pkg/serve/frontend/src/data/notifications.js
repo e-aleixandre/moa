@@ -42,32 +42,49 @@ export function removeToast(id) {
   notifyToastListeners();
 }
 
-// Short beep sound (base64 encoded tiny wav)
-const BEEP_DATA = 'data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdH+Jk5ORf2xfW2x/ipSTkH5sXVxuf4qUk5B9bF1dbX+KlJOQfW1eXW1/ipSTkH1tXV1tf4qUk5B9bV5dbH+KlJOQfW1eXWx/ipSTkH1tXV5sf4qUkpB+bV5dbH+KlZKQfm1eXmx/ipWSkH5tXV5sf4qVkpB+bV5ebH+KlZKRfm1eXmx/ipaSkX5tXl5sf4qWkpF+bl5ebH+Kl5KRfm5eXmt/ipeSkX5uXl5rf4qYk5F+bl5ea3+KmJORf25eX2t/ipmTkX9uX19rf4qZk5F/bl9fa3+KmpSRf29fX2p/ipqUkX9vX19qf4qblJGAb19fanyLm5SRgG9fX2p8i5yVkYBvX2Bqe4udlZGAcF9gan2LnZWRgHBgYGp8i56VkYBwYGBqfIuelZGBcGBganyLnpWRgXBgYGp8i56WkYFwYGFqe4uel5GBcWBhanuLnpeRgXFhYWp7i5+XkYFxYWFqe4ufmJGBcWFhan2Ln5iRgnFhYWp8i5+YkoJyYWFqfIugmJKCcmFhanyLoJmSgnJhYmt8i6CZkoJyYmJrfIuhmZOCc2Jia3yLopmTg3NiYmt8i6KZk4NzYmJrfIujmpODc2Jia3yLo5qTg3NjY2t8i6Oak4NzY2NrfIujmpSDdGNja3uLpJuUg3RjY2t7i6SblIN0Y2Rre4uknJWDdGRka3uLpZyVg3RkZGt6i6WclYN1ZGRreouln';
+const BEEP_SECONDS = 0.15;
+const BEEP_SAFETY_MS = 1000;
+let beepActive = false;
 
-let audioCtx = null;
-let beepBuffer = null;
-
-async function initAudio() {
-  if (audioCtx) return;
+// playNotificationBeep plays a short tone on a throwaway AudioContext. The
+// context is always closed when the tone ends, on failure, or after a safety
+// timeout: an idle context keeps an iOS audio session alive in the background
+// and later breaks calls. A beep already in flight absorbs concurrent calls.
+export function playNotificationBeep() {
+  if (beepActive) return;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  beepActive = true;
+  let ctx = null;
+  let timer = null;
+  const finish = () => {
+    clearTimeout(timer);
+    beepActive = false;
+    try { ctx?.close()?.catch?.(() => {}); } catch (_) { /* ignore */ }
+  };
   try {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const resp = await fetch(BEEP_DATA);
-    const buf = await resp.arrayBuffer();
-    beepBuffer = await audioCtx.decodeAudioData(buf);
-  } catch (_) {
-    audioCtx = null;
-  }
-}
-
-function playBeep() {
-  if (!audioCtx || !beepBuffer) return;
-  try {
-    const source = audioCtx.createBufferSource();
-    source.buffer = beepBuffer;
-    source.connect(audioCtx.destination);
-    source.start();
-  } catch (_) { /* ignore */ }
+    ctx = new Ctx();
+    timer = setTimeout(finish, BEEP_SAFETY_MS);
+    const start = () => {
+      try {
+        if (ctx.state !== 'running') return finish();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t = ctx.currentTime;
+        osc.frequency.value = 880;
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + BEEP_SECONDS);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.onended = finish;
+        osc.start(t);
+        osc.stop(t + BEEP_SECONDS);
+      } catch (_) { finish(); }
+    };
+    if (ctx.state === 'running') start();
+    else Promise.resolve(ctx.resume()).then(start, finish);
+  } catch (_) { finish(); }
 }
 
 function browserNotify(title, body) {
@@ -81,7 +98,7 @@ function browserNotify(title, body) {
 // looking at reached a point that matters. Toasts that answer the user's own
 // action never come through here.
 export function alertAway(title, body, soundEnabled) {
-  if (soundEnabled) initAudio().then(playBeep);
+  if (soundEnabled) playNotificationBeep();
   browserNotify(title, body);
   // Chromium blocks vibration until the page has had a tap; skip rather than log.
   if (navigator.vibrate && navigator.userActivation?.hasBeenActive !== false) navigator.vibrate(200);
@@ -114,7 +131,7 @@ export function triggerDone(session, soundEnabled) {
   if (addSessionToast(session, { sessionId: session.id, title, type: 'done' }) === null) return;
 
   if (document.hidden) {
-    if (soundEnabled) initAudio().then(playBeep);
+    if (soundEnabled) playNotificationBeep();
     browserNotify(title, 'Turn finished');
     if (navigator.vibrate) navigator.vibrate(100);
   }
