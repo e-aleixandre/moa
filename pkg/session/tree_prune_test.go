@@ -311,3 +311,83 @@ func TestPrune_FoldBeforeACompactionCutIsSkipped(t *testing.T) {
 		t.Fatalf("context = %s", got)
 	}
 }
+
+// summaryFoldedTree: a compaction kept from u1, and a prune folded its summary
+// with u1, so the context starts with a note whose fold starts at the boundary.
+func summaryFoldedTree(t *testing.T) (*Tree, map[string]string) {
+	t.Helper()
+	tree := NewTree()
+	ids := map[string]string{}
+	ids["u0"] = tree.Append(userEntry("old"))
+	ids["u1"] = tree.Append(userEntry("kept"))
+	ids["c1"] = tree.Append(compactionEntry("old summary", ids["u1"], 100_000))
+	ids["a1"] = tree.Append(assistantEntry("answer"))
+	spec := foldSpec(ids["c1"], ids["u1"], "[Pruned by you: summary and kept turn]")
+	ids["prune"] = tree.Append(pruneEntry(spec))
+	if got := roles(mustContext(tree)); got != "user:[Pruned by you: summary and kept turn] | assistant:answer" {
+		t.Fatalf("fixture context = %s", got)
+	}
+	return tree, ids
+}
+
+func mustContext(tree *Tree) []core.AgentMessage {
+	msgs, _ := tree.BuildContext()
+	return msgs
+}
+
+// A cut naming a compaction resumes where that compaction's own context
+// started, its summary included, so the folds anchored at the summary replay.
+func TestPrune_CutAtAFoldedCompactionReplaysTheFold(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		boundary func(c1 string) Entry
+		want     string
+	}{
+		{"fresh", func(c1 string) Entry { return freshEntry(c1) }, "user:[Pruned by you: summary and kept turn] | assistant:answer"},
+		{"compaction", func(c1 string) Entry { return compactionEntry("new summary", c1, 50_000) }, "compaction_summary:new summary | user:[Pruned by you: summary and kept turn] | assistant:answer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, ids := summaryFoldedTree(t)
+			tree.Append(tc.boundary(ids["c1"]))
+			entries, leaf := tree.Snapshot()
+			reopened, err := NewTreeFromEntries(entries, leaf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := roles(mustContext(reopened)); got != tc.want {
+				t.Fatalf("context = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// BranchTargets follows a cut through a compaction exactly as BuildContext
+// does: the call kept above the earlier boundary is still unresolved below.
+func TestPrune_BranchTargetsFollowACutThroughACompaction(t *testing.T) {
+	tree := NewTree()
+	tree.Append(userEntry("go"))
+	a1 := tree.Append(assistantToolCallEntry("c1"))
+	c1 := tree.Append(compactionEntry("old summary", a1, 100_000))
+	tree.Append(compactionEntry("new summary", c1, 50_000))
+	u2 := tree.Append(userEntry("steer"))
+	tree.Append(toolResultEntry("c1", "bash", "done"))
+	tree.Append(userEntry("after"))
+
+	if err := tree.ValidBranchTarget(u2); err == nil {
+		t.Fatal("u2 accepted: the cut through c1 keeps the open call above it")
+	}
+	targets, err := tree.BranchTargets(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := map[string]bool{}
+	for _, bt := range targets {
+		valid[bt.Entry.ID] = true
+	}
+	for _, e := range tree.Entries() {
+		want := e.Type == EntryMessage && tree.ValidBranchTarget(e.ID) == nil
+		if valid[e.ID] != want {
+			t.Fatalf("entry %s (%s): BranchTargets %v, ValidBranchTarget %v", e.ID, e.Type, valid[e.ID], want)
+		}
+	}
+}

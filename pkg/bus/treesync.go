@@ -469,10 +469,18 @@ func (ts *TreeSyncer) commitCompaction(c core.CompactionCommit, persist func([]s
 	// entry the tree ID can differ from it, and the boundary must carry the
 	// ID of the entry that actually holds the message. Only the active path
 	// is searched; an ID match wins, otherwise the alias must be unique.
+	// The cut can also be an earlier compaction (see keptMessageID), as long
+	// as the compactions it crosses lead to a message on the path.
 	path := staged.Path()
 	cut := keptMessageID(path, p.FirstKeptMsgID)
 	keptEntryID, aliases := "", 0
 	for _, e := range path {
+		if e.ID == cut && e.Type == session.EntryCompaction {
+			if _, resume := session.FollowCut(path, cut); messageOnPath(path, resume) {
+				keptEntryID, aliases = e.ID, 1
+			}
+			break
+		}
 		if e.Type != session.EntryMessage {
 			continue
 		}
@@ -517,8 +525,10 @@ func (ts *TreeSyncer) commitCompaction(c core.CompactionCommit, persist func([]s
 // message), id names no tree message: the note is rebuilt from its prune
 // entry. Cutting at the first message of the folded span instead rebuilds
 // the same context, because the prune folds that span back into the note.
-// That message is itself a note when a later prune folded an earlier one.
-// Any other id is returned as is.
+// That message is itself a note when a later prune folded an earlier one,
+// and a compaction when the span started at its summary: the summary is
+// rebuilt from the boundary, and a cut naming it resumes there (see
+// session.FollowCut). Any other id is returned as is.
 func keptMessageID(path []session.Entry, id string) string {
 	from := map[string]string{}
 	for i := range path {
@@ -538,6 +548,16 @@ func keptMessageID(path []session.Entry, id string) string {
 		id = next
 	}
 	return id
+}
+
+// messageOnPath reports whether id is a message entry on path.
+func messageOnPath(path []session.Entry, id string) bool {
+	for i := range path {
+		if path[i].ID == id {
+			return path[i].Type == session.EntryMessage
+		}
+	}
+	return false
 }
 
 // handleTrim records a context trim in the tree.

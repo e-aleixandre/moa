@@ -571,6 +571,7 @@ func (w *branchWalk) push(t *Tree, idx int) {
 			w.firstKept = e.Fresh.FirstKeptEntryID
 			w.recovering = false
 		}
+		_, w.firstKept = followCut(w.firstKept, len(w.frames)-1, func(i int) *Entry { return &t.entries[w.frames[i].idx] })
 		// Replay the whole path: the context starts at its first entry the
 		// boundary keeps, which is normally above this one.
 		w.collecting = false
@@ -845,17 +846,25 @@ func (t *Tree) cutMissingLocked(path []Entry) bool {
 // effectiveBoundary returns the entry that decides where path's context
 // starts: the last compaction or non-empty fresh cut, or nil.
 func effectiveBoundary(path []Entry) *Entry {
+	if i := effectiveBoundaryIndex(path); i >= 0 {
+		return &path[i]
+	}
+	return nil
+}
+
+// effectiveBoundaryIndex is the position of effectiveBoundary on path, or -1.
+func effectiveBoundaryIndex(path []Entry) int {
 	for i := len(path) - 1; i >= 0; i-- {
 		switch path[i].Type {
 		case EntryCompaction:
-			return &path[i]
+			return i
 		case EntryFresh:
 			if !path[i].Fresh.IsEmpty() {
-				return &path[i]
+				return i
 			}
 		}
 	}
-	return nil
+	return -1
 }
 
 // TrimWatermark returns the MsgID up to which the current path has already
@@ -938,11 +947,12 @@ func entriesToContext(path []Entry, cutMissing bool) ([]core.AgentMessage, int) 
 		}
 	}
 
-	lastBoundary := effectiveBoundary(path)
-	if lastBoundary == nil {
+	at := effectiveBoundaryIndex(path)
+	if at < 0 {
 		// No compaction: emit all message entries
 		return core.ApplyContextEdits(collectMessages(path), edits), epoch
 	}
+	lastBoundary := &path[at]
 	recovering := cutMissing && lastBoundary.Type == EntryCompaction
 
 	var msgs []core.AgentMessage
@@ -950,16 +960,11 @@ func entriesToContext(path []Entry, cutMissing bool) ([]core.AgentMessage, int) 
 	if lastBoundary.Type == EntryCompaction {
 		// With compaction: summary + messages from firstKeptEntryID onward
 		firstKept = lastBoundary.Compaction.FirstKeptEntryID
-		// The summary takes the boundary's ID: the tree already holds it, so
-		// the syncer recognises the rebuilt summary instead of persisting it
-		// as a new message on every reopen.
-		msgs = append(msgs, core.AgentMessage{
-			Message: core.Message{
-				Role:    "compaction_summary",
-				MsgID:   lastBoundary.ID,
-				Content: []core.Content{core.TextContent(lastBoundary.Compaction.Summary)},
-			},
-		})
+		msgs = append(msgs, compactionSummary(lastBoundary))
+	}
+	earlier, firstKept := FollowCut(path[:at], firstKept)
+	for _, c := range earlier {
+		msgs = append(msgs, compactionSummary(c))
 	}
 
 	// Find firstKeptEntryID in the path and emit from there
@@ -984,6 +989,48 @@ func entriesToContext(path []Entry, cutMissing bool) ([]core.AgentMessage, int) 
 	return withoutRepeatedSummaries(core.ApplyContextEdits(msgs, edits), path), epoch
 }
 
+// compactionSummary is the summary a compaction entry puts in the context. It
+// takes the boundary's ID: the tree already holds it, so the syncer recognises
+// the rebuilt summary instead of persisting it as a new message on every
+// reopen, and a prune fold anchored at the summary replays over it.
+func compactionSummary(e *Entry) core.AgentMessage {
+	return core.AgentMessage{
+		Message: core.Message{
+			Role:    "compaction_summary",
+			MsgID:   e.ID,
+			Content: []core.Content{core.TextContent(e.Compaction.Summary)},
+		},
+	}
+}
+
+// FollowCut resolves the cut of a boundary placed right after path. A cut
+// normally names the first kept message. It can also name an earlier
+// compaction: the context then resumes where that compaction's own context
+// started, its summary first, so a prune fold that began at the summary
+// replays. That happens when the cut was taken at a fold note whose span
+// started at the summary (see bus keptMessageID). FollowCut returns the
+// compactions crossed, outermost first, and the cut they lead to, which is the
+// input when it names no compaction on path. Each step only looks above the
+// compaction it crossed, so a malformed cut cannot loop.
+func FollowCut(path []Entry, cut string) ([]*Entry, string) {
+	return followCut(cut, len(path), func(i int) *Entry { return &path[i] })
+}
+
+// followCut is FollowCut over the n entries of a path read through at.
+func followCut(cut string, n int, at func(int) *Entry) ([]*Entry, string) {
+	var crossed []*Entry
+	for i := n - 1; i >= 0; i-- {
+		if e := at(i); e.ID == cut {
+			if e.Type != EntryCompaction {
+				break
+			}
+			crossed = append(crossed, e)
+			cut = e.Compaction.FirstKeptEntryID
+		}
+	}
+	return crossed, cut
+}
+
 // withoutRepeatedSummaries drops a compaction_summary message that repeats,
 // byte for byte, both a summary already emitted and the summary of a compaction
 // on the path. Before the boundary lent its ID to the rebuilt summary, every
@@ -996,9 +1043,11 @@ func entriesToContext(path []Entry, cutMissing bool) ([]core.AgentMessage, int) 
 // place.
 func withoutRepeatedSummaries(msgs []core.AgentMessage, path []Entry) []core.AgentMessage {
 	compacted := map[string]bool{}
+	boundaries := map[string]bool{}
 	for i := range path {
 		if path[i].Type == EntryCompaction {
 			compacted[path[i].Compaction.Summary] = true
+			boundaries[path[i].ID] = true
 		}
 	}
 	seen := map[string]bool{}
@@ -1006,7 +1055,10 @@ func withoutRepeatedSummaries(msgs []core.AgentMessage, path []Entry) []core.Age
 	out := msgs[:0]
 	for _, m := range msgs {
 		if m.Role == "compaction_summary" && len(m.Content) == 1 && m.Content[0].Type == "text" && compacted[m.Content[0].Text] {
-			if seen[m.Content[0].Text] {
+			// A summary projected from a boundary is never a copy, even when
+			// two compactions wrote the same text (a cut through an earlier
+			// compaction keeps both).
+			if seen[m.Content[0].Text] && !boundaries[m.MsgID] {
 				dropped = true
 				continue
 			}
