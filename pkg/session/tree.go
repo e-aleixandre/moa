@@ -1024,8 +1024,21 @@ func followCut(cut string, n int, at func(int) *Entry) ([]*Entry, string) {
 			if e.Type != EntryCompaction {
 				break
 			}
+			// Cross only when the compaction's own cut names an earlier entry
+			// of the path; an empty or pruned one would lose the context.
+			next := e.Compaction.FirstKeptEntryID
+			found := false
+			for j := 0; next != "" && j < i; j++ {
+				if at(j).ID == next {
+					found = true
+					break
+				}
+			}
+			if !found {
+				break
+			}
 			crossed = append(crossed, e)
-			cut = e.Compaction.FirstKeptEntryID
+			cut = next
 		}
 	}
 	return crossed, cut

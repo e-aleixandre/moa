@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -185,5 +186,45 @@ func TestFresh_SnapshotSaysTheModelStoppedSeeingAbove(t *testing.T) {
 	text := FormatTranscript(tree.Path())
 	if !strings.Contains(text, "started fresh") {
 		t.Fatalf("snapshot = %s", text)
+	}
+}
+
+// A fresh cut that names an earlier compaction whose own cut is empty or no
+// longer on the path must stop at that compaction: following it would lead to
+// an id nothing matches and every later turn would vanish on reopen.
+func TestFresh_CutOnCompactionWithUnusableFirstKept(t *testing.T) {
+	for _, firstKept := range []string{"", "gone"} {
+		t.Run("firstKept="+firstKept, func(t *testing.T) {
+			tree := NewTree()
+			tree.Append(userEntry("a"))
+			tree.Append(assistantEntry("a'"))
+			comp := tree.Append(compactionEntry("summary", firstKept, 50_000))
+			tree.Append(userEntry("b"))
+			tree.Append(assistantEntry("b'"))
+			tree.Append(freshEntry(comp))
+			tree.Append(userEntry("c"))
+			tree.Append(assistantEntry("c'"))
+
+			msgs, _ := tree.BuildContext()
+			got := roles(msgs)
+			for _, want := range []string{"user:b", "assistant:b'", "user:c", "assistant:c'"} {
+				if !strings.Contains(got, want) {
+					t.Fatalf("context lost %q: %s", want, got)
+				}
+			}
+			targets, err := tree.BranchTargets(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := ""
+			for _, tg := range targets {
+				seen += roles([]core.AgentMessage{tg.Entry.Message}) + ","
+			}
+			for _, want := range []string{"user:b,", "user:c,"} {
+				if !strings.Contains(seen, want) {
+					t.Fatalf("branch targets lost %q: %s", want, seen)
+				}
+			}
+		})
 	}
 }
