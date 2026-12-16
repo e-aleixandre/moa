@@ -60,12 +60,12 @@ func TestQuickShellDirect(t *testing.T) {
 }
 
 func TestQuickShellNaturalMultiStep(t *testing.T) {
-	m, home := quickFixture(t, simpleResponseHandler(`{"command":"ls","safe":true,"more":true}`), func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+	m, home := quickFixture(t, simpleResponseHandler(`{"command":"ls","safe":true}`), func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
 		if r.Model.ID != "claude-haiku-5-5" || r.Options.ThinkingLevel != "low" || len(r.Messages) != 1 || len(r.Tools) != 0 || !strings.Contains(r.Messages[0].Content[0].Text, "notes.txt") {
 			t.Errorf("unexpected planner input: %+v", r)
 		}
 		return simpleResponse(`{"command":"cat notes.txt","safe":true}`), nil
-	})
+	}, simpleResponseHandler(`{"command":""}`))
 	if err := os.WriteFile(filepath.Join(home, "notes.txt"), []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestQuickShellNaturalMultiStep(t *testing.T) {
 }
 
 func TestQuickShellPending(t *testing.T) {
-	m, home := quickFixture(t, simpleResponseHandler(`{"command":"pwd","safe":true,"more":true}`), simpleResponseHandler(`{"command":"mkdir foo","safe":false,"more":true}`))
+	m, home := quickFixture(t, simpleResponseHandler(`{"command":"pwd","safe":true}`), simpleResponseHandler(`{"command":"mkdir foo","safe":false,"more":true}`))
 	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "check cwd and make foo"})
 	if out.Pending != "mkdir foo" || len(out.Steps) != 1 || out.Steps[0].ExitCode != 0 {
 		t.Fatalf("%+v", out)
@@ -106,7 +106,7 @@ func TestQuickShellRejectsUnsafeProposals(t *testing.T) {
 }
 
 func TestQuickShellStepLimit(t *testing.T) {
-	more := simpleResponseHandler(`{"command":"pwd","safe":true,"more":true}`)
+	more := simpleResponseHandler(`{"command":"pwd","safe":true}`)
 	for _, req := range []quickRequest{
 		{Mode: "natural", Text: "where"},
 		{Mode: "command", Text: "false", OriginalRequest: "try"},
@@ -207,7 +207,7 @@ func TestQuickShellSafeFailureReplans(t *testing.T) {
 			}
 			return simpleResponse(`{"command":"ls","safe":true,"more":true}`), nil
 		},
-		simpleResponseHandler(`{"command":"wc -l","safe":true,"more":false}`))
+		simpleResponseHandler(`{"command":"wc -l","safe":true,"more":false}`), simpleResponseHandler(`{"command":""}`))
 	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "count lines"})
 	if len(out.Steps) != 3 || out.Steps[1].Command != "ls" || out.Steps[2].Command != "wc -l" || out.Steps[2].ExitCode != 0 || out.Error != "" {
 		t.Fatalf("%+v", out)
@@ -302,12 +302,12 @@ func TestQuickShellHistoryIsRedactedBoundedAndRequestLocal(t *testing.T) {
 			t.Fatalf("bad step: %+v", step)
 		}
 		return simpleResponse(`{"command":"pwd","safe":true}`), nil
-	}, func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+	}, simpleResponseHandler(`{"command":""}`), func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
 		if strings.Contains(r.Messages[0].Content[0].Text, "history") {
 			t.Fatal("history leaked into next request")
 		}
 		return simpleResponse(`{"command":"pwd","safe":true}`), nil
-	})
+	}, simpleResponseHandler(`{"command":""}`))
 	history := make([]quickHistoryEntry, 7)
 	history[0].Request = "private"
 	history[1].Steps = []quickStep{{Command: "ls; cat notes", Stdout: "private"}, {Command: "ls ~/.ssh", Stdout: "private"}}
@@ -347,5 +347,40 @@ func TestQuickShellOmitsTruncatedStreamsFromModel(t *testing.T) {
 	m.planQuickShell(t.Context(), home, "inspect", []quickHistoryEntry{{Steps: []quickStep{step}}}, &out)
 	if out.Error != "" || out.Steps[0] != step {
 		t.Fatalf("changed terminal output: %+v", out)
+	}
+}
+
+func TestQuickShellContinuesAfterInspectionWithoutMore(t *testing.T) {
+	for _, first := range []string{`{"command":"ls -la ~","safe":true}`, `{"command":"ls -la ~","safe":true,"more":false}`} {
+		m, home := quickFixture(t, simpleResponseHandler(first), func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+			var input struct{ Results []quickStep }
+			if json.Unmarshal([]byte(r.Messages[0].Content[0].Text), &input) != nil || len(input.Results) != 1 || input.Results[0].Command != "ls -la ~" {
+				t.Errorf("model did not see the listing: %s", r.Messages[0].Content[0].Text)
+			}
+			return simpleResponse(`{"command":"mkdir -p ~/dev/x && git init --bare ~/dev/x/.bare","safe":false}`), nil
+		})
+		out := postQuick(t, m, quickRequest{Mode: "natural", Text: "create x with a bare repo"})
+		if len(out.Steps) != 1 || out.Pending != "mkdir -p ~/dev/x && git init --bare ~/dev/x/.bare" || out.Error != "" {
+			t.Fatalf("%+v", out)
+		}
+		if _, err := os.Stat(filepath.Join(home, "dev", "x")); !os.IsNotExist(err) {
+			t.Fatal("ran without confirmation")
+		}
+	}
+}
+
+func TestQuickShellInspectionOnlyFinishesWithEmptyCommand(t *testing.T) {
+	m, home := quickFixture(t, simpleResponseHandler(`{"command":"ls","safe":true}`), func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
+		if !strings.Contains(r.Messages[0].Content[0].Text, "visible.txt") {
+			t.Errorf("model did not see the output: %s", r.Messages[0].Content[0].Text)
+		}
+		return simpleResponse(`{"command":"","safe":false}`), nil
+	})
+	if err := os.WriteFile(filepath.Join(home, "visible.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "list files"})
+	if len(out.Steps) != 1 || !strings.Contains(out.Steps[0].Stdout, "visible.txt") || out.Pending != "" || out.Error != "" {
+		t.Fatalf("%+v", out)
 	}
 }
