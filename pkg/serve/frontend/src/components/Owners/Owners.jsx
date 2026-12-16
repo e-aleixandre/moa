@@ -6,7 +6,7 @@ import { defaultModelSpec } from "../CommandPalette/command-palette-model.js";
 import {
   ModelSelector, PickerPopover, thinkingButtonsFor,
 } from "../ModelSelector/ModelSelector.jsx";
-import { thinkingPositionFor } from "../../data/selectors.js";
+import { clampThinkingLevel, thinkingLevelsFor, thinkingOptionsFor } from "../../data/selectors.js";
 import { ensureModelCatalog, modelCatalog } from "../../data/model-catalog.js";
 import { useStore } from "../../hooks/useStore.js";
 import { modelCodename } from "../../data/util/format.js";
@@ -344,7 +344,14 @@ export function NewOwner({ defaultDir = "", onCreate, phone = false, onCreated, 
   }, [onModelPage]);
 
   const thinkingOptions = thinkingButtonsFor(modelSpec, modelSpec?.provider);
-  const thinkingValue = thinkingPositionFor(thinking, modelSpec, modelSpec?.provider);
+  // `thinking` is a selector POSITION (what POST /api/owners takes and what
+  // the selector's onThinkingChange emits), never an effort label. The
+  // selector's `thinking` prop wants the backend's effective effort, so
+  // translate for it; otherwise a model whose efforts are shifted from the
+  // positions (Astra: low..max over low..xhigh) would read one step off.
+  const thinkingValue = clampThinkingLevel(thinking, thinkingLevelsFor(modelSpec, modelSpec?.provider)) || thinking;
+  const selectorThinking = thinkingOptionsFor(modelSpec, modelSpec?.provider)
+    .find((o) => o.value === thinkingValue)?.label || thinkingValue;
   const thinkingLabel = thinkingOptions.find((t) => t.value === thinkingValue)?.label || thinkingValue;
 
   // The selector itself, once, for both hosts. The choice it writes is local
@@ -355,7 +362,7 @@ export function NewOwner({ defaultDir = "", onCreate, phone = false, onCreated, 
     <ModelSelector
       models={models}
       selected={chosenModel}
-      thinking={thinking}
+      thinking={selectorThinking}
       embedded
       sessionProvider={modelSpec?.provider}
       view={v.view}
@@ -496,7 +503,7 @@ export function NewOwner({ defaultDir = "", onCreate, phone = false, onCreated, 
             setBusy(true);
             setFailure(null);
             try {
-              await onCreate?.({ root: dir, name: effectiveName, model: chosenModel, thinking, avatar: storedAvatar(avatar) });
+              await onCreate?.({ root: dir, name: effectiveName, model: chosenModel, thinking: thinkingValue, avatar: storedAvatar(avatar) });
             } catch (error) {
               setFailure(createFailure(error));
             } finally {
