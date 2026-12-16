@@ -109,6 +109,10 @@ func (m *Manager) planQuickShell(ctx context.Context, home, text string, history
 		data, _ := json.Marshal(input)
 		p, ok := nextQuickProposal(ctx, prov, model, string(data))
 		if !ok {
+			// A successful step already shows its output; don't paint an error under it.
+			if n := len(out.Steps); n > 0 && out.Steps[n-1].ExitCode == 0 {
+				return
+			}
 			out.Error = "Could not get a valid command. Try rephrasing the request."
 			return
 		}

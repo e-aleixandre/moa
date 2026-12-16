@@ -384,3 +384,14 @@ func TestQuickShellInspectionOnlyFinishesWithEmptyCommand(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 }
+
+func TestQuickShellInvalidFollowUpAfterSuccessKeepsOutput(t *testing.T) {
+	m, home := quickFixture(t, simpleResponseHandler(`{"command":"cat notes.txt","safe":true}`), simpleResponseHandler(`Done, shown above.`))
+	if err := os.WriteFile(filepath.Join(home, "notes.txt"), []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "read notes.txt"})
+	if len(out.Steps) != 1 || out.Steps[0].Stdout != "hello" || out.Error != "" || out.Pending != "" {
+		t.Fatalf("%+v", out)
+	}
+}
