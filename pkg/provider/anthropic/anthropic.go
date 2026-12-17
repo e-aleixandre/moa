@@ -293,6 +293,10 @@ func (a *Anthropic) Stream(ctx context.Context, req core.Request) (<-chan core.A
 	// would keep the whole request — every materialized image in base64 —
 	// reachable for as long as the SSE body is being consumed.
 	tools := req.Tools
+	var onSource func(core.WebSource)
+	if ws := req.Options.WebSearch; ws != nil {
+		onSource = ws.OnSource
+	}
 
 	go func() {
 		defer resp.Body.Close() //nolint:errcheck
@@ -301,7 +305,7 @@ func (a *Anthropic) Stream(ctx context.Context, req core.Request) (<-chan core.A
 			ch <- core.AssistantEvent{Type: core.ProviderEventRateLimit, RateLimit: rl, Provider: "anthropic"}
 		}
 		body := io.Reader(sseutil.NewIdleTimeoutReader(resp.Body, 5*time.Minute))
-		a.consumeStream(ctx, body, ch, tools, profileOAuth, rl)
+		a.consumeStream(ctx, body, ch, tools, profileOAuth, onSource, rl)
 	}()
 
 	return ch, nil
@@ -343,8 +347,8 @@ func (a *Anthropic) setHeaders(r *http.Request, requestKey, modelID string, oaut
 
 // consumeStream parses SSE frames and emits normalized events.
 // Guarantees exactly one terminal event ("done" or "error") before returning.
-func (a *Anthropic) consumeStream(ctx context.Context, body io.Reader, ch chan<- core.AssistantEvent, tools []core.ToolSpec, oauthMode bool, quota ...*core.RateLimit) {
-	state := &streamState{requestTools: tools, isOAuth: oauthMode}
+func (a *Anthropic) consumeStream(ctx context.Context, body io.Reader, ch chan<- core.AssistantEvent, tools []core.ToolSpec, oauthMode bool, onSource func(core.WebSource), quota ...*core.RateLimit) {
+	state := &streamState{requestTools: tools, isOAuth: oauthMode, onWebSource: onSource}
 	if len(quota) > 0 {
 		state.rateLimit = quota[0]
 	}
@@ -414,6 +418,7 @@ type streamState struct {
 	toolCallName   string
 	requestTools   []core.ToolSpec // original tool specs for reverse name mapping
 	isOAuth        bool            // whether this request used OAuth (for tool name mapping)
+	onWebSource    func(core.WebSource)
 	textAccum      strings.Builder
 	thinkingAccum  strings.Builder
 	signatureAccum strings.Builder
@@ -556,6 +561,8 @@ func (a *Anthropic) handleContentBlockStart(data string, state *streamState) *co
 			ID   string `json:"id,omitempty"`
 			Name string `json:"name,omitempty"`
 			Data string `json:"data,omitempty"` // redacted_thinking payload
+			// web_search_tool_result: the hits, or an error object.
+			Content json.RawMessage `json:"content,omitempty"`
 		} `json:"content_block"`
 	}
 	if err := json.Unmarshal([]byte(data), &payload); err != nil {
@@ -621,6 +628,11 @@ func (a *Anthropic) handleContentBlockStart(data string, state *streamState) *co
 		})
 		return nil
 
+	case "web_search_tool_result":
+		state.reportSearchResults(payload.ContentBlock.Content)
+		state.message.Content = append(state.message.Content, core.Content{Type: "thinking"})
+		return nil
+
 	default:
 		// Unknown block type: append an (empty) placeholder so subsequent
 		// deltas, which reference the API's block index, still line up with
@@ -639,6 +651,11 @@ func (a *Anthropic) handleContentBlockDelta(data string, state *streamState) *co
 			Thinking    string `json:"thinking,omitempty"`
 			Signature   string `json:"signature,omitempty"`
 			PartialJSON string `json:"partial_json,omitempty"`
+			Citation    *struct {
+				URL       string `json:"url"`
+				Title     string `json:"title"`
+				CitedText string `json:"cited_text"`
+			} `json:"citation,omitempty"`
 		} `json:"delta"`
 	}
 	if err := json.Unmarshal([]byte(data), &payload); err != nil {
@@ -679,6 +696,12 @@ func (a *Anthropic) handleContentBlockDelta(data string, state *streamState) *co
 			state.signatureAccum.WriteString(payload.Delta.Signature)
 		}
 		return nil // No user-visible event for signatures
+
+	case "citations_delta":
+		if c := payload.Delta.Citation; c != nil && c.URL != "" && state.onWebSource != nil {
+			state.onWebSource(core.WebSource{Title: c.Title, URL: c.URL, Snippet: c.CitedText})
+		}
+		return nil
 
 	case "input_json_delta":
 		state.jsonAccum.WriteString(payload.Delta.PartialJSON)
@@ -974,4 +997,27 @@ func parsePrewarmUsage(data []byte) (core.Usage, error) {
 	}
 	usage.TotalTokens = usage.Input + usage.Output + usage.CacheRead + usage.CacheWrite
 	return usage, nil
+}
+
+// reportSearchResults passes the hits of a web_search_tool_result to the
+// request's listener. An error result (an object, not a list) reports
+// nothing: the caller sees a search with no sources.
+func (s *streamState) reportSearchResults(raw json.RawMessage) {
+	if s.onWebSource == nil || len(raw) == 0 {
+		return
+	}
+	var hits []struct {
+		Type    string `json:"type"`
+		Title   string `json:"title"`
+		URL     string `json:"url"`
+		PageAge string `json:"page_age"`
+	}
+	if json.Unmarshal(raw, &hits) != nil {
+		return
+	}
+	for _, h := range hits {
+		if h.Type == "web_search_result" && h.URL != "" {
+			s.onWebSource(core.WebSource{Title: h.Title, URL: h.URL, Age: h.PageAge})
+		}
+	}
 }

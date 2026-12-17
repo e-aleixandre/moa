@@ -139,6 +139,7 @@ func runServe(args []string) {
 			}
 			return build.Provider, nil
 		},
+		PlanSearchers:          newPlanSearchers(authStore, nil),
 		Transcriber:            transcriber,
 		UsagePoller:            newAnthropicUsagePoller(authStore, nil),
 		PushStore:              pushStore,

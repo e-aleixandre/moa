@@ -49,6 +49,11 @@ type SessionConfig struct {
 	Provider        core.Provider                           // LLM provider for the primary model.
 	ProviderFactory func(core.Model) (core.Provider, error) // Creates providers for subagents, plan review, etc.
 
+	// PlanSearchers lists the connected plan sign-ins web_search may search
+	// through, each bound to its sign-in only (see tool.PlanSearcher). nil =
+	// no plan search. Called again on every search.
+	PlanSearchers func() []tool.PlanSearcher
+
 	// CompactSummarizer optionally routes compaction summaries to a different
 	// model (the global `compact_model`). nil = summarize with the session's
 	// own model, which is how compaction behaved before this existed.
@@ -411,12 +416,25 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 	}
 	toolReg := core.NewRegistry()
 	sessionCheckpoint := sessioncheckpoint.New()
+	// The session's own plan searches first; the model can change after
+	// bootstrap, so it is read from the agent at search time.
+	var searchAgent atomic.Pointer[agent.Agent]
+	planSearch := tool.NewPlanSearch(tool.PlanSearchConfig{
+		Plans: cfg.PlanSearchers,
+		SessionProvider: func() string {
+			if a := searchAgent.Load(); a != nil {
+				return a.Model().Provider
+			}
+			return cfg.Model.Provider
+		},
+	})
 	if err := tool.RegisterBuiltins(toolReg, tool.ToolConfig{
 		WorkspaceRoot: cfg.CWD,
 		PathPolicy:    pathPolicy,
 		BashTimeout:   5 * time.Minute,
 		BraveAPIKey:   moaCfg.BraveAPIKey,
 		WebSearch:     moaCfg.WebSearch,
+		PlanSearch:    planSearch,
 		BeforeWrite:   cfg.BeforeWrite,
 		FileTracker:   fileTracker,
 		BashState:     bashState,
@@ -978,6 +996,7 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 
 	sess.Agent = ag
 	sess.agentHolder.Store(ag)
+	searchAgent.Store(ag)
 	return sess, nil
 }
 

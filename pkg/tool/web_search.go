@@ -22,6 +22,9 @@ const (
 	tavilySearchURL = "https://api.tavily.com/search"
 
 	maxSnippetChars = 600
+
+	// apiSearchTimeout bounds one call to a search API.
+	apiSearchTimeout = 30 * time.Second
 )
 
 // SearchResult is one hit, already reduced to what the model needs.
@@ -109,14 +112,29 @@ func apiBackend(cfg ToolConfig, ws *core.WebSearchConfig, name string) SearchBac
 	return nil
 }
 
+// searchTimeout is how long web_search waits for b: a backend may declare
+// its own (the plan cascade makes several requests), else apiSearchTimeout.
+func searchTimeout(b SearchBackend) time.Duration {
+	if t, ok := b.(interface{ Timeout() time.Duration }); ok {
+		return t.Timeout()
+	}
+	return apiSearchTimeout
+}
+
 // fallbackBackend tries primary and, if it fails, the fallback API. A
 // cancelled context is not a failure to retry.
 type fallbackBackend struct{ primary, fallback SearchBackend }
 
 func (f fallbackBackend) Name() string { return f.primary.Name() + "+" + f.fallback.Name() }
 
+func (f fallbackBackend) Timeout() time.Duration {
+	return searchTimeout(f.primary) + searchTimeout(f.fallback)
+}
+
 func (f fallbackBackend) Search(ctx context.Context, query string, count int) ([]SearchResult, error) {
-	res, err := f.primary.Search(ctx, query, count)
+	pctx, cancel := context.WithTimeout(ctx, searchTimeout(f.primary))
+	res, err := f.primary.Search(pctx, query, count)
+	cancel()
 	if err == nil || ctx.Err() != nil {
 		return res, err
 	}
@@ -160,7 +178,7 @@ func newWebSearchTool(backend SearchBackend) core.Tool {
 			}
 			count := min(max(getInt(params, "count", 5), 1), 20)
 
-			reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			reqCtx, cancel := context.WithTimeout(ctx, searchTimeout(backend))
 			defer cancel()
 
 			results, err := backend.Search(reqCtx, query, count)

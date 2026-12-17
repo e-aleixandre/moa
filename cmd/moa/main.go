@@ -237,6 +237,7 @@ func main() {
 			}
 			return build.Provider, nil
 		},
+		PlanSearchers:       newPlanSearchers(authStore, nil),
 		MoaCfg:              &moaCfg,
 		MCPDisableSources:   &mcpDisableSources,
 		Ctx:                 ctx,

@@ -28,11 +28,12 @@ import (
 // those) to one httptest server, which records what each request carried.
 
 var fixedTestOrigins = map[string]bool{
-	"api.openai.com":        true,
-	"chatgpt.com":           true,
-	"auth.openai.com":       true,
-	"api.anthropic.com":     true,
-	"console.anthropic.com": true,
+	"api.openai.com":          true,
+	"chatgpt.com":             true,
+	"auth.openai.com":         true,
+	"api.anthropic.com":       true,
+	"console.anthropic.com":   true,
+	"cli-chat-proxy.grok.com": true,
 }
 
 type upstreamCall struct {
@@ -49,6 +50,7 @@ type fakeUpstream struct {
 
 	mu        sync.Mutex
 	calls     []upstreamCall // inference requests
+	bodies    []string       // body of each inference request
 	tokens    []upstreamCall // token refresh requests
 	inference func(w http.ResponseWriter, c upstreamCall, n int)
 	token     func(w http.ResponseWriter, c upstreamCall, n int)
@@ -85,10 +87,11 @@ func (u *fakeUpstream) serve(w http.ResponseWriter, r *http.Request) {
 		h(w, c, n)
 		return
 	}
-	_, _ = io.Copy(io.Discard, r.Body)
+	body, _ := io.ReadAll(r.Body)
 	u.mu.Lock()
 	n := len(u.calls)
 	u.calls = append(u.calls, c)
+	u.bodies = append(u.bodies, string(body))
 	h := u.inference
 	u.mu.Unlock()
 	if h == nil {

@@ -947,6 +947,7 @@ type Manager struct {
 	callReqs    *callRequestRegistry
 
 	providerFactory   func(model core.Model) (core.Provider, error)
+	planSearchers     func() []tool.PlanSearcher
 	compactSummarizer func(sessionModel core.Model) (core.Provider, core.Model, string)
 	// providerCredentialAvailable reports whether a provider has a usable
 	// completion credential right now. nil = unknown.
@@ -1158,6 +1159,7 @@ type ManagerConfig struct {
 	PushNative      *push.NativeSender // optional; enables native push through the relay
 	PushVoIP        *push.NativeSender // optional; VoIP destinations that ring incoming calls
 	DefaultModel    core.Model
+	PlanSearchers   func() []tool.PlanSearcher // optional; connected plans web_search can search through
 	// DefaultDaybreak turns Daybreak on for new sessions on the default model
 	// (the "daybreak" spec as the default).
 	DefaultDaybreak bool
@@ -1308,6 +1310,7 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 		runsCtx:                     runsCtx,
 		endRuns:                     endRuns,
 		providerFactory:             cfg.ProviderFactory,
+		planSearchers:               cfg.PlanSearchers,
 		transcriber:                 cfg.Transcriber,
 		usagePoller:                 cfg.UsagePoller,
 		pushStore:                   cfg.PushStore,

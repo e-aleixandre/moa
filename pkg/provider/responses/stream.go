@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -129,7 +130,17 @@ type item struct {
 		Type    string `json:"type"` // "output_text" | "refusal" | reasoning "text"
 		Text    string `json:"text"`
 		Refusal string `json:"refusal"`
+		// Annotations carry the url_citation of a native web search.
+		Annotations []annotation `json:"annotations,omitempty"`
 	} `json:"content,omitempty"`
+	// Action is what a web_search_call did; Sources is filled when the
+	// request includes web_search_call.action.sources.
+	Action *struct {
+		Sources []struct {
+			URL   string `json:"url"`
+			Title string `json:"title"`
+		} `json:"sources"`
+	} `json:"action,omitempty"`
 	Summary []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
@@ -201,6 +212,7 @@ type streamState struct {
 	toolErr           error // deferred until the response tells us whether calls can run
 	sanitizeErrors    bool
 	requestedPriority bool
+	onWebSource       func(core.WebSource)
 
 	// slots holds the in-flight output items keyed by output_index.
 	slots map[int]*slot
@@ -239,8 +251,31 @@ func ConsumeStreamSanitizedWithPriority(ctx context.Context, body io.Reader, ch 
 	consumeStream(ctx, body, ch, provider, model, true, requestedPriority)
 }
 
+// StreamConfig describes one stream for Consume.
+type StreamConfig struct {
+	Provider, Model   string
+	SanitizeErrors    bool
+	RequestedPriority bool
+	// WebSearch is the request's native web search, if it asked for one.
+	WebSearch *core.NativeWebSearch
+}
+
+// Consume is the general form of the ConsumeStream variants.
+func Consume(ctx context.Context, body io.Reader, ch chan<- core.AssistantEvent, cfg StreamConfig) {
+	var onSource func(core.WebSource)
+	if cfg.WebSearch != nil {
+		onSource = cfg.WebSearch.OnSource
+	}
+	consumeStreamWith(ctx, body, ch, cfg.Provider, cfg.Model, cfg.SanitizeErrors, cfg.RequestedPriority, onSource)
+}
+
 func consumeStream(ctx context.Context, body io.Reader, ch chan<- core.AssistantEvent, provider, model string, sanitizeErrors, requestedPriority bool) {
+	consumeStreamWith(ctx, body, ch, provider, model, sanitizeErrors, requestedPriority, nil)
+}
+
+func consumeStreamWith(ctx context.Context, body io.Reader, ch chan<- core.AssistantEvent, provider, model string, sanitizeErrors, requestedPriority bool, onSource func(core.WebSource)) {
 	state := &streamState{
+		onWebSource: onSource,
 		message: core.Message{
 			Role:      "assistant",
 			Provider:  provider,
@@ -438,7 +473,10 @@ func processEvent(state *streamState, ev *event, ch chan<- core.AssistantEvent) 
 			return false
 		}
 		switch ev.Item.Type {
+		case "web_search_call":
+			state.reportSearchCall(ev.Item)
 		case "message":
+			state.reportCitations(ev.Item)
 			state.finishMessage(ev.OutputIndex, ev.Item, false, ch)
 		case "function_call":
 			// A done item is authoritative too: accepting an incomplete done item
@@ -879,3 +917,65 @@ func readLine(r *bufio.Reader) (string, error) {
 		}
 	}
 }
+
+// annotation is one output_text annotation; only url_citation is read.
+type annotation struct {
+	Type       string `json:"type"`
+	URL        string `json:"url"`
+	Title      string `json:"title"`
+	StartIndex int    `json:"start_index"`
+}
+
+// reportSearchCall passes the sources a web_search_call consulted.
+func (s *streamState) reportSearchCall(it *item) {
+	if s.onWebSource == nil || it.Action == nil {
+		return
+	}
+	for _, src := range it.Action.Sources {
+		if src.URL != "" {
+			s.onWebSource(core.WebSource{Title: src.Title, URL: src.URL})
+		}
+	}
+}
+
+// reportCitations passes each url_citation of a message, with the line of
+// the answer it supports as the snippet.
+func (s *streamState) reportCitations(it *item) {
+	if s.onWebSource == nil {
+		return
+	}
+	for _, c := range it.Content {
+		text := []rune(c.Text)
+		for _, a := range c.Annotations {
+			if a.Type != "url_citation" || a.URL == "" {
+				continue
+			}
+			s.onWebSource(core.WebSource{Title: a.Title, URL: a.URL, Snippet: citedLine(text, a.StartIndex)})
+		}
+	}
+}
+
+// citedLine is the line of text holding the citation that starts at at
+// (a character index), with markdown links reduced to their labels.
+func citedLine(text []rune, at int) string {
+	if at < 0 || at > len(text) {
+		return ""
+	}
+	start, end := at, at
+	for start > 0 && text[start-1] != '\n' {
+		start--
+	}
+	for end < len(text) && text[end] != '\n' {
+		end++
+	}
+	line := inlineCitation.ReplaceAllString(string(text[start:end]), "")
+	line = markdownLink.ReplaceAllString(line, "$1")
+	return strings.TrimLeft(strings.TrimSpace(line), "-*• ")
+}
+
+var (
+	// inlineCitation is a " ([label](url))" citation, which the snippet drops.
+	inlineCitation = regexp.MustCompile(`\s*\(\[[^\]]*\]\([^)]*\)\)`)
+	// markdownLink is any other [label](url), which keeps its label.
+	markdownLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+)

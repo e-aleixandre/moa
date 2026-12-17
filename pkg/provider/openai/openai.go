@@ -216,6 +216,8 @@ func (o *OpenAI) Stream(ctx context.Context, req core.Request) (<-chan core.Assi
 		SupportsServiceTier:     o.endpoint == apiEndpoint,
 		SupportsAccessPrograms:  o.oauth,
 		SupportsToolSearch:      o.SupportsDeferredTools(req.Model.ID),
+		SupportsWebSearch:       true,
+		WebSearchSources:        true,
 		AllowedReasoningEfforts: core.ReasoningEffortsForModel(req.Model),
 	}
 	body, err := responses.BuildRequestBody(req, dialect)
@@ -345,6 +347,7 @@ func (o *OpenAI) Stream(ctx context.Context, req core.Request) (<-chan core.Assi
 	// would keep the whole request — every image in base64 — reachable for as
 	// long as the SSE body is being consumed.
 	modelID := req.Model.ID
+	webSearch := req.Options.WebSearch
 	requestedPriority := responses.RequestsPriority(req, dialect)
 
 	go func() {
@@ -362,7 +365,7 @@ func (o *OpenAI) Stream(ctx context.Context, req core.Request) (<-chan core.Assi
 			}
 		}
 		body := io.Reader(sseutil.NewIdleTimeoutReader(resp.Body, 5*time.Minute))
-		responses.ConsumeStreamWithPriority(ctx, body, ch, "openai", modelID, requestedPriority)
+		responses.Consume(ctx, body, ch, responses.StreamConfig{Provider: "openai", Model: modelID, RequestedPriority: requestedPriority, WebSearch: webSearch})
 	}()
 
 	return ch, nil

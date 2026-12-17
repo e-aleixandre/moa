@@ -87,6 +87,7 @@ func (x *XAI) Stream(ctx context.Context, req core.Request) (<-chan core.Assista
 		// the live endpoint (HTTP 200, and cached_tokens came back non-zero).
 		SupportsPromptCacheKey:  true,
 		SupportsServiceTier:     true,
+		SupportsWebSearch:       true,
 		AllowedReasoningEfforts: []string{"low", "medium", "high"},
 	}
 	body, err := responses.BuildRequestBody(req, dialect)
@@ -150,12 +151,15 @@ func (x *XAI) Stream(ctx context.Context, req core.Request) (<-chan core.Assista
 	// would keep the whole request — every image in base64 — reachable for as
 	// long as the SSE body is being consumed.
 	modelID := req.Model.ID
+	webSearch := req.Options.WebSearch
 	requestedPriority := responses.RequestsPriority(req, dialect)
 
 	go func() {
 		defer resp.Body.Close() //nolint:errcheck
 		defer close(ch)
-		responses.ConsumeStreamSanitizedWithPriority(ctx, sseutil.NewIdleTimeoutReader(resp.Body, 5*time.Minute), ch, "xai", modelID, requestedPriority)
+		responses.Consume(ctx, sseutil.NewIdleTimeoutReader(resp.Body, 5*time.Minute), ch, responses.StreamConfig{
+			Provider: "xai", Model: modelID, SanitizeErrors: true, RequestedPriority: requestedPriority, WebSearch: webSearch,
+		})
 	}()
 	return ch, nil
 }

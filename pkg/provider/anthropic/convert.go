@@ -195,6 +195,17 @@ func buildRequestBodyWith(req core.Request, profileOAuth, oauthIdentity bool, mu
 	// 3. Last content block of the last user message (caches conversation history)
 	addCacheBreakpoints(&ar, req.Options.CacheRetention)
 
+	// Added after the breakpoints so the server tool never carries one.
+	// web_search_20250305: the newer version filters results through
+	// code execution, which plan (OAuth) accounts are refused.
+	if ws := req.Options.WebSearch; ws != nil {
+		t := map[string]any{"type": "web_search_20250305", "name": "web_search"}
+		if ws.MaxUses > 0 {
+			t["max_uses"] = ws.MaxUses
+		}
+		ar.Tools = append(ar.Tools, t)
+	}
+
 	req.Options.AppliedCap.Report(ar.MaxTokens)
 	if mutate != nil {
 		mutate(&ar)

@@ -345,6 +345,31 @@ type StreamOptions struct {
 	// decides when to evaluate it: subagents hash the first request here and
 	// retain only the latest thunk for evaluation when the job ends.
 	OnRequestFingerprint func(RequestFingerprintFunc) `json:"-"`
+	// WebSearch, when set, lets the model run the provider's own server-side
+	// web search in this request and reports what it found. Only the
+	// isolated one-shot search of the web_search tool sets it; a session
+	// request never does, so no server-tool block reaches a transcript.
+	// Providers without native search ignore it.
+	WebSearch *NativeWebSearch `json:"-"`
+}
+
+// NativeWebSearch configures a provider's server-side web search for one
+// request.
+type NativeWebSearch struct {
+	// MaxUses caps the searches the model may run (0 = provider default).
+	MaxUses int
+	// OnSource receives every result and citation the stream reports, in
+	// stream order and possibly repeated. It runs on the stream's goroutine.
+	OnSource func(WebSource)
+}
+
+// WebSource is one web page a native search returned or cited. Any field
+// but URL may be empty.
+type WebSource struct {
+	Title   string
+	URL     string
+	Snippet string
+	Age     string
 }
 
 // RequestFingerprintFunc computes the fingerprint of one final request body on

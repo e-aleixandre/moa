@@ -70,7 +70,12 @@ type Dialect struct {
 	// SupportsToolSearch lets deferred tools load on demand through the
 	// native client-executed tool_search. Verified only on the ChatGPT plan
 	// transport (/codex/responses).
-	SupportsToolSearch      bool
+	SupportsToolSearch bool
+	// SupportsWebSearch lets a request ask for the native web_search tool
+	// (core.StreamOptions.WebSearch). WebSearchSources also asks for the
+	// list of pages each search consulted.
+	SupportsWebSearch       bool
+	WebSearchSources        bool
 	AllowedReasoningEfforts []string
 }
 
@@ -120,6 +125,15 @@ func BuildRequestBody(req core.Request, dialect Dialect) ([]byte, error) {
 	if len(req.Tools) > 0 {
 		r.Tools = convertToolSpecs(req.Tools, search)
 		r.ToolChoice = "auto"
+	}
+	if req.Options.WebSearch != nil && dialect.SupportsWebSearch {
+		// Live search: the cached index ("external_web_access": false)
+		// answers with stale pages.
+		r.Tools = append(r.Tools, map[string]any{"type": "web_search"})
+		r.ToolChoice = "auto"
+		if dialect.WebSearchSources {
+			r.Include = append(r.Include, "web_search_call.action.sources")
+		}
 	}
 
 	// The public Responses API (/v1/responses) accepts max_output_tokens; the
