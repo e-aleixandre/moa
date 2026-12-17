@@ -105,10 +105,10 @@ export function Thinking({ options = [], value, onChange }) {
       onLostPointerCapture={reset}
     >
       <div class="ruler" aria-hidden="true">
-        {Array.from({ length: count * MARKS_PER_STEP + 1 }, (_, i) => (
+        {Array.from({ length: count > 1 ? (count - 1) * MARKS_PER_STEP + 1 : 1 }, (_, i) => (
           <i
             key={i}
-            class={(i % MARKS_PER_STEP === MARKS_PER_STEP / 2 ? "major " : "") + (i <= active * MARKS_PER_STEP + MARKS_PER_STEP / 2 ? "lit" : "")}
+            class={(i % MARKS_PER_STEP === 0 ? "major " : "") + (active >= 0 && i <= active * MARKS_PER_STEP ? "lit" : "")}
           />
         ))}
       </div>

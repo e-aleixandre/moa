@@ -282,7 +282,7 @@
 .model-selector .effort :is(.ruler, .cursor) { pointer-events: none; }
 .model-selector .effort .cursor { position: absolute; inset: 4px auto 4px 0; width: calc(100% / var(--n)); transform: translateX(calc(var(--step)*100%)); transition: transform var(--motion-fast) var(--motion-ease); }
 .model-selector .cursor::before { content: ''; position: absolute; top: 1px; left: calc(50% - 2px); width: 4px; height: 24px; border-radius: 5px; background: var(--tone); box-shadow: 0 0 0 3px #18191c; }
-.model-selector .ruler { position: absolute; left: 0; right: 0; top: 7px; display: flex; align-items: center; height: 20px; justify-content: space-between; }
+.model-selector .ruler { position: absolute; left: calc(50% / var(--n) - .875px); right: calc(50% / var(--n) - .875px); top: 7px; display: flex; align-items: center; height: 20px; justify-content: space-between; }
 .model-selector .ruler i { background: #41434a; width: 1.75px; height: 10px; border-radius: 2px; }
 .model-selector .ruler i:nth-of-type(3n+1) { height: 15px; }
 .model-selector .ruler i.major { height: 20px; background: #686a72; }

@@ -216,3 +216,21 @@ test("finishing an earlier PATCH does not clear a newer selection", async () => 
   second.resolve();
   await second.promise;
 });
+
+const marks = (tree) => find(tree, (n) => n.type === "i");
+const ruler = (at) => {
+  value = OPTIONS[at].value;
+  return marks(render());
+};
+
+test("ruler spans first to last level centre with lit marks up to the selection", () => {
+  const STEP = 12;
+  const count = OPTIONS.length;
+  expect(ruler(count - 1)).toHaveLength((count - 1) * STEP + 1);
+  const max = ruler(count - 1);
+  expect(max.every((m) => m.props.class.includes("lit"))).toBe(true);
+  const min = ruler(0);
+  expect(min.map((m, i) => m.props.class.includes("lit") ? i : -1).filter((i) => i >= 0)).toEqual([0]);
+  expect(min.filter((m) => m.props.class.includes("major"))).toHaveLength(count);
+  expect(min.every((m, i) => m.props.class.includes("major") === (i % STEP === 0))).toBe(true);
+});
