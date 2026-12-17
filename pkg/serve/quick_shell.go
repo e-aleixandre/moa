@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -130,78 +129,4 @@ func (out *quickResponse) run(ctx context.Context, home, command, script string,
 	step.Stdout, step.Stderr = clean(result.Stdout), clean(result.Stderr)
 	out.Steps = append(out.Steps, step)
 	return step
-}
-
-// No general shell parsing on the automatic path. Only literal words, simple
-// switches and a small set of inspections; anything else stays editable.
-var quickWords = regexp.MustCompile(`^[a-zA-Z0-9_./~ -]+$`)
-var quickSensitive = regexp.MustCompile(`(?i)(^|/)\.[^/]|^/(proc|sys|dev|run)(/|$)|^/etc/|secret|credential|token|password|auth\.json|\.pem|\.key|id_rsa|id_ed25519`)
-
-func quickGitStatus(command string) bool {
-	return command == "git status" || command == "git status -s" || command == "git status --short"
-}
-
-func quickInspection(command, cwd, home string) string {
-	if !quickWords.MatchString(command) {
-		return ""
-	}
-	args := strings.Fields(command)
-	if len(args) == 0 {
-		return ""
-	}
-	switch args[0] {
-	case "ls", "pwd", "free", "df", "du", "uptime", "uname", "whoami", "wc", "head", "tail", "cat":
-		// Validate the operands below.
-	case "ps":
-		if command == "ps" || command == "ps -e" || command == "ps -A" {
-			return command
-		}
-		return ""
-	case "git":
-		if quickGitStatus(command) {
-			// A repository can configure executable filters, hooks and external
-			// helpers. Don't invoke them or write the optional index refresh.
-			return `export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
- git config --includes --get-regexp '^filter\.' >/dev/null
- if [ "$?" = 1 ]; then git -c core.fsmonitor=false -c core.hooksPath=/dev/null status --ignore-submodules=all` + strings.TrimPrefix(command, "git status") + `
- else echo 'Cannot inspect repository filters safely.' >&2; exit 1; fi`
-		}
-		return ""
-	default:
-		return ""
-	}
-
-	// Check each operand, including relative names in a sensitive cwd and
-	// symlinks into credential stores. Reject ambiguous paths, not just tokens.
-	for _, arg := range args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			if strings.HasPrefix(arg, "--") || strings.ContainsAny(arg, "/.~") {
-				return ""
-			}
-			continue
-		}
-		if strings.HasPrefix(arg, "~") {
-			if arg != "~" && !strings.HasPrefix(arg, "~/") {
-				return ""
-			}
-			arg = home + arg[1:]
-		}
-		if quickSensitive.MatchString(arg) {
-			return ""
-		}
-		path := arg
-		if !filepath.IsAbs(arg) {
-			path = filepath.Join(cwd, arg)
-		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil || quickSensitive.MatchString(resolved) {
-			return ""
-		}
-		if args[0] == "cat" || args[0] == "head" || args[0] == "tail" || args[0] == "wc" {
-			if info, err := os.Stat(resolved); err != nil || !info.Mode().IsRegular() {
-				return ""
-			}
-		}
-	}
-	return command
 }

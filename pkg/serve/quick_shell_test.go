@@ -91,16 +91,59 @@ func TestQuickShellPending(t *testing.T) {
 }
 
 func TestQuickShellRejectsUnsafeProposals(t *testing.T) {
-	for _, cmd := range []string{"mkdir foo", "rm -f foo", "curl example.com", "sudo reboot", "git clean -f", "ls && touch foo", "ls; touch foo", "ls | sh", "pwd > foo", "ls $(touch foo)", "ls `touch foo`", "cat ~/.ssh/id_rsa", "cat .env", "cat /proc/self/environ", "ps eww", "ls\ntouch foo"} {
-		if quickInspection(cmd, "/home/test", "/home/test") != "" {
-			t.Errorf("would run %q", cmd)
-		}
-	}
-	m, _ := quickFixture(t, simpleResponseHandler(`{"command":"touch foo","safe":true}`), simpleResponseHandler(`{"command":"pwd"}`), simpleResponseHandler(`{"command":"pwd","safe":false}`), simpleResponseHandler(`{"command":"pwd","safe":"yes"}`), simpleResponseHandler(`{"command":"pwd\ntouch foo","safe":false}`))
+	m, home := quickFixture(t, simpleResponseHandler(`{"command":"touch foo","safe":false}`), simpleResponseHandler(`{"command":"pwd"}`), simpleResponseHandler(`{"command":"pwd","safe":"yes"}`), simpleResponseHandler(`{"command":"pwd\ntouch foo","safe":true}`), simpleResponseHandler(`{"command":"ls > foo","safe":false}`))
 	for i := range 5 {
 		out := postQuick(t, m, quickRequest{Mode: "natural", Text: "inspect"})
-		if len(out.Steps) != 0 || (i < 3 && out.Pending == "") || (i >= 3 && out.Error == "") {
+		if len(out.Steps) != 0 || (i <= 1 || i == 4) != (out.Pending != "") || (i >= 2 && i <= 3 && out.Error == "") {
 			t.Errorf("%d: %+v", i, out)
+		}
+	}
+	for _, name := range []string{"foo"} {
+		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {
+			t.Errorf("%s created without confirmation", name)
+		}
+	}
+}
+
+func TestQuickShellSafePipelineRunsAutomatically(t *testing.T) {
+	m, home := quickFixture(t, simpleResponseHandler(`{"command":"find ~ -mindepth 1 -maxdepth 1 -type d | wc -l","safe":true}`), simpleResponseHandler(`{"command":"","safe":false}`))
+	for _, d := range []string{"a", "b", "c"} {
+		if err := os.Mkdir(filepath.Join(home, d), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "how many folders"})
+	if len(out.Steps) != 1 || out.Pending != "" || out.Error != "" || strings.TrimSpace(out.Steps[0].Stdout) != "3" {
+		t.Fatalf("%+v", out)
+	}
+}
+
+func TestQuickShellUnsafeNeverRuns(t *testing.T) {
+	m, home := quickFixture(t, simpleResponseHandler(`{"command":"mkdir made && rm -rf notes","safe":false}`))
+	if err := os.WriteFile(filepath.Join(home, "notes"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "tidy"})
+	if len(out.Steps) != 0 || out.Pending != "mkdir made && rm -rf notes" {
+		t.Fatalf("%+v", out)
+	}
+	if _, err := os.Stat(filepath.Join(home, "made")); !os.IsNotExist(err) {
+		t.Fatal("ran without confirmation")
+	}
+	if _, err := os.Stat(filepath.Join(home, "notes")); err != nil {
+		t.Fatal("deleted without confirmation")
+	}
+}
+
+func TestQuickShellModelStdoutSharing(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"ls -la ~/dev/moa": true, "git branch": true, "find ~/dev -maxdepth 1 | wc -l": true, "rg -l foo": true,
+		"cat notes": false, "head notes": false, "ls ~/.ssh": false,
+		"ls .env": false, "find / -name '*.pem'": false, "ls /etc/": false, "cat ~/.config/moa/auth.json": false,
+		"ls tokens": false, "": false,
+	} {
+		if got := quickShareStdout(cmd); got != want {
+			t.Errorf("%q: got %v want %v", cmd, got, want)
 		}
 	}
 }
@@ -161,26 +204,6 @@ func TestQuickShellAuthAndCSRF(t *testing.T) {
 	}
 }
 
-func TestQuickShellInspectionGuard(t *testing.T) {
-	_, home := quickFixture(t)
-	for _, cmd := range []string{"git status", "git status --short", "ps", "pwd", "ls -la .", "df -h", "free -h"} {
-		if quickInspection(cmd, home, home) == "" {
-			t.Errorf("expected inspection: %q", cmd)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(home, ".env"), []byte("private"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(".env", filepath.Join(home, "notes")); err != nil {
-		t.Fatal(err)
-	}
-	for _, cmd := range []string{"cat notes", "cat ~/.env", "cat .env", "cat -- -foo", "git status --other", "ps aux"} {
-		if quickInspection(cmd, home, home) != "" {
-			t.Errorf("would run %q", cmd)
-		}
-	}
-}
-
 func TestQuickShellNoFileContentsInModel(t *testing.T) {
 	m, home := quickFixture(t, simpleResponseHandler(`{"command":"cat notes","safe":true,"more":true}`), func(_ context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
 		if strings.Contains(r.Messages[0].Content[0].Text, "private") {
@@ -234,8 +257,8 @@ func TestQuickShellConfirmedFailureReplans(t *testing.T) {
 			if json.Unmarshal([]byte(r.Messages[0].Content[0].Text), &input) != nil || len(input.Results) != 2 || input.Results[0].ExitCode != 1 || !strings.Contains(input.Results[1].Stdout, "dev") {
 				t.Fatalf("missing inspection: %+v", input)
 			}
-			// Even a mislabeled correction must require a fresh confirmation.
-			return simpleResponse(`{"command":"mkdir ~/dev/Ano","safe":true}`), nil
+			// A correction that changes state needs a fresh confirmation.
+			return simpleResponse(`{"command":"mkdir ~/dev/Ano","safe":false}`), nil
 		})
 	if err := os.Mkdir(filepath.Join(home, "dev"), 0700); err != nil {
 		t.Fatal(err)
