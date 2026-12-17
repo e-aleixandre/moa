@@ -27,7 +27,7 @@ const (
 
 	// grokBuildCompatVersion is the Grok Build contract version verified by
 	// this adapter. The proxy uses it for client-version gating.
-	grokBuildCompatVersion = "0.2.119"
+	grokBuildCompatVersion = "1.0.112"
 )
 
 // ConsumerBaseURL is the pinned Grok consumer proxy. It is exported for
