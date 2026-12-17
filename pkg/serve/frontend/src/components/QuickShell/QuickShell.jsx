@@ -18,10 +18,11 @@ function useShellState(controller) {
   return state;
 }
 
-function CommandLine({ cwd, command }) {
+function CommandLine({ cwd, command, running }) {
   return (
     <div class="qs-cmd">
       <span class="qs-path">{cwdLabel(cwd)}</span> <span class="qs-prompt">$</span> {command}
+      {running && <span class="qs-running" role="status" aria-label="Running"><i /><i /><i /></span>}
     </div>
   );
 }
@@ -43,9 +44,10 @@ function EntryView({ entry }) {
   return (
     <section class="qs-entry">
       {entry.mode === "natural" ? <div class="qs-request">{entry.text}</div>
-        : !entry.steps.length && <CommandLine cwd={entry.cwd} command={entry.text} />}
+        : !entry.steps.length && !entry.live && <CommandLine cwd={entry.cwd} command={entry.text} />}
       {entry.steps.map((step, i) => <StepView key={i} step={step} cwd={entry.cwd} />)}
-      {entry.running && <div role="status">Running…</div>}
+      {entry.live && <div class="qs-step"><CommandLine cwd={entry.cwd} command={entry.live.command} running /></div>}
+      {entry.running && !entry.live && <div role="status">Running…</div>}
       {entry.error && <div class="qs-error" role="alert">{entry.error}</div>}
     </section>
   );

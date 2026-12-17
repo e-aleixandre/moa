@@ -329,3 +329,111 @@ test("follow-up history flags truncated steps without replaying either stream", 
   ]);
   expect(q.get().entries[0].steps[0].stderr).toBe("partial diagnostic");
 });
+
+const ndjson = (events, { gate } = {}) => {
+  const enc = new TextEncoder();
+  const lines = events.map((e) => JSON.stringify(e) + "\n");
+  return new Response(new ReadableStream({
+    async start(c) {
+      for (const [i, l] of lines.entries()) {
+        if (gate) await gate(i);
+        // Split mid-line to exercise buffering across chunks.
+        c.enqueue(enc.encode(l.slice(0, 7))); c.enqueue(enc.encode(l.slice(7)));
+      }
+      c.close();
+    },
+  }), { headers: { "Content-Type": "application/x-ndjson" } });
+};
+
+test("postQuickShell reads NDJSON incrementally and returns the done result", async () => {
+  const real = globalThis.fetch;
+  try {
+    let accept; const seen = []; let release; const held = new Promise((r) => { release = r; });
+    globalThis.fetch = async (_p, o) => {
+      accept = o.headers.Accept;
+      return ndjson([
+        { type: "step_start", command: "pwd", cwd: "" },
+        { type: "step_end", step: step(), cwd: "" },
+        { type: "step_start", command: "ls", cwd: "" },
+        { type: "step_end", step: step({ command: "ls", stdout: "a\n" }), cwd: "/x" },
+        { type: "done", cwd: "/x", pending: "mkdir y" },
+      ], { gate: (i) => (i === 2 ? held : null) });
+    };
+    const p = postQuickShell({}, undefined, {
+      onStepStart: (s) => seen.push(["start", s.command]),
+      onStepEnd: (s) => seen.push(["end", s.command]),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seen).toEqual([["start", "pwd"], ["end", "pwd"]]);
+    release();
+    const reply = await p;
+    expect(accept).toBe("application/x-ndjson, application/json");
+    expect(seen.slice(2)).toEqual([["start", "ls"], ["end", "ls"]]);
+    expect(reply).toMatchObject({ cwd: "/x", pending: "mkdir y" });
+    expect(reply.steps).toHaveLength(2);
+  } finally { globalThis.fetch = real; }
+});
+
+test("postQuickShell fails when the stream ends without done", async () => {
+  const real = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ndjson([{ type: "step_start", command: "pwd", cwd: "" }]);
+    await expect(postQuickShell({}, undefined)).rejects.toThrow("Connection lost");
+  } finally { globalThis.fetch = real; }
+});
+
+test("the controller shows the live command, then its output, and clears on done", async () => {
+  let go;
+  const gate = new Promise((r) => { go = r; });
+  const q2 = createQuickShell({
+    post: async (_b, _s, h) => {
+      h.onStepStart({ command: "pwd" });
+      await gate;
+      h.onStepEnd(step());
+      h.onStepStart({ command: "ls" });
+      return { cwd: "", steps: [step()], pending: "mkdir z" };
+    },
+  });
+  type(q2, "where am i");
+  const run = q2.submit();
+  expect(q2.get().entries[0].live).toEqual({ command: "pwd" });
+  expect(q2.get().entries[0].steps).toHaveLength(0);
+  go();
+  await run;
+  const e = q2.get().entries[0];
+  expect(e.live).toBeNull();
+  expect(e.steps).toHaveLength(1);
+  expect(q2.get().pending).toBe("mkdir z");
+});
+
+test("stop, reset and close mid-stream abort and ignore late events", async () => {
+  for (const act of ["stop", "reset", "close"]) {
+    let handlers; let signal;
+    const q = createQuickShell({ post: (_b, s, h) => { signal = s; handlers = h; return new Promise(() => {}); } });
+    type(q, "go");
+    q.submit();
+    handlers.onStepStart({ command: "sleep 9" });
+    expect(q.get().entries[0].live).toEqual({ command: "sleep 9" });
+    q[act]();
+    expect(signal.aborted).toBe(true);
+    handlers.onStepEnd(step());
+    handlers.onStepStart({ command: "late" });
+    const s = q.get();
+    expect(s.busy).toBe(false);
+    if (act === "stop") {
+      expect(s.entries[0].live).toBeNull();
+      expect(s.entries[0].steps).toHaveLength(0);
+    } else expect(s.entries).toEqual([]);
+  }
+});
+
+test("postQuickShell falls back to plain JSON when the server does not stream", async () => {
+  const real = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ cwd: "/a", steps: [step()] }), { headers: { "Content-Type": "application/json" } });
+    const seen = [];
+    const reply = await postQuickShell({}, undefined, { onStepStart: () => seen.push(1) });
+    expect(reply).toMatchObject({ cwd: "/a", steps: [{ command: "pwd" }] });
+    expect(seen).toEqual([]);
+  } finally { globalThis.fetch = real; }
+});

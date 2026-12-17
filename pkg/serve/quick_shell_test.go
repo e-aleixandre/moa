@@ -418,3 +418,123 @@ func TestQuickShellInvalidFollowUpAfterSuccessKeepsOutput(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 }
+
+func TestQuickShellStreamsStepsLive(t *testing.T) {
+	release := make(chan struct{})
+	m, home := quickFixture(t,
+		simpleResponseHandler(`{"command":"mkdir -p made","safe":true}`),
+		func(ctx context.Context, _ core.Request) (<-chan core.AssistantEvent, error) {
+			// The second step can only be decided after the client has read step 1.
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return simpleResponse(`{"command":"ls made","safe":true}`), nil
+		},
+		simpleResponseHandler(`{"command":"rm -rf made","safe":false}`))
+	srv := httptest.NewServer(handleQuickShell(m))
+	defer srv.Close()
+	b, _ := json.Marshal(quickRequest{Mode: "natural", Text: "make a folder"})
+	req, _ := http.NewRequest(http.MethodPost, srv.URL, bytes.NewReader(b))
+	req.Header.Set("Accept", "application/x-ndjson, application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); ct != "application/x-ndjson" || resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("headers: %v", resp.Header)
+	}
+	dec := json.NewDecoder(resp.Body)
+	next := func() quickEvent {
+		var ev quickEvent
+		if err := dec.Decode(&ev); err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	if ev := next(); ev.Type != "step_start" || ev.Command != "mkdir -p made" || ev.Cwd != "" {
+		t.Fatalf("%+v", ev)
+	}
+	if ev := next(); ev.Type != "step_end" || ev.Step == nil || ev.Step.ExitCode != 0 {
+		t.Fatalf("%+v", ev)
+	}
+	// Step 1 arrived while the server is still blocked on the model.
+	if _, err := os.Stat(filepath.Join(home, "made")); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if ev := next(); ev.Type != "step_start" || ev.Command != "ls made" {
+		t.Fatalf("%+v", ev)
+	}
+	if ev := next(); ev.Type != "step_end" || ev.Step == nil || ev.Step.Command != "ls made" {
+		t.Fatalf("%+v", ev)
+	}
+	if ev := next(); ev.Type != "done" || ev.Pending != "rm -rf made" || ev.Error != "" {
+		t.Fatalf("%+v", ev)
+	}
+	var extra quickEvent
+	if dec.Decode(&extra) == nil {
+		t.Fatalf("event after done: %+v", extra)
+	}
+	if _, err := os.Stat(filepath.Join(home, "made")); err != nil {
+		t.Fatal("unsafe step must not run")
+	}
+}
+
+func TestQuickShellStreamsDirectCommand(t *testing.T) {
+	m, _ := quickFixture(t)
+	b, _ := json.Marshal(quickRequest{Mode: "command", Text: "echo hi"})
+	r := httptest.NewRequest(http.MethodPost, "/api/quick-shell", bytes.NewReader(b))
+	r.Header.Set("Accept", "application/x-ndjson")
+	w := httptest.NewRecorder()
+	handleQuickShell(m)(w, r)
+	var types []string
+	for _, line := range strings.Split(strings.TrimSpace(w.Body.String()), "\n") {
+		var ev quickEvent
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			t.Fatalf("bad line %q", line)
+		}
+		types = append(types, ev.Type)
+	}
+	if strings.Join(types, ",") != "step_start,step_end,done" || !w.Flushed {
+		t.Fatalf("%v flushed=%v", types, w.Flushed)
+	}
+}
+
+func TestQuickShellPlainJSONWithoutNDJSONAccept(t *testing.T) {
+	m, _ := quickFixture(t)
+	b, _ := json.Marshal(quickRequest{Mode: "command", Text: "echo hi"})
+	r := httptest.NewRequest(http.MethodPost, "/api/quick-shell", bytes.NewReader(b))
+	r.Header.Set("Accept", "application/json")
+	w := httptest.NewRecorder()
+	handleQuickShell(m)(w, r)
+	var out quickResponse
+	if !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Steps) != 1 || out.Steps[0].Stdout != "hi\n" {
+		t.Fatalf("%s %s", w.Header(), w.Body)
+	}
+}
+
+func TestQuickPromptSafeRule(t *testing.T) {
+	for _, want := range []string{"easy to undo", "explicitly asked", "destructive or hard to undo", "external systems", "elevated privileges", "credentials", "ambiguous", "without running it"} {
+		if !strings.Contains(quickPrompt, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	for _, cmd := range []string{"mkdir", "git init", "rm ", "sudo", "git push", "git reset"} {
+		if strings.Contains(quickPrompt, cmd) {
+			t.Errorf("prompt hardcodes command %q", cmd)
+		}
+	}
+}
+
+func TestQuickShellReversibleLocalChangeRunsAutomatically(t *testing.T) {
+	m, home := quickFixture(t, simpleResponseHandler(`{"command":"mkdir autodir","safe":true}`), simpleResponseHandler(`{"command":"","safe":false}`))
+	out := postQuick(t, m, quickRequest{Mode: "natural", Text: "create folder autodir"})
+	if len(out.Steps) != 1 || out.Pending != "" {
+		t.Fatalf("%+v", out)
+	}
+	if _, err := os.Stat(filepath.Join(home, "autodir")); err != nil {
+		t.Fatal(err)
+	}
+}

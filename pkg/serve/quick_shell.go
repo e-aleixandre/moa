@@ -48,6 +48,19 @@ type quickResponse struct {
 	Steps   []quickStep `json:"steps"`
 	Pending string      `json:"pending,omitempty"`
 	Error   string      `json:"error,omitempty"`
+
+	// emit, when set, receives live events for NDJSON clients.
+	emit func(quickEvent)
+}
+
+// quickEvent is one NDJSON line: step_start, step_end or done.
+type quickEvent struct {
+	Type    string     `json:"type"`
+	Command string     `json:"command,omitempty"`
+	Cwd     string     `json:"cwd"`
+	Step    *quickStep `json:"step,omitempty"`
+	Pending string     `json:"pending,omitempty"`
+	Error   string     `json:"error,omitempty"`
 }
 
 // No session, transcript, job or shell state on the server. Even the directory
@@ -76,6 +89,20 @@ func handleQuickShell(m *Manager) http.HandlerFunc {
 			return
 		}
 		out := quickResponse{Cwd: req.Cwd, Steps: []quickStep{}}
+		stream := strings.Contains(r.Header.Get("Accept"), "application/x-ndjson")
+		if stream {
+			rc := http.NewResponseController(w)
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.Header().Set("X-Accel-Buffering", "no")
+			w.WriteHeader(http.StatusOK)
+			enc := json.NewEncoder(w)
+			out.emit = func(ev quickEvent) {
+				if enc.Encode(ev) == nil {
+					_ = rc.Flush()
+				}
+			}
+			_ = rc.Flush()
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 80*time.Second)
 		defer cancel()
 		if req.Mode == "command" {
@@ -89,6 +116,10 @@ func handleQuickShell(m *Manager) http.HandlerFunc {
 		if out.Cwd == home {
 			out.Cwd = ""
 		}
+		if stream {
+			out.emit(quickEvent{Type: "done", Cwd: out.Cwd, Pending: out.Pending, Error: out.Error})
+			return
+		}
 		writeJSON(w, http.StatusOK, out)
 	}
 }
@@ -99,6 +130,9 @@ const quickTrap = `trap 'builtin printf "\000moa-cwd:%s\000" "$PWD" >&2' EXIT
 `
 
 func (out *quickResponse) run(ctx context.Context, home, command, script string, timeout time.Duration) quickStep {
+	if out.emit != nil {
+		out.emit(quickEvent{Type: "step_start", Command: recall.RedactArchiveText(command), Cwd: quickCwd(home, out.Cwd)})
+	}
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C.UTF-8", "TERM=dumb", "NO_COLOR=1"}
 	result := tool.RunShell(ctx, tool.ShellConfig{Command: quickTrap + script, Dir: out.Cwd, Env: env, Timeout: timeout, MaxOutput: quickOutput - 128, NoSpill: true})
 	const marker = "\x00moa-cwd:"
@@ -128,5 +162,16 @@ func (out *quickResponse) run(ctx context.Context, home, command, script string,
 	}
 	step.Stdout, step.Stderr = clean(result.Stdout), clean(result.Stderr)
 	out.Steps = append(out.Steps, step)
+	if out.emit != nil {
+		out.emit(quickEvent{Type: "step_end", Step: &step, Cwd: quickCwd(home, out.Cwd)})
+	}
 	return step
+}
+
+// quickCwd reports the home directory as "", as the final response does.
+func quickCwd(home, cwd string) string {
+	if cwd == home {
+		return ""
+	}
+	return cwd
 }

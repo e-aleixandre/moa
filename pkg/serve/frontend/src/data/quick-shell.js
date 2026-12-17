@@ -5,13 +5,18 @@ export const HISTORY_LIMIT = 20;
 export const ENTRY_LIMIT = 30;
 export const REQUEST_TIMEOUT_MS = 90000;
 
-// postQuickShell — POST /api/quick-shell. A refusal that still carries steps
-// (the server ran some, then failed) is returned as a reply so the steps stay
-// visible next to the error.
-export async function postQuickShell(body, signal) {
+// postQuickShell — POST /api/quick-shell. Asks for NDJSON so each step shows
+// up as it runs (step_start, step_end, then done); a server that answers plain
+// JSON still works. A refusal that still carries steps (the server ran some,
+// then failed) is returned as a reply so the steps stay visible next to the error.
+export async function postQuickShell(body, signal, { onStepStart, onStepEnd } = {}) {
   const r = await fetch("/api/quick-shell", {
-    method: "POST", headers: REQUEST_HEADERS, body: JSON.stringify(body), signal,
+    method: "POST", headers: { ...REQUEST_HEADERS, Accept: "application/x-ndjson, application/json" },
+    body: JSON.stringify(body), signal,
   });
+  if (r.ok && r.body?.getReader && /x-ndjson/i.test(r.headers.get("Content-Type") || "")) {
+    return readEvents(r, { onStepStart, onStepEnd });
+  }
   const raw = await r.text();
   let parsed = null;
   try { parsed = raw ? JSON.parse(raw) : null; } catch { parsed = null; }
@@ -20,6 +25,38 @@ export async function postQuickShell(body, signal) {
     return { ...parsed, error: parsed.error || `Request failed (${r.status})` };
   }
   throw new Error((parsed && parsed.error) || raw || `Request failed (${r.status})`);
+}
+
+async function readEvents(r, { onStepStart, onStepEnd }) {
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  const steps = [];
+  let done = null;
+  let buffer = "";
+  const handle = (line) => {
+    if (!line.trim()) return;
+    let ev;
+    try { ev = JSON.parse(line); } catch { return; }
+    if (ev.type === "step_start") onStepStart?.({ command: String(ev.command ?? ""), cwd: ev.cwd ?? "" });
+    else if (ev.type === "step_end") {
+      steps.push(ev.step);
+      onStepEnd?.(ev.step, ev.cwd ?? "");
+    } else if (ev.type === "done") done = ev;
+  };
+  try {
+    for (;;) {
+      const { value, done: eof } = await reader.read();
+      buffer += decoder.decode(value, { stream: !eof });
+      const lines = buffer.split("\n");
+      buffer = eof ? "" : lines.pop();
+      lines.forEach(handle);
+      if (eof) break;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  if (!done) throw new Error("Connection lost before the terminal finished.");
+  return { cwd: done.cwd, steps, pending: done.pending, error: done.error };
 }
 
 export function normalizeStep(s) {
@@ -117,10 +154,19 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
     set({
       busy: true, history, histPos: -1,
       ...(voice ? {} : { draft: "", pending: "", pendingRequest: "" }),
-      entries: [...state.entries, { id, mode, text, cwd: state.cwd, steps: [], error: "", running: true }].slice(-ENTRY_LIMIT),
+      entries: [...state.entries, { id, mode, text, cwd: state.cwd, steps: [], live: null, error: "", running: true }].slice(-ENTRY_LIMIT),
     });
     try {
-      const reply = await post(body, signal);
+      const live = {
+        // A stopped or reset request must not repaint the sheet.
+        onStepStart: ({ command }) => { if (mine === gen) patchEntry(id, { live: { command } }); },
+        onStepEnd: (step) => {
+          if (mine !== gen) return;
+          const entry = state.entries.find((e) => e.id === id);
+          patchEntry(id, { live: null, steps: [...(entry?.steps || []), normalizeStep(step)] });
+        },
+      };
+      const reply = await post(body, signal, live);
       if (mine !== gen) return;
       const patch = { busy: false };
       if (typeof reply?.cwd === "string") patch.cwd = reply.cwd;
@@ -128,7 +174,7 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
       if (pending) Object.assign(patch, { draft: commandDraft(pending), pending, pendingRequest: request });
       state = { ...state, ...patch };
       patchEntry(id, {
-        running: false,
+        running: false, live: null,
         steps: Array.isArray(reply?.steps) ? reply.steps.map(normalizeStep) : [],
         error: typeof reply?.error === "string" ? reply.error : "",
       });
@@ -136,7 +182,7 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
       if (mine !== gen) return;
       const message = timedOut ? "The request timed out." : (e?.message || "Request failed.");
       state = { ...state, busy: false, ...retry };
-      patchEntry(id, { running: false, error: message });
+      patchEntry(id, { running: false, live: null, error: message });
     } finally {
       if (mine === gen) { clearTimeout(timer); timer = null; controller = null; retry = null; }
     }
@@ -168,7 +214,7 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
       const last = state.entries[state.entries.length - 1];
       state = { ...state, busy: false, ...retry };
       abort();
-      patchEntry(last.id, { running: false, error: "Stopped." });
+      patchEntry(last.id, { running: false, live: null, error: "Stopped." });
     },
     // Reset and close forget everything: cwd, output, drafts and history.
     reset() { abort(); state = initial(); emit(); },

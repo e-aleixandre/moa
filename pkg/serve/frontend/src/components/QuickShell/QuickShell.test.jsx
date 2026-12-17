@@ -207,3 +207,40 @@ test("up/down recall direct commands with their visible ! prefix", async () => {
   act(() => key(field, { key: "ArrowDown" }));
   expect(val(field)).toBe("! git status");
 });
+
+test("a running step paints its command at once, then its output, then the next command", async () => {
+  let h; let finish;
+  q = createQuickShell({ post: (_b, _s, handlers) => { h = handlers; return new Promise((r) => { finish = r; }); } });
+  mount();
+  act(() => q.setDraft("list things"));
+  await act(async () => { q.submit(); });
+  act(() => h.onStepStart({ command: "ls -la" }));
+  expect(byClass(root, "qs-running")).toHaveLength(1);
+  expect(byClass(root, "qs-cmd")[0].textContent).toContain("ls -la");
+  expect(byClass(root, "qs-out")).toHaveLength(0);
+
+  act(() => {
+    h.onStepEnd({ command: "ls -la", stdout: "file-a\n", stderr: "", exitCode: 0 });
+    h.onStepStart({ command: "pwd" });
+  });
+  expect(byClass(root, "qs-out")[0].textContent).toBe("file-a\n");
+  expect(byClass(root, "qs-running")).toHaveLength(1);
+  expect(byClass(root, "qs-cmd").map((n) => n.textContent).join("|")).toContain("pwd");
+
+  await act(async () => { finish({ cwd: "", steps: [{ command: "ls -la", stdout: "file-a\n", stderr: "", exitCode: 0 }], pending: "mkdir x" }); });
+  expect(byClass(root, "qs-running")).toHaveLength(0);
+  expect(val(byClass(root, "field-input")[0])).toBe("! mkdir x");
+});
+
+test("Reset mid-stream aborts the request and leaves no running step", async () => {
+  let signal; let h;
+  q = createQuickShell({ post: (_b, s, handlers) => { signal = s; h = handlers; return new Promise(() => {}); } });
+  mount();
+  act(() => q.setDraft("slow"));
+  await act(async () => { q.submit(); });
+  act(() => h.onStepStart({ command: "sleep 9" }));
+  expect(byClass(root, "qs-running")).toHaveLength(1);
+  act(() => q.reset());
+  expect(signal.aborted).toBe(true);
+  expect(byClass(root, "qs-running")).toHaveLength(0);
+});
