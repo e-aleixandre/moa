@@ -35,7 +35,7 @@ Conditionally registered:
 
 | Tool | Condition |
 |------|-----------|
-| `web_search` | `brave_api_key` is configured |
+| `web_search` | a search API is configured (`web_search` block or `brave_api_key`) and `provider` is not `off` |
 | `ask_user` | The web UI is active (not headless). In `moa serve`, asynchronous by default: posts a durable question, returns its ID immediately and receives the answer later as a `question_answer` event. Options, multiple choices and free text are supported. See [Asynchronous questions](#asynchronous-questions) for context, continuation limits and human-only approvals |
 | `run_with_secret` | The web UI is active. Runs a command in a terminal and types the password the owner enters on a card at its password prompts. See [Passwords for one action](#passwords-for-one-action) |
 | `browser_fill_secret` | The web UI is active and an MCP server exposes `browser_type` and `browser_evaluate` (Playwright). Types what the owner enters on a card into fields of the open page. See [Passwords for one action](#passwords-for-one-action) for its limits |

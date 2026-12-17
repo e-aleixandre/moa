@@ -17,12 +17,14 @@ import (
 
 // ToolConfig provides shared configuration for built-in tools.
 type ToolConfig struct {
-	WorkspaceRoot  string        // Required. All path operations resolve relative to this.
-	DisableSandbox bool          // When true, safePath allows any absolute path (YOLO mode). Deprecated: use PathPolicy.
-	AllowedPaths   []string      // Additional directories allowed outside WorkspaceRoot. Deprecated: use PathPolicy.
-	BashTimeout    time.Duration // Default: 5 minutes.
-	BraveAPIKey    string        // Brave Search API key (empty = web_search not registered).
-	MemoryStore    *memory.Store // Per-project memory store (nil = memory tool not registered).
+	WorkspaceRoot  string                // Required. All path operations resolve relative to this.
+	DisableSandbox bool                  // When true, safePath allows any absolute path (YOLO mode). Deprecated: use PathPolicy.
+	AllowedPaths   []string              // Additional directories allowed outside WorkspaceRoot. Deprecated: use PathPolicy.
+	BashTimeout    time.Duration         // Default: 5 minutes.
+	BraveAPIKey    string                // Legacy brave_api_key: the API web_search uses when web_search names none.
+	WebSearch      *core.WebSearchConfig // web_search backend choice (nil = unset).
+	PlanSearch     SearchBackend         // Search through a connected plan (nil = none available).
+	MemoryStore    *memory.Store         // Per-project memory store (nil = memory tool not registered).
 
 	// PathPolicy is the runtime-mutable path access policy. When non-nil,
 	// safePath delegates containment checks to this policy instead of using
@@ -103,10 +105,11 @@ func RegisterFetch(reg *core.Registry, cfg ToolConfig) error {
 
 func RegisterWebSearch(reg *core.Registry, cfg ToolConfig) error {
 	cfg.Defaults()
-	if cfg.BraveAPIKey != "" {
-		return reg.Register(NewWebSearch(cfg))
+	backend := resolveSearchBackend(cfg)
+	if backend == nil {
+		return nil
 	}
-	return nil
+	return reg.Register(newWebSearchTool(backend))
 }
 
 func RegisterMemory(reg *core.Registry, cfg ToolConfig) error {

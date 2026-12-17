@@ -26,7 +26,7 @@ switched off for a project — is kept separately, in
   "pinned_models": ["claude-sonnet-5", "gpt-5.3-codex"],
   "max_budget": 2.00,
   "max_turns": 100,
-  "brave_api_key": "...",
+  "web_search": { "provider": "searxng", "url": "http://localhost:8080" },
   "mcp_servers": {
     "docs": {
       "command": "uvx",
@@ -87,7 +87,8 @@ Global config only; also set from **Settings › Voice** in `moa serve`.
 |-------|------|---------|-------------|
 | `memory_enabled` | bool | `true` | Cross-session project memory |
 | `auto_verify` | bool | `false` | Run verification checks automatically after changes |
-| `brave_api_key` | string | | Enables the `web_search` tool |
+| `brave_api_key` | string | | Legacy: the Brave Search API key. Same as `web_search` with `provider: "brave"` and this key; kept working |
+| `web_search` | object | `{"provider": "auto"}` | Global only. Where the `web_search` tool searches. `provider` is one of `auto`, `plan`, `exa`, `brave`, `tavily`, `searxng` or `off`. `auto` uses a connected plan's search when one is available, then the API named in `api` (`exa`, `brave`, `tavily` or `searxng`) or the legacy `brave_api_key`; with none of them the tool is not registered. `plan` uses only connected plans (not available yet: the tool stays off). `exa`, `brave`, `tavily` and `searxng` always use that API. `off` removes the tool. `api_key` is the API key (SearXNG: optional bearer token); `api_key_env` names an environment variable to read it from instead (default `EXA_API_KEY`, `BRAVE_API_KEY` or `TAVILY_API_KEY`). `url` is the SearXNG instance, `http://` or `https://`, which must have the JSON format enabled. No query is sent to a service you have not named here. An invalid block turns `web_search` off and prints a warning |
 | `push_summaries` | string | `"passive"` | How push notifications announce an owner digesting a report and wake-on-event deliveries. `passive` = no sound, one per project (per source for events) that replaces the previous one. `active` = as loud as a finished run. `off` = never. Questions and permissions are not affected: they are always urgent |
 | `push_relay_url` | string | `"https://moa-push-relay.ealeixandre.workers.dev"` (provisional; moves to `https://push.letmoa.run`) | Origin of the native push relay. Change it only if you build the iOS app with your own APNs key and run your own relay (`relay/`). HTTPS origin only (plain HTTP is accepted for a loopback relay under test). Read from the global config only |
 | `cache_ttl` | string | `"1h"` | Interactive prompt-cache TTL. Only `"5m"` changes behavior; any other value falls back to the 1h default. On Anthropic it also sets when the web UI warns that the cache has expired and offers [Start fresh](./serve.md#prompt-cache-expiry-and-start-fresh) |

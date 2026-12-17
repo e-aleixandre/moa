@@ -189,6 +189,7 @@ type MoaConfig struct {
 	PushSummaries          string                `json:"push_summaries,omitempty"`                // How owner digests and event notifications are announced: "passive" (default: no sound, one per project replacing the last), "active" or "off".
 	PushRelayURL           string                `json:"push_relay_url,omitempty"`                // Origin of the native push relay (default https://moa-push-relay.ealeixandre.workers.dev, provisional until push.letmoa.run exists). Only for an app built with its own APNs key and relay. Global config only.
 	CacheTTL               string                `json:"cache_ttl,omitempty"`                     // Interactive prompt-cache TTL: "1h" (default) or "5m". Only "5m" changes behavior.
+	WebSearch              *WebSearchConfig      `json:"web_search,omitempty"`                    // web_search tool backend: plan and/or a search API (global-only; see WebSearchConfig).
 	CacheKeepAlive         *CacheKeepAliveConfig `json:"cache_keepalive,omitempty"`               // Keep idle Anthropic prompt caches warm with zero-output pings (global-only; off by default; see CacheKeepAliveConfig).
 	STTLanguage            string                `json:"stt_language,omitempty"`                  // Speech-to-text language as ISO-639-1 (e.g. "es", "en"). Empty = "en"; "auto" lets the model detect.
 	STTModel               string                `json:"stt_model,omitempty"`                     // Speech-to-text model id. Empty = "gpt-transcribe".
@@ -793,6 +794,10 @@ func loadConfigFile(path string) MoaConfig {
 			cfg.SessionBriefModel = "off"
 		}
 	}
+	if err := cfg.WebSearch.Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: invalid web_search config %s: %v; disabling web_search\n", path, err)
+		cfg.WebSearch = &WebSearchConfig{Provider: WebSearchOff}
+	}
 	if dropped := cfg.Events.DropInvalid(); len(dropped) > 0 {
 		fmt.Fprintf(os.Stderr, "warning: invalid events config %s: dropping sources %s\n",
 			path, strings.Join(dropped, ", "))
@@ -866,6 +871,8 @@ func mergeConfigs(base, override MoaConfig) MoaConfig {
 		Voice: base.Voice,
 		// Global-only: pings are spend the owner opts into, not a project.
 		CacheKeepAlive: base.CacheKeepAlive,
+		// Global-only: a repository must not redirect the user's queries.
+		WebSearch: base.WebSearch,
 		Permissions: PermissionsConfig{
 			Mode:  mergeScalar(base.Permissions.Mode, override.Permissions.Mode),
 			Model: mergeScalar(base.Permissions.Model, override.Permissions.Model),

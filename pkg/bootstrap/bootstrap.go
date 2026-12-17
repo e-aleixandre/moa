@@ -416,6 +416,7 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		PathPolicy:    pathPolicy,
 		BashTimeout:   5 * time.Minute,
 		BraveAPIKey:   moaCfg.BraveAPIKey,
+		WebSearch:     moaCfg.WebSearch,
 		BeforeWrite:   cfg.BeforeWrite,
 		FileTracker:   fileTracker,
 		BashState:     bashState,
