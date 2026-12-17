@@ -18,11 +18,13 @@ import (
 var planAttemptTimeout = 25 * time.Second
 
 const (
-	// planSearchTimeout bounds the whole plan cascade.
+	// planSearchTimeout bounds the whole plan cascade. Two stalled plans
+	// leave the third about 10 s, still above a measured search.
 	planSearchTimeout = 60 * time.Second
 	// planMaxSearches caps the searches the auxiliary model may run.
 	planMaxSearches = 2
 	planMaxTokens   = 2048
+	maxTitleChars   = 200
 )
 
 // PlanSearcher is one connected plan sign-in that can search the web with
@@ -44,10 +46,11 @@ type PlanSearchConfig struct {
 	SessionProvider func() string
 }
 
-// NewPlanSearch builds the plan backend, or nil when no plan is connected
-// now (web_search then depends on a configured search API).
+// NewPlanSearch builds the plan backend, or nil when cfg has no Plans. With
+// no plan connected at registration, web_search is registered only if a
+// search API is configured; a plan signed in later is then tried first.
 func NewPlanSearch(cfg PlanSearchConfig) SearchBackend {
-	if cfg.Plans == nil || len(cfg.Plans()) == 0 {
+	if cfg.Plans == nil {
 		return nil
 	}
 	return planBackend{cfg: cfg}
@@ -61,6 +64,9 @@ type planBackend struct{ cfg PlanSearchConfig }
 func (planBackend) Name() string { return core.WebSearchPlan }
 
 func (planBackend) Timeout() time.Duration { return planSearchTimeout }
+
+// Connected reports whether a plan is signed in now.
+func (b planBackend) Connected() bool { return len(b.cfg.Plans()) > 0 }
 
 // Search tries the session's own plan first, then every other connected plan,
 // and fails only when all of them did. A cancelled caller stops the cascade.
@@ -191,7 +197,7 @@ func mergeSources(sources []core.WebSource, count int) []SearchResult {
 			order = append(order, u)
 		}
 		if e.Title == "" {
-			e.Title = strings.TrimSpace(s.Title)
+			e.Title = truncateRunes(strings.TrimSpace(s.Title), maxTitleChars)
 		}
 		if e.Age == "" {
 			e.Age = s.Age
@@ -248,4 +254,11 @@ func hostOf(raw string) string {
 		return strings.TrimPrefix(u.Host, "www.")
 	}
 	return raw
+}
+
+func truncateRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }

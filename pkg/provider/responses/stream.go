@@ -133,14 +133,9 @@ type item struct {
 		// Annotations carry the url_citation of a native web search.
 		Annotations []annotation `json:"annotations,omitempty"`
 	} `json:"content,omitempty"`
-	// Action is what a web_search_call did; Sources is filled when the
-	// request includes web_search_call.action.sources.
-	Action *struct {
-		Sources []struct {
-			URL   string `json:"url"`
-			Title string `json:"title"`
-		} `json:"sources"`
-	} `json:"action,omitempty"`
+	// Action is what a web_search_call did, read by reportSearchCall. Kept
+	// raw so an unexpected shape cannot make the whole event unreadable.
+	Action  json.RawMessage `json:"action,omitempty"`
 	Summary []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
@@ -928,10 +923,19 @@ type annotation struct {
 
 // reportSearchCall passes the sources a web_search_call consulted.
 func (s *streamState) reportSearchCall(it *item) {
-	if s.onWebSource == nil || it.Action == nil {
+	if s.onWebSource == nil || len(it.Action) == 0 {
 		return
 	}
-	for _, src := range it.Action.Sources {
+	var action struct {
+		Sources []struct {
+			URL   string `json:"url"`
+			Title string `json:"title"`
+		} `json:"sources"`
+	}
+	if json.Unmarshal(it.Action, &action) != nil {
+		return
+	}
+	for _, src := range action.Sources {
 		if src.URL != "" {
 			s.onWebSource(core.WebSource{Title: src.Title, URL: src.URL})
 		}

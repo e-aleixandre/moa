@@ -89,11 +89,46 @@ func TestPlanSearch_NilWithoutPlans(t *testing.T) {
 	if b := NewPlanSearch(PlanSearchConfig{}); b != nil {
 		t.Error("nil Plans must give no backend")
 	}
-	if b := NewPlanSearch(PlanSearchConfig{Plans: plansOf()}); b != nil {
-		t.Error("no connected plan must give no backend")
-	}
-	if registered(t, ToolConfig{PlanSearch: NewPlanSearch(PlanSearchConfig{Plans: plansOf()})}) {
+	none := NewPlanSearch(PlanSearchConfig{Plans: plansOf()})
+	if registered(t, ToolConfig{PlanSearch: none}) {
 		t.Error("auto with no plan and no API must not register")
+	}
+	if registered(t, ToolConfig{PlanSearch: none, WebSearch: &core.WebSearchConfig{Provider: "plan"}}) {
+		t.Error("plan with no plan connected must not register")
+	}
+}
+
+// A session built before any plan sign-in, with an API configured, still
+// tries a plan signed in later before the API.
+func TestPlanSearch_PlanSignedInLaterIsUsed(t *testing.T) {
+	var plans []*fakePlan
+	b := resolveSearchBackend(ToolConfig{
+		PlanSearch:  NewPlanSearch(PlanSearchConfig{Plans: func() []PlanSearcher { return plansOf(plans...)() }}),
+		BraveAPIKey: "k",
+	})
+	fb, ok := b.(fallbackBackend)
+	if !ok {
+		t.Fatalf("auto = %#v", b)
+	}
+	apiCalls := 0
+	srv := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		apiCalls++
+		writeJSON(t, w, map[string]any{"web": map[string]any{"results": []map[string]string{{"title": "FromAPI", "url": "https://api.example"}}}})
+	})
+	fb.fallback = braveBackend{key: "k", endpoint: srv.URL}
+	if text := runSearch(t, fb, map[string]any{"query": "q"}).Content[0].Text; !strings.Contains(text, "FromAPI") {
+		t.Fatalf("no plan yet: %q", text)
+	}
+	plans = []*fakePlan{{name: "anthropic", sources: hit("later")}}
+	if text := runSearch(t, fb, map[string]any{"query": "q"}).Content[0].Text; !strings.Contains(text, "later") || apiCalls != 1 {
+		t.Fatalf("after sign-in: %q (api calls %d)", text, apiCalls)
+	}
+}
+
+func TestFallback_BothErrorsReported(t *testing.T) {
+	_, err := fallbackBackend{primary: &fakeBackend{name: "plan", err: errors.New("quota")}, fallback: &fakeBackend{name: "exa", err: errors.New("HTTP 401")}}.Search(context.Background(), "q", 1)
+	if err == nil || err.Error() != "plan: quota; exa: HTTP 401" {
+		t.Fatalf("err = %v", err)
 	}
 }
 

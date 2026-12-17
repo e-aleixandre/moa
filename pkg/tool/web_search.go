@@ -55,13 +55,18 @@ func resolveSearchBackend(cfg ToolConfig) SearchBackend {
 	case core.WebSearchOff:
 		return nil
 	case core.WebSearchPlan:
+		if !connected(cfg.PlanSearch) {
+			return nil
+		}
 		return cfg.PlanSearch
 	case "", core.WebSearchAuto:
 		api := apiBackend(cfg, ws, ws.API)
 		switch {
 		case cfg.PlanSearch != nil && api != nil:
+			// Chained even with no plan connected yet: a plan signed in
+			// later is used by this session too.
 			return fallbackBackend{primary: cfg.PlanSearch, fallback: api}
-		case cfg.PlanSearch != nil:
+		case connected(cfg.PlanSearch):
 			return cfg.PlanSearch
 		}
 		return api
@@ -112,6 +117,18 @@ func apiBackend(cfg ToolConfig, ws *core.WebSearchConfig, name string) SearchBac
 	return nil
 }
 
+// connected reports whether b can search now. A backend that depends on a
+// sign-in (the plan backend) says so; any other non-nil backend can.
+func connected(b SearchBackend) bool {
+	if b == nil {
+		return false
+	}
+	if c, ok := b.(interface{ Connected() bool }); ok {
+		return c.Connected()
+	}
+	return true
+}
+
 // searchTimeout is how long web_search waits for b: a backend may declare
 // its own (the plan cascade makes several requests), else apiSearchTimeout.
 func searchTimeout(b SearchBackend) time.Duration {
@@ -138,7 +155,11 @@ func (f fallbackBackend) Search(ctx context.Context, query string, count int) ([
 	if err == nil || ctx.Err() != nil {
 		return res, err
 	}
-	return f.fallback.Search(ctx, query, count)
+	res, ferr := f.fallback.Search(ctx, query, count)
+	if ferr != nil && ctx.Err() == nil {
+		return nil, fmt.Errorf("%s: %v; %s: %w", f.primary.Name(), err, f.fallback.Name(), ferr)
+	}
+	return res, ferr
 }
 
 // NewWebSearch creates the web_search tool for cfg. It returns the zero Tool

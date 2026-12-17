@@ -108,8 +108,8 @@ func TestPlanSearchers_OnlyPlanSignIns(t *testing.T) {
 	g := newRuntimeFixture(t)
 	g.commit(t, g.store, "anthropic", apiKeyCred("offline-stored-anthropic-key-0123456789"))
 	setPaidKeys(t)
-	if b := tool.NewPlanSearch(tool.PlanSearchConfig{Plans: newPlanSearchers(g.store, g.u.client())}); b != nil {
-		t.Fatalf("plan backend with only API keys: %v", b.Name())
+	if plans := newPlanSearchers(g.store, g.u.client())(); len(plans) != 0 {
+		t.Fatalf("plans with only API keys: %+v", plans)
 	}
 }
 
