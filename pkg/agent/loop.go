@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/permission"
 	"github.com/e-aleixandre/moa/pkg/provider/retry"
 	"github.com/e-aleixandre/moa/pkg/sessioncheckpoint"
+	"github.com/e-aleixandre/moa/pkg/tool"
 	"github.com/e-aleixandre/moa/pkg/toolsearch"
 )
 
@@ -697,6 +700,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 	stopRetries := 0
 	toolsUsedSet := map[string]bool{}
 	var toolsUsed []string
+	verified := make(map[string]bool)
 
 	var loopErr error
 	defer func() {
@@ -1519,11 +1523,12 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			// preparation runs (runAutoPrepare / /prepare-compact).
 			if !cfg.disableStopHooks && !cfg.ephemeralCompaction && stopRetries < maxStopHookRetries && ctx.Err() == nil {
 				decision := cfg.hooks.FireBeforeAgentEnd(ctx, core.StopContext{
-					RetryCount:        stopRetries,
-					ToolsUsed:         append([]string(nil), toolsUsed...),
-					LastAssistantText: core.ExtractAssistantText(core.WrapMessage(*assistantMsg)),
-					SessionRole:       cfg.sessionRole,
-					HasProjectOwner:   cfg.hasProjectOwner,
+					RetryCount:          stopRetries,
+					ToolsUsed:           append([]string(nil), toolsUsed...),
+					VerifiedByExtension: maps.Clone(verified),
+					LastAssistantText:   core.ExtractAssistantText(core.WrapMessage(*assistantMsg)),
+					SessionRole:         cfg.sessionRole,
+					HasProjectOwner:     cfg.hasProjectOwner,
 				})
 				if err := ctx.Err(); err != nil {
 					inTurn = false
@@ -1570,7 +1575,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			}
 			ka.tools(ctx, names)
 		}
-		claimed, allRejected, resultSig, onlyReactions := executeTools(ctx, cfg, toolCalls)
+		claimed, allRejected, resultSig, onlyReactions := executeTools(ctx, cfg, toolCalls, verified)
 		if ka != nil {
 			ka.tools(ctx, nil)
 		}
@@ -1965,6 +1970,8 @@ type toolExecSlot struct {
 	validationError    bool // rejected by ValidateToolCall
 	humanRejected      bool // the human refused it, at the permission prompt or in the tool's own
 	executed           bool // Execute was reached after admitToolStart
+	verifyPassed       bool
+	editedPaths        []string
 }
 
 const (
@@ -2057,7 +2064,7 @@ func preflightToolCall(ctx context.Context, cfg *loopConfig, slot *toolExecSlot,
 // calls. The caller owns them: they are no longer in the live queue and must
 // reach history, even when the run was stopped meanwhile. It also reports
 // whether every non-exempt call (and at least one) was refused by the human.
-func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content) ([]core.SteerItem, bool, string, bool) {
+func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content, verified map[string]bool) ([]core.SteerItem, bool, string, bool) {
 	slots := make([]toolExecSlot, len(toolCalls))
 	batch := &toolBatch{}
 
@@ -2196,7 +2203,11 @@ func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content
 	for ; pending > 0; pending-- {
 		i := <-finished
 		resultWithFeedback := appendPermissionFeedback(slots[i].result, slots[i].permissionFeedback)
-		// Read before the hooks, which may replace Custom.
+		// Capture execution facts before hooks can replace the result.
+		if slots[i].executed && !slots[i].isError {
+			slots[i].verifyPassed = slots[i].tc.ToolName == "verify"
+			slots[i].editedPaths = editedPaths(slots[i].tc, slots[i].result)
+		}
 		slots[i].humanRejected = resultWithFeedback.Custom["rejected"] == true
 		result := cfg.hooks.FireToolResult(ctx, slots[i].tc.ToolName, slots[i].tc.Arguments, resultWithFeedback, slots[i].isError)
 		if slots[i].humanRejected {
@@ -2220,6 +2231,16 @@ func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content
 	onlyReactions := len(slots) > 0
 	nonExempt, rejectedCount := 0, 0
 	for i := range slots {
+		// verify is a shell barrier: call order, not the order of finish
+		// notifications, orders it relative to every file write.
+		if slots[i].tc.ToolName == "verify" {
+			for ext := range verified {
+				verified[ext] = slots[i].verifyPassed && !slots[i].isError
+			}
+		}
+		for _, path := range slots[i].editedPaths {
+			verified[filepath.Ext(path)] = false
+		}
 		if slots[i].tc.ToolName != "react" || slots[i].isError || slots[i].result.Custom["source"] != core.SourceReaction {
 			onlyReactions = false
 		}
@@ -2233,6 +2254,27 @@ func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content
 		}
 	}
 	return batch.steers, nonExempt > 0 && nonExempt == rejectedCount, resultSignature(slots, attachmentResolver(ctx, cfg)), onlyReactions
+}
+
+// editedPaths uses the files actually applied by a patch, including both
+// sides of a rename. Extension policy belongs to the project hook.
+func editedPaths(tc core.Content, result core.Result) []string {
+	switch tc.ToolName {
+	case "edit", "write", "multiedit":
+		path, _ := tc.Arguments["path"].(string)
+		return []string{path}
+	case "apply_patch":
+		files, _ := result.Custom[core.CustomKeyPatchFiles].([]tool.PatchFileDisplay)
+		var paths []string
+		for _, file := range files {
+			paths = append(paths, file.Path)
+			if file.MovePath != "" {
+				paths = append(paths, file.MovePath)
+			}
+		}
+		return paths
+	}
+	return nil
 }
 
 // attachmentResolver returns the loop's materializer as a content resolver,

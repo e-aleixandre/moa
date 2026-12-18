@@ -414,8 +414,14 @@ Three events are supported:
 - **`command`**: shell command run via `bash -c` inside the workspace root. Each
   hook receives a JSON event payload on `stdin` (`event`, `tool_name`,
   `tool_input`/`tool_output`, `cwd`, and for `Stop`: `stop_hook_active`,
-  `retry_count`, `tools_used`) plus `MOA_HOOK_EVENT`, `MOA_TOOL_NAME`, `MOA_CWD`,
-  and `MOA_STOP_RETRY` environment variables.
+  `retry_count`, `tools_used`, `verified_by_extension`) plus `MOA_HOOK_EVENT`,
+  `MOA_TOOL_NAME`, `MOA_CWD`, and `MOA_STOP_RETRY` environment variables.
+  `verified_by_extension` lists only extensions successfully edited by `write`,
+  `edit`, `multiedit` or `apply_patch` in this run. For example, `{".go":true,
+  ".js":false}` means the latest `verify` passed after the last Go edit but
+  before a JS edit. A missing or failed `verify` leaves every edited extension
+  false. This tracks tool order and results, not shell writes, changes by other
+  agents, or which directory and checks were selected.
 - **`timeout`**: positive Go duration string (default `10s`, maximum `60s`).
   Exceeding the timeout or cancelling the run kills the hook's entire process
   group immediately.

@@ -113,6 +113,9 @@ type ToolCallDecision struct {
 type StopContext struct {
 	RetryCount int      // Number of Stop hook retries already triggered in this run (0 on first check).
 	ToolsUsed  []string // Distinct tool names executed during this run.
+	// VerifiedByExtension contains only extensions edited successfully this run.
+	// True means the latest verify passed after the last edit of that extension.
+	VerifiedByExtension map[string]bool
 	// LastAssistantText is the text of the final assistant message the run is
 	// about to end with.
 	LastAssistantText string

@@ -417,14 +417,15 @@ func (e *declarativeExtension) runPostToolUse(ctx context.Context, r HookRule, t
 
 func (e *declarativeExtension) runStop(ctx context.Context, r HookRule, timeout time.Duration, info core.StopContext) *core.BeforeAgentEndDecision {
 	payload, _ := json.Marshal(map[string]any{
-		"event":               "Stop",
-		"cwd":                 e.cwd,
-		"stop_hook_active":    info.RetryCount > 0,
-		"retry_count":         info.RetryCount,
-		"tools_used":          info.ToolsUsed,
-		"last_assistant_text": info.LastAssistantText,
-		"session_role":        info.SessionRole,
-		"has_project_owner":   info.HasProjectOwner,
+		"event":                 "Stop",
+		"cwd":                   e.cwd,
+		"stop_hook_active":      info.RetryCount > 0,
+		"retry_count":           info.RetryCount,
+		"tools_used":            info.ToolsUsed,
+		"verified_by_extension": info.VerifiedByExtension,
+		"last_assistant_text":   info.LastAssistantText,
+		"session_role":          info.SessionRole,
+		"has_project_owner":     info.HasProjectOwner,
 	})
 	res := e.execHook(ctx, r.Command, timeout, payload, []string{
 		"MOA_HOOK_EVENT=Stop",

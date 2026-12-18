@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Stop: a run that edited Go or JSX files runs verify before it finishes.
+# Stop: only this run's successful file edits count, even after a commit.
+# Older agents lack the result map; like a missing jq, fail open.
 command -v jq >/dev/null || exit 0
-payload=$(cat)
-# A subagent shares its parent's tree; the parent runs verify on the result.
-[ "$(jq -r '.session_role // ""' <<<"$payload")" = subagent ] && exit 0
-tools=$(jq -r '.tools_used[]?' <<<"$payload" 2>/dev/null) || exit 0
-grep -qxE 'edit|write|multiedit|apply_patch' <<<"$tools" || exit 0
-grep -qx verify <<<"$tools" && exit 0
-[ -n "$(git status --porcelain -- '*.go' '*.jsx' 2>/dev/null)" ] || exit 0
-echo "You changed .go/.jsx files in this run without running verify. Run the verify tool and fix what fails before finishing." >&2
+jq -e '
+  .session_role != "subagent" and
+  ((.last_assistant_text // "") | test("\\A(blocked|bloqueado|bloqueada):[ \\t]*\\S"; "i") | not) and
+  any((.verified_by_extension // {}) | to_entries[];
+      .value == false and (.key | test("^\\.(go|jsx|js|css|sh)$")))
+' >/dev/null || exit 0
+
+echo 'Run verify after your last code edit and fix failing checks. If genuinely blocked, start your report with "Blocked: " and explain why.' >&2
 exit 2
