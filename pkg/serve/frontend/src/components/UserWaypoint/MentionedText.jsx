@@ -32,10 +32,15 @@ function Pill({ mention, target }) {
           ? (target ? <OwnerAvatarFor owner={target.owner} state="idle" size={16} /> : <AtSign size={12} aria-hidden="true" />)
           : <StateDot state="saved" size={7} />}
       </span>
-      {`@${mention.label}`}
+      <span class="md-mention-label">{`@${mention.label}`}</span>
       {!target && <span class="md-mention-tag">deleted</span>}
     </>
   );
+}
+
+export function renderPill(span, mention, target) {
+  span.title = `@${mention.label}`;
+  render(<Pill mention={mention} target={target} />, span);
 }
 
 export function MentionedText({ text, mentions }) {
@@ -70,7 +75,7 @@ export function MentionedText({ text, mentions }) {
         span.removeAttribute("tabindex");
         delete span.dataset.open;
       }
-      render(<Pill mention={mention} target={target} />, span);
+      renderPill(span, mention, target);
       spans.push(span);
     }
     return () => { for (const span of spans) render(null, span); };

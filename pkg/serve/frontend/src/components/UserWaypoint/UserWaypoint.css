@@ -29,7 +29,7 @@
 .zl-user {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   margin: 0 0 18px;
   font-size: var(--zl-fs-title);
@@ -110,6 +110,8 @@
   line-height: inherit;
   color: inherit;
   white-space: pre-wrap;
+  max-width: 100%;
+  min-width: 0;
 }
 .zl-user-body .wp-md .code-block {
   white-space: normal;
@@ -232,6 +234,11 @@
 /* Touch: 44px halos (20px + 12px each side) sit 24px apart so they never overlap. */
 @media (hover: none) {
   .zl-user-rail { gap: 24px; }
+}
+@media (pointer: coarse), (hover: none) {
+  /* BubbleActions hides this rail with clip-path, but its touch halos still
+     add 12px to the row's scroll width until clipped at the rail itself. */
+  [data-bubble] .zl-user-rail:not(:focus-within) { overflow: clip; }
 }
 
 .zl-user .wp-rewind:disabled {

@@ -12,6 +12,9 @@
   font-weight: 500;
   line-height: 22px;
   white-space: nowrap;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   position: relative;
   top: 1px;
   background: var(--zl-accent-dim);
@@ -37,10 +40,19 @@
   background: rgba(255, 255, 255, 0.05);
   color: var(--zl-t4);
   cursor: default;
+}
+.md-mention.is-deleted .md-mention-label {
   text-decoration: line-through;
   text-decoration-color: rgba(255, 255, 255, 0.18);
 }
+.md-mention-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .md-mention-tag {
+  flex: none;
   display: inline-block;
   margin-left: 2px;
   padding: 0 4px;
@@ -49,5 +61,4 @@
   font-size: 10px;
   line-height: 14px;
   color: var(--zl-t4);
-  text-decoration: none;
 }
