@@ -2239,7 +2239,7 @@ func executeTools(ctx context.Context, cfg *loopConfig, toolCalls []core.Content
 			}
 		}
 		for _, path := range slots[i].editedPaths {
-			verified[filepath.Ext(path)] = false
+			verified[filepath.Ext(filepath.Clean(path))] = false
 		}
 		if slots[i].tc.ToolName != "react" || slots[i].isError || slots[i].result.Custom["source"] != core.SourceReaction {
 			onlyReactions = false

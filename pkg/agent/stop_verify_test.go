@@ -28,6 +28,7 @@ func TestAgent_StopVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	write := makeToolCall("w", "write", map[string]any{"path": "a.go", "content": "one\n"})
+	rewrite := makeToolCall("w2", "write", map[string]any{"path": "a.go/", "content": "two\n"})
 	edit := makeToolCall("e", "edit", map[string]any{"path": "a.go", "oldText": "one", "newText": "two"})
 	multi := makeToolCall("m", "multiedit", map[string]any{
 		"path": "a.go", "edits": []any{map[string]any{"oldText": "one", "newText": "three"}},
@@ -46,6 +47,7 @@ func TestAgent_StopVerify(t *testing.T) {
 		{"missing", []core.Content{write}, "session", map[string]bool{".go": false}, true},
 		{"exit nonzero", []core.Content{write, red}, "session", map[string]bool{".go": false}, true},
 		{"stale", []core.Content{write, green, edit}, "session", map[string]bool{".go": false}, true},
+		{"normalized path", []core.Content{write, green, rewrite}, "session", map[string]bool{".go": false}, true},
 		{"multiedit", []core.Content{write, green, multi}, "session", map[string]bool{".go": false}, true},
 		{"green", []core.Content{write, green}, "session", map[string]bool{".go": true}, false},
 		{"red after green", []core.Content{write, green, red}, "session", map[string]bool{".go": false}, true},
