@@ -65,6 +65,49 @@ func TestOriginFromCustom(t *testing.T) {
 	}
 }
 
+// The stale-work wakeup is an event to the transcript but its own source to
+// the run: only the internal boolean marker selects it, never a hook's name.
+func TestOriginFromCustom_StaleWork(t *testing.T) {
+	cases := []struct {
+		name   string
+		custom map[string]any
+		source string
+	}{
+		{name: "stale-work wakeup", custom: map[string]any{"source": "event", "source_name": "stale-work", "stale_work": true}, source: StaleWorkSource},
+		{name: "a hook named stale-work", custom: map[string]any{"source": "event", "source_name": "stale-work"}, source: "event"},
+		{name: "a hook with a string marker", custom: map[string]any{"source": "event", "stale_work": "true"}, source: "event"},
+		{name: "marker off", custom: map[string]any{"source": "event", "stale_work": false}, source: "event"},
+		{name: "marker outside an event", custom: map[string]any{"source": "report", "stale_work": true}, source: "report"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := originFromCustom(tc.custom)
+			if !got.Explicit || got.Source != tc.source {
+				t.Fatalf("origin = %+v, want explicit with source %q", got, tc.source)
+			}
+		})
+	}
+	marked := map[string]any{"source": "event", "stale_work": true}
+	originFromCustom(marked)
+	if marked["source"] != "event" || len(marked) != 2 {
+		t.Fatalf("classifying rewrote the transcript's custom: %v", marked)
+	}
+	pure := originFromItems([]core.SteerItem{
+		{Custom: map[string]any{"source": "event", "stale_work": true}},
+		{Custom: map[string]any{"source": "event", "stale_work": true}},
+	})
+	if pure.Source != StaleWorkSource {
+		t.Fatalf("a batch of stale-work wakeups: %+v", pure)
+	}
+	mixed := originFromItems([]core.SteerItem{
+		{Custom: map[string]any{"source": "event", "stale_work": true}},
+		{Custom: map[string]any{"source": "event", "source_name": "github"}},
+	})
+	if !mixed.Explicit || mixed.Source != "" {
+		t.Fatalf("a wakeup batched with a real event: %+v, want explicit with no source", mixed)
+	}
+}
+
 // A drained queue batch can mix notifications with something the user typed.
 // The instruction is what the run is about, so the whole run is explicit —
 // otherwise the user's turn would be folded into a job's continuation and its

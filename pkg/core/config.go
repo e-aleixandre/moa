@@ -205,6 +205,7 @@ type MoaConfig struct {
 	DreamingOrganizerModel string                `json:"dreaming_organizer_model,omitempty"`      // Model that cross-checks and writes the plans in the nightly dreaming. Empty = the default for the connected providers (global-only).
 	TrimDisabled           *bool                 `json:"trim_disabled,omitempty"`                 // Turn off the tool-result elision that runs before compaction. Absent/false = on. A pointer so an explicit false is distinguishable from "unset" when configs merge.
 	ContextMode            string                `json:"context_mode,omitempty"`                  // How a full context is made smaller: "compact" (default: summarize) or "prune" (the session's own model folds closed spans into notes, with compaction as fallback). Global only; read when a session or subagent is created.
+	StaleWork              json.RawMessage       `json:"stale_work,omitempty"`                    // stale-work wakeup (global-only; decoded by LoadStaleWorkConfig so a bad block can't break the rest of the config).
 	Events                 *EventsConfig         `json:"events,omitempty"`                        // wake-on-event: inbound webhook sources (global-only; see EventsConfig).
 	Preview                *PreviewConfig        `json:"preview,omitempty"`                       // Live Preview proxy address, remembered so the web UI does not ask again (global-only).
 	Voice                  *VoiceConfig          `json:"voice,omitempty"`                         // Voice calls: plan provider, paid alternative and backend model (global-only; see VoiceConfig).
@@ -959,6 +960,9 @@ func mergeConfigs(base, override MoaConfig) MoaConfig {
 	// Event sources carry webhook secrets and are global-only: a project
 	// config must not add a hook or override a secret.
 	merged.Events = base.Events
+	// Waking owners spends the user's money: only the user's own config may
+	// switch it on.
+	merged.StaleWork = base.StaleWork
 	// What happens after a restart is the server's policy, not a project's.
 	merged.ResumeAfterRestart = base.ResumeAfterRestart
 	// The remote control server acts as the user: a repository must never be

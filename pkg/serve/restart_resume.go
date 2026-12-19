@@ -129,6 +129,8 @@ type restartLedger struct {
 	state  ledgerState
 	// safe: the last two processes did not stop in order, so nothing wakes.
 	safe bool
+	// An empty replacement ledger cannot authorize stale-work reviews this boot.
+	recoveryFailed bool
 	// off: resume_after_restart is off. What the last process recorded is
 	// only told to the owners, without a turn, and the ledger is gone.
 	off bool
@@ -179,6 +181,7 @@ func openRestartLedger(path string, on bool) *restartLedger {
 		}
 		if err := json.Unmarshal(data, &l.state); err != nil {
 			slog.Warn("restart ledger unreadable; starting a new one", "path", path, "error", err)
+			l.recoveryFailed = true
 			l.state = ledgerState{}
 		}
 	case os.IsNotExist(err):
@@ -186,6 +189,7 @@ func openRestartLedger(path string, on bool) *restartLedger {
 			return nil
 		}
 	default:
+		l.recoveryFailed = true
 		slog.Warn("restart ledger unreadable; starting a new one", "path", path, "error", err)
 	}
 	st := &l.state
@@ -224,7 +228,7 @@ func openRestartLedger(path string, on bool) *restartLedger {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			slog.Warn("restart ledger not removed with resume_after_restart off", "path", path, "error", err)
 		}
-		if len(pending) == 0 {
+		if len(pending) == 0 && !l.recoveryFailed {
 			return nil
 		}
 		l.off, l.closed, l.path, l.expired = true, true, "", nil

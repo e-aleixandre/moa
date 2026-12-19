@@ -656,6 +656,24 @@ CREATE INDEX owner_threads_pair ON owner_threads(owner_a, owner_b, updated_at DE
 CREATE INDEX owner_threads_b ON owner_threads(owner_b);
 CREATE INDEX owner_messages_thread ON owner_messages(thread_id, id);
 CREATE INDEX owner_messages_notice ON owner_messages(notice_id) WHERE notice_id <> '';`,
+	// 10: the stale-work wakeup's budget (stale_work.go): when each project
+	// and each task was last reminded. Rows appear only when a reminder is
+	// reserved. The project row has no foreign key, so the installation's
+	// and the project's cooldowns survive deleting the last task; a task's
+	// row cascades with it. An older binary never reads either table.
+	//
+	// Rollback limit: restoring a backup from before a reservation loses it,
+	// and with it the cooldowns it set.
+	`CREATE TABLE stale_work_owners (
+  project_key TEXT PRIMARY KEY NOT NULL,
+  last_at INTEGER NOT NULL CHECK(last_at > 0)
+);
+CREATE TABLE task_stale_work (
+  task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+  last_at INTEGER NOT NULL CHECK(last_at > 0),
+  attempts INTEGER NOT NULL CHECK(attempts BETWEEN 1 AND 2),
+  human_id INTEGER NOT NULL CHECK(human_id >= 0)
+);`,
 }
 
 // newsCompatLevel is the compat migration that created the news table.
