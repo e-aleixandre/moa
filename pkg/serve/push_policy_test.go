@@ -520,3 +520,58 @@ func TestQueuedPushOfAReattachedLaunchedSessionIsDropped(t *testing.T) {
 		}
 	}
 }
+
+// An owner triaging its stale tasks on its own does not buzz "done", however
+// long it takes; a failure still does, and so does a turn that somebody else's
+// explicit input joined.
+func TestStaleWorkRunIsNotADone(t *testing.T) {
+	old := minRunForPush
+	minRunForPush = time.Minute
+	t.Cleanup(func() { minRunForPush = old })
+	mgr := newOwnerTestManager(t, context.Background())
+	probe := probePush(mgr, "")
+	_, sess := ownerWithSession(t, mgr, t.TempDir(), "stale work")
+	stale := bus.RunOrigin{Explicit: true, Source: bus.StaleWorkSource}
+	staleInput := map[string]any{"source": "event", "source_name": "stale-work", "stale_work": true}
+	t0 := time.Now().Add(-time.Hour)
+
+	run := func(gen uint64, origin bus.RunOrigin, landing ...map[string]any) []push.Notification {
+		before := len(probe.delivered())
+		start := t0.Add(time.Duration(gen) * 10 * time.Minute)
+		publishStartAt(sess, gen, origin, start)
+		for _, custom := range landing {
+			sess.runtime.Bus.Publish(bus.UserMessageAppended{SessionID: sess.ID, RunGen: gen, Custom: custom})
+		}
+		publishEnd(sess, gen, start.Add(5*time.Minute))
+		sess.runtime.Bus.Drain(5 * time.Second)
+		probe.expire()
+		return probe.delivered()[before:]
+	}
+
+	if got := run(1, stale, staleInput); len(got) != 0 {
+		t.Fatalf("a long stale-work run pushed %+v", got)
+	}
+	if got := run(2, stale, staleInput, staleInput); len(got) != 0 {
+		t.Fatalf("a stale-work run joined by another wakeup pushed %+v", got)
+	}
+	if got := run(3, stale, staleInput, map[string]any{"source": "bash_job", "bash_job_id": "bash-1"}); len(got) != 0 {
+		t.Fatalf("a stale-work run joined by its own job's notification pushed %+v", got)
+	}
+	if got := run(4, stale, staleInput, nil); len(got) != 1 || got[0].Kind != push.KindDone {
+		t.Fatalf("a stale-work run the user typed into: %+v, want one done", got)
+	}
+	if got := run(5, stale, staleInput, map[string]any{"source": "event", "source_name": "github"}); len(got) != 1 || got[0].Kind != push.KindDone {
+		t.Fatalf("a stale-work run a real event joined: %+v, want one done", got)
+	}
+	if got := run(6, bus.RunOrigin{Explicit: true, Source: "event"}); len(got) != 1 || got[0].Kind != push.KindDone {
+		t.Fatalf("a long ordinary event run: %+v, want one done", got)
+	}
+
+	before := len(probe.delivered())
+	publishStartAt(sess, 7, stale, t0.Add(80*time.Minute))
+	sess.runtime.Bus.Publish(bus.StateChanged{SessionID: sess.ID, State: string(bus.StateError)})
+	sess.runtime.Bus.Drain(5 * time.Second)
+	if got := probe.delivered()[before:]; len(got) != 1 || got[0].Kind != push.KindFailed {
+		t.Fatalf("a failing stale-work run: %+v, want one failed", got)
+	}
+}

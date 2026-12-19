@@ -107,14 +107,25 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 	type runInfo struct {
 		start  time.Time
 		digest bool
+		// staleWork is a pure stale-work wakeup: the owner triaging its open
+		// tasks on its own, which is not worth a "done" buzz.
+		staleWork bool
 	}
 	runs := map[uint64]*runInfo{}
 	// An input that lands in a digest run and did not come from a report (the
-	// user's own instruction) makes it a turn somebody asked for.
+	// user's own instruction) makes it a turn somebody asked for; likewise for
+	// a stale-work run and any explicit input from another source.
 	landed := func(gen uint64, custom map[string]any) {
-		if r := runs[gen]; r != nil && r.digest {
-			if o := bus.OriginOfInput(custom); o.Explicit && o.Source != reportSource {
+		r := runs[gen]
+		if r == nil || !r.digest && !r.staleWork {
+			return
+		}
+		if o := bus.OriginOfInput(custom); o.Explicit {
+			if o.Source != reportSource {
 				r.digest = false
+			}
+			if o.Source != bus.StaleWorkSource {
+				r.staleWork = false
 			}
 		}
 	}
@@ -136,7 +147,7 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 			case bus.PermissionResolved:
 				pol.Resolved(push.KindPermission, sess.ID, e.ID)
 			case bus.RunStarted:
-				runs[e.RunGen] = &runInfo{start: e.At, digest: e.Origin.Source == reportSource}
+				runs[e.RunGen] = &runInfo{start: e.At, digest: e.Origin.Source == reportSource, staleWork: e.Origin.Source == bus.StaleWorkSource}
 			case bus.Steered:
 				landed(e.RunGen, e.Custom)
 			case bus.UserMessageAppended:
@@ -152,6 +163,8 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 					s := signal(push.KindDigest)
 					s.Project = sess.CWD
 					pol.Handle(s)
+				case r != nil && r.staleWork:
+					// its outcome reaches the user through ask_user or notify, if any
 				case r != nil && !r.start.IsZero() && !e.At.IsZero() && e.At.Sub(r.start) < minRunForPush:
 					// quick answer — not worth a buzz
 				default:

@@ -108,8 +108,29 @@ Global config only; also set from **Settings › Voice** in `moa serve`.
 | `resume_after_restart` | bool | `true` | Global only. After `moa serve` restarts (a deploy, or a crash), wake each session the restart cut mid-turn with a note of what was cut; a session working for a project owner is not woken, its owner gets one notice listing them. A turn paid with the backup API key, a session cut twice in a row, a cut more than an hour old, and everything after two crashes in a row stay stopped and are listed in one For you item per restart. A woken turn is never paid with the backup API key: with the plan exhausted it waits for the plan. Set `false` to leave cut sessions stopped; owners are still told, without a turn |
 | `update_check` | bool | `true` | Check GitHub for a newer stable Moa release (six-hour ETag cache); set `false` to opt out |
 | `events` | object | absent | Wake-on-event sources (`events.sources.<name>`). Each source is a webhook with its own `secret`, a `target` (`{project:dir}`, `{session:id}`, `{owner:id\|name}`, or `"inbox"`), `when_none` (`inbox`/`create`), `when_many` (`inbox`/`latest`), `create` (`model`, `thinking`, `yolo`, `title`), `autorun` (default false; set true to start a turn), and `rate` (auto-deliveries and session creations per rolling hour, default 10). **Global-only** — secrets live in `~/.config/moa/config.json`. See [Event hooks](./automation.md#event-hooks) and `moa hooks` |
+| `stale_work` | object | absent | **Experimental, off by default.** Review inactive checklist tasks in already open owner conversations. `hours` (int ≥ 0, default `0` = off) is the age after which an owner is nudged; `owners` maps a stable `owner.ID` (not the display name) to its own hours, where `0` switches that owner off; `window` (`from`, `until` as `HH:MM`, and an IANA `tz`) limits when wakeups may start, `[from,until)` in that zone, and is 24×7 when omitted. **Global-only** — a project config, prompt or tool cannot enable it. Any invalid value turns the whole block off (wakeups stop; nothing else is affected) |
 | `preview` | object | absent | The [Live Preview proxy](./serve.md#the-live-preview-proxy) listener `port` is remembered after activation. The web UI derives the public address separately for each browser; old configs may still contain `public_url` as an API fallback. Running state is in memory, so restarting `moa serve` never reopens the port. **Global-only** — a repository must not be able to tell Moa where to publish a proxy |
 | `remote_mcp` | object | absent | The [remote MCP control server](./automation.md#remote-mcp-control): `enabled` (bool), `listen` (default `127.0.0.1:8091`; setting it also turns the server on) and `public_url` (the HTTPS origin remote clients reach it through). It runs on its own listener that serves only `/mcp`, `/oauth/*` and `/.well-known/*`. **Global-only** — a project config can neither turn it on nor change it |
+
+To pilot `stale_work` on just one project, use its owner ID in the global config:
+
+```json
+{
+  "stale_work": {
+    "hours": 0,
+    "owners": { "<owner-id>": 24 },
+    "window": { "from": "09:00", "until": "19:00", "tz": "Etc/UTC" }
+  }
+}
+```
+
+This can start a model turn after **more than** 24 hours of tracked inactivity.
+The five-minute check is independent of ordinary heartbeat settings. It waits
+30 minutes after opening the owner or finishing a turn. At most three IDs per
+review, one review per six hours globally and one per project per 24 hours.
+Reservations count even if interrupted. Two attempts at least 72 hours apart,
+then silence until a human comments on that task. Remove the block to disable
+future reviews; toggling it does not reset the limits.
 
 Start `stt_vocabulary` empty and add words only once you catch the transcriber
 getting them wrong. It is a hint, not a substitution: listing a word biases

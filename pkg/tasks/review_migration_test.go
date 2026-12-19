@@ -114,7 +114,7 @@ func TestReviewCompat6BackupAdditiveIdempotent(t *testing.T) {
 			t.Errorf("compat6 changed existing table %s", table)
 		}
 	}
-	if len(after) != len(before)+2+compat8Tables || after["task_execution_links"] == "" {
+	if len(after) != len(before)+2+compat8Tables+compat10Tables || after["task_execution_links"] == "" {
 		t.Fatalf("tables %d -> %d; want exactly the compat 6 and 7 additions", len(before), len(after))
 	}
 	if _, ok := after["task_schedule_reviews"]; !ok {

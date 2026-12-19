@@ -61,7 +61,7 @@ func TestLiveTasksCompat7PreservesDataAndBackup(t *testing.T) {
 			t.Errorf("compat7 changed existing schema/rowids/data/revisions in %s", table)
 		}
 	}
-	if len(after) != len(before)+1+compat8Tables || after["task_execution_links"] == "" {
+	if len(after) != len(before)+1+compat8Tables+compat10Tables || after["task_execution_links"] == "" {
 		t.Errorf("want only task_execution_links added: tables %d -> %d", len(before), len(after))
 	}
 	bak := p + ".pre-compat7.bak"

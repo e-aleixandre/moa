@@ -348,7 +348,7 @@ func TestOwnerThreadsCompat8PreservesOutboxAndOldBinary(t *testing.T) {
 			t.Errorf("compat8 changed %s", table)
 		}
 	}
-	if len(after) != len(before)+compat8Tables {
+	if len(after) != len(before)+compat8Tables+compat10Tables {
 		t.Errorf("tables %d -> %d", len(before), len(after))
 	}
 	if n := pragmaInt(t, p, `SELECT rowid FROM task_notifications WHERE id='tn_keep'`); n != 77 {

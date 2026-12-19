@@ -328,8 +328,8 @@ func TestOwnerThreadsCompat9KeepsEveryConversation(t *testing.T) {
 	if _, err := r.Revision(bg); err != nil {
 		t.Fatal(err)
 	}
-	if v := compatVersion(t, p); v != 9 {
-		t.Fatalf("compat=%d, want 9", v)
+	if v := compatVersion(t, p); v != len(compatMigrations) {
+		t.Fatalf("compat=%d, want %d", v, len(compatMigrations))
 	}
 	if got := reviewFullDump(t, p+".pre-compat9.bak"); !reflect.DeepEqual(got, before) {
 		t.Fatal("backup is not the complete compat8 database")
@@ -344,7 +344,7 @@ func TestOwnerThreadsCompat9KeepsEveryConversation(t *testing.T) {
 			t.Errorf("compat9 changed %s:\n%s\n---\n%s", table, want, after[table])
 		}
 	}
-	if len(after) != len(before) {
+	if len(after) != len(before)+compat10Tables {
 		t.Errorf("tables %d -> %d", len(before), len(after))
 	}
 	data := func(s string) string { return s[strings.LastIndex(s, "\n")+1:] }

@@ -80,6 +80,9 @@ type ManagedSession struct {
 	// must not read disk: every report emission and every owner listing
 	// consults it. Written only by SetOwnerDetached.
 	ownerDetached atomic.Bool
+	// Earliest stale-work review after loading or finishing an owner turn (Unix ms).
+	staleNotBefore atomic.Int64
+	staleEndedGen  atomic.Uint64
 	// work records this session's work on the tasks it executes
 	// (live_tasks.go). Set once, when the session is built.
 	work *sessionWork

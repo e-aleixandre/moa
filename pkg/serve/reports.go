@@ -1106,11 +1106,13 @@ func (m *Manager) subscribeOwnerReports(sess *ManagedSession, ownerSession bool)
 	}
 	key := own.CodebaseKey
 	if ownerSession {
+		m.deferStaleWork(sess, 0)
 		// The owner's own conversation needs no turn semantics: every time it
 		// stops working is a chance to hand it a waiting batch. Reacting to
 		// the terminal run event directly keeps it off the child policy (and
 		// off its 15s wait) entirely — a nudge is cheap and idempotent.
 		sess.pushUnsubs = append(sess.pushUnsubs, sess.runtime.Bus.Subscribe(func(e bus.RunEnded) {
+			m.deferStaleWork(sess, e.RunGen)
 			slog.Info("owner reports nudge received", "codebase", key, "session", sess.ID,
 				"owner", own.ID, "status", "run_ended", "run_gen", e.RunGen, "batch", "", "n", 0)
 			reports.advisoryNudge(key)

@@ -724,6 +724,8 @@ type eventInjection struct {
 	// session's lifecycle (a close, delete or reload draining it), so a
 	// caller holding a lock across the injection never waits behind it.
 	NoWait bool
+	// Expected pins a prepared delivery to this runtime, never a later reopen.
+	Expected *ManagedSession
 }
 
 // errEventSessionNotIdle means an IdleOnly injection found the session
@@ -740,7 +742,7 @@ var errEventSessionQuestion = errors.New("session is waiting for an answer")
 // reports whether the message went in as a steer.
 func (m *Manager) injectEvent(sessionID string, in eventInjection) (steered bool, err error) {
 	sess, ok := m.Get(sessionID)
-	if !ok {
+	if !ok || in.Expected != nil && sess != in.Expected {
 		return false, ErrNotFound
 	}
 	if in.NoWait {

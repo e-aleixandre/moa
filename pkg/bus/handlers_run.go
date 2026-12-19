@@ -671,6 +671,11 @@ func startPromptRun(sctx *SessionContext, label string, origin RunOrigin, custom
 	return nil
 }
 
+// StaleWorkSource is the RunOrigin.Source of a run started by the stale-work
+// wakeup. It is never a custom["source"] value: the transcript keeps
+// source="event", so no hook can select it by name.
+const StaleWorkSource = "stale_work"
+
 // originFromCustom reads a prompt's provenance off the Custom metadata every
 // internal producer already stamps. Nothing new is invented here: the sources
 // are the ones the send path itself switches on.
@@ -695,6 +700,13 @@ func originFromCustom(custom map[string]any) RunOrigin {
 		// The user asking for a goal. The iterations that follow continue this
 		// turn; the request itself opens it.
 		return RunOrigin{Explicit: true}
+	case "event":
+		// The stale-work wakeup rides the event path and is told apart by a
+		// boolean marker only that internal producer sets.
+		if marked, _ := custom["stale_work"].(bool); marked {
+			return RunOrigin{Explicit: true, Source: StaleWorkSource}
+		}
+		return RunOrigin{Explicit: true, Source: source}
 	default:
 		// owner, report, heartbeat, event, secret_batch, schedule: somebody
 		// (or something acting for them) asked for this turn.

@@ -214,15 +214,21 @@ func (h *heartbeatService) beat(now time.Time) {
 		slog.Warn("owner heartbeat: cannot list owners", "error", err)
 		return
 	}
+	requested := make(map[string]bool)
 	for _, own := range owners {
-		h.beatOwner(own, now)
+		if h.beatOwner(own, now) {
+			requested[own.CodebaseKey] = true
+		}
 	}
+	h.staleWork(owners, requested)
 }
 
-func (h *heartbeatService) beatOwner(own owner.Owner, now time.Time) {
+// beatOwner reports whether the ordinary heartbeat requested admission,
+// even if a report won. Never ask the coordinator twice in the same tick.
+func (h *heartbeatService) beatOwner(own owner.Owner, now time.Time) bool {
 	settings := own.HeartbeatSettings()
 	if !settings.Enabled || own.SessionID == "" {
-		return
+		return false
 	}
 	facts := heartbeatFacts(now, settings, h.sessionsOf(own), workFiles(h.store.BookDir(own.CodebaseKey)))
 
@@ -241,7 +247,7 @@ func (h *heartbeatService) beatOwner(own owner.Owner, now time.Time) {
 		// Nothing new: no prompt, no model, no cost. Only the bookkeeping is
 		// written, and only when a fact stopped being true.
 		h.persist(own, HeartbeatRecord{Announced: kept, LastBeat: state.LastBeat}, state)
-		return
+		return false
 	}
 	result := heartbeatStopped
 	if h.mgr.reports != nil {
@@ -256,13 +262,14 @@ func (h *heartbeatService) beatOwner(own owner.Owner, now time.Time) {
 		// say this beat was actually delivered after it established that no
 		// report already owned the owner's next wake-up.
 		h.persist(own, HeartbeatRecord{Announced: kept, LastBeat: state.LastBeat}, state)
-		return
+		return true
 	}
 	slog.Info("owner heartbeat", "codebase", own.CodebaseKey, "facts", len(fresh))
 	for _, fact := range fresh {
 		kept[fact.Key] = now
 	}
 	h.persist(own, HeartbeatRecord{Announced: kept, LastBeat: now}, state)
+	return true
 }
 
 // HeartbeatRecord mirrors owner.HeartbeatState; it is a local alias so the
