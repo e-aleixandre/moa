@@ -75,7 +75,7 @@ export function MobileStatusLine({ session, usage }) {
   const tokensDown = hasSession ? session.runTokensDown : undefined;
   const hasTokens = (tokensUp || 0) > 0 || (tokensDown || 0) > 0;
 
-  const specs = catalog.entries || [];
+  const specs = catalog.sessionEntries || catalog.entries || [];
   const thinking = hasSession
     ? session.thinking === "none"
       ? "off"

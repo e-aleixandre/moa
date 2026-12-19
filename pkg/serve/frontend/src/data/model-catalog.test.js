@@ -147,3 +147,15 @@ test('a failed refresh keeps the catalog it already had', async () => {
   expect(modelCatalog(store.get())).toMatchObject({ status: 'ready' });
   expect(modelCatalog(store.get()).entries).toHaveLength(1);
 });
+
+test('settings get only choices but existing sessions retain retired effort metadata', async () => {
+  const rows = [{ ...ASTRA, retired: true }, { provider: 'openai', id: 'gpt-6-sol', name: 'GPT-6 Sol' }];
+  globalThis.fetch = async () => new Response(JSON.stringify(rows), { status: 200 });
+  for (let i = 0; i < 2; i++) {
+    const choices = await loadModelCatalog();
+    const slice = modelCatalog(store.get());
+    expect(choices).toEqual(slice.entries);
+    expect(choices.map((m) => m.catalogId)).toEqual(['gpt-6-sol']);
+    expect(catalogThinkingPosition(slice, { model: ASTRA.name, provider: 'openai', thinking: 'low' })).toBe('off');
+  }
+});

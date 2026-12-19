@@ -502,3 +502,36 @@ test("pinning a mirror neither replaces nor unpins the native route", async () =
   await click(chip("Router"));
   expect(serverPins).toEqual(["gpt-6.2-sol"]);
 });
+
+test("a retired current model keeps its controls but is never a pick, even if pinned", async () => {
+  const rows = [
+    { provider: "openai", id: "gpt-5.6-terra", name: "GPT-5.6 Terra", retired: true, daybreak_supported: true },
+    { provider: "openai", id: "gpt-6-sol", name: "GPT-6 Sol", daybreak_supported: true },
+  ];
+  expect(deriveModelSpecs(rows).map((m) => m.catalogId)).toEqual(["gpt-6-sol"]);
+  const models = deriveModelSpecs(rows, { includeRetired: true });
+  const changes = [];
+  await mountSelector(rows.map((m) => m.id), {
+    models,
+    selected: models[0].id,
+    sessionModel: models[0].name,
+    sessionProvider: "openai",
+    thinking: "low",
+    onThinkingChange: (level) => changes.push(level),
+    fastSupported: true,
+    onFastChange: (on) => changes.push(["Fast", on]),
+    onDaybreakChange: (on) => changes.push(["Daybreak", on]),
+  });
+  expect(chip("Terra")).toBeUndefined();
+  expect(chip("Sol")).toBeDefined();
+  const thinking = nodes().find((n) => n.props?.["aria-label"] === "Thinking level");
+  thinking.props.onKeyDown({ key: "ArrowRight", preventDefault() {}, currentTarget: {} });
+  await flush();
+  for (const toggle of nodes().filter((n) => n.props?.role === "switch")) await click(toggle);
+  expect(changes).toEqual(["medium", ["Fast", true], ["Daybreak", true]]);
+
+  props = { ...props, view: "providers", setView: () => {} };
+  await flush();
+  expect(chip("Terra")).toBeUndefined();
+  expect(chip("Sol")).toBeDefined();
+});

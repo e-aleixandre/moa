@@ -14,14 +14,14 @@ func TestRetiredModelsKeepHistoricalPricing(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
-		"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "grok-4.7", DefaultVoiceBackendModel} {
+		"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna", "grok-4.7", DefaultVoiceBackendModel} {
 		if !visible[id] {
 			t.Errorf("missing %s", id)
 		}
 	}
 	for id, input := range map[string]float64{
 		"claude-fable-5-1": 10, "claude-fable-5": 10, "claude-opus-5": 5, "claude-opus-4-8": 5, "claude-sonnet-5": 3, "claude-haiku-4-5-20251001": 1,
-		"gpt-6.2-astra": 8, "gpt-6-astra": 10, "gpt-6.1-sol": 2, "gpt-6-sol": 2,
+		"gpt-6.2-astra": 8, "gpt-6-astra": 10, "gpt-6.1-sol": 2,
 		"gpt-5.6-sol": 5, "gpt-5.6-terra": 2, "gpt-5.6-luna": 0.2, "gpt-5.5": 5, "gpt-5.4-mini": 0.75,
 		"gpt-5.3-codex": 1.75, "gpt-5.3-codex-spark": 1.75, "gpt-5.2-codex": 1.25,
 		"grok-4.6": 2, "grok-4.5": 2,
@@ -33,6 +33,13 @@ func TestRetiredModelsKeepHistoricalPricing(t *testing.T) {
 			m, ok := ResolveModel(spec)
 			if !ok || !m.Retired || m.ID != id || m.Pricing == nil || m.Pricing != knownModels[id].Pricing || m.Pricing.Input != input {
 				t.Errorf("%s: historical model lost: %+v", spec, m)
+			}
+		}
+	}
+	for _, word := range []string{"claude", "gpt", "grok"} {
+		for _, e := range matchingModels(word) {
+			if e.Model.Retired {
+				t.Errorf("word search offered %s", e.Model.ID)
 			}
 		}
 	}
@@ -65,7 +72,7 @@ func TestModelDiscovery(t *testing.T) {
 			t.Errorf("%s: %+v, want %s", spec, m, want)
 		}
 	}
-	for _, spec := range []string{"", " ", "...", "v4", "1", "1214", "heli", "deepseek nope", "foo", "nope", "20251001"} {
+	for _, spec := range []string{"", " ", "...", "v4", "1", "1214", "heli", "deepseek nope", "foo", "nope", "20251001", "codex spark", "gpt mini"} {
 		if _, ok := ResolveModel(spec); ok || ValidateModelSpec(spec) == nil {
 			t.Errorf("unexpectedly resolved %q", spec)
 		}

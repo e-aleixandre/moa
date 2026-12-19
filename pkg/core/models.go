@@ -158,7 +158,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-6-sol": {
-		ID: "gpt-6-sol", Provider: "openai", API: "openai-chat", Retired: true,
+		ID: "gpt-6-sol", Provider: "openai", API: "openai-chat",
 		Name: "GPT-6 Sol", MaxInput: 1_050_000, MaxOutput: 128_000,
 		// Short-context (under 272K tokens) pricing is $2/$10 input/output.
 		// OpenAI bills the whole request at its long-context rates above it.
@@ -672,7 +672,7 @@ func resolveExactModel(spec string) (m Model, ok bool, mismatch bool) {
 	return Model{ID: spec}, false, false
 }
 
-// ModelEntry pairs a visible model with its shortest alias.
+// ModelEntry pairs a catalog model with its shortest alias.
 type ModelEntry struct {
 	Model Model
 	Alias string // shortest alias, empty if none
@@ -697,6 +697,7 @@ var modelDisplayOrder = []string{
 	"gpt-6.3-astra",
 	"gpt-6.2-sol",
 	"gpt-6.1-terra",
+	DaybreakModelID, // GPT-6 Sol, not the newer model behind "sol"
 	"gpt-6-luna",
 	// xAI
 	"grok-4.7",
@@ -704,6 +705,16 @@ var modelDisplayOrder = []string{
 
 // ListModels returns the visible catalog in selector order, once per route.
 func ListModels() []ModelEntry {
+	return listModels(false)
+}
+
+// SessionModelCatalog includes metadata for sessions using retired models.
+// The legacy Daybreak alias is a mode now, never a separate session model.
+func SessionModelCatalog() []ModelEntry {
+	return listModels(true)
+}
+
+func listModels(includeRetired bool) []ModelEntry {
 	byRoute := make(map[modelRoute]Model)
 	for _, m := range knownModels {
 		byRoute[modelRoute{m.Provider, strings.ToLower(m.ID)}] = m
@@ -735,7 +746,7 @@ func ListModels() []ModelEntry {
 
 	result := make([]ModelEntry, 0, len(byRoute))
 	for _, m := range byRoute {
-		if m.Retired {
+		if m.ID == LegacyDaybreakModelID || (m.Retired && !includeRetired) {
 			continue
 		}
 		alias := aliases[m.ID]

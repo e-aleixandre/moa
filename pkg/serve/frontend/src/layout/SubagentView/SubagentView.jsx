@@ -269,7 +269,7 @@ export function SubagentStatusStrip({ view, compact = false, sessionId, jobId })
   const [open, setOpen] = useState(false);
   const catalog = useStore(modelCatalog);
   useEffect(() => { if (open) ensureModelCatalog(); }, [open]);
-  const specs = catalog.entries || [];
+  const specs = catalog.sessionEntries || catalog.entries || [];
   // thinking is a selector position. A model-only change omits it: view.thinking
   // is the running effort, and the server carries the position across itself.
   const configure = async (model, thinking) => {

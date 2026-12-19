@@ -499,6 +499,7 @@ func csrfMiddleware(next http.Handler) http.Handler {
 
 func handleListModels(mgr *Manager) http.HandlerFunc {
 	type modelInfo struct {
+		Retired          bool     `json:"retired,omitempty"`
 		ProviderName     string   `json:"provider_name,omitempty"`
 		Thinking         []string `json:"thinking,omitempty"`
 		ID               string   `json:"id"`
@@ -526,7 +527,7 @@ func handleListModels(mgr *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		// Reload the global overlay as well as listing runtime provider models.
 		core.LoadGlobalConfig()
-		entries := core.ListModels()
+		entries := core.SessionModelCatalog()
 		var availability core.DaybreakAvailability
 		if mgr != nil && mgr.daybreakCatalog != nil {
 			availability = mgr.daybreakCatalog()
@@ -536,6 +537,7 @@ func handleListModels(mgr *Manager) http.HandlerFunc {
 			p, _ := core.CustomProviderFor(e.Model.Provider)
 			efforts := core.ReasoningEffortsForModel(e.Model)
 			models[i] = modelInfo{
+				Retired:      e.Model.Retired,
 				ProviderName: p.Name, Thinking: core.CustomThinking(e.Model),
 				ID:                e.Model.ID,
 				BareIDMatches:     core.IsModelAllowed(e.Model, []string{e.Model.ID}),

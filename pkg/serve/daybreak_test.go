@@ -284,8 +284,22 @@ func TestListModelsDaybreakSupported(t *testing.T) {
 	for _, m := range models {
 		byID[m["id"].(string)] = m
 	}
+	if got := len(models) - len(core.ListModels()); got != 19 {
+		t.Fatalf("/api/models has %d extra entries, want 19 retired models", got)
+	}
+	for _, e := range core.SessionModelCatalog() {
+		if e.Model.Retired && byID[e.Model.ID]["retired"] != true {
+			t.Errorf("missing retired flag: %s", e.Model.ID)
+		}
+	}
 	if _, ok := byID[core.LegacyDaybreakModelID]; ok {
 		t.Fatal("/api/models still lists the retired alias")
+	}
+	if byID[core.DaybreakModelID]["daybreak_supported"] != true || byID[core.DaybreakModelID]["retired"] != nil {
+		t.Fatalf("GPT-6 Sol must remain selectable for Daybreak: %v", byID[core.DaybreakModelID])
+	}
+	if m := byID["gpt-6.1-sol"]; m["retired"] != true || m["reasoning_efforts"] == nil {
+		t.Fatalf("missing retired model metadata: %v", m)
 	}
 	if byID["gpt-6-luna"]["daybreak_supported"] != true {
 		t.Fatalf("gpt-6-luna = %v, want daybreak_supported", byID["gpt-6-luna"])

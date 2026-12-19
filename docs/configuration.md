@@ -61,7 +61,7 @@ Global config only; also set from **Settings › Voice** in `moa serve`.
 |-------|------|-------------|
 | `voice.provider` | string | Plan a call uses: `chatgpt-plan` or `grok-plan` (default: ChatGPT, then Grok). Never a paid provider |
 | `voice.paid_provider` | string | Paid provider offered, on a tap, when the plan fails: `openai-live-api` or `xai-api` (default: the plan's own) |
-| `voice.backend_model` | string | Model that works for the call (default `gpt-6-sol`) |
+| `voice.backend_model` | string | Model that works for the call (default `gpt-6.2-sol`) |
 | `voice.voice` | string | Voice of ChatGPT-plan calls: `cove` or `sol` (default `cove`) |
 
 ### Paths & sandbox
@@ -156,7 +156,8 @@ rates. Muse models always reason, so `off` resolves to the lowest effort.
 
 The OpenAI aliases `sol`, `astra`, `terra` and `luna` point at `gpt-6.2-sol`,
 `gpt-6.3-astra`, `gpt-6.1-terra` and `gpt-6-luna`; `gpt-6` points at `gpt-6-astra`.
-`gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-astra` and `gpt-5.6-terra` still resolve by ID but no longer appear in the selector.
+`gpt-6-sol` remains selectable for Daybreak.
+`gpt-6.1-sol`, `gpt-6-astra` and `gpt-5.6-terra` still resolve by ID but no longer appear in the selector.
 GPT-6 Astra, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.3 Astra map
 their five thinking positions to `low`, `medium`, `high`, `xhigh`, and `max`,
 so the `off` position selects the lowest reasoning effort rather than

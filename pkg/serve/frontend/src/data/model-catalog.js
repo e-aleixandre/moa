@@ -31,8 +31,9 @@ export function loadModelCatalog({ refresh = false } = {}) {
   if (!refresh) setState({ modelCatalog: { status: 'loading', entries: null } });
   inFlight = api('GET', '/api/models')
     .then((models) => {
-      const entries = deriveModelSpecs(models);
-      setState({ modelCatalog: { status: 'ready', entries } });
+      const sessionEntries = deriveModelSpecs(models, { includeRetired: true });
+      const entries = sessionEntries.filter((m) => !m.retired);
+      setState({ modelCatalog: { status: 'ready', entries, sessionEntries } });
       return entries;
     })
     .catch(() => {
@@ -49,7 +50,7 @@ export function loadModelCatalog({ refresh = false } = {}) {
 // daybreakPending: the server answered before it knew which models offer
 // Daybreak, so that part of a ready catalog is still to come.
 function daybreakPending(slice) {
-  return slice.status === 'ready' && (slice.entries || []).some((m) => m.daybreakPending);
+  return slice.status === 'ready' && (slice.sessionEntries || slice.entries || []).some((m) => m.daybreakPending);
 }
 
 // ensureModelCatalog is the "on demand" entry: opening a selector with an idle
@@ -81,6 +82,6 @@ export function catalogSpec(specs, model) {
 // "low" is position zero, not one bar).
 export function catalogThinkingPosition(slice, { model, provider, thinking }) {
   if (!slice || slice.status !== 'ready') return null;
-  const spec = catalogSpec(slice.entries, model);
+  const spec = catalogSpec(slice.sessionEntries || slice.entries, model);
   return spec ? thinkingPositionFor(thinking, spec, provider) : null;
 }

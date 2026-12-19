@@ -355,7 +355,7 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
     </>
   ) : null;
 
-  const specs = catalog.entries || [];
+  const specs = catalog.sessionEntries || catalog.entries || [];
   const selectedModel = matchSelectedModel(specs, session.model, session.provider);
   const modelPopoverPresence = usePresence(modelOpen);
   useEffect(() => {

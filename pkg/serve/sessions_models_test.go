@@ -49,6 +49,7 @@ func TestSessionsToolModels(t *testing.T) {
 		"anthropic (connected):",
 		"claude-haiku-5-5 (haiku) — Claude Haiku 5.5",
 		"openai (connected):",
+		"gpt-6-sol — GPT-6 Sol (openai)",
 		"gpt-6.2-sol (sol) — GPT-6.2 Sol (openai) · thinking: off,low,medium,high,xhigh",
 		"xai (connected):",
 		"grok-4.7 (grok) — Grok 4.7 (xai) · thinking: low,medium,high",
@@ -63,9 +64,9 @@ func TestSessionsToolModels(t *testing.T) {
 			t.Errorf("want %q once:\n%s", part, all)
 		}
 	}
-	for _, id := range []string{"gpt-6.1-sol", "grok-4.6", "claude-haiku-4-5-20251001"} {
-		if strings.Contains(all, id) {
-			t.Errorf("retired %s in models", id)
+	for _, e := range core.SessionModelCatalog() {
+		if e.Model.Retired && strings.Contains("\n"+all, "\n"+e.Spec()+" ") {
+			t.Errorf("retired %s in models", e.Spec())
 		}
 	}
 	if got := models("NanoGPT", ""); !strings.Contains(got, paid) || !strings.Contains(got, "lyber/ergo") || strings.Contains(got, "\n\n") {

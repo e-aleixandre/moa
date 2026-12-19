@@ -53,8 +53,10 @@ export function modelAccent(model) {
 // swallowed the whole name. `alias` is the backend's shortest CLI alias
 // ("sol", "codex"…), kept so the selector's filter matches it. Shared by the
 // desktop ChatHead popover and the mobile model sheet.
-export function deriveModelSpecs(models) {
-  return (models || []).map((m) => {
+// Creation and settings get only selectable models by default. Existing
+// sessions also need the capabilities of models no longer offered.
+export function deriveModelSpecs(models, { includeRetired = false } = {}) {
+  return (models || []).filter((m) => includeRetired || !m.retired).map((m) => {
     const codename = modelCodename(m.name) || m.name || m.id;
     const usedKnownCodename = codename !== (m.name || m.id);
     const rest = usedKnownCodename ? residualModelSub(m.name, codename, m.provider) : '';
@@ -63,6 +65,7 @@ export function deriveModelSpecs(models) {
     return {
       id: `${m.provider}/${m.id}`,
       catalogId: m.id,
+      ...(m.retired ? { retired: true } : {}),
       ...(typeof m.bare_id_matches === 'boolean' ? { bareIdMatches: m.bare_id_matches } : {}),
       ...(m.route ? { route: m.route } : {}),
       name: m.name,

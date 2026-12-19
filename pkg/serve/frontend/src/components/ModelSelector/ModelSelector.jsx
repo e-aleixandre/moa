@@ -85,7 +85,7 @@ export function usePickView(kind) {
 }
 
 export function ModelSelector({
-  models = [],
+  models: catalog = [],
   selected,
   thinking = "off",
   fast = false,
@@ -137,11 +137,13 @@ export function ModelSelector({
 
   const selectedSpec = useMemo(
     () =>
-      models.find(
+      catalog.find(
         (model) => (!sessionProvider || model.provider === sessionProvider) && modelIsSelected(model, selected),
       ),
-    [models, selected, sessionProvider],
+    [catalog, selected, sessionProvider],
   );
+  // Retired models still drive the session controls, never a pick or pin.
+  const models = useMemo(() => catalog.filter((m) => !m.retired), [catalog]);
   const byPin = useMemo(() => pinIndex(models), [models]);
   const pinned = useMemo(
     () => pinnedIDs.map((id) => byPin.get(id) || (controlledPins && models.find((m) => m.name === id))).filter(Boolean),
@@ -256,7 +258,7 @@ export function ModelSelector({
   const searching = searchOpen || !!query.trim();
   const home = view === "root" && !modelOnly && !searching;
   const current = selectedSpec?.id;
-  const extra = home && !pinningActive && selectedSpec && !pinned.includes(selectedSpec);
+  const extra = home && !pinningActive && selectedSpec && !selectedSpec.retired && !pinned.includes(selectedSpec);
   const entries = searching
     ? models.filter((m) => matchesSearch(m, query))
     : home

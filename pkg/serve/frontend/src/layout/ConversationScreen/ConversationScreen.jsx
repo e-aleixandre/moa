@@ -203,7 +203,7 @@ export function ConversationScreen() {
     // While the reader is in the past, the stream draws the window, not the live tail.
     const streamView = streamSession(session);
     const blocks = projectStream(streamView);
-    const specs = catalog.entries || [];
+    const specs = catalog.sessionEntries || catalog.entries || [];
     const selectedModel = matchSelectedModel(specs, session.model, session.provider);
     const thinking = session.thinking === "none" ? "off" : (session.thinking || "off");
     const settingsBusy = busy;
