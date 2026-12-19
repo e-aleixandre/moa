@@ -90,7 +90,7 @@ func staleQuiet(s *ManagedSession, checkAsync bool) bool {
 	}
 	rt := s.runtime
 	state := rt.State.Current()
-	if state != bus.StateIdle && !(s.Kind == "" && state == bus.StateError) {
+	if state != bus.StateIdle && (s.Kind != "" || state != bus.StateError) {
 		return false
 	}
 	if rt.Context().Agent.IsRunning() || rt.BackgroundWork() != 0 {
