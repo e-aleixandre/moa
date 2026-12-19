@@ -234,8 +234,7 @@ func TestHaiku55Pricing(t *testing.T) {
 	if model.MaxInput != 1_000_000 || model.MaxOutput != 128_000 {
 		t.Fatalf("Haiku 5.5 limits = %d/%d", model.MaxInput, model.MaxOutput)
 	}
-	// The haiku alias still follows Haiku 4.5.
-	if alias, _ := ResolveModel("haiku"); alias.ID != "claude-haiku-4-5-20251001" {
+	if alias, _ := ResolveModel("haiku"); alias.ID != model.ID {
 		t.Fatalf("haiku alias = %q", alias.ID)
 	}
 	p := model.Pricing
@@ -748,9 +747,6 @@ func TestListModels_PrefersLexicalAliasOnEqualLength(t *testing.T) {
 			if entry.Model.ID == "gpt-6.3-astra" && entry.Alias != "astra" {
 				t.Fatalf("GPT-6.3 Astra alias = %q, want astra", entry.Alias)
 			}
-			if entry.Model.ID == "gpt-6-astra" && entry.Alias != "gpt-6" {
-				t.Fatalf("GPT-6 Astra alias = %q, want gpt-6", entry.Alias)
-			}
 		}
 	}
 }
@@ -983,7 +979,7 @@ func TestModelAliases_ComeFromTheRegistry(t *testing.T) {
 		}
 	}
 	// Every known model reachable by alias must be advertised under one of
-	// them. Synonyms ("gpt5.5" alongside "gpt5") are deliberately not listed:
+	// them. Synonyms ("grok-4.7-build" alongside "grok") are not listed:
 	// the agent needs one working name per model, not every spelling.
 	for alias, id := range modelAliases {
 		if _, known := knownModels[id]; !known {

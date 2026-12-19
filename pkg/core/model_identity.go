@@ -7,7 +7,8 @@ import "strings"
 // cost attribution or identity checks. Unknown ids pass through unchanged:
 // a custom model must reach its provider verbatim.
 func CanonicalModelID(id string) string {
-	if model, ok := ResolveModel(id); ok {
+	// Provider responses are IDs, not user searches.
+	if model, ok, _ := resolveExactModel(strings.TrimSpace(id)); ok {
 		return model.ID
 	}
 	return id
@@ -43,7 +44,7 @@ func SameResponseOrigin(requested, effective string) bool {
 	if SameModelIdentity(requested, effective) {
 		return true
 	}
-	model, ok := ResolveModel(strings.TrimSpace(requested))
+	model, ok, _ := resolveExactModel(strings.TrimSpace(requested))
 	if !ok || model.AliasOf == "" {
 		return false
 	}

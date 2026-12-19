@@ -294,7 +294,7 @@ const DefaultCallRingSeconds = 45
 
 // DefaultVoiceBackendModel serves the tools of a voice call when no model is
 // configured.
-const DefaultVoiceBackendModel = "gpt-6.1-sol"
+const DefaultVoiceBackendModel = "gpt-6.2-sol"
 
 // GetVoiceConfig returns the voice settings with defaults filled in.
 func GetVoiceConfig(cfg MoaConfig) VoiceConfig {

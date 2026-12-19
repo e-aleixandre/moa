@@ -21,7 +21,7 @@ func DreamingDefaultModels(available AuxiliaryModelAvailable) (reader, organizer
 	case anthropic && openai:
 		return "luna", "sonnet", true
 	case anthropic:
-		return "claude-haiku-5-5", "sonnet", true
+		return "haiku", "sonnet", true
 	case openai:
 		return "luna", "sol", true
 	}

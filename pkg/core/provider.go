@@ -186,6 +186,7 @@ type Model struct {
 	// Empty for ordinary models, whose responses come back under the
 	// requested id.
 	AliasOf string `json:"alias_of,omitempty"`
+	Retired bool   `json:"-"` // Hidden from discovery; still resolves for history and pricing.
 }
 
 // DefaultMaxOutputTokens bounds a single model response when the caller has

@@ -78,7 +78,7 @@ func TestConfigPatchWhileRunning_AppliesAtNextRequest(t *testing.T) {
 	if oldModel.Pricing == nil || newModel.Pricing == nil {
 		t.Fatal("test models need catalog pricing")
 	}
-	sess, err := mgr.CreateSession(CreateOpts{Model: "haiku"})
+	sess, err := mgr.CreateSession(CreateOpts{Model: "claude-haiku-4-5-20251001"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestResumeAfterModelSwitch_RequestOmitsOtherModelsThinking(t *testing.T) {
 				return ch, nil
 			}
 			mgr := newTestManager(t, ctx, newMockProvider(reply, reply))
-			sess, err := mgr.CreateSession(CreateOpts{Model: "haiku"})
+			sess, err := mgr.CreateSession(CreateOpts{Model: "claude-haiku-4-5-20251001"})
 			if err != nil {
 				t.Fatal(err)
 			}

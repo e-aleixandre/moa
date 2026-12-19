@@ -90,11 +90,12 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 		Description: "Inspect and direct this project's moa sessions. list: active/waiting roster. read: abridged recent messages (message_id reads one whole; tools=true adds tool calls). " +
 			"send: message/steer a session (with task links it as executor); when a session's cache is cold and its context large (over 60k tokens), prefer new with a short handoff unless it needs the full history. new: start a session in a project dir (requires task ID or \"none\" for questions/exploration). " +
 			"stop: halt current work (prefer over sending 'stop'). close: close session. answer: answer a session's question when the book or your instructions let you decide it. You cannot approve permissions. " +
+			"models: list exact specs and thinking levels by provider for new. " +
 			"quotas: live plan usage per provider (5h/weekly %, reset times, account state); list and new also end with a compact Quotas: line when readings exist.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"action": {"type": "string", "enum": ["list", "read", "send", "new", "stop", "close", "answer", "quotas"], "description": ` + string(actionHelpJSON) + `},
+				"action": {"type": "string", "enum": ["list", "read", "send", "new", "stop", "close", "answer", "quotas", "models"], "description": ` + string(actionHelpJSON) + `},
 				"session_id": {"type": "string", "description": "Target session (read/send/stop/close/answer)"},
 				"text": {"type": "string", "description": "Message (send) or prompt (new)"},
 				"redirect": {"type": "boolean", "description": "send to working session (default false): true only if current work is wrong (withdraws pending tool calls; reads message first)"},
@@ -105,7 +106,9 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 				"cwd": {"type": "string", "description": "new: working directory inside this project"},
 				"title": {"type": "string", "description": "new: explicit title"},
 				"task": {"type": ["integer", "string"], "description": "new (required) / send (optional): checklist task ID to link (create first), or \"none\" for new if not a commitment"},
-				"model": {"type": "string", "description": "new: model spec (\"daybreak\" = GPT-6 Sol Daybreak if on user's OpenAI plan; an ACP agent's model is \"<agent>/<model-id>\", split at the first /)"},
+				"provider": {"type": "string", "description": "models: provider ID"},
+				"query": {"type": "string", "description": "models: substring of spec, name or provider (case-insensitive)"},
+				"model": {"type": "string", "description": "new: exact spec from models, alias or unique model words (\"daybreak\" = GPT-6 Sol Daybreak if on user's OpenAI plan; an ACP agent's model is \"<agent>/<model-id>\", split at the first /)"},
 				"thinking": {"type": "string", "description": "new: thinking level"},
 				"ask_id": {"type": "string", "description": "answer: reported question ID"},
 				"answers": {"type": "array", "items": {"type": "string"}, "description": "answer: one per question in order (join multi-select with '; ')"}
@@ -121,6 +124,8 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 			switch action, _ := params["action"].(string); action {
 			case "list":
 				return withQuotas(mgr, mgr.ownerListSessions(own)), nil
+			case "models":
+				return mgr.ownerModels(getStr(params, "provider"), getStr(params, "query")), nil
 			case "quotas":
 				return mgr.ownerQuotas(ctx), nil
 			case "read":
@@ -529,6 +534,45 @@ func askQuestionsSuffix(sess *ManagedSession) string {
 	return fmt.Sprintf(": %q", strings.Join(questions, " / "))
 }
 
+func (m *Manager) ownerModels(provider, query string) core.Result {
+	// Match /api/models: include the latest custom overlay and live ACP catalog.
+	core.LoadGlobalConfig()
+	query = strings.ToLower(query)
+	groups := make(map[string][]string)
+	var order []string
+	for _, entry := range core.ListModels() {
+		model := entry.Model
+		if provider != "" && !strings.EqualFold(provider, model.Provider) {
+			continue
+		}
+		if query != "" && !strings.Contains(strings.ToLower(entry.Spec()+" "+model.Name+" "+model.Provider+" "+entry.Alias), query) {
+			continue
+		}
+		if groups[model.Provider] == nil {
+			order = append(order, model.Provider)
+		}
+		groups[model.Provider] = append(groups[model.Provider], entry.Description())
+	}
+	if len(order) == 0 {
+		return core.TextResult("No matching models.")
+	}
+	var sections []string
+	for _, id := range order {
+		status := "connection unknown"
+		switch {
+		case core.IsAgentProvider(id):
+			status = "ACP, login not checked"
+		case m.providerCredentialAvailable != nil:
+			status = "not connected"
+			if m.providerCredentialAvailable(id) {
+				status = "connected"
+			}
+		}
+		sections = append(sections, fmt.Sprintf("%s (%s):\n%s", id, status, strings.Join(groups[id], "\n")))
+	}
+	return core.TextResult(strings.Join(sections, "\n\n"))
+}
+
 func (m *Manager) ownerNewSession(ctx context.Context, own owner.Owner, params map[string]any) core.Result {
 	cwd := getStr(params, "cwd")
 	if cwd == "" {
@@ -556,16 +600,23 @@ func (m *Manager) ownerNewSession(ctx context.Context, own owner.Owner, params m
 			return core.ErrorResult(linkErrorText(taskID, err))
 		}
 	}
-	if err := m.daybreakUnavailable(getStr(params, "model")); err != nil {
+	spec := getStr(params, "model")
+	if spec != "" {
+		core.LoadGlobalConfig()
+	}
+	if err := m.daybreakUnavailable(spec); err != nil {
 		return core.ErrorResult("Daybreak is not available: " + err.Error())
 	}
 	sess, err := m.CreateSession(CreateOpts{
 		CWD:      cwd,
 		Title:    getStr(params, "title"),
-		Model:    getStr(params, "model"),
+		Model:    spec,
 		Thinking: getStr(params, "thinking"),
 		Origin:   "owner",
 	})
+	if errors.Is(err, ErrInvalidModel) {
+		return core.ErrorResult(fmt.Sprintf(`cannot create the session: %v. Use sessions with action="models" for exact specs.`, err))
+	}
 	if err != nil {
 		return core.ErrorResult(fmt.Sprintf("cannot create the session: %v", err))
 	}

@@ -10,7 +10,7 @@ func TestResolveAuxiliaryModel_AutoPriorityAndAvailability(t *testing.T) {
 		enabled   bool
 	}{
 		{"OpenAI wins", map[string]bool{"openai": true, "anthropic": true}, "gpt-6-luna", true},
-		{"Anthropic fallback", map[string]bool{"anthropic": true}, "claude-haiku-4-5-20251001", true},
+		{"Anthropic fallback", map[string]bool{"anthropic": true}, "claude-haiku-5-5", true},
 		{"xAI is never automatic", map[string]bool{"xai": true}, "", false},
 		{"none", nil, "", false},
 	}

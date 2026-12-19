@@ -54,7 +54,7 @@ func TestAuxiliaryModelResolver_UsesCompletionCredentialsOnly(t *testing.T) {
 	if err := store.Set("anthropic", auth.Credential{Type: "api_key", Key: "anthropic-key"}); err != nil {
 		t.Fatal(err)
 	}
-	if model, enabled, err := resolve("auto"); err != nil || !enabled || model.ID != "claude-haiku-4-5-20251001" {
+	if model, enabled, err := resolve("auto"); err != nil || !enabled || model.ID != "claude-haiku-5-5" {
 		t.Fatalf("Anthropic fallback = %+v, %v, %v", model, enabled, err)
 	}
 	if err := store.Set("openai", auth.Credential{Type: "api_key", Key: "openai-key"}); err != nil {

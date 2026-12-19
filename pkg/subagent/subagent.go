@@ -369,7 +369,7 @@ func modelParamDescription(allowedModels []string) string {
 		// Custom specs are only worth mentioning when they can actually be
 		// used: under an allowlist they are rejected, and advertising them
 		// would invite a call that always fails.
-		desc += " Any other model can be given as \"provider/model-id\"."
+		desc += " Use unique model words or \"provider/model-id\"."
 	} else {
 		desc += " No other model is available."
 	}
@@ -1696,25 +1696,14 @@ func resolveModel(defaultModel core.Model, defaultDaybreak bool, params map[stri
 		}
 		return model, daybreak, nil
 	}
-	// A custom "provider/model-id" spec cannot be checked against a list of
-	// known model IDs, so an active allowlist rejects it outright rather than
-	// letting an unlisted model in through the custom-spec door.
-	if len(allowedModels) > 0 {
-		res := core.ErrorResult(modelErrorMessage(modelSpec, fmt.Sprintf("model %q is not available for subagents", modelSpec), allowedModels))
-		return core.Model{}, false, &res
-	}
-	// A spec that doesn't resolve used to be accepted as a custom model as
-	// long as it carried any "provider/" prefix, so a typo like "openai/Sol"
-	// silently launched a child against a model ID no provider knows — the
-	// failure surfaced later, far from its cause. ValidateModelSpec still
-	// admits genuine custom models; it only rejects a prefix that contradicts
-	// a known model, which is a typo rather than a deliberate choice.
+	// Report ambiguous or unknown words before handling an explicit, unregistered
+	// provider/model-id. Only the latter is usable without catalog metadata.
 	if err := core.ValidateModelSpec(modelSpec); err != nil {
 		res := core.ErrorResult(modelErrorMessage(modelSpec, err.Error(), allowedModels))
 		return core.Model{}, false, &res
 	}
-	if model.Provider == "" {
-		res := core.ErrorResult(modelErrorMessage(modelSpec, "unknown model: "+modelSpec, allowedModels))
+	if len(allowedModels) > 0 || model.Provider == "" {
+		res := core.ErrorResult(modelErrorMessage(modelSpec, fmt.Sprintf("model %q is not available for subagents", modelSpec), allowedModels))
 		return core.Model{}, false, &res
 	}
 	return model, false, nil
@@ -1763,6 +1752,15 @@ func subagentAliases(allowedModels []string) []string {
 		}
 		aliases = append(aliases, a)
 	}
+	// A configured endpoint may have no short aliases at all. Give the
+	// caller its exact route rather than an empty "Available models" list.
+	if len(allowedModels) > 0 {
+		for _, e := range core.ListModels() {
+			if e.Alias == "" && !core.IsAgentProvider(e.Model.Provider) && core.IsModelAllowed(e.Model, allowedModels) {
+				aliases = append(aliases, e.Spec())
+			}
+		}
+	}
 	return aliases
 }
 
@@ -1780,7 +1778,7 @@ func modelErrorMessage(spec, reason string, allowedModels []string) string {
 	}
 	msg += "\nAvailable models: " + strings.Join(aliases, ", ") + "."
 	if len(allowedModels) == 0 {
-		msg += " Any other model can be given as \"provider/model-id\"."
+		msg += " Use unique model words or \"provider/model-id\"."
 	}
 	return msg
 }

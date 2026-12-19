@@ -176,7 +176,7 @@ func (c *customCatalog) addModel(d customModel) error {
 		d.ID = "agy." + d.ID
 	}
 	id := strings.ToLower(d.ID)
-	if _, alias := modelAliases[id]; alias || id == daybreakSpec || id == LegacyDaybreakModelID {
+	if modelAliasID(id) != "" || id == daybreakSpec || id == LegacyDaybreakModelID {
 		return fmt.Errorf("id %q is reserved", d.ID)
 	}
 	if strings.HasPrefix(id, "agy.") && d.Provider != "antigravity" {

@@ -35,14 +35,14 @@ func vsProvider(s voiceStatus, id string) voiceProviderStatus {
 	return voiceProviderStatus{}
 }
 
-// Defaults are N2 (ChatGPT, then Grok; gpt-6.1-sol behind the tools), the
+// Defaults are N2 (ChatGPT, then Grok; gpt-6.2-sol behind the tools), the
 // status says only ready/not connected, and choosing a paid provider in
 // Settings never makes a call paid by itself.
 func TestVoiceSettings_DefaultsSafeStatusAndPaidOnlyOffered(t *testing.T) {
 	f := vpNewFixture(t, "grok-plan")
 	f.harnessOnly = true
 	s := vsStatus(t, f)
-	if core.DefaultVoiceBackendModel != "gpt-6.1-sol" {
+	if core.DefaultVoiceBackendModel != "gpt-6.2-sol" {
 		t.Fatalf("default backend model = %q", core.DefaultVoiceBackendModel)
 	}
 	if s.BackendModel != core.DefaultVoiceBackendModel || s.Provider != "" || s.PaidProvider != "" || s.Default != "grok-plan" || s.ActiveCalls != 0 {

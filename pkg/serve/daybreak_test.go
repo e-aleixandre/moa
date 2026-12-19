@@ -287,10 +287,10 @@ func TestListModelsDaybreakSupported(t *testing.T) {
 	if _, ok := byID[core.LegacyDaybreakModelID]; ok {
 		t.Fatal("/api/models still lists the retired alias")
 	}
-	if byID["gpt-6-sol"]["daybreak_supported"] != true {
-		t.Fatalf("gpt-6-sol = %v, want daybreak_supported", byID["gpt-6-sol"])
+	if byID["gpt-6-luna"]["daybreak_supported"] != true {
+		t.Fatalf("gpt-6-luna = %v, want daybreak_supported", byID["gpt-6-luna"])
 	}
-	if _, ok := byID["gpt-6.1-sol"]["daybreak_supported"]; ok {
-		t.Fatalf("gpt-6.1-sol carries daybreak_supported: %v", byID["gpt-6.1-sol"])
+	if _, ok := byID["gpt-6.2-sol"]["daybreak_supported"]; ok {
+		t.Fatalf("gpt-6.2-sol carries daybreak_supported: %v", byID["gpt-6.2-sol"])
 	}
 }

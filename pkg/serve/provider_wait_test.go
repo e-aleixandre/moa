@@ -98,7 +98,7 @@ func TestProviderWaitServeRealStoreWSReconnectModelAndStop(t *testing.T) {
 			var count atomic.Int32
 			p := servedWaitProvider(func(ctx context.Context, r core.Request) (<-chan core.AssistantEvent, error) {
 				count.Add(1)
-				if r.Model.ID == "claude-haiku-4-5-20251001" {
+				if r.Model.ID == "claude-haiku-5-5" {
 					return nil, servedWeeklyWait()
 				}
 				return simpleResponse("resumed"), nil

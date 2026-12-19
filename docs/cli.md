@@ -144,17 +144,11 @@ secret; store it in the provider now):`. See [Event hooks](./automation.md#event
 |-------|------------|
 | `sonnet` | `claude-sonnet-5-5` |
 | `opus` | `claude-opus-5-5` |
-| `haiku` | `claude-haiku-4-5-20251001` (Claude Haiku 5.5 is `claude-haiku-5-5`, by ID only) |
+| `haiku` | `claude-haiku-5-5` |
 | `fable` | `claude-fable-5-2` |
-| `codex` | `gpt-5.3-codex` |
-| `codex-spark` | `gpt-5.3-codex-spark` |
-| `codex-5.2` | `gpt-5.2-codex` |
 | `astra` | `gpt-6.3-astra` |
-| `gpt-6` | `gpt-6-astra` |
 | `grok` | `grok-4.7` (xAI) |
 | `grok-4.7-build` | `grok-4.7` (the subscription backend's name for it) |
-| `grok-4.6-build` | `grok-4.6` (the subscription backend's name for it) |
-| `grok-4.5-build` | `grok-4.5` (the subscription backend's name for it) |
 | `muse` | `muse-spark-1.3` (Meta) |
 | `gemini` | `antigravity` (Gemini through the Antigravity CLI, `agy acp`, signed in with your Google plan) |
 | `neon` | `agy.gemini-4-neon` (Antigravity model; resolves once agy's model list has been learned) |
@@ -163,14 +157,12 @@ secret; store it in the provider now):`. See [Event hooks](./automation.md#event
 | `sol` | `gpt-6.2-sol` |
 | `terra` | `gpt-6.1-terra` |
 | `luna` | `gpt-6-luna` |
-| `gpt-5.6` | `gpt-5.6-sol` |
-| `gpt5` | `gpt-5.5` |
-| `gpt5.5` | `gpt-5.5` |
-| `gpt5-mini` | `gpt-5.4-mini` |
 
 `daybreak` (and the retired `gpt-daybreak-blue-latest`) means `gpt-6-sol` with the Daybreak mode on; it needs Daybreak provisioning and the ChatGPT plan login. In `subagent_allowed_models` it allows GPT-6 Sol with Daybreak.
 
-You can also use canonical IDs (`claude-sonnet-5`) or provider-prefixed IDs (`anthropic/claude-sonnet-5`). Some known models have no alias and are reachable only by ID: `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5`, `claude-sonnet-5`, `claude-opus-4-8`, `claude-haiku-5-5`, `gpt-5.6-luna`, `grok-4.5`, `grok-4.6`, `muse-ember-1.0`, `muse-spark-1.3-contributor` (cheaper, but Meta trains on its prompts). Provider-prefixed custom IDs, including `xai/<model-id>`, are accepted, but context-window management and any unverified pricing metadata are disabled for them.
+The selector and the owner's `sessions` tool (`action="models"`, optional `provider` and substring `query`) show current models. Use the exact spec shown with `action="new"`. A bare search such as `deepseek abliterated` also works if all words match whole segments of just one visible model's ID or name. Exact IDs, aliases and provider routes take precedence. Ambiguous searches list the matching specs instead of picking one.
+
+Retired models remain resolvable by ID for saved settings, history and costs. The old aliases `codex`, `codex-spark`, `codex-5.2`, `gpt-6`, `gpt-5.6`, `gpt5`, `gpt5-mini`, `gpt5.5`, `grok-4.6-build`, `grok-4.5-build` still resolve for compatibility. Models without an alias include `muse-ember-1.0` and `muse-spark-1.3-contributor` (cheaper, but Meta trains on its prompts). Provider-prefixed custom IDs, including `xai/<model-id>`, are accepted, but context-window management and any unverified pricing metadata are disabled for them.
 
 ## Thinking levels
 

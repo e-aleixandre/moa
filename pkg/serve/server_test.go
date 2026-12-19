@@ -118,7 +118,7 @@ func TestListModelsIncludesDeclaredReasoningEfforts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, model := range models {
-		if model.ID == "gpt-6-astra" {
+		if model.ID == "gpt-6.3-astra" {
 			want := []string{"low", "medium", "high", "xhigh", "max"}
 			if strings.Join(model.ReasoningEfforts, ",") != strings.Join(want, ",") {
 				t.Fatalf("Astra reasoning_efforts = %v, want %v", model.ReasoningEfforts, want)

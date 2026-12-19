@@ -173,6 +173,9 @@ func builtInNames() map[string]bool {
 	for alias := range modelAliases {
 		names[alias] = true
 	}
+	for alias := range legacyModelAliases {
+		names[alias] = true
+	}
 	// Providers moa builds without a model of their own in the catalog.
 	for _, p := range []string{"anthropic", "openai", "xai", "meta", "google", "gemini", "antigravity", "agy", "acp", "openrouter", "ollama"} {
 		names[p] = true

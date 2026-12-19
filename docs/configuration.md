@@ -156,7 +156,7 @@ rates. Muse models always reason, so `off` resolves to the lowest effort.
 
 The OpenAI aliases `sol`, `astra`, `terra` and `luna` point at `gpt-6.2-sol`,
 `gpt-6.3-astra`, `gpt-6.1-terra` and `gpt-6-luna`; `gpt-6` points at `gpt-6-astra`.
-`gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-astra` and `gpt-5.6-terra` stay selectable by ID.
+`gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-astra` and `gpt-5.6-terra` still resolve by ID but no longer appear in the selector.
 GPT-6 Astra, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.3 Astra map
 their five thinking positions to `low`, `medium`, `high`, `xhigh`, and `max`,
 so the `off` position selects the lowest reasoning effort rather than

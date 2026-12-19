@@ -30,7 +30,7 @@ func (p *briefTestProvider) Stream(_ context.Context, req core.Request) (<-chan 
 	p.requests = append(p.requests, req)
 	p.mu.Unlock()
 
-	if req.Model.ID != "gpt-5.4-mini" && req.Model.ID != "claude-haiku-4-5-20251001" {
+	if req.Model.ID != "gpt-5.4-mini" && req.Model.ID != "claude-haiku-5-5" {
 		return simpleResponse("main run complete"), nil
 	}
 	if p.briefStarted != nil {
@@ -65,7 +65,7 @@ func (p *briefTestProvider) briefCalls() int {
 	defer p.mu.Unlock()
 	calls := 0
 	for _, req := range p.requests {
-		if req.Model.ID == "gpt-5.4-mini" || req.Model.ID == "claude-haiku-4-5-20251001" {
+		if req.Model.ID == "gpt-5.4-mini" || req.Model.ID == "claude-haiku-5-5" {
 			calls++
 		}
 	}

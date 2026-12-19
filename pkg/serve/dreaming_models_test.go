@@ -41,7 +41,7 @@ func TestDreamingModelsEndpoint(t *testing.T) {
 	if got.Reader != "" || got.Organizer != "" {
 		t.Errorf("unset = %q / %q, want both empty (the default)", got.Reader, got.Organizer)
 	}
-	if got.Defaults.Reader != "claude-haiku-5-5" || got.Defaults.Organizer != "sonnet" {
+	if got.Defaults.Reader != "haiku" || got.Defaults.Organizer != "sonnet" {
 		t.Errorf("defaults with only Anthropic = %+v", got.Defaults)
 	}
 	for _, c := range append(append([]compactModelChoice{}, got.ReaderChoices...), got.OrganizerChoices...) {
@@ -57,7 +57,7 @@ func TestDreamingModelsEndpoint(t *testing.T) {
 		}
 		return false
 	}
-	if !has(got.ReaderChoices, "claude-haiku-5-5") || !has(got.OrganizerChoices, "sonnet") {
+	if !has(got.ReaderChoices, got.Defaults.Reader) || !has(got.OrganizerChoices, "sonnet") {
 		t.Errorf("the default pair is not offered: %+v / %+v", got.ReaderChoices, got.OrganizerChoices)
 	}
 

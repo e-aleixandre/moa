@@ -23,7 +23,7 @@ func TestDreamingDefaultModelsFollowTheConnectedProviders(t *testing.T) {
 		reader, org string
 		ok          bool
 	}{
-		{"only anthropic", only("anthropic"), "claude-haiku-5-5", "sonnet", true},
+		{"only anthropic", only("anthropic"), "haiku", "sonnet", true},
 		{"only openai", only("openai"), "luna", "sol", true},
 		{"both", only("anthropic", "openai"), "luna", "sonnet", true},
 		{"none", only(), "", "", false},

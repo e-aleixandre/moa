@@ -19,14 +19,14 @@ var knownModels = map[string]Model{
 		Pricing: &Pricing{Input: 8, Output: 40, CacheRead: 0.2, CacheWrite: 10, CacheWrite1h: 16},
 	},
 	"claude-fable-5-1": {
-		ID: "claude-fable-5-1", Provider: "anthropic", API: "anthropic-messages",
+		ID: "claude-fable-5-1", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Fable 5.1", MaxInput: 1_000_000, MaxOutput: 131072,
 		// Same input/output as Fable 5; cache reads are a quarter of that
 		// model's ($0.25 vs $1). Writes stay 1.25x / 2x of input.
 		Pricing: &Pricing{Input: 10, Output: 50, CacheRead: 0.25, CacheWrite: 12.5, CacheWrite1h: 20},
 	},
 	"claude-fable-5": {
-		ID: "claude-fable-5", Provider: "anthropic", API: "anthropic-messages",
+		ID: "claude-fable-5", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Fable 5", MaxInput: 1_000_000, MaxOutput: 131072,
 		// 90% prompt-cache discount on input applies (cache read ~= Input*0.1).
 		// Cache writes: 1.25x input for the 5m window, 2x for the 1h window.
@@ -38,12 +38,12 @@ var knownModels = map[string]Model{
 		Pricing: &Pricing{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWrite1h: 8},
 	},
 	"claude-opus-5": {
-		ID: "claude-opus-5", Provider: "anthropic", API: "anthropic-messages",
+		ID: "claude-opus-5", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Opus 5", MaxInput: 1_000_000, MaxOutput: 131072,
 		Pricing: &Pricing{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25, CacheWrite1h: 10},
 	},
 	"claude-opus-4-8": {
-		ID: "claude-opus-4-8", Provider: "anthropic", API: "anthropic-messages",
+		ID: "claude-opus-4-8", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Opus 4.8", MaxInput: 1_000_000, MaxOutput: 131072,
 		Pricing: &Pricing{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25, CacheWrite1h: 10},
 	},
@@ -53,7 +53,7 @@ var knownModels = map[string]Model{
 		Pricing: &Pricing{Input: 2, Output: 10, CacheRead: 0.1, CacheWrite: 2.5, CacheWrite1h: 4},
 	},
 	"claude-sonnet-5": {
-		ID: "claude-sonnet-5", Provider: "anthropic", API: "anthropic-messages",
+		ID: "claude-sonnet-5", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Sonnet 5", MaxInput: 1_000_000, MaxOutput: 131072,
 		Pricing: &Pricing{Input: 3, Output: 15, CacheRead: 0.3, CacheWrite: 3.75, CacheWrite1h: 6},
 	},
@@ -72,24 +72,24 @@ var knownModels = map[string]Model{
 		},
 	},
 	"claude-haiku-4-5-20251001": {
-		ID: "claude-haiku-4-5-20251001", Provider: "anthropic", API: "anthropic-messages",
+		ID: "claude-haiku-4-5-20251001", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Haiku 4.5", MaxInput: 200_000, MaxOutput: 65536,
 		Pricing: &Pricing{Input: 1, Output: 5, CacheRead: 0.1, CacheWrite: 1.25, CacheWrite1h: 2},
 	},
 
 	// --- OpenAI ---
 	"gpt-5.3-codex": {
-		ID: "gpt-5.3-codex", Provider: "openai", API: "openai-chat",
+		ID: "gpt-5.3-codex", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-5.3 Codex", MaxInput: 400_000, MaxOutput: 16384,
 		Pricing: &Pricing{Input: 1.75, Output: 14, CacheRead: 0.175},
 	},
 	"gpt-5.3-codex-spark": {
-		ID: "gpt-5.3-codex-spark", Provider: "openai", API: "openai-chat",
+		ID: "gpt-5.3-codex-spark", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-5.3 Codex Spark", MaxInput: 128_000, MaxOutput: 16384,
 		Pricing: &Pricing{Input: 1.75, Output: 14, CacheRead: 0.175},
 	},
 	"gpt-5.2-codex": {
-		ID: "gpt-5.2-codex", Provider: "openai", API: "openai-chat",
+		ID: "gpt-5.2-codex", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-5.2 Codex", MaxInput: 256_000, MaxOutput: 16384,
 		Pricing: &Pricing{Input: 1.25, Output: 10, CacheRead: 0.125},
 	},
@@ -107,7 +107,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-6.2-astra": {
-		ID: "gpt-6.2-astra", Provider: "openai", API: "openai-chat",
+		ID: "gpt-6.2-astra", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-6.2 Astra", MaxInput: 1_050_000, MaxOutput: 128_000,
 		// Short-context (up to 272K input) pricing is $8/$40 input/output.
 		// OpenAI bills the whole request at 2x input and cache rates and 1.5x
@@ -133,7 +133,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-6-astra": {
-		ID: "gpt-6-astra", Provider: "openai", API: "openai-chat",
+		ID: "gpt-6-astra", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-6 Astra", MaxInput: 1_050_000, MaxOutput: 128_000,
 		// Short-context (<=272K input) pricing shown here. Long-context
 		// (>272K input) prompts are billed at 2x input and 1.5x output.
@@ -158,7 +158,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-6-sol": {
-		ID: "gpt-6-sol", Provider: "openai", API: "openai-chat",
+		ID: "gpt-6-sol", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-6 Sol", MaxInput: 1_050_000, MaxOutput: 128_000,
 		// Short-context (under 272K tokens) pricing is $2/$10 input/output.
 		// OpenAI bills the whole request at its long-context rates above it.
@@ -170,7 +170,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-6.1-sol": {
-		ID: "gpt-6.1-sol", Provider: "openai", API: "openai-chat",
+		ID: "gpt-6.1-sol", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-6.1 Sol", MaxInput: 1_050_000, MaxOutput: 128_000,
 		// Short-context (up to 272K input tokens) pricing is $2/$10 input/output.
 		// OpenAI bills the whole request at its long-context rates above it.
@@ -182,7 +182,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-5.6-sol": {
-		ID: "gpt-5.6-sol", Provider: "openai", API: "openai-chat",
+		ID: "gpt-5.6-sol", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-5.6 Sol", MaxInput: 1_050_000, MaxOutput: 128_000,
 		// Short-context (<=272K input) pricing shown here. Long-context
 		// (>272K input) prompts are billed at 2x input and 1.5x output.
@@ -198,7 +198,7 @@ var knownModels = map[string]Model{
 	// its price and identity. It answered under gpt-5.6-sol, hence AliasOf
 	// and Sol's pricing. Not offered for new sessions (see ListModels).
 	"gpt-daybreak-blue-latest": {
-		ID: "gpt-daybreak-blue-latest", Provider: "openai", API: "openai-chat",
+		ID: "gpt-daybreak-blue-latest", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "Daybreak Blue", MaxInput: 1_050_000, MaxOutput: 128_000,
 		AliasOf: "gpt-5.6-sol",
 		Pricing: &Pricing{
@@ -209,7 +209,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-5.6-terra": {
-		ID: "gpt-5.6-terra", Provider: "openai", API: "openai-chat",
+		ID: "gpt-5.6-terra", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-5.6 Terra", MaxInput: 1_050_000, MaxOutput: 128_000,
 		// Short-context (<=272K input) pricing shown here. Long-context
 		// (>272K input) prompts are billed at 2x input and 1.5x output.
@@ -233,7 +233,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-5.6-luna": {
-		ID: "gpt-5.6-luna", Provider: "openai", API: "openai-chat",
+		ID: "gpt-5.6-luna", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-5.6 Luna", MaxInput: 1_050_000, MaxOutput: 128_000,
 		// Short-context (<=272K input) pricing shown here. Long-context
 		// (>272K input) prompts are billed at 2x input and 1.5x output.
@@ -245,7 +245,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-5.5": {
-		ID: "gpt-5.5", Provider: "openai", API: "openai-chat",
+		ID: "gpt-5.5", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-5.5", MaxInput: 1_050_000, MaxOutput: 128_000,
 		// Short-context (<=200K input) pricing shown here. Long-context
 		// (>200K input) prompts are billed at higher rates.
@@ -257,7 +257,7 @@ var knownModels = map[string]Model{
 		},
 	},
 	"gpt-5.4-mini": {
-		ID: "gpt-5.4-mini", Provider: "openai", API: "openai-chat",
+		ID: "gpt-5.4-mini", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-5.4 Mini", MaxInput: 400_000, MaxOutput: 128_000,
 		Pricing: &Pricing{Input: 0.75, Output: 4.5, CacheRead: 0.075},
 	},
@@ -266,7 +266,7 @@ var knownModels = map[string]Model{
 	// Grok 4.5 charges its long-context rate to the whole request once the
 	// prompt reaches 200K tokens, including cached input.
 	"grok-4.5": {
-		ID: "grok-4.5", Provider: "xai", API: "xai-responses",
+		ID: "grok-4.5", Provider: "xai", API: "xai-responses", Retired: true,
 		Name: "Grok 4.5", MaxInput: 500_000,
 		Pricing: &Pricing{
 			Input: 2, Output: 6, CacheRead: 0.3,
@@ -278,7 +278,7 @@ var knownModels = map[string]Model{
 	// Grok 4.6 applies the same whole-request long-context rule as 4.5, but its
 	// cached input costs more (0.5 vs 0.3), which dominates in long sessions.
 	"grok-4.6": {
-		ID: "grok-4.6", Provider: "xai", API: "xai-responses",
+		ID: "grok-4.6", Provider: "xai", API: "xai-responses", Retired: true,
 		Name: "Grok 4.6", MaxInput: 500_000,
 		Pricing: &Pricing{
 			Input: 2, Output: 6, CacheRead: 0.5,
@@ -430,29 +430,19 @@ var modelAliases = map[string]string{
 	// Anthropic
 	"sonnet": "claude-sonnet-5-5",
 	"opus":   "claude-opus-5-5",
-	"haiku":  "claude-haiku-4-5-20251001",
+	"haiku":  "claude-haiku-5-5",
 	"fable":  "claude-fable-5-2",
 	// OpenAI
-	"codex":       "gpt-5.3-codex",
-	"codex-spark": "gpt-5.3-codex-spark",
-	"codex-5.2":   "gpt-5.2-codex",
-	"astra":       "gpt-6.3-astra",
-	"gpt-6":       "gpt-6-astra",
-	"sol":         "gpt-6.2-sol",
-	"terra":       "gpt-6.1-terra",
-	"luna":        "gpt-6-luna",
-	"gpt-5.6":     "gpt-5.6-sol",
-	"gpt5":        "gpt-5.5",
-	"gpt5-mini":   "gpt-5.4-mini",
-	"gpt5.5":      "gpt-5.5",
+	"astra": "gpt-6.3-astra",
+	"sol":   "gpt-6.2-sol",
+	"terra": "gpt-6.1-terra",
+	"luna":  "gpt-6-luna",
 	// xAI
 	"grok": "grok-4.7",
 	// The subscription backend names the same models "-build"; the API backend
 	// omits the suffix. Same model, same pricing, so both spellings resolve to
 	// one entry and cost/identity work whichever backend answered.
 	"grok-4.7-build": "grok-4.7",
-	"grok-4.6-build": "grok-4.6",
-	"grok-4.5-build": "grok-4.5",
 	// Meta
 	"muse": "muse-spark-1.3",
 	// Antigravity
@@ -464,11 +454,32 @@ var modelAliases = map[string]string{
 	"hydrogen": "agy.gemini-4-hydrogen",
 }
 
+// Historical spellings remain reserved and resolvable, but never advertised.
+var legacyModelAliases = map[string]string{
+	"codex":          "gpt-5.3-codex",
+	"codex-spark":    "gpt-5.3-codex-spark",
+	"codex-5.2":      "gpt-5.2-codex",
+	"gpt-6":          "gpt-6-astra",
+	"gpt-5.6":        "gpt-5.6-sol",
+	"gpt5":           "gpt-5.5",
+	"gpt5-mini":      "gpt-5.4-mini",
+	"gpt5.5":         "gpt-5.5",
+	"grok-4.6-build": "grok-4.6",
+	"grok-4.5-build": "grok-4.5",
+}
+
+func modelAliasID(alias string) string {
+	if id := modelAliases[alias]; id != "" {
+		return id
+	}
+	return legacyModelAliases[alias]
+}
+
 // aliasTarget returns the model an alias names: a built-in one, or one a
 // provider registered at run time.
 func aliasTarget(alias string) (Model, bool) {
-	full, ok := modelAliases[alias]
-	if !ok {
+	full := modelAliasID(alias)
+	if full == "" {
 		return Model{}, false
 	}
 	return registeredModel(full)
@@ -492,6 +503,8 @@ func registeredModel(full string) (Model, bool) {
 //   - "anthropic/claude-sonnet-4"  → provider prefix (strips prefix, looks up rest)
 //   - "openai/gpt-5.3-codex"      → provider prefix
 //
+// Otherwise a bare spec must match whole segments of exactly one visible
+// model. ValidateModelSpec reports the choices when it is ambiguous.
 // For unknown models, returns a Model with MaxInput=0 and ok=false.
 //
 // When a "provider/model" spec resolves to a known model whose registered
@@ -513,7 +526,7 @@ func ResolveModel(spec string) (Model, bool) {
 // provider, without needing pricing/context metadata for it. It rejects two
 // cases ResolveModel alone can't distinguish by its return value:
 //   - a bare (no "provider/" prefix) spec that isn't a known alias, model
-//     ID, or display name
+//     ID, display name, or unique segment match
 //   - a "provider/model" spec whose model portion IS a known model but
 //     registered under a *different* provider (almost certainly a typo,
 //     e.g. "openai/sonnet" — sonnet is an Anthropic model)
@@ -522,16 +535,9 @@ func ResolveModel(spec string) (Model, bool) {
 // registry is accepted (nil error): it's treated as a legitimate custom
 // model, just without pricing/context-window metadata.
 func ValidateModelSpec(spec string) error {
-	_, ok, mismatch := resolveModelSpec(spec)
-	if ok {
-		return nil
-	}
-	if mismatch {
-		return fmt.Errorf("model %q: provider/model mismatch (that model is registered under a different provider)", spec)
-	}
-	if strings.IndexByte(spec, '/') > 0 {
-		// Explicit provider + unknown model ID: accepted as custom.
-		return nil
+	m, ok, err := resolveModelSpec(spec)
+	if err != nil || ok || m.Provider != "" {
+		return err
 	}
 	if full, isAlias := modelAliases[strings.ToLower(strings.TrimSpace(spec))]; isAlias {
 		// The alias is real but its model is not registered: say why, instead
@@ -547,18 +553,41 @@ func ValidateModelSpec(spec string) error {
 	return fmt.Errorf("unknown model %q (use \"<provider>/<model-id>\" for a custom model)", spec)
 }
 
-// resolveModelSpec is the shared implementation behind ResolveModel and
-// ValidateModelSpec. mismatch is true only when spec had an explicit
-// "provider/" prefix whose model portion matched a *known* model registered
-// under a different provider.
-func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
+func resolveModelSpec(spec string) (Model, bool, error) {
+	spec = strings.TrimSpace(spec)
+	m, ok, mismatch := resolveExactModel(spec)
+	if mismatch {
+		return m, false, fmt.Errorf("model %q: provider/model mismatch (that model is registered under a different provider)", spec)
+	}
+	// Explicit routes (including unknown custom IDs) and reserved aliases must
+	// never be reinterpreted as a search across other providers.
+	if ok || m.Provider != "" || modelAliases[strings.ToLower(spec)] != "" {
+		return m, ok, nil
+	}
+	matches := matchingModels(spec)
+	switch len(matches) {
+	case 0:
+		return m, false, nil
+	case 1:
+		return matches[0].Model, true, nil
+	default:
+		var choices []string
+		for _, e := range matches {
+			choices = append(choices, e.Description())
+		}
+		return m, false, fmt.Errorf("ambiguous model %q — matches:\n%s", spec, strings.Join(choices, "\n"))
+	}
+}
+
+// mismatch distinguishes an explicit route to the wrong provider from a
+// genuine custom model that has no registry metadata.
+func resolveExactModel(spec string) (m Model, ok bool, mismatch bool) {
 	// Models write these names themselves ("ask Sol to review this"), so a spec
 	// arrives capitalized or padded as often as not. Every alias, known ID and
 	// provider name in the registry is lowercase, so folding case here only
 	// makes specs resolve that would otherwise fail — it cannot change an
 	// existing match. Custom "provider/model" IDs are NOT folded below: those
 	// reach a real provider API, where case can be significant.
-	spec = strings.TrimSpace(spec)
 	lower := strings.ToLower(spec)
 
 	// "daybreak" is a mode, not a model: it names GPT-6 Sol, and the callers
@@ -615,18 +644,16 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 		}
 
 		// Alias after stripping provider.
-		if _, isAlias := modelAliases[lowerID]; isAlias {
-			if m, ok2 := aliasTarget(lowerID); ok2 {
-				if m.Provider != provider {
-					// Explicit provider mismatches the provider of the known
-					// model the alias resolves to (e.g. "openai/sonnet"). This
-					// is very likely a typo, not a real custom model — surface
-					// it as unresolved rather than silently ignoring the
-					// requested provider.
-					return Model{ID: modelID, Provider: provider}, false, true
-				}
-				return m, true, false
+		if m, ok := aliasTarget(lowerID); ok {
+			if m.Provider != provider {
+				// Explicit provider mismatches the provider of the known
+				// model the alias resolves to (e.g. "openai/sonnet"). This
+				// is very likely a typo, not a real custom model — surface
+				// it as unresolved rather than silently ignoring the
+				// requested provider.
+				return Model{ID: modelID, Provider: provider}, false, true
 			}
+			return m, true, false
 		}
 
 		// Direct lookup of model ID part.
@@ -642,16 +669,10 @@ func resolveModelSpec(spec string) (m Model, ok bool, mismatch bool) {
 		return Model{ID: modelID, Provider: provider}, false, false
 	}
 
-	for _, m := range catalog().models {
-		if strings.EqualFold(m.Name, spec) {
-			return m, true, false
-		}
-	}
 	return Model{ID: spec}, false, false
 }
 
-// ListModels returns all known models, deduplicated by provider and ID,
-// sorted by provider then name. Each model also carries its shortest alias.
+// ModelEntry pairs a visible model with its shortest alias.
 type ModelEntry struct {
 	Model Model
 	Alias string // shortest alias, empty if none
@@ -659,22 +680,13 @@ type ModelEntry struct {
 
 // modelDisplayOrder is the explicit order models appear in selectors (web
 // dropdown). Grouped by provider, and within each provider roughly by
-// generation and then by capability/power — not strict release date (e.g.
-// Fable 5.1 before Fable 5 before Opus 5 before Sonnet 5, and GPT-6 Sol
-// before GPT-6 Luna). Models not listed here fall to the end, in
-// provider-then-name order.
+// generation and capability. Unranked models follow in provider/name order.
 var modelDisplayOrder = []string{
 	// Anthropic
 	"claude-fable-5-2",
-	"claude-fable-5-1",
-	"claude-fable-5",
 	"claude-opus-5-5",
-	"claude-opus-5",
 	"claude-sonnet-5-5",
-	"claude-sonnet-5",
-	"claude-opus-4-8",
 	"claude-haiku-5-5",
-	"claude-haiku-4-5-20251001",
 	// Antigravity (its advertised models follow, unranked)
 	"antigravity",
 	// Meta
@@ -683,33 +695,17 @@ var modelDisplayOrder = []string{
 	"muse-ember-1.0",
 	// OpenAI
 	"gpt-6.3-astra",
-	"gpt-6.2-astra",
 	"gpt-6.2-sol",
-	"gpt-6-astra",
-	"gpt-6.1-sol",
 	"gpt-6.1-terra",
-	"gpt-6-sol",
 	"gpt-6-luna",
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
-	"gpt-5.5",
-	"gpt-5.4-mini",
-	"gpt-5.3-codex",
-	"gpt-5.3-codex-spark",
-	"gpt-5.2-codex",
 	// xAI
-	"grok-4.5",
+	"grok-4.7",
 }
 
+// ListModels returns the visible catalog in selector order, once per route.
 func ListModels() []ModelEntry {
 	byRoute := make(map[modelRoute]Model)
 	for _, m := range knownModels {
-		// The retired Daybreak alias is kept for history only: new sessions
-		// ask for Daybreak as a mode on GPT-6 Sol.
-		if m.ID == LegacyDaybreakModelID {
-			continue
-		}
 		byRoute[modelRoute{m.Provider, strings.ToLower(m.ID)}] = m
 	}
 	providerModels.RLock()
@@ -739,6 +735,9 @@ func ListModels() []ModelEntry {
 
 	result := make([]ModelEntry, 0, len(byRoute))
 	for _, m := range byRoute {
+		if m.Retired {
+			continue
+		}
 		alias := aliases[m.ID]
 		if native, ok := knownModels[strings.ToLower(m.ID)]; ok && native.Provider != m.Provider {
 			alias = ""
@@ -761,7 +760,10 @@ func ListModels() []ModelEntry {
 		if result[i].Model.Provider != result[j].Model.Provider {
 			return result[i].Model.Provider < result[j].Model.Provider
 		}
-		return result[i].Model.Name < result[j].Model.Name
+		if result[i].Model.Name != result[j].Model.Name {
+			return result[i].Model.Name < result[j].Model.Name
+		}
+		return result[i].Model.ID < result[j].Model.ID
 	})
 
 	return result
@@ -779,13 +781,9 @@ func ModelAliases() []string {
 			seen[entry.Alias] = true
 			aliases = append(aliases, entry.Alias)
 		}
-		if entry.Model.ID == DaybreakModelID && !seen[daybreakSpec] {
-			// Not a model's alias but a spec agents can ask for.
-			seen[daybreakSpec] = true
-			aliases = append(aliases, daybreakSpec)
-		}
 	}
-	return aliases
+	// Daybreak is a mode, independent of its base model's visibility.
+	return append(aliases, daybreakSpec)
 }
 
 // AllowedModelAliases returns the aliases of the models whose IDs appear in
@@ -803,15 +801,14 @@ func AllowedModelAliases(allowedIDs []string) []string {
 	seen := make(map[string]bool, len(allowedIDs))
 	var aliases []string
 	for _, entry := range ListModels() {
-		if entry.Model.ID == DaybreakModelID && !seen[daybreakSpec] && daybreakAllowed(allowedIDs) {
-			seen[daybreakSpec] = true
-			aliases = append(aliases, daybreakSpec)
-		}
 		if entry.Alias == "" || seen[entry.Alias] || !IsModelAllowed(entry.Model, allowedIDs) {
 			continue
 		}
 		seen[entry.Alias] = true
 		aliases = append(aliases, entry.Alias)
+	}
+	if daybreakAllowed(allowedIDs) {
+		aliases = append(aliases, daybreakSpec)
 	}
 	return aliases
 }
