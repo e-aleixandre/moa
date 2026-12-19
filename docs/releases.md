@@ -48,6 +48,11 @@ Homebrew formula pushed to the `e-aleixandre/homebrew-tap` repository. The tap
 push needs a `TAP_GITHUB_TOKEN` secret with write access to that repository;
 without it the release still succeeds and only the tap update is skipped.
 
+The release workflow builds `moa` for Linux, macOS and Windows on amd64 and
+arm64. The Android CI job builds a debug app for testing. A signed APK, when
+available, is attached separately. GoReleaser generates the GitHub release
+notes from commits, not from the required `CHANGELOG.md` section.
+
 [`scripts/install.sh`](../scripts/install.sh) is the `curl | sh` installer
 served from `https://letmoa.run/install.sh`. It resolves the latest tag from the
 GitHub API, verifies the archive checksum, and installs to `/usr/local/bin` or

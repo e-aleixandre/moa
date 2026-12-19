@@ -162,7 +162,7 @@ secret; store it in the provider now):`. See [Event hooks](./automation.md#event
 
 The selector and the owner's `sessions` tool (`action="models"`, optional `provider` and substring `query`) show current models. Use the exact spec shown with `action="new"`. A bare search such as `deepseek abliterated` also works if all words match whole segments of just one visible model's ID or name. Exact IDs, aliases and provider routes take precedence. Ambiguous searches list the matching specs instead of picking one.
 
-Retired models remain resolvable by ID for saved settings, history and costs. The old aliases `codex`, `codex-spark`, `codex-5.2`, `gpt-6`, `gpt-5.6`, `gpt5`, `gpt5-mini`, `gpt5.5`, `grok-4.6-build`, `grok-4.5-build` still resolve for compatibility. Models without an alias include `muse-ember-1.0` and `muse-spark-1.3-contributor` (cheaper, but Meta trains on its prompts). Provider-prefixed custom IDs, including `xai/<model-id>`, are accepted, but context-window management and any unverified pricing metadata are disabled for them.
+Retired models remain resolvable by ID for saved settings, history and costs. The old aliases `codex`, `codex-spark`, `codex-5.2`, `gpt-6`, `gpt-5.6`, `gpt5`, `gpt5-mini`, `gpt5.5`, `grok-4.6-build`, `grok-4.5-build` still resolve for compatibility. Models without an alias include `muse-ember-1.0` and `muse-spark-1.3-contributor` (cheaper, but Meta trains on its prompts). For provider-prefixed IDs such as `xai/<model-id>` outside the catalog, supply context limits and pricing through [custom models](./configuration.md#custom-models-and-openai-compatible-providers) to enable context management and cost estimates.
 
 ## Thinking levels
 
@@ -223,7 +223,7 @@ standard speed is billed as standard.
 moa -p "fix flaky tests"
 
 # explicit provider/model
-moa -model openai/gpt-5.3-codex -p "optimize this query"
+moa -model openai/gpt-6.2-sol -p "optimize this query"
 
 # Grok 4.7 with its supported thinking levels
 moa -model grok -thinking high -p "review this change"

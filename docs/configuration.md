@@ -23,10 +23,10 @@ switched off for a project — is kept separately, in
     "model": "haiku",
     "rules": ["Deny writes outside repository"]
   },
-  "pinned_models": ["claude-sonnet-5", "gpt-5.3-codex"],
+  "pinned_models": ["claude-sonnet-5-5", "gpt-6.2-sol"],
   "max_budget": 2.00,
   "max_turns": 100,
-  "web_search": { "provider": "searxng", "url": "http://localhost:8080" },
+  "web_search": { "provider": "auto" },
   "mcp_servers": {
     "docs": {
       "command": "uvx",
@@ -87,7 +87,7 @@ Global config only; also set from **Settings › Voice** in `moa serve`.
 |-------|------|---------|-------------|
 | `memory_enabled` | bool | `true` | Cross-session project memory |
 | `auto_verify` | bool | `false` | Run verification checks automatically after changes |
-| `brave_api_key` | string | | Legacy: the Brave Search API key. Same as `web_search` with `provider: "brave"` and this key; kept working |
+| `brave_api_key` | string | | Legacy Brave Search API key. In `auto`, used as the API fallback when no `api` is named. Also accepted for `brave` |
 | `web_search` | object | `{"provider": "auto"}` | Global only. Where the `web_search` tool searches. `provider` is one of `auto`, `plan`, `exa`, `brave`, `tavily`, `searxng` or `off`. `auto` searches through a connected plan first, then, if no plan is connected or every plan fails, the API named in `api` (`exa`, `brave`, `tavily` or `searxng`) or the legacy `brave_api_key`; with none of them the tool is not registered. A plan search is one separate request to that plan's own web search (ChatGPT, Claude or SuperGrok signed in with `moa --login` or Settings; an API key is never used for it), and only the titles, URLs and snippets it returns reach the conversation. The plan of the session's provider goes first, then the other connected plans. `plan` uses only connected plans, with no API fallback; with none connected the tool is not registered. `exa`, `brave`, `tavily` and `searxng` always use that API. `off` removes the tool. `api_key` is the API key (SearXNG: optional bearer token); `api_key_env` names an environment variable to read it from instead (default `EXA_API_KEY`, `BRAVE_API_KEY` or `TAVILY_API_KEY`). `url` is the SearXNG instance, `http://` or `https://`, which must have the JSON format enabled. Besides the plans you signed in to, no query is sent to a service you have not named here. An invalid block turns `web_search` off and prints a warning |
 | `push_summaries` | string | `"passive"` | How push notifications announce an owner digesting a report and wake-on-event deliveries. `passive` = no sound, one per project (per source for events) that replaces the previous one. `active` = as loud as a finished run. `off` = never. Questions and permissions are not affected: they are always urgent |
 | `push_relay_url` | string | `"https://moa-push-relay.ealeixandre.workers.dev"` (provisional; moves to `https://push.letmoa.run`) | Origin of the native push relay. Change it only if you build the iOS app with your own APNs key and run your own relay (`relay/`). HTTPS origin only (plain HTTP is accepted for a loopback relay under test). Read from the global config only |
@@ -140,8 +140,8 @@ global config and a project's jargon in its `.moa/config.json`:
 | `auto_title_model` | string | Model for automatic session titles: `auto` (default), `off`, or a valid model spec/alias. After a new conversation accepts its first prompt, Auto sends that prompt to the selected available auxiliary provider; it does not retitle conversations restored with history. If the process stops while generation is in flight, the provisional title remains after restart. OpenAI Luna is selected when normal OpenAI completion credentials exist, otherwise Anthropic Haiku. Thus an Anthropic/xAI session can be sent to OpenAI, or an OpenAI/xAI session to Anthropic when Haiku is the fallback. Privacy-sensitive users should choose an explicit same-provider model or `off`. |
 | `session_brief_model` | string | Model for web/Pulse session status briefs: `auto` (default), `off`, or a valid model spec/alias. Auto has the same cross-provider behavior as titles: a snippet of any session transcript can be sent to Luna, or to Haiku when it is the available fallback. Choose an explicit same-provider model or `off` when that is not acceptable. |
 
-The xAI models are `grok-4.7` (also available as `grok`), `grok-4.6`, and
-`grok-4.5`. They
+The xAI picker offers `grok-4.7` (also available as `grok`). Older IDs
+`grok-4.6` and `grok-4.5` still resolve. These models
 always reason: see [Thinking levels](./cli.md#thinking-levels). A
 provider-qualified custom model such as `xai/<model-id>` is accepted, but Moa
 has no context-window or pricing metadata for it unless it is in the built-in
@@ -204,7 +204,7 @@ conversation and tool results; use HTTPS for remote servers.
 - `custom_models` requires `id` and `provider` (`anthropic`, `openai`, `xai`/`grok`,
   `meta`/`muse`, `antigravity`/`gemini`, or a custom provider ID). Nested `models`
   inherit the provider. Use unique IDs. An existing ID on the **same provider**
-  overrides only the fields supplied, e.g. `{"provider":"openai","id":"gpt-5.5","max_input":400000}`.
+  overrides only the fields supplied, e.g. `{"provider":"openai","id":"gpt-6.2-sol","max_input":400000}`.
   This does not grant model access or change the native provider's protocol.
 - `name` defaults to the ID. `max_input` and `max_output` are positive token
   counts. `pricing` replaces the rate table in USD per million tokens (`input`,
@@ -343,6 +343,12 @@ provider with its own group in the model selector, for sessions and owners.
   }
 }
 ```
+
+For agents that report context usage and support compaction, Moa asks the
+agent to compact its own history before the next prompt when usage reaches
+`compact_at`. The session setting takes precedence over the global setting.
+An effective threshold of `0` leaves the timing to the agent. If compaction
+fails, the turn continues and Moa holds off before trying again.
 
 The agent's models are the ones it advertises (`configOptions`, category
 `model`), read once in the background when moa serve starts with an agent it

@@ -30,6 +30,7 @@ moa serve --host 0.0.0.0 --port 8080   # expose on network
   sessions continue to follow their newest output. Permission and question
   badges instead reflect pending session state and disappear when the request
   is resolved.
+- [Quick terminal](#quick-terminal): run a short shell task without opening a session
 - [Live Preview](#live-preview): the web app the agent is building, inside the conversation, with tap-to-inspect feedback
 - [Artifacts](#files-sent-by-the-agent): reopen files delivered by the agent without searching the conversation
 - Multi-pane tiled layouts
@@ -44,6 +45,34 @@ moa serve --host 0.0.0.0 --port 8080   # expose on network
 - [Project owners](./owners.md): a standing agent per codebase, shown at the top of the session list
 - Pair a Pulse device by scanning a **QR code** (or manual code) from **Settings → Devices → Pair a device…** or the palette's **Pair Pulse…** (`POST /api/pulse/pairings`)
 - **Version indicator** in the session list's foot that links to the latest release when an update is available
+
+## Quick terminal
+
+Open **Quick terminal** from the sidebar or command palette. Type or dictate
+what you want, for example “Which directory am I in?” Each command appears
+as it starts, followed by its output when that step finishes. The terminal
+starts in the server user's home directory. Closing it forgets the scrollback
+and current path, but does not undo commands. It creates no session.
+
+The planner uses the first available model in this order: `claude-haiku-5-5`,
+`gpt-6.2-sol`, `muse-ember-1.0`, `grok`. Its provider may differ from your
+session's. It can receive your request, current path, up to six recent entries
+and excerpts of redacted output. Moa withholds truncated output and omits
+standard output for recognized file readers and credential paths. Don't enter
+secrets here.
+
+The model judges `safe` by what a command would do, not by its name:
+
+- `safe: true` runs automatically. The model is instructed to use this only
+  for local reads and easily reversible local changes you explicitly requested.
+- `safe: false` leaves the command for you to review, edit and **Run**. This
+  includes destructive or uncertain actions, changes to external systems,
+  network, services or processes, elevated privileges, credentials, and
+  requests to prepare a command without running it.
+
+This is a model decision, not a sandbox. Typing `!` before a command runs it
+**directly**, without asking the planner. Dictation cannot trigger that shortcut.
+A request is limited to six steps, 30 seconds per command and 80 seconds overall.
 
 ## Live Preview
 
@@ -402,7 +431,7 @@ session can make it unavailable. Subagents do not inherit `read_session`.
 ## Model and thinking
 
 Open the model from the status line. The picker names the model you are on,
-then shows **Pinned** models, **All models** grouped by provider, the
+then shows **Pinned** models, **All models** grouped by provider and family, the
 **Thinking** levels the current model accepts, and **Fast** where it is
 supported. To change your pinned models, tap **Edit** on the Pinned heading and
 tap models to pin or unpin them (inside a provider's page too); tap **Done**
@@ -439,9 +468,17 @@ On desktop, you can split panes horizontally or vertically, switch focus by keyb
   open in an in-app viewer instead of handing you to the system share sheet;
   PDFs are drawn page by page.
 
+### Replies and reactions
+
+Swipe right on a message to quote it in your reply. Long-press it on a phone
+or use the menu that appears on hover on desktop. **Select text** lets you
+start anywhere in the message and copy or quote just the passage you want.
+You and the agent can both react with emoji. Reactions stay on the message;
+the agent can acknowledge a simple notice without adding a text reply.
+
 ### Rewind
 
-Every message of yours has a rewind mark. Tapping it asks **Rewind here?**; a
+Choose **Rewind** on your message. Moa asks **Rewind here?**; a
 rewind on your own message goes back to just before it, **keeps the reply that
 came before**, and puts the message back in the composer with its text and
 attachments so you can change it and send it again (**Rewind and edit**). It is
@@ -454,8 +491,9 @@ reply before it, and the confirmation says so.
 
 Nothing is deleted: rewinding starts a new branch and the one you left stays
 reachable. **See all points and branches** in the confirmation opens the rewind
-timeline, which also lists the agent's turns and shows which points already
-have branches; an emptied conversation links to it as **Earlier branches**.
+timeline. Search the messages, jump to an agent reply or expand a fork to
+resume an earlier branch. An empty conversation links to the timeline as
+**Earlier branches**.
 Rewind is refused while the agent is working; stop the run first.
 The REST form is `POST /api/sessions/{id}/branch` with `{"entry_id", "before"}`;
 `before: true` is the edit form and answers with the message to restore.
@@ -492,7 +530,8 @@ offers three buttons: **✕** discards the recording, **✓** stops and puts the
 transcript at the cursor so you can edit it (dictate, fix a word, dictate
 more), and **↑** stops and sends it straight away. With ↑ the server
 transcribes and sends the message itself, queued like any other if the agent
-is busy, so locking the phone right after tapping it loses nothing. `Esc`
+is busy. Once the upload finishes, you can lock the phone without waiting
+for transcription. `Esc`
 discards a recording. `⌘.` / `Alt+.` does the same as ✓; with the focus on
 the strip, `⌘↩` / `Alt+↩` does the same as ↑.
 
@@ -614,6 +653,11 @@ Ordinary sessions' questions, blocking questions, permissions and `tasks ask`
 requests do not automatically call you.
 
 ## Attachments
+
+Paste at least 2,000 characters or 30 lines in the composer and Moa attaches
+a `.txt` or `.md` document instead of filling the message.
+Rename it or choose **Paste as text** to put the original back in the draft.
+For shorter snippets, choose **+ → Paste as file**.
 
 Attach files from the composer's **+** menu (**Attach files**) or by pasting an image. With Moa installed as a web app, you can also share a file from another app: Moa asks which conversation it belongs to and puts it in that composer, unsent. The native iOS and Android apps have their own share sheet, which can [send it straight away](./mobile.md#sharing-into-moa). How each file is handled depends on its type:
 
@@ -755,8 +799,8 @@ You don't have to wait for a run to finish before lining up your next move. What
     `/schedule` is retired: it only points to Tasks and the composer clock. Scheduled and recurring tasks live in the task database; on first start, pending records of the old `schedules.json` are imported as scheduled tasks for their session (one already due waits for the owner's Run or Skip) and the file is renamed `schedules.json.migrated`.
   - **Rejected** (`/handoff`, `/undo`, `/branch`, `/back`, `/plan`) — these only make sense against a settled conversation and are rejected while the agent is working (the `reject` queue policy); stop the run first. `/handoff` also requires an empty message queue so its generated brief cannot omit queued context.
 - **Attachments** can be added to a mid-run message too (**Attach files** stays available while a run is in flight); the image/file rides along with the steered message.
-- **Editing the queue**: press the queued line (or `Alt+↑`) to bring the whole queue back into the composer, in order — this cancels the not-yet-delivered items so you don't get both the originals and your edit. Individual items can't be edited in place. Queued images can't be brought back, so re-attach them if needed.
-- **Stopping**: press **Stop** in the live bar (tap it twice to confirm) or `Esc` in the composer. Whatever was still queued comes back into the composer, so nothing you lined up is silently lost.
+- **Editing the queue**: press the queued line (or `Alt+↑`) to bring your queued messages and commands back into the composer, in order — this cancels the not-yet-delivered items so you don't get both the originals and your edit. Individual items can't be edited in place. Queued images can't be brought back, so re-attach them if needed.
+- **Stopping**: press **Stop** in the live bar (tap it twice to confirm) or `Esc` in the composer. Your pending messages return to the composer. Incoming items such as reports and task notices are counted separately. Neither recalling your queue nor stopping the run puts them in your draft or discards them.
 
 `/clear` while a run is queued behind it starts a fresh conversation but keeps the items queued after it — they belong to the new conversation.
 
@@ -942,8 +986,9 @@ The Providers API (`GET /api/providers` and `/status`, and `POST
 
 ## Plan usage
 
-The web usage panel can show provider-qualified subscription plan quota. For
-xAI it is available only for `moa --login xai`: Moa reads the SuperGrok/X
+The usage panel shows plan usage and reset times for OpenAI and Grok when
+the provider reports them. Switching to an API key hides cached plan meters.
+For xAI, plan usage is available only for `moa --login xai`: Moa reads the SuperGrok/X
 consumer plan through a private consumer endpoint on a best-effort basis. This
 is not a public consumer API promise and is not a billing authority. It may be
 unavailable or stale if that endpoint changes or cannot be reached; failure to
@@ -996,6 +1041,10 @@ automation routes do not exist (404), even on localhost. See
 [Automation API](automation.md).
 
 ## Attention queue and permission decisions
+
+Permission cards show hidden characters such as zero-width spaces and
+bidirectional controls as Unicode code points. Review them before approving:
+the labels change how the request is displayed, not what would run.
 
 `GET /api/attention` returns an informational, cross-session snapshot of
 unresolved attention items. It describes what needs the owner's attention; it
@@ -1406,6 +1455,8 @@ Beyond the per-session WebSocket, Serve exposes a few global read/write endpoint
 | `GET /api/usage` | Usage/cost readout |
 | `GET /api/providers` · `GET /api/providers/status` · `POST /api/providers/{provider}/…` | The [provider sign-ins](#provider-sign-ins): state of each provider (the full list only for the owner or a paired device), and the sign-in and API-key actions |
 | `GET /api/share/destinations` | Where a native app's share sheet can drop something: owners first, then the 50 most recent conversations |
+| `POST /api/quick-shell` | [Quick terminal](#quick-terminal); request `application/x-ndjson` for live `step_start`, `step_end` and `done` events |
+| `POST /api/sessions/{id}/reactions` | React to a chat message with `target_msg_id` and `emoji` |
 | `POST /api/sessions/{id}/branch` · `GET /api/sessions/{id}/branches` | [Rewind](#rewind) to a point (`{"entry_id", "before"?}`) and list the points that have branches |
 | `GET /api/sessions/{id}/history?before={msg_id}&limit={n}` | Chronological, lossless display-history page before a message ID; the page size is an objective and can grow to keep tool calls with their results |
 | `GET /api/sessions/{id}/history?around={msg_id}&limit={n}` | A window of about `n` messages centred on a message ID (a search result), from the whole transcript including what precedes compactions; returns `next_before`/`has_more` and `next_after`/`has_newer`. `before`, `after` and `around` are exclusive (400); an ID off the current branch is 410 |

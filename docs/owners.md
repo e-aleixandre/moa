@@ -38,7 +38,7 @@ index.
 
 **Owner → sessions**: the `sessions` tool, scoped to the owner's codebase:
 `list` (which also names live sessions in other directories that no owner
-watches), `read`, `send` (message or steer), `new` (create a child in a
+watches), `models`, `quotas`, `read`, `send` (message or steer), `new` (create a child in a
 directory of the codebase and send its first prompt), `stop` (the UI's Stop, for
 sessions the owner started: it ends the current turn, the session stays open and
 the next `send` resumes it; refused for the user's sessions), `close` (unload a session
@@ -57,6 +57,11 @@ are the default: `send` neither answers nor skips them, and they do not block
 messages. To reply, the owner uses `answer` when its book already contains the
 answer; it does not repeat the question with another `ask_user`, because it
 already reaches you in For you.
+
+Before starting a child, the owner can use `sessions action="models"` to see
+exact model specs and thinking levels. Filter by `provider` or a case-insensitive
+`query` substring. Pass a spec to `new`, or use [unique model words](./cli.md#model-aliases).
+`quotas` shows available plan readings and reset times.
 
 With the blocking question mode, `send` treats a pending question by origin:
 in a session the owner started, it skips an ordinary question (the same answers
@@ -94,7 +99,8 @@ close it with evidence, send the next step, or comment what it waits for; it
 says so once per stop, not again until the session runs and stops again. If
 moa stopped while such a session was working, the next start tells the owner
 once which tasks lost their session. Reports are
-batched per owner over 60 s; `failed` and `needs_input` flush at once. A long
+batched for up to 60 s while another child is working. The last child's
+completion releases the batch; `failed` and `needs_input` flush at once. A long
 run reports `needs_input` every time it becomes blocked again, not only the
 first time; questions raised together are one report. A report is
 written to `codebases/<key>/reports.json` before it is queued, and removed

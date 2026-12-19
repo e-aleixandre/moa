@@ -61,9 +61,12 @@ real work has to continue while you are not at it:
   decisions and notes) that directs sessions — and can talk to other owners
   ([docs](docs/owners.md)).
 - **Desktop and mobile, same workspace.** A browser UI with a multi-pane grid, plus a
-  native app: [iOS on the App Store](https://apps.apple.com/app/id6811558229) and [Android APK](https://github.com/e-aleixandre/moa/releases/latest) ([docs](docs/mobile.md)).
+  native app: [iOS on the App Store](https://apps.apple.com/app/id6811558229) and [Android APK](https://github.com/e-aleixandre/moa/releases) ([docs](docs/mobile.md)).
 - **For you.** One inbox for everything waiting on you: questions, permission
   prompts and finished work, answered from desktop or phone.
+- **[Quick terminal](docs/serve.md#quick-terminal).** Type or dictate a request without
+  starting a session. Watch each command and its result as Moa works. The model can
+  run local reads and explicitly requested, easily reversible local changes on its own.
 - **Live Preview with Inspect.** Look at the dev server the agent is running, tap an
   element, and tell it what to change.
 - **Voice calls.** Talk 1-to-1 with your owners when typing is not an option.
@@ -249,6 +252,14 @@ You can authenticate with a **Claude Pro or Max**, **ChatGPT Plus/Pro**, **Super
 or **Muse** subscription through OAuth, without configuring a separate API key for the
 main agent. Anthropic, OpenAI, xAI and Meta API keys are supported as well. Model
 availability and usage limits remain those of the provider account you use.
+
+Add or override models with `custom_models`, or connect an OpenAI-compatible endpoint
+with `custom_providers` (Chat Completions or Responses). Both are [global settings](docs/configuration.md#custom-models-and-openai-compatible-providers).
+
+[Web search](docs/tools.md#web-search) is independent of the model you choose. By default,
+`web_search` tries connected ChatGPT, Claude or SuperGrok plans before a configured
+search API (`exa`, `brave`, `tavily` or `searxng`). You can limit it to plans, select
+one API or turn it off.
 
 ## Quick start
 

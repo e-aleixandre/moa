@@ -751,7 +751,7 @@ Eleven tools, each with an `action`:
 | `answer_question` | `answer`, `dismiss` |
 | `resolve_permission` | `allow`, `allow_always`, `deny`, `cancel_secret` |
 | `tasks` | `list`, `get`, `comments`, `create`, `update`, `assign`, `comment`, `done`, `pause`, `resume`, `run_now`, `resolve_handoff` |
-| `book` | `list`, `read`, `search`, `write`, `append` |
+| `book` | `list`, `outline`, `read` (optional `start_line` and `end_line`), `search`, `write`, `append` |
 | `watch` | `list`, `create`, `delete`, `test`, `add_webhook`, `delete_webhook` |
 
 Each tool runs the same server code as the web UI, so Moa's rules apply

@@ -12,9 +12,10 @@ separate app.
 ## Get the app
 
 - **iOS:** [Moa on the App Store](https://apps.apple.com/app/id6811558229) (iOS 15.5 or later).
-- **Android:** download the APK from the
-  [latest GitHub release](https://github.com/e-aleixandre/moa/releases/latest)
-  (Android 8, API 26, or later). It is not on Google Play and does not update
+- **Android:** look for the most recent `.apk` in
+  [GitHub Releases](https://github.com/e-aleixandre/moa/releases). Not every
+  server release includes one. The app requires Android 8 (API 26) or later.
+  It is not on Google Play and does not update
   itself: install each new APK over the previous one.
 
 How to build and sign the apps is in [`mobile/README.md`](../mobile/README.md).

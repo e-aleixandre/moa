@@ -35,7 +35,7 @@ Conditionally registered:
 
 | Tool | Condition |
 |------|-----------|
-| `web_search` | `provider` is not `off`, and a plan is signed in (ChatGPT, Claude or SuperGrok, for `auto` and `plan`) or a search API is configured (`web_search` block or `brave_api_key`, for `auto` or that API). See [`web_search`](./configuration.md) for the order |
+| `web_search` | A connected plan or configured search API is available under the selected [web search](#web-search) policy |
 | `ask_user` | The web UI is active (not headless). In `moa serve`, asynchronous by default: posts a durable question, returns its ID immediately and receives the answer later as a `question_answer` event. Options, multiple choices and free text are supported. See [Asynchronous questions](#asynchronous-questions) for context, continuation limits and human-only approvals |
 | `run_with_secret` | The web UI is active. Runs a command in a terminal and types the password the owner enters on a card at its password prompts. See [Passwords for one action](#passwords-for-one-action) |
 | `browser_fill_secret` | The web UI is active and an MCP server exposes `browser_type` and `browser_evaluate` (Playwright). Types what the owner enters on a card into fields of the open page. See [Passwords for one action](#passwords-for-one-action) for its limits |
@@ -74,6 +74,26 @@ CLI tool set):
   Takes `session_id`, optional `limit` (default 20, max 60), `message_id`
   (`"last"` for the latest assistant message), `offset`, and `tools`.
   Read access does not grant permission to message or change the target.
+
+The `react` tool in Serve lets the agent acknowledge a message with an emoji.
+It targets the latest user message unless given a `message_id`. A reaction can
+stand alone for a simple acknowledgement, not for a request that needs an answer.
+
+## Web search
+
+In the global [configuration](./configuration.md#features), `web_search.provider`
+controls where queries go:
+
+- `auto` (default) tries the session provider's connected plan first, then
+  other connected plans (ChatGPT, Claude, SuperGrok). If none is connected or
+  all fail, Moa tries the API named in `web_search.api`, or the legacy
+  `brave_api_key` if no API is named.
+- `plan` uses only connected OAuth plans. Each attempt runs separately from
+  the conversation using the plan's own search, without a separate API key.
+  Plan limits apply. The session gets titles, URLs and snippets.
+- `exa`, `brave`, `tavily` or `searxng` uses only that search API.
+- `off` disables the tool. Moa also leaves it out if no selected backend is
+  available. Setting an API key in the environment alone does not select an API.
 
 ## Asynchronous questions
 

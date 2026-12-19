@@ -5,6 +5,63 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.52.0] - 2026-12-19
+
+### Added
+
+- **[Quick terminal](docs/serve.md#quick-terminal).** Type or dictate a shell
+  task without starting a session. See each command as it starts and its
+  result as it finishes. The model can run local reads and explicitly requested,
+  easily reversible local changes automatically. Review other commands before
+  choosing **Run**. A typed `!` bypasses the planner.
+- **[Web search](docs/tools.md#web-search).** `web_search` can use connected
+  ChatGPT, Claude and SuperGrok plans or a search API (`exa`, `brave`, `tavily`,
+  `searxng`). By default it tries the session provider's plan first, then other
+  connected plans, then a configured API. Choose plans only, one API or `off`
+  to control where queries go.
+- **[Custom models and providers](docs/configuration.md#custom-models-and-openai-compatible-providers).**
+  Add models, override catalog entries or connect OpenAI-compatible Chat
+  Completions and Responses endpoints without rebuilding Moa.
+- **Replies and reactions.** Swipe right to reply, select text anywhere in a
+  message to quote it, or react with an emoji. Reactions work both ways and
+  stay on the message. An agent can acknowledge a notice without a text reply.
+- **Paste as file.** Long pastes become named documents. Rename one or switch
+  back to **Paste as text**. Use **+ → Paste as file** for shorter snippets.
+- **Searchable Rewind.** Find a message, edit a prompt, jump to a reply or
+  resume an earlier branch, including one that never received a reply.
+- **Books and events.** List a book's headings and read a range of lines,
+  including over Remote MCP. Open a full event, route it to any owner or
+  jump to the message it delivered.
+
+### Changed
+
+- **Model selection.** Browse by family. Owners can list exact specs and
+  thinking levels with `sessions action="models"`. Unique whole words also
+  resolve a model; ambiguous matches list the choices. The picker hides 19
+  older models, but their IDs still resolve. `haiku` now selects Claude Haiku
+  5.5. GPT-6 Sol remains selectable for Daybreak.
+- **Dictation.** Use ✓ to edit or ↑ to send. Once the audio is uploaded, the
+  server transcribes and sends even if the phone disconnects.
+- **ACP sessions** can now compact automatically at `compact_at` using the
+  agent's own compaction command.
+- **Usage** shows when OpenAI and Grok plan windows reset.
+- **Owner reports** are saved before delivery. The last working child's
+  completion releases the batch without waiting out the timer.
+- **Stop hooks** receive verification results by edited file extension. This
+  repository's `stop-verify` hook checks for a passing `verify` after the last
+  tracked code edit, not just a call to the tool.
+
+### Fixed
+
+- Permission cards reveal hidden Unicode characters before approval.
+- Recalling queued messages or stopping a run no longer puts incoming notices
+  and reports in your draft or loses them.
+- Oversized messages no longer block access to older history. Parallel tool
+  calls keep their individual results across partial history loads.
+- Fixed repeated compactions, stale Antigravity model keys and a Grok
+  client version mismatch that caused HTTP 426 responses.
+- Explicit Responses refusals no longer let pending tools run.
+
 ## [0.51.0] - 2026-12-12
 
 ### Added

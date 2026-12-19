@@ -7,6 +7,8 @@ Moa is a coding agent runtime in Go. One core, two interfaces: web UI and headle
 - **Tool calling** with filesystem sandboxing and path policies
 - **Permissions**: `yolo`, `ask`, or `auto` (AI-evaluated) modes
 - **Goal mode**: autonomous maker→verifier loop that works toward an objective until a read-only verifier judges it done
+- **[Quick terminal](./serve.md#quick-terminal)**: type or dictate a shell task without creating a session
+- **[Web search](./tools.md#web-search)**: use connected plans or a configured search API
 - **Sessions**: persist, resume, browse previous conversations
 - **Subagents**: spawn child agents, sync or async
 - **Memory**: cross-session persistent project notes
@@ -15,8 +17,8 @@ Moa is a coding agent runtime in Go. One core, two interfaces: web UI and headle
 - **Checkpoint / undo**: revert file changes per agent turn
 - **Context compaction**: when context grows large, old tool outputs are trimmed first (a line in the transcript says how much was freed) and the conversation is summarized only when that is not enough — by the session's model or by a [summarizer you choose](./configuration.md#features)
 - **MCP**: connect external tool servers, local or remote; remote servers that need a login sign in with OAuth from the session's MCP page
-- **Mid-run messages**: what you send while the agent works is [queued](./serve.md#queued-commands-and-mid-run-messages) and read at its next step; one tap brings the whole queue back to the input
-- **[Rewind](./serve.md#rewind)**: go back to any message of yours, edit it and send it again; the branch you leave stays reachable
+- **Mid-run messages**: what you send while the agent works is [queued](./serve.md#queued-commands-and-mid-run-messages) and read at its next step; one tap brings your queued messages back to the input
+- **[Rewind](./serve.md#rewind)**: search the timeline, edit a message or resume another branch
 - **[Native app](./mobile.md)**: the iOS and Android shell around the web UI, with push notifications, a share sheet and passwords kept behind Face ID on iOS
 - **[Artifacts](./serve.md#files-sent-by-the-agent)**: files the agent sends you stay reachable from the conversation
 - **Voice input**: dictate messages in the web UI, or call a conversation and get the minutes in it, with the transcript to download
@@ -24,7 +26,7 @@ Moa is a coding agent runtime in Go. One core, two interfaces: web UI and headle
 - **[Wake on event](./automation.md#event-hooks)**: give an external system (CI, error tracker, mail watcher) its own webhook URL and let what it sends reach a session, or wait in an inbox for you to place it
 - **[Project owners](./owners.md)**: a standing agent per codebase that keeps the project's book, starts and directs its sessions, receives their reports and answers what the book or your instructions let it decide
 - **AGENTS.md**: project instructions discovered automatically from working directory; `/reload` re-reads them in an open session
-- **Multi-provider**: Anthropic, OpenAI, xAI Grok and Meta (Muse Spark), with model aliases for quick switching, per-model [thinking levels](./cli.md#thinking-levels) and an optional [fast mode](./cli.md#fast-mode)
+- **Multi-provider**: Anthropic, OpenAI, xAI Grok, Meta, [ACP agents](./configuration.md#acp-agents) and [OpenAI-compatible endpoints](./configuration.md#custom-models-and-openai-compatible-providers), with model aliases for quick switching, per-model [thinking levels](./cli.md#thinking-levels) and an optional [fast mode](./cli.md#fast-mode)
 
 ## How it works
 
