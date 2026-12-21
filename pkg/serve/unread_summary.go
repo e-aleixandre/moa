@@ -192,7 +192,7 @@ func (m *Manager) summaryProvider(sess *ManagedSession) (core.Provider, core.Mod
 // summaryFallbackModels are tried in order when nobody chose a Summaries model
 // and the session runs in an agent (ACP) provider, which cannot serve as a
 // helper model: cheap and fast direct models first.
-var summaryFallbackModels = []string{"claude-haiku-5-5", "claude-sonnet-5-5", "luna"}
+var summaryFallbackModels = []string{"claude-haiku-5-5", "claude-sonnet-5-6", "luna"}
 
 // resolveSummaryModel picks the model for spec. With no explicit choice and a
 // session in an agent provider, it falls back to the first direct model that

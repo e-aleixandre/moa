@@ -2611,8 +2611,8 @@ func TestHandler_SwitchModel_TurnsOffFastOnUnsupportedModel(t *testing.T) {
 
 	// And it must not come back on its own when a capable model returns:
 	// re-arming silently would bill the premium nobody asked for again.
-	if err := b.Execute(SwitchModel{ModelSpec: "opus"}); err != nil {
-		t.Fatalf("switch back to opus: %v", err)
+	if err := b.Execute(SwitchModel{ModelSpec: "claude-fable-5-2"}); err != nil {
+		t.Fatalf("switch back to claude-fable-5-2: %v", err)
 	}
 	if fa.Fast() {
 		t.Error("fast mode re-armed itself on returning to a capable model")

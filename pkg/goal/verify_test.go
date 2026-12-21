@@ -831,7 +831,7 @@ func TestVerifierRegistry_CanReadStateFileOutsideWorkDir(t *testing.T) {
 // its budget cap is enforceable.
 func TestDefaultVerifierIsSonnet(t *testing.T) {
 	model, ok := core.ResolveModel(DefaultVerifierSpec)
-	if !ok || model.ID != "claude-sonnet-5-5" || model.Provider != "anthropic" || model.Pricing == nil {
-		t.Fatalf("default verifier = %+v (ok=%v), want priced claude-sonnet-5-5", model, ok)
+	if !ok || model.ID != "claude-sonnet-5-6" || model.Provider != "anthropic" || model.Pricing == nil {
+		t.Fatalf("default verifier = %+v (ok=%v), want priced claude-sonnet-5-6", model, ok)
 	}
 }

@@ -329,7 +329,7 @@ func TestScheduleAPIProjectDirectorySelection(t *testing.T) {
 		return dailyBody("worktree job", target)
 	}
 	rec := expect[tasks.Record](a, 201, "POST", "/api/tasks", newTarget(map[string]any{"project_cwd": tree}))
-	if rec.Target.CWD != tree || rec.Target.Project != key || rec.Target.Model != "anthropic/claude-opus-5-5" || rec.Target.Thinking != "high" {
+	if rec.Target.CWD != tree || rec.Target.Project != key || rec.Target.Model != "anthropic/claude-opus-5-6" || rec.Target.Thinking != "high" {
 		t.Fatalf("target = %+v", rec.Target)
 	}
 	if got := a.rec(rec.ID).Target; got == nil || got.CWD != tree {

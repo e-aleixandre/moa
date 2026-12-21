@@ -10,7 +10,7 @@ import (
 )
 
 func TestReviewMemoPreservesWireAndUnsupportedSuccessDoesNotClearIt(t *testing.T) {
-	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5"} {
+	for _, model := range []string{"claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5"} {
 		t.Run(model, func(t *testing.T) {
 			p, _, tr, req := backupRuntime(t)
 			p.model.ID = model

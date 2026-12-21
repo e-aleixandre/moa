@@ -189,7 +189,7 @@ func TestScheduleAPICreateAndDetail(t *testing.T) {
 	t.Run("new session in a chosen directory", func(t *testing.T) {
 		body := dailyBody("nightly", map[string]any{"kind": "new", "project": core.CodebaseKey(repo), "project_cwd": tree, "model": "sonnet", "thinking": "low"})
 		rec := expect[tasks.Record](a, 201, "POST", "/api/tasks", body)
-		full := "anthropic/claude-sonnet-5-5"
+		full := "anthropic/claude-sonnet-5-6"
 		if rec.Target.Kind != "new" || rec.Target.Project != core.CodebaseKey(repo) || rec.Target.CWD != tree || rec.Target.Model != full || rec.Target.Thinking != "low" {
 			t.Fatalf("target = %+v", rec.Target)
 		}

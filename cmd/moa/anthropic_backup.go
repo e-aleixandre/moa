@@ -25,7 +25,7 @@ func backupReplaySupported(req core.Request) bool {
 		return false
 	}
 	id := strings.ToLower(req.Model.ID)
-	return id == "claude-opus-5-5" || id == "claude-sonnet-5-5"
+	return id == "claude-opus-5-6" || id == "claude-sonnet-5-6" || id == "claude-opus-5-5" || id == "claude-sonnet-5-5"
 }
 
 // streamAnthropic sends a request over the chain of Anthropic credentials: the

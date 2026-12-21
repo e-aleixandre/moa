@@ -19,7 +19,7 @@ import (
 // without losing the thread: a verifier that runs out of turns produces no
 // verdict at all, which is worse than a slightly pricier judge. Anthropic only,
 // per decisions/solo-anthropic.md and decisions/unhobbling-y-hooks.md.
-const DefaultVerifierSpec = "claude-sonnet-5-5"
+const DefaultVerifierSpec = "claude-sonnet-5-6"
 
 // DefaultVerifyTimeout bounds a whole verifier run (wall-clock, across all its
 // tool-using turns). Callers may override it (see VerifyConfig.Timeout); 0
@@ -37,7 +37,7 @@ const (
 	// DefaultVerifierMaxBudget caps a single verifier run's spend (USD). Exported
 	// so the driver can clamp it against the goal's remaining budget pool.
 	//
-	// Sized against the default verifier: Sonnet 5.5 bills $2/Mtok input,
+	// Sized against the default verifier: Sonnet 5.6 bills $2/Mtok input,
 	// $0.10 cache read, $2.50 cache write and $10 output (pkg/core/models.go).
 	// With the prompt cached as it grows from ~20K to ~100K tokens and ~1K output
 	// per turn, 25 turns cost ≈ 1.5M cached reads ($0.15) + 100K written ($0.25)
