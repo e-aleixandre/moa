@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/e-aleixandre/moa/pkg/compaction"
 	"github.com/e-aleixandre/moa/pkg/core"
 )
 
@@ -67,5 +68,36 @@ func TestGenerateRejectsCancelledResult(t *testing.T) {
 	}), core.Model{}, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Generate() error = %v, want context.Canceled", err)
+	}
+}
+
+func TestGenerate_BudgetAndCutOff(t *testing.T) {
+	for _, tc := range []struct {
+		model, wantLevel string
+		wantMax          int
+	}{
+		{"claude-opus-5-6", "low", 22000},
+		{"claude-haiku-5-5", "", 6000},
+	} {
+		model, _ := core.ResolveModel(tc.model)
+		var got core.StreamOptions
+		text, _, err := Generate(context.Background(), providerFunc(func(_ context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
+			got = req.Options
+			ch := make(chan core.AssistantEvent, 1)
+			ch <- core.AssistantEvent{Type: core.ProviderEventDone, Message: &core.Message{
+				Role: "assistant", Content: []core.Content{core.TextContent("half")}, StopReason: "max_tokens",
+			}}
+			close(ch)
+			return ch, nil
+		}), model, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.MaxTokens == nil || *got.MaxTokens != tc.wantMax || got.ThinkingLevel != tc.wantLevel {
+			t.Errorf("%s: options = %+v, want cap %d level %q", tc.model, got, tc.wantMax, tc.wantLevel)
+		}
+		if text != compaction.CutOffNote+"half" {
+			t.Errorf("a cut-off brief must say so, got %q", text)
+		}
 	}
 }

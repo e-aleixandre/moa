@@ -532,6 +532,25 @@ func ThinkingAlwaysOn(model Model) bool {
 	return ok && spec.AlwaysOn
 }
 
+// alwaysOnThinkingRoom is what SetTextBudget adds to the output cap of a model
+// that cannot stop thinking. It is a ceiling, not a target: unused room costs
+// nothing, while a cap reached mid-thought costs the text.
+const alwaysOnThinkingRoom = 16_000
+
+// SetTextBudget sets up a one-shot request that writes up to textTokens of
+// plain text and gains nothing from reasoning. Thinking is charged against the
+// same output cap as the text, so it is turned off; a model that always thinks
+// gets the lowest effort and room for it on top of the text instead.
+func SetTextBudget(opts *StreamOptions, model Model, textTokens int) {
+	opts.ThinkingLevel = ""
+	if ThinkingAlwaysOn(model) {
+		opts.ThinkingLevel = "low"
+		textTokens += alwaysOnThinkingRoom
+	}
+	limit := ResolveMaxOutputTokens(model, &textTokens)
+	opts.MaxTokens = &limit
+}
+
 // EffectiveThinkingLevel resolves a persisted level for a model. xAI requires
 // reasoning and only accepts low/medium/high. Meta also requires it; "off"
 // becomes "low" so a session never persists a level the selector can't show,

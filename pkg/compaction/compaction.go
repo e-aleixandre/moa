@@ -29,8 +29,11 @@ type Result struct {
 	Call CallInfo
 }
 
-// CallInfo is the observable outcome of one summarization call, for telemetry
-// only: it never influences what is compacted.
+// CutOffNote opens a generated text that hit the output limit, so neither the
+// next model nor the reader takes it for a complete one.
+const CutOffNote = "⚠ This summary hit the output limit: its last part is missing. Check the current state before relying on it.\n\n"
+
+// CallInfo is the observable outcome of one summarization call.
 type CallInfo struct {
 	// StopReason is the provider's finish reason; empty when none was reported.
 	StopReason string
@@ -69,7 +72,7 @@ func AppendCheckpoint(result *Result, compacted []core.AgentMessage, checkpoint 
 	})
 }
 
-// summaryMaxTokens is the hard output budget for a generated summary.
+// summaryMaxTokens is the output budget for the text of a generated summary.
 //
 // This used to be unset: the call inherited the provider default and the
 // observed size settled around 3.5k tokens regardless of how much was being
@@ -85,8 +88,9 @@ const summaryMaxTokens = 8000
 // degenerate entirely. Scaling with the window keeps the reserve meaningful
 // on large models and harmless on small ones.
 //
-// The same function feeds both the cut-point reserve and the real output cap,
-// so the two can never diverge.
+// The same function feeds both the cut-point reserve and the output cap. The
+// cap may add room for thinking (core.SetTextBudget); the reserve never does,
+// because thinking does not stay in the context.
 func summaryTokenBudget(contextWindow int) int {
 	if contextWindow <= 0 {
 		return summaryMaxTokens
@@ -528,14 +532,9 @@ func generateSummary(ctx context.Context, provider core.Provider, model core.Mod
 
 	// Give the summarizer an explicit output budget. Without one the size of
 	// the summary is whatever the provider defaults to, which is how the
-	// ~3.5k-token ceiling arose without anyone choosing it.
-	opts.MaxTokens = summaryBudget(model)
-	// Summarization is extraction, not reasoning, and thinking tokens are
-	// charged against the same output budget: leaving the session's thinking
-	// level on would spend most of MaxTokens before a single line of summary
-	// is written, making the summary smaller than the ceiling this budget is
-	// meant to lift.
-	opts.ThinkingLevel = ""
+	// ~3.5k-token ceiling arose without anyone choosing it. Summarization is
+	// extraction, not reasoning: the session's thinking level does not apply.
+	core.SetTextBudget(&opts, model, summaryTokenBudget(model.MaxInput))
 	applied := &core.AppliedOutputCap{}
 	opts.AppliedCap = applied
 
@@ -597,9 +596,10 @@ func generateSummary(ctx context.Context, provider core.Provider, model core.Mod
 }
 
 // Compact orchestrates context compaction. Returns nil Result if nothing
-// needs compacting. On LLM failure, returns the error with the original
-// messages unchanged (non-fatal); a Result returned alongside an error holds
-// only the known Usage. focus is an optional caller instruction
+// needs compacting. A summary cut off by the output limit opens with
+// CutOffNote. On LLM failure, returns the error with the original messages
+// unchanged (non-fatal); a Result returned alongside an error holds only the
+// known Usage. focus is an optional caller instruction
 // (from `/compact <focus>`) telling the summarizer what to keep in the
 // foreground; empty for automatic compaction.
 func Compact(ctx context.Context, provider core.Provider, model core.Model, opts core.StreamOptions, msgs []core.AgentMessage, contextTokens, contextWindow int, settings core.CompactionSettings, focus string) (*Result, []core.AgentMessage, error) {
@@ -614,7 +614,9 @@ func Compact(ctx context.Context, provider core.Provider, model core.Model, opts
 	// Extract previous summary from first message if it's a compaction_summary.
 	var previousSummary string
 	if len(toSummarize) > 0 && toSummarize[0].Role == "compaction_summary" {
-		previousSummary = extractText(toSummarize[0].Message)
+		// The note was about that text: copied into the next summary, it would
+		// mark a complete one.
+		previousSummary = strings.TrimPrefix(extractText(toSummarize[0].Message), CutOffNote)
 		toSummarize = toSummarize[1:]
 	}
 
@@ -631,6 +633,11 @@ func Compact(ctx context.Context, provider core.Provider, model core.Model, opts
 		return spent, msgs, fmt.Errorf("compaction: %w", err)
 	}
 
+	// Adopted all the same: refusing it would leave the context over its limit
+	// and pay for another summary on every turn.
+	if call.StopReason == "max_tokens" {
+		summary = CutOffNote + summary
+	}
 	summary += formatFileOps(fileOps)
 
 	summaryMsg := core.AgentMessage{
@@ -682,15 +689,4 @@ func formatFileOps(ops FileOps) string {
 		}
 	}
 	return b.String()
-}
-
-// summaryBudget returns the output token budget for a summarization call,
-// clamped so a small-context model is never asked for a summary that cannot
-// coexist with the tail it must accompany.
-func summaryBudget(model core.Model) *int {
-	budget := summaryTokenBudget(model.MaxInput)
-	if model.MaxOutput > 0 && budget > model.MaxOutput {
-		budget = model.MaxOutput
-	}
-	return &budget
 }

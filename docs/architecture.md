@@ -155,8 +155,11 @@ approaches, constraints and user intent cannot. Three properties follow:
   which is the part carrying intent.
 - **The output budget is explicit.** The summary has a declared token budget
   that scales with the context window, and the cut point reserves that same
-  figure so the two cannot drift apart. Thinking is disabled for the call, since
-  it draws from the same output budget.
+  figure. Thinking is disabled for the call, since it draws from the same output
+  budget; a model that always thinks runs at low effort and gets room for it on
+  top, which the cut point does not reserve because thinking does not stay in
+  the context. A summary that still hits the limit is used, but it opens with a
+  note saying its last part is missing.
 
 The **session checkpoint** (`pkg/sessioncheckpoint`) is an escape hatch from the
 summarizer: a small slot the model can write before compaction, appended to the
