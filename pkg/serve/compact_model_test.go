@@ -111,7 +111,7 @@ func TestCompactModelEndpoint_ChoicesRoundTripThroughPatch(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MOA_CONFIG_DIR", dir)
 	cfg := `{"custom_providers":[
-		{"id":"openrouter","base_url":"https://example.test/api/v1/","models":[{"id":"claude-opus-5-5"},{"id":"org/Case:free"}]},
+		{"id":"openrouter","base_url":"https://example.test/api/v1/","models":[{"id":"claude-opus-5-6"},{"id":"org/Case:free"}]},
 		{"id":"solo","base_url":"https://solo.test/v1","models":[{"id":"unique-model"}]},
 		{"id":"shared","base_url":"https://shared.test/v1","models":[{"id":"org/Case:free"}]}]}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
@@ -135,7 +135,7 @@ func TestCompactModelEndpoint_ChoicesRoundTripThroughPatch(t *testing.T) {
 		specs[c.Spec] = c
 	}
 	for _, want := range []struct{ spec, provider string }{
-		{"openrouter/claude-opus-5-5", "openrouter"},
+		{"openrouter/claude-opus-5-6", "openrouter"},
 		{"openrouter/org/Case:free", "openrouter"},
 		{"shared/org/Case:free", "shared"},
 		{"solo/unique-model", "solo"},
@@ -145,10 +145,10 @@ func TestCompactModelEndpoint_ChoicesRoundTripThroughPatch(t *testing.T) {
 		}
 	}
 	// The native model whose id a custom provider mirrors is qualified too.
-	if c, ok := specs["anthropic/claude-opus-5-5"]; !ok || c.Provider != "anthropic" {
+	if c, ok := specs["anthropic/claude-opus-5-6"]; !ok || c.Provider != "anthropic" {
 		t.Errorf("mirrored native choice = %+v, ok=%v", c, ok)
 	}
-	if _, bare := specs["claude-opus-5-5"]; bare {
+	if _, bare := specs["claude-opus-5-6"]; bare {
 		t.Error("shared id must not be offered bare")
 	}
 	// A unique native model keeps its short alias.

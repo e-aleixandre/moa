@@ -40,7 +40,7 @@ func TestResolveModel_Sonnet56(t *testing.T) {
 func TestResolveModel_Sonnet55(t *testing.T) {
 	for _, spec := range []string{"claude-sonnet-5-5", "anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5"} {
 		m, ok := ResolveModel(spec)
-		if !ok || m.ID != "claude-sonnet-5-5" || m.Provider != "anthropic" || m.Retired {
+		if !ok || m.ID != "claude-sonnet-5-5" || m.Provider != "anthropic" || !m.Retired {
 			t.Errorf("ResolveModel(%q) = %+v, %v", spec, m, ok)
 		}
 	}
@@ -70,7 +70,7 @@ func TestResolveModel_Opus56(t *testing.T) {
 func TestResolveModel_Opus55(t *testing.T) {
 	for _, spec := range []string{"claude-opus-5-5", "anthropic/claude-opus-5-5"} {
 		m, ok := ResolveModel(spec)
-		if !ok || m.ID != "claude-opus-5-5" || m.Provider != "anthropic" || m.Retired {
+		if !ok || m.ID != "claude-opus-5-5" || m.Provider != "anthropic" || !m.Retired {
 			t.Errorf("ResolveModel(%q) = %+v, %v", spec, m, ok)
 		}
 	}

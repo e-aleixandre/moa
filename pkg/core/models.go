@@ -38,7 +38,7 @@ var knownModels = map[string]Model{
 		Pricing: &Pricing{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWrite1h: 8},
 	},
 	"claude-opus-5-5": {
-		ID: "claude-opus-5-5", Provider: "anthropic", API: "anthropic-messages",
+		ID: "claude-opus-5-5", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Opus 5.5", MaxInput: 1_000_000, MaxOutput: 128_000,
 		Pricing: &Pricing{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWrite1h: 8},
 	},
@@ -58,7 +58,7 @@ var knownModels = map[string]Model{
 		Pricing: &Pricing{Input: 2, Output: 10, CacheRead: 0.1, CacheWrite: 2.5, CacheWrite1h: 4},
 	},
 	"claude-sonnet-5-5": {
-		ID: "claude-sonnet-5-5", Provider: "anthropic", API: "anthropic-messages",
+		ID: "claude-sonnet-5-5", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Sonnet 5.5", MaxInput: 1_000_000, MaxOutput: 128_000,
 		Pricing: &Pricing{Input: 2, Output: 10, CacheRead: 0.1, CacheWrite: 2.5, CacheWrite1h: 4},
 	},
@@ -695,9 +695,7 @@ var modelDisplayOrder = []string{
 	// Anthropic
 	"claude-fable-5-2",
 	"claude-opus-5-6",
-	"claude-opus-5-5",
 	"claude-sonnet-5-6",
-	"claude-sonnet-5-5",
 	"claude-haiku-5-5",
 	// Antigravity (its advertised models follow, unranked)
 	"antigravity",

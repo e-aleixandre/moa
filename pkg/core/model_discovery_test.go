@@ -13,14 +13,14 @@ func TestRetiredModelsKeepHistoricalPricing(t *testing.T) {
 			t.Errorf("retired model listed: %s", e.Model.ID)
 		}
 	}
-	for _, id := range []string{"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+	for _, id := range []string{"claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5",
 		"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna", "grok-4.7", DefaultVoiceBackendModel} {
 		if !visible[id] {
 			t.Errorf("missing %s", id)
 		}
 	}
 	for id, input := range map[string]float64{
-		"claude-fable-5-1": 10, "claude-fable-5": 10, "claude-opus-5": 5, "claude-opus-4-8": 5, "claude-sonnet-5": 3, "claude-haiku-4-5-20251001": 1,
+		"claude-fable-5-1": 10, "claude-fable-5": 10, "claude-opus-5-5": 4, "claude-opus-5": 5, "claude-opus-4-8": 5, "claude-sonnet-5-5": 2, "claude-sonnet-5": 3, "claude-haiku-4-5-20251001": 1,
 		"gpt-6.2-astra": 8, "gpt-6-astra": 10, "gpt-6.1-sol": 2,
 		"gpt-5.6-sol": 5, "gpt-5.6-terra": 2, "gpt-5.6-luna": 0.2, "gpt-5.5": 5, "gpt-5.4-mini": 0.75,
 		"gpt-5.3-codex": 1.75, "gpt-5.3-codex-spark": 1.75, "gpt-5.2-codex": 1.25,

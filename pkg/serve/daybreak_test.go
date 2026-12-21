@@ -284,8 +284,8 @@ func TestListModelsDaybreakSupported(t *testing.T) {
 	for _, m := range models {
 		byID[m["id"].(string)] = m
 	}
-	if got := len(models) - len(core.ListModels()); got != 19 {
-		t.Fatalf("/api/models has %d extra entries, want 19 retired models", got)
+	if got := len(models) - len(core.ListModels()); got != 21 {
+		t.Fatalf("/api/models has %d extra entries, want 21 retired models", got)
 	}
 	for _, e := range core.SessionModelCatalog() {
 		if e.Model.Retired && byID[e.Model.ID]["retired"] != true {
