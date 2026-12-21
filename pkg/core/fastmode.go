@@ -49,8 +49,9 @@ func FastCostMultiplier(model Model) float64 {
 // Fast mode is the same model at a premium speed and price, and each provider
 // gates it differently:
 //
-//   - Anthropic serves it on Opus and Fable 5.2 (fast-mode page); every other
-//     model, Fable 5.1 included, rejects the `speed` field outright ("does not support the `speed` parameter").
+//   - Anthropic serves it on Opus 5.5/5/4.8 and Fable 5.2 (fast-mode page);
+//     every other model, including Opus 5.6, Sonnet 5.6 and Fable 5.1, rejects
+//     the `speed` field outright ("does not support the `speed` parameter").
 //   - OpenAI offers it per model; see openAIFastMultipliers.
 //   - xAI accepts the priority tier across its catalogue.
 //
@@ -67,6 +68,9 @@ func SupportsFast(modelID string) bool {
 func supportsFastModel(m Model) bool {
 	switch m.Provider {
 	case "anthropic":
+		if strings.Contains(m.ID, "opus-5-6") || strings.Contains(m.ID, "opus-5.6") {
+			return false
+		}
 		return strings.Contains(m.ID, "opus") || m.ID == "claude-fable-5-2"
 	case "openai":
 		_, ok := openAIFastMultipliers[m.ID]

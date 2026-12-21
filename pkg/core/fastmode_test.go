@@ -13,11 +13,16 @@ func TestSupportsFast(t *testing.T) {
 		want  bool
 		why   string
 	}{
+		{"claude-opus-5-6", false, "Opus 5.6 rejects the `speed` parameter (live API + fast-mode page, 21/12)"},
+		{"opus", false, "alias of claude-opus-5-6"},
+		{"claude-opus-5-5", true, "Anthropic serves fast mode on Opus 5.5"},
 		{"claude-opus-5", true, "Anthropic serves fast mode on Opus"},
 		{"claude-opus-4-8", true, "Anthropic serves fast mode on Opus"},
 		{"claude-fable-5-2", true, "Fast mode is GA on Fable 5.2 (fast-mode page, 08/11)"},
 		{"fable", true, "alias of claude-fable-5-2"},
 		{"claude-fable-5-1", false, "Fable answers: does not support the `speed` parameter"},
+		{"claude-sonnet-5-6", false, "Sonnet 5.6 does not support fast mode"},
+		{"sonnet", false, "alias of claude-sonnet-5-6"},
 		{"claude-sonnet-5", false, "Sonnet answers: does not support the `speed` parameter"},
 		{"claude-haiku-4-5-20251001", false, "Haiku answers: does not support the `speed` parameter"},
 		{"gpt-5.6", true, "alias of gpt-5.6-sol"},

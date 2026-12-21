@@ -459,7 +459,9 @@ func ThinkingLevelOptions() string {
 //	Fable 5.2   adaptive, always on low medium high xhigh  high
 //	Fable 5.1   adaptive, always on low medium high xhigh  high
 //	Fable 5     adaptive, always on low medium high xhigh  high
+//	Opus 5.6    adaptive, always on low medium high xhigh  medium
 //	Opus 5.5    adaptive, always on low medium high xhigh  medium
+//	Sonnet 5.6  adaptive, always on low medium high xhigh  medium
 //	Sonnet 5.5  adaptive, on        off low … xhigh        high  (off = between_tools)
 //	Opus 5      adaptive, on        off low … xhigh        high
 //	Opus 4.8    adaptive, off       off low … xhigh        high
@@ -485,8 +487,8 @@ type AnthropicThinking struct {
 }
 
 // anthropicThinking is ordered: a prefix that is a substring of a later ID
-// (opus-5 in opus-5-5, fable-5 in fable-5-1 and fable-5-2, sonnet-5 in sonnet-5-5) must
-// come after it.
+// (opus-5 in opus-5-5/opus-5-6, fable-5 in fable-5-1 and fable-5-2, sonnet-5 in
+// sonnet-5-5/sonnet-5-6) must come after it.
 var anthropicThinking = []struct {
 	ids  []string
 	spec AnthropicThinking
@@ -494,9 +496,12 @@ var anthropicThinking = []struct {
 	{[]string{"fable-5-2", "fable-5.2"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
 	{[]string{"fable-5-1", "fable-5.1"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
 	{[]string{"fable-5"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
+	{[]string{"opus-5-6", "opus-5.6"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "medium", XHigh: true}},
 	{[]string{"opus-5-5", "opus-5.5"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "medium", XHigh: true}},
 	{[]string{"opus-5"}, AnthropicThinking{Adaptive: true, OnByDefault: true, DefaultEffort: "high", XHigh: true}},
 	{[]string{"opus-4-8", "opus-4.8"}, AnthropicThinking{Adaptive: true, DefaultEffort: "high", XHigh: true}},
+	// Sonnet 5.6 rejects thinking.type="between_tools" and defaults to medium effort.
+	{[]string{"sonnet-5-6", "sonnet-5.6"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "medium", XHigh: true}},
 	{[]string{"sonnet-5-5", "sonnet-5.5"}, AnthropicThinking{Adaptive: true, OnByDefault: true, OffType: "between_tools", DefaultEffort: "high", XHigh: true}},
 	{[]string{"sonnet-5"}, AnthropicThinking{Adaptive: true, OnByDefault: true, DefaultEffort: "high", XHigh: true}},
 	{[]string{"haiku-5-5", "haiku-5.5"}, AnthropicThinking{Adaptive: true, OnByDefault: true, DefaultEffort: "medium", XHigh: true}},

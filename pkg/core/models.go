@@ -32,6 +32,11 @@ var knownModels = map[string]Model{
 		// Cache writes: 1.25x input for the 5m window, 2x for the 1h window.
 		Pricing: &Pricing{Input: 10, Output: 50, CacheRead: 1, CacheWrite: 12.5, CacheWrite1h: 20},
 	},
+	"claude-opus-5-6": {
+		ID: "claude-opus-5-6", Provider: "anthropic", API: "anthropic-messages",
+		Name: "Claude Opus 5.6", MaxInput: 1_000_000, MaxOutput: 128_000,
+		Pricing: &Pricing{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWrite1h: 8},
+	},
 	"claude-opus-5-5": {
 		ID: "claude-opus-5-5", Provider: "anthropic", API: "anthropic-messages",
 		Name: "Claude Opus 5.5", MaxInput: 1_000_000, MaxOutput: 128_000,
@@ -46,6 +51,11 @@ var knownModels = map[string]Model{
 		ID: "claude-opus-4-8", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Opus 4.8", MaxInput: 1_000_000, MaxOutput: 131072,
 		Pricing: &Pricing{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25, CacheWrite1h: 10},
+	},
+	"claude-sonnet-5-6": {
+		ID: "claude-sonnet-5-6", Provider: "anthropic", API: "anthropic-messages",
+		Name: "Claude Sonnet 5.6", MaxInput: 1_000_000, MaxOutput: 128_000,
+		Pricing: &Pricing{Input: 2, Output: 10, CacheRead: 0.1, CacheWrite: 2.5, CacheWrite1h: 4},
 	},
 	"claude-sonnet-5-5": {
 		ID: "claude-sonnet-5-5", Provider: "anthropic", API: "anthropic-messages",
@@ -428,8 +438,8 @@ func init() {
 // Short aliases → full model ID.
 var modelAliases = map[string]string{
 	// Anthropic
-	"sonnet": "claude-sonnet-5-5",
-	"opus":   "claude-opus-5-5",
+	"sonnet": "claude-sonnet-5-6",
+	"opus":   "claude-opus-5-6",
 	"haiku":  "claude-haiku-5-5",
 	"fable":  "claude-fable-5-2",
 	// OpenAI
@@ -684,7 +694,9 @@ type ModelEntry struct {
 var modelDisplayOrder = []string{
 	// Anthropic
 	"claude-fable-5-2",
+	"claude-opus-5-6",
 	"claude-opus-5-5",
+	"claude-sonnet-5-6",
 	"claude-sonnet-5-5",
 	"claude-haiku-5-5",
 	// Antigravity (its advertised models follow, unranked)

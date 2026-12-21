@@ -188,7 +188,7 @@ export function thinkingLevelsFor(spec, sessionProvider) {
     return THINKING_CYCLE.slice(1, 1 + spec.reasoningEfforts.length);
   }
   const id = String(spec?.catalogId || spec?.id || "").toLowerCase();
-  if (/fable-5|opus-5[-.]5/.test(id)) {
+  if (/fable-5|opus-5[-.][56]|sonnet-5[-.]6/.test(id)) {
     return ["low", "medium", "high", "xhigh"];
   }
   if (/haiku-4[-.]5/.test(id)) return ["off", "low", "medium", "high"];

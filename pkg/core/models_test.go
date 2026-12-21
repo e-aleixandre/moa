@@ -12,7 +12,7 @@ func TestResolveModel_Alias(t *testing.T) {
 	if !ok {
 		t.Fatal("expected ok")
 	}
-	if m.ID != "claude-sonnet-5-5" {
+	if m.ID != "claude-sonnet-5-6" {
 		t.Fatalf("got %s", m.ID)
 	}
 	if m.Provider != "anthropic" {
@@ -20,10 +20,27 @@ func TestResolveModel_Alias(t *testing.T) {
 	}
 }
 
-func TestResolveModel_Sonnet55(t *testing.T) {
-	for _, spec := range []string{"sonnet", "claude-sonnet-5-5", "anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5"} {
+func TestResolveModel_Sonnet56(t *testing.T) {
+	for _, spec := range []string{"sonnet", "claude-sonnet-5-6", "anthropic/claude-sonnet-5-6", "Claude Sonnet 5.6"} {
 		m, ok := ResolveModel(spec)
-		if !ok || m.ID != "claude-sonnet-5-5" || m.Provider != "anthropic" {
+		if !ok || m.ID != "claude-sonnet-5-6" || m.Provider != "anthropic" {
+			t.Errorf("ResolveModel(%q) = %+v, %v", spec, m, ok)
+		}
+	}
+	m, _ := ResolveModel("claude-sonnet-5-6")
+	if m.Retired || m.MaxInput != 1_000_000 || m.MaxOutput != 128_000 {
+		t.Fatalf("unexpected sonnet-5-6 metadata: %+v", m)
+	}
+	wantPricing := Pricing{Input: 2, Output: 10, CacheRead: 0.1, CacheWrite: 2.5, CacheWrite1h: 4}
+	if m.Pricing == nil || !reflect.DeepEqual(*m.Pricing, wantPricing) {
+		t.Fatalf("sonnet-5-6 pricing = %+v, want %+v", m.Pricing, wantPricing)
+	}
+}
+
+func TestResolveModel_Sonnet55(t *testing.T) {
+	for _, spec := range []string{"claude-sonnet-5-5", "anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5"} {
+		m, ok := ResolveModel(spec)
+		if !ok || m.ID != "claude-sonnet-5-5" || m.Provider != "anthropic" || m.Retired {
 			t.Errorf("ResolveModel(%q) = %+v, %v", spec, m, ok)
 		}
 	}
@@ -33,10 +50,27 @@ func TestResolveModel_Sonnet55(t *testing.T) {
 	}
 }
 
-func TestResolveModel_Opus55(t *testing.T) {
-	for _, spec := range []string{"opus", "claude-opus-5-5", "anthropic/claude-opus-5-5"} {
+func TestResolveModel_Opus56(t *testing.T) {
+	for _, spec := range []string{"opus", "claude-opus-5-6", "anthropic/claude-opus-5-6", "Claude Opus 5.6"} {
 		m, ok := ResolveModel(spec)
-		if !ok || m.ID != "claude-opus-5-5" || m.Provider != "anthropic" {
+		if !ok || m.ID != "claude-opus-5-6" || m.Provider != "anthropic" {
+			t.Errorf("ResolveModel(%q) = %+v, %v", spec, m, ok)
+		}
+	}
+	m, _ := ResolveModel("claude-opus-5-6")
+	if m.Retired || m.MaxInput != 1_000_000 || m.MaxOutput != 128_000 {
+		t.Fatalf("unexpected opus-5-6 metadata: %+v", m)
+	}
+	wantPricing := Pricing{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWrite1h: 8}
+	if m.Pricing == nil || !reflect.DeepEqual(*m.Pricing, wantPricing) {
+		t.Fatalf("opus-5-6 pricing = %+v, want %+v", m.Pricing, wantPricing)
+	}
+}
+
+func TestResolveModel_Opus55(t *testing.T) {
+	for _, spec := range []string{"claude-opus-5-5", "anthropic/claude-opus-5-5"} {
+		m, ok := ResolveModel(spec)
+		if !ok || m.ID != "claude-opus-5-5" || m.Provider != "anthropic" || m.Retired {
 			t.Errorf("ResolveModel(%q) = %+v, %v", spec, m, ok)
 		}
 	}
@@ -194,10 +228,26 @@ func TestFable51Pricing(t *testing.T) {
 	}
 }
 
-func TestOpus55Pricing(t *testing.T) {
+func TestOpus56Pricing(t *testing.T) {
 	model, ok := ResolveModel("opus")
+	if !ok || model.ID != "claude-opus-5-6" || model.Pricing == nil {
+		t.Fatalf("opus alias = %+v, %v; want claude-opus-5-6", model, ok)
+	}
+	p := model.Pricing
+	if model.MaxInput != 1_000_000 || model.MaxOutput != 128_000 ||
+		p.Input != 4 || p.Output != 20 || p.CacheRead != 0.2 ||
+		p.CacheWrite != 5 || p.CacheWrite1h != 8 {
+		t.Fatalf("Opus 5.6 definition = %+v, pricing = %+v", model, p)
+	}
+	if got, want := p.Cost(Usage{Input: 1_000, CacheRead: 2_000, CacheWrite: 7_000, CacheWrite1h: 4_000, Output: 5_000}), 0.1514; math.Abs(got-want) > 1e-12 {
+		t.Fatalf("Opus 5.6 cost = %v, want %v", got, want)
+	}
+}
+
+func TestOpus55Pricing(t *testing.T) {
+	model, ok := ResolveModel("claude-opus-5-5")
 	if !ok || model.ID != "claude-opus-5-5" || model.Pricing == nil {
-		t.Fatalf("opus alias = %+v, %v; want claude-opus-5-5", model, ok)
+		t.Fatalf("claude-opus-5-5 = %+v, %v; want claude-opus-5-5", model, ok)
 	}
 	p := model.Pricing
 	if model.MaxInput != 1_000_000 || model.MaxOutput != 128_000 ||
@@ -210,10 +260,26 @@ func TestOpus55Pricing(t *testing.T) {
 	}
 }
 
-func TestSonnet55Pricing(t *testing.T) {
+func TestSonnet56Pricing(t *testing.T) {
 	model, ok := ResolveModel("sonnet")
+	if !ok || model.ID != "claude-sonnet-5-6" || model.Pricing == nil {
+		t.Fatalf("sonnet alias = %+v, %v; want claude-sonnet-5-6", model, ok)
+	}
+	p := model.Pricing
+	if model.MaxInput != 1_000_000 || model.MaxOutput != 128_000 ||
+		p.Input != 2 || p.Output != 10 || p.CacheRead != 0.1 ||
+		p.CacheWrite != 2.5 || p.CacheWrite1h != 4 {
+		t.Fatalf("Sonnet 5.6 definition = %+v, pricing = %+v", model, p)
+	}
+	if got, want := p.Cost(Usage{Input: 1_000, CacheRead: 2_000, CacheWrite: 7_000, CacheWrite1h: 4_000, Output: 5_000}), 0.0757; math.Abs(got-want) > 1e-12 {
+		t.Fatalf("Sonnet 5.6 cost = %v, want %v", got, want)
+	}
+}
+
+func TestSonnet55Pricing(t *testing.T) {
+	model, ok := ResolveModel("claude-sonnet-5-5")
 	if !ok || model.ID != "claude-sonnet-5-5" || model.Pricing == nil {
-		t.Fatalf("sonnet alias = %+v, %v; want claude-sonnet-5-5", model, ok)
+		t.Fatalf("claude-sonnet-5-5 = %+v, %v; want claude-sonnet-5-5", model, ok)
 	}
 	p := model.Pricing
 	if model.MaxInput != 1_000_000 || model.MaxOutput != 128_000 ||
@@ -526,12 +592,14 @@ func TestThinkingAlwaysOn_PerModel(t *testing.T) {
 		"claude-fable-5-1":          true,
 		"fable":                     true,
 		"claude-fable-5":            true,
+		"claude-opus-5-6":           true,
 		"claude-opus-5-5":           true,
 		"opus":                      true,
 		"claude-opus-5":             false,
 		"claude-opus-4-8":           false,
+		"claude-sonnet-5-6":         true,
 		"claude-sonnet-5-5":         false,
-		"sonnet":                    false,
+		"sonnet":                    true,
 		"claude-sonnet-5":           false,
 		"claude-haiku-4-5-20251001": false,
 		"claude-haiku-5-5":          false,
@@ -552,9 +620,11 @@ func TestEffectiveThinkingLevel_AnthropicPerModel(t *testing.T) {
 		"claude-fable-5-2":          {"high", "low", "medium", "high", "xhigh", "xhigh"},
 		"claude-fable-5-1":          {"high", "low", "medium", "high", "xhigh", "xhigh"},
 		"claude-fable-5":            {"high", "low", "medium", "high", "xhigh", "xhigh"},
+		"claude-opus-5-6":           {"medium", "low", "medium", "high", "xhigh", "xhigh"},
 		"claude-opus-5-5":           {"medium", "low", "medium", "high", "xhigh", "xhigh"},
 		"claude-opus-5":             {"off", "low", "medium", "high", "xhigh", "xhigh"},
 		"claude-opus-4-8":           {"off", "low", "medium", "high", "xhigh", "xhigh"},
+		"claude-sonnet-5-6":         {"medium", "low", "medium", "high", "xhigh", "xhigh"},
 		"claude-sonnet-5-5":         {"off", "low", "medium", "high", "xhigh", "xhigh"},
 		"claude-sonnet-5":           {"off", "low", "medium", "high", "xhigh", "xhigh"},
 		"claude-haiku-4-5-20251001": {"off", "low", "medium", "high", "high", "high"},
@@ -602,7 +672,7 @@ func TestResolveModel_ProviderPrefixAlias(t *testing.T) {
 	if !ok {
 		t.Fatal("expected ok for provider/alias")
 	}
-	if m.ID != "claude-sonnet-5-5" {
+	if m.ID != "claude-sonnet-5-6" {
 		t.Fatalf("id: %s", m.ID)
 	}
 }
@@ -926,11 +996,11 @@ func TestResolveModel_CaseAndSpaceInsensitive(t *testing.T) {
 		"Terra":           "gpt-6.1-terra",
 		"Luna":            "gpt-6-luna",
 		"Astra":           "gpt-6.3-astra",
-		"Opus":            "claude-opus-5-5",
+		"Opus":            "claude-opus-5-6",
 		"Fable":           "claude-fable-5-2",
 		" sol ":           "gpt-6.2-sol",
 		"openai/Sol":      "gpt-6.2-sol",
-		"ANTHROPIC/Opus":  "claude-opus-5-5",
+		"ANTHROPIC/Opus":  "claude-opus-5-6",
 		"Claude-Sonnet-5": "claude-sonnet-5",
 		"Claude Sonnet 5": "claude-sonnet-5",
 	}
@@ -1035,7 +1105,9 @@ func TestReviewHaikuOfficialOutputLimit(t *testing.T) {
 // 128,000 vs 131,072, so they keep their existing value until a source does.
 func TestAnthropicMaxOutputPinnedBySource(t *testing.T) {
 	for id, want := range map[string]int{
+		"claude-opus-5-6":   128_000, // models/opus-5-6/overview
 		"claude-opus-5-5":   128_000, // prompting-claude-opus-5-5
+		"claude-sonnet-5-6": 128_000, // models/sonnet-5-6/overview
 		"claude-sonnet-5-5": 128_000, // prompting-claude-sonnet-5-5
 		"claude-haiku-5-5":  128_000, // prompting-claude-haiku-5-5
 		"claude-fable-5-2":  128_000, // fable-5-2 overview/migration guide: "128k max output tokens"

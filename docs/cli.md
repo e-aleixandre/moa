@@ -142,8 +142,8 @@ secret; store it in the provider now):`. See [Event hooks](./automation.md#event
 
 | Alias | Resolves to |
 |-------|------------|
-| `sonnet` | `claude-sonnet-5-5` |
-| `opus` | `claude-opus-5-5` |
+| `sonnet` | `claude-sonnet-5-6` |
+| `opus` | `claude-opus-5-6` |
 | `haiku` | `claude-haiku-5-5` |
 | `fable` | `claude-fable-5-2` |
 | `astra` | `gpt-6.3-astra` |
