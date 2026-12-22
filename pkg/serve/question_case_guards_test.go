@@ -218,7 +218,7 @@ func TestCaseFromAnotherSessionIsNotFound(t *testing.T) {
 		url: http.StatusOK,
 		strings.Replace(url, sess.ID, other.ID, 1): http.StatusNotFound,
 	} {
-		if code := getJSON(t, e, path, nil); code != want && !(path == url && code == http.StatusOK) {
+		if code := getJSON(t, e, path, nil); code != want {
 			t.Errorf("GET %s = %d, want %d", path, code, want)
 		}
 	}
