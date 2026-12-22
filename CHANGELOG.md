@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.53.0] - 2026-12-22
+
+### Added
+
+- **[Claude Opus 5.6 and Sonnet 5.6](docs/cli.md#model-aliases).** `opus` and
+  `sonnet` now select them, and the API key backup accepts both. Thinking is
+  always on, at `medium` effort by default. Opus 5.6 has no
+  [fast mode](docs/cli.md#fast-mode) in Moa.
+
+### Changed
+
+- Opus 5.5 and Sonnet 5.5 leave the model selector. Sessions that already use
+  them keep working.
+
+### Fixed
+
+- Compaction and `/handoff` give Claude models that always think room for
+  both thinking and the summary. A summary that still hits the output limit starts
+  with a note saying its last part is missing, instead of passing as complete.
+
 ## [0.52.0] - 2026-12-19
 
 ### Added

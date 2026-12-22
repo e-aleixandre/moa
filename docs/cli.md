@@ -172,9 +172,10 @@ model does with them differs:
 - **xAI Grok** requires reasoning: `off`/`low` collapse to `low`, `xhigh` to
   `high`. Only `low`, `medium`, `high` are distinct there.
 - **Meta Muse Spark** always reasons: `off` becomes `low`.
-- **Claude Fable 5, Fable 5.1, Fable 5.2 and Opus 5.5** think on every turn. `off` is not a
-  real setting for them: it runs at the model's default effort (`high` on
-  Fable, `medium` on Opus 5.5), and the web selector hides the option.
+- **Claude Fable 5, Fable 5.1, Fable 5.2, Opus 5.5, Opus 5.6 and Sonnet 5.6** think on
+  every turn. `off` is not a real setting for them: it runs at the model's
+  default effort (`high` on Fable, `medium` on Opus and Sonnet), and the web
+  selector hides the option.
 - **Claude Sonnet 5.5** cannot turn thinking fully off. `off` sends its lowest
   setting, `between_tools`: no up-front thinking, only short progress notes
   between tool calls, at the default `high` effort.
@@ -198,7 +199,7 @@ CLI flag, and only some models can serve it:
 
 | Provider | Models that support it | What it costs |
 |---|---|---|
-| Anthropic | Opus models and Fable 5.2 | 2.5× faster, billed as separate usage credits |
+| Anthropic | Opus 5.5, Opus 5, Opus 4.8 and Fable 5.2 (not Opus 5.6) | 2.5× faster, billed as separate usage credits |
 | OpenAI | `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna` | Fast mode, 2× the token rate |
 | OpenAI | `gpt-5.6-sol` | up to 2.5× faster, burns credits 2× |
 | OpenAI | `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.4-mini`, `gpt-5.3-codex` | Fast mode, burns credits 2× |

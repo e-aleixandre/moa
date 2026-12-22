@@ -23,7 +23,7 @@ switched off for a project — is kept separately, in
     "model": "haiku",
     "rules": ["Deny writes outside repository"]
   },
-  "pinned_models": ["claude-sonnet-5-5", "gpt-6.2-sol"],
+  "pinned_models": ["claude-sonnet-5-6", "gpt-6.2-sol"],
   "max_budget": 2.00,
   "max_turns": 100,
   "web_search": { "provider": "auto" },
