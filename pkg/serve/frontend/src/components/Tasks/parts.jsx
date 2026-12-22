@@ -159,7 +159,7 @@ export function useNotifyGesture() {
 // Can't do requires the note: its answers stay disabled until there is one.
 export function CompleteNote({
   who, saved = false, onCancel, onDone, inline, phone, preset = "", busy,
-  label = "Done", required = false, placeholder, savedName, error = "",
+  label = "Done", required = false, placeholder, savedName, problem = null, onNote,
 }) {
   const [note, setNote] = useState(preset);
   const blocked = busy || (required && !closeReady("cant_do", note));
@@ -175,13 +175,18 @@ export function CompleteNote({
         placeholder={placeholder || (who ? `Note for ${who} (optional)` : "Note (optional)")}
         aria-label="Note"
         value={note}
-        onInput={(e) => setNote(e.currentTarget.value)}
+        onInput={(e) => { setNote(e.currentTarget.value); onNote?.(e.currentTarget.value); }}
         onKeyDown={(e) => {
           // A saved session has no default answer, so ⌘↵ does nothing there.
           if (e.key === "Enter" && (e.metaKey || e.altKey || e.ctrlKey) && !saved && !blocked) { e.preventDefault(); onDone(note, null); }
         }}
       />
-      {error && <p class="tk-note-error" role="alert">{error}</p>}
+      {problem && (
+        <div class={`tk-note-problem${problem.retry ? "" : " is-changed"}`} role="alert">
+          <p>{problem.text}</p>
+          {problem.description && <p class="tk-note-now">{problem.description}</p>}
+        </div>
+      )}
       {saved ? (
         <>
           <div class="tk-choice-q"><span><b>{savedName || who}</b> is saved</span></div>
@@ -198,7 +203,7 @@ export function CompleteNote({
         <div class="tk-note-acts">
           <button type="button" class="zl-ask-btn is-quiet" onClick={onCancel}>Cancel</button>
           <button type="button" class="zl-ask-btn is-primary" disabled={blocked} onClick={() => onDone(note, null)}>
-            {error ? "Try again" : label}{!phone && <Keycap>{MOD_ENTER}</Keycap>}
+            {problem?.retry ? "Try again" : label}{!phone && <Keycap>{MOD_ENTER}</Keycap>}
           </button>
         </div>
       )}
@@ -210,76 +215,123 @@ function failed(title, error) {
   addToast({ title, detail: errorText(error), type: "error" });
 }
 
+// closedMeanwhile — whether the request being completed is one no longer:
+// done, moved elsewhere or deleted. Says what the user would not know.
+function closedMeanwhile(task, now, note) {
+  if (isRequest(now) && isOpen(now)) return false;
+  const written = note.trim();
+  const say = (title, detail) => addToast({ id: `request-${task.id}`, title, detail, type: "info" });
+  if (!isRequest(now)) say(now.gone ? "This request was deleted" : "This is no longer a request", `“${now.title || task.title}”${written ? " · Your note was not sent." : ""}`);
+  else if (written && written !== (now.completion_note || "").trim()) say("Your note was not sent", `“${now.title}” was already done.`);
+  return true;
+}
+
 // CompletionFlow — completing a task that tells someone. The task is read
 // fresh at once (its revision, and whether the session to tell is loaded right
 // now), while a request already shows its note. When that session is saved,
 // the confirmation is the wake/hold answer itself: one line of decision.
-// A request that could not be completed stays as it was, note and all, says
-// so there and can be sent again; if it was closed meanwhile, a toast says it.
+//
+// A request is only ever completed at the revision on screen. If that could
+// not be sent, it stays with its note and is sent again at the same one; the
+// server refuses it when the request changed, and then it is shown as it is
+// now and Done is asked for again.
 export function CompletionFlow({ task, sessions, phone, inline, preset, onDone, onCancel }) {
-  const request = isRequest(task);
+  const [request] = useState(() => isRequest(task));
   const [fresh, setFresh] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [problem, setProblem] = useState(null); // { text, retry } | { text, description }
   const loading = useRef(null);
-  const here = useRef(true);
-  useEffect(() => () => { here.current = false; }, []);
+  const typed = useRef(preset || "");
+  const life = useRef({ here: true, sending: false, over: false }).current;
+  const leave = useRef(null);
+  leave.current = onCancel;
+
+  // The task now, { gone } once deleted, or null when it cannot be known.
+  const load = () => loadTask(task.id).then((rec) => rec || (tasksSlice(store.get()).details[task.id]?.gone ? { gone: true } : null));
   const read = () => {
-    if (!loading.current) {
-      loading.current = loadTask(task.id).then((rec) => {
-        if (rec) setFresh(rec); else loading.current = null;
-        return rec;
-      });
-    }
+    loading.current ||= load().then((rec) => {
+      if (rec) setFresh(rec); else loading.current = null;
+      return rec;
+    });
     return loading.current;
   };
   useEffect(() => { read(); }, []);
+  // A row that leaves its group (done or moved somewhere else) takes its note
+  // with it: the flow does not open again in the next one.
+  useEffect(() => () => {
+    life.here = false;
+    if (life.over) return;
+    leave.current?.();
+    if (request && !life.sending && typed.current.trim()) load().then((now) => now && closedMeanwhile(task, now, typed.current));
+  }, []);
 
   const recipient = recipientFor(fresh || task, sessions);
   const saved = needsDeliverChoice(recipient);
 
-  const stay = (reason, note) => {
-    if (!here.current) {
-      addToast({ title: `Could not complete “${task.title}”`, detail: reason, type: "error" });
+  const end = (how) => { life.over = true; how?.(); };
+  const stay = (next) => {
+    life.sending = false;
+    setProblem(next);
+    setBusy(false);
+  };
+  const changed = (now) => {
+    if (!life.here) {
+      addToast({ id: `request-${task.id}`, title: "This request changed", detail: `“${now.title}” was not completed.`, type: "info" });
       return;
     }
-    // Read again before the next try: the task may have moved on.
-    loading.current = null;
-    setError(`Couldn't complete this request. ${reason || (note.trim() ? "Your note is still here." : "")}`.trim());
-    setBusy(false);
+    loading.current = Promise.resolve(now);
+    setFresh(now);
+    stay({
+      text: "This request changed. Press Done again.",
+      description: (now.description || "") !== ((fresh || task).description || "") ? now.description : "",
+    });
+  };
+  const notSent = (error, note) => {
+    // What the server refused has its reason; a failed send only a retry.
+    const reason = error?.status >= 400 && error.status < 500 && error.status !== 409 ? errorText(error) : "";
+    if (!life.here) {
+      addToast({ id: `request-${task.id}`, title: `Could not ${error && !error.status ? "confirm" : "complete"} “${task.title}”`, detail: reason || "Check it in Tasks.", type: "error" });
+      return;
+    }
+    stay({ text: `Couldn't complete this request. ${reason || (note.trim() ? "Your note is still here." : "")}`.trim(), retry: true });
   };
 
   const finish = async (note, choice) => {
+    if (life.sending) return;
+    life.sending = true;
     setBusy(true);
-    setError("");
+    setProblem(null);
     const rec = await read();
-    if (!rec && request && !tasksSlice(store.get()).details[task.id]?.gone) {
-      stay("", note);
-      return;
-    }
-    if (!rec) {
+    if (request) {
+      if (!rec) { notSent(null, note); return; }
+      if (closedMeanwhile(task, rec, note)) { end(onDone); return; }
+      // Read only after Done was pressed: what was on screen was the row.
+      if (!fresh && (rec.title !== task.title || (rec.description || "") !== (task.description || ""))) { changed(rec); return; }
+    } else if (!rec || rec.gone) {
       addToast({ title: "Could not complete the task", detail: "It is no longer available.", type: "error" });
-      onCancel?.();
+      end(onCancel);
       return;
     }
     // Answered before the fresh read said the session is saved: never pick
     // for the owner. Stay, now showing the two answers.
     if (choice == null && needsDeliverChoice(recipientFor(rec, sessions))) {
-      setBusy(false);
+      stay(null);
       return;
     }
     try {
       await patchTask(rec.id, completePatch(rec, { note, choice }));
-      onDone?.();
     } catch (error) {
-      if (request) {
-        // What the server refused has its reason; a failed send only a retry.
-        stay(error?.status >= 400 && error.status < 500 && error.status !== 409 ? errorText(error) : "", note);
-        return;
-      }
-      failed("Could not complete the task", error);
-      onCancel?.();
+      // It may have been completed all the same, with only the answer lost.
+      const now = await load();
+      if (!request) {
+        if (now?.status !== "done") failed("Could not complete the task", error);
+        end(onCancel);
+      } else if (now && closedMeanwhile(task, now, note)) end(onDone);
+      else if (now && error?.status === 409) changed(now);
+      else notSent(error, note);
+      return;
     }
+    end(onDone);
   };
 
   if (request) {
@@ -291,8 +343,9 @@ export function CompletionFlow({ task, sessions, phone, inline, preset, onDone, 
         phone={phone}
         preset={preset}
         busy={busy}
-        error={error}
-        onCancel={onCancel}
+        problem={problem}
+        onNote={(text) => { typed.current = text; }}
+        onCancel={() => end(onCancel)}
         onDone={finish}
       />
     );
@@ -307,7 +360,7 @@ export function CompletionFlow({ task, sessions, phone, inline, preset, onDone, 
         phone={phone}
         busy={busy}
         onChoose={(choice) => finish("", choice)}
-        onCancel={onCancel}
+        onCancel={() => end(onCancel)}
       />
     );
   }

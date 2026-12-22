@@ -177,7 +177,7 @@
 /* Typed in (hooks/useKeyboardBox.js): the sheet stands on the keyboard. */
 .msheet-scrim[data-keyboard] { top: var(--kb-top); bottom: auto; height: var(--kb-height); }
 .msheet-scrim[data-keyboard] .msheet-body { padding-bottom: 12px; }
-.msheet-scrim[data-keyboard] .msheet-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.msheet-scrim[data-keyboard] .msheet-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .msheet-scrim,

@@ -21,11 +21,12 @@
   padding: 0 2px;
 }
 
-/* On the phone's sheets, and anywhere that stands on the keyboard: the foot
-   stays in sight and the question scrolls under it. The field is brought into
-   view clear of it. A host on another surface says which (--ask-foot). */
+/* In the phone's sheets and For you the foot stays in sight and the question
+   scrolls under it; the field is brought into view clear of it. Never tied to
+   [data-keyboard]: Android's keyboard shrinks the page and does not set it. A
+   host on another surface says which (--ask-foot). */
 .msheet .zl-pin-sheet .ask-user-prompt-foot,
-[data-keyboard] .ask-user-prompt-foot {
+.fy-phone .ask-user-prompt-foot {
   position: sticky;
   bottom: 0;
   z-index: 1;
@@ -34,7 +35,7 @@
   background: var(--ask-foot, var(--zl-sheet));
 }
 .msheet .zl-pin-sheet .ask-user-prompt-foot::before,
-[data-keyboard] .ask-user-prompt-foot::before {
+.fy-phone .ask-user-prompt-foot::before {
   content: "";
   position: absolute;
   inset: auto 0 100%;
@@ -44,9 +45,9 @@
   mask-image: linear-gradient(to top, #000, transparent);
   pointer-events: none;
 }
-[data-keyboard] .ask-free .field-input { scroll-margin-block: 24px 106px; }
+.msheet .zl-pin-sheet .ask-free .field-input,
+.fy-phone .ask-free .field-input { scroll-margin-block: 24px 122px; }
 [data-keyboard] .ask-user-prompt-async { display: none; }
-[data-keyboard] .msheet-body:has(.ask-user-prompt) { padding-bottom: 0; }
 
 .ask-user-prompt-async {
   padding: 0 2px;

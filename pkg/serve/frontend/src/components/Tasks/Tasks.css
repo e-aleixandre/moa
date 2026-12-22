@@ -153,9 +153,15 @@ button.tk-group:hover { color: var(--zl-t2); }
 .tk-note.is-inline { padding: 0 12px 12px 42px; box-sizing: border-box; }
 .tk-note-field { padding: 10px 12px; border-radius: var(--zl-r-md); background: var(--zl-canvas); box-shadow: var(--zl-rim-2); }
 .tk-note-field:focus { box-shadow: 0 0 0 1.5px var(--zl-accent-line); }
-.tk-note-error { margin: 0; color: var(--zl-red); font-size: var(--zl-fs-body); line-height: 1.4; overflow-wrap: anywhere; }
+.tk-note-problem { color: var(--zl-red); font-size: var(--zl-fs-body); line-height: 1.4; overflow-wrap: anywhere; }
+.tk-note-problem.is-changed { color: var(--zl-yellow); }
+.tk-note-problem p { margin: 0; }
+.tk-note-problem .tk-note-now { max-height: 5.6em; margin-top: 4px; overflow-y: auto; color: var(--zl-t2); white-space: pre-line; }
 .tk-note-acts { display: flex; justify-content: flex-end; gap: 6px; }
 .tk-note.is-phone .zl-ask-btn { height: 44px; }
+/* In the phone's sheet the buttons stay over the keyboard whatever is said above. */
+.msheet-body > .tk-note > .tk-note-acts { position: sticky; bottom: 0; z-index: 1; margin-top: -6px; padding-top: 6px; background: var(--zl-sheet); box-shadow: 0 40px 0 var(--zl-sheet); }
+.msheet-body > .tk-note > .tk-note-field { scroll-margin-bottom: 72px; }
 
 .tk-choice { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .tk-choice.is-inline { padding: 0 12px 12px 42px; box-sizing: border-box; }

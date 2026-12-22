@@ -37,7 +37,7 @@ export function useKeyboardBox(ref, on = true) {
       frame = requestAnimationFrame(() => {
         // Only at the end of a text: earlier in a long one, its end would
         // take the line being edited out of sight.
-        if (!box.hasAttribute("data-keyboard") || target.selectionEnd < target.value?.length) return;
+        if (target.selectionEnd < target.value?.length) return;
         target.scrollIntoView?.({ block: "nearest" });
       });
     };

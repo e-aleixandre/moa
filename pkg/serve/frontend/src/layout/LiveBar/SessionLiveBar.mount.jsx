@@ -134,7 +134,7 @@ act(() => render(null, root));
 // the panel nor lose the note, and the composer's still folds it.
 {
   const phone = { phone: true }, typing = { phone: true, keyboard: true };
-  const request = { id: 9, title: "Send the photos", status: "pending", created_at: 1 };
+  const request = { id: 9, title: "Send the photos", status: "pending", place: "you", requester_session_id: "s1", created_at: 1 };
   const other = { ...request, id: 10, title: "Confirm the hours" };
   let answered;
   const fetched = globalThis.fetch;
@@ -201,10 +201,11 @@ act(() => render(null, root));
   const fetched = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const id = Number(/tasks\/(\d+)$/.exec(String(url))?.[1]);
+    if (id && offline) throw new TypeError("Failed to fetch");
     if (init?.method === "PATCH") {
       const status = await new Promise((answer) => patches.push({ id, body: JSON.parse(init.body), answer }));
       if (status !== 200) return new Response("boom", { status });
-    } else if (id && offline) throw new TypeError("Failed to fetch");
+    }
     const task = requests.find((r) => r.id === id);
     return new Response(JSON.stringify({ ...task, task, requests, checklist: [], scheduled: [] }), { status: 200 });
   };
@@ -227,18 +228,18 @@ act(() => render(null, root));
   await settle();
   advance(1000);
   expect(one("tk-note-field").value).toBe("One is missing");
-  expect(one("tk-note-error").getAttribute("role")).toBe("alert");
-  expect(one("tk-note-error").textContent).toContain("Your note is still here.");
-  // Still no connection: the task cannot even be read again.
+  expect(one("tk-note-problem").getAttribute("role")).toBe("alert");
+  expect(one("tk-note-problem").textContent).toContain("Your note is still here.");
+  // Still no connection.
   offline = true;
   await press();
   advance(1000);
   expect(patches).toHaveLength(1);
   expect(one("tk-note-field").value).toBe("One is missing");
-  expect(one("tk-note-error")).toBeTruthy();
+  expect(one("tk-note-problem")).toBeTruthy();
   offline = false;
   await press();
-  expect(one("tk-note-error")).toBeNull();
+  expect(one("tk-note-problem")).toBeNull();
   expect(patches[1].body).toMatchObject({ status: "done", completion_note: "One is missing" });
   patches[1].answer(200);
   await settle();
@@ -263,7 +264,7 @@ act(() => render(null, root));
     paint(phone);
     expect(one("msheet-title").textContent).toBe("Confirm the hours");
     expect(one("tk-note-field").value).toBe("Second note");
-    expect(one("tk-note-error")).toBeNull();
+    expect(one("tk-note-problem")).toBeNull();
     act(() => one("msheet-x").dispatch("click"));
     paint(phone);
     advance(1000);

@@ -12,6 +12,8 @@ import { AskUserPrompt } from "../../components/AskUserCard/AskUserPrompt.jsx";
 import { TasksGlyph } from "../../components/Tasks/TasksGlyph.jsx";
 import { openForYouCase } from "../../data/for-you.js";
 import { pinsSpoken, pinsTally, questionLine } from "../../data/session-pins.js";
+import { useStore } from "../../hooks/useStore.js";
+import { tasksSlice } from "../../data/tasks.js";
 import { usePresence } from "../../hooks/usePresence.js";
 import { MOTION } from "../../hooks/motion.js";
 import { FoldedRows, PinGroup, QuestionNeeds, QuestionRow, RequestNote, RequestRow, ScheduledRow } from "./PinRows.jsx";
@@ -245,6 +247,7 @@ export function LiveBar({
   // The sheet still shows its task while it leaves.
   const noteTask = useRef(null);
   if (completing) noteTask.current = completing;
+  const heldTitle = useStore((s) => tasksSlice(s).details[noteTask.current?.id]?.title);
   const answerSheet = useRef(null);
 
   const model = liveBarModel(session, list, nowMs, pins);
@@ -513,7 +516,7 @@ export function LiveBar({
         </AnswerSheet>
       )}
       {phone && (
-        <MobileSheet open={!!completing} onClose={() => closeNote(completing)} title={note?.title} aboveKeyboard>
+        <MobileSheet open={!!completing} onClose={() => closeNote(completing)} title={heldTitle || note?.title} aboveKeyboard>
           <RequestNote key={note?.id} task={note} phone onClose={() => closeNote(note)} />
         </MobileSheet>
       )}

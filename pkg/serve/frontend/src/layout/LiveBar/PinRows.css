@@ -50,7 +50,7 @@
 .zl-live-panel .ask-user-prompt-foot { position: sticky; bottom: -4px; z-index: 1; padding: 8px 0; background: var(--zl-sheet); }
 .zl-pin-sheet { display: flex; flex-direction: column; gap: 8px; padding: 0 2px 8px; }
 /* The phone's sheet ends in the question's foot, which carries its margin. */
-.msheet-body:has(> .zl-pin-sheet) { padding-bottom: 0; }
+.msheet .msheet-body:has(> .zl-pin-sheet), .msheet-scrim[data-keyboard] .msheet-body:has(> .zl-pin-sheet) { padding-bottom: 0; }
 .msheet .zl-pin-sheet { padding-bottom: 0; }
 .msheet-scrim:not([data-keyboard]) .zl-pin-sheet .ask-user-prompt-foot { padding-bottom: calc(28px + var(--shell-bottom)); }
 
