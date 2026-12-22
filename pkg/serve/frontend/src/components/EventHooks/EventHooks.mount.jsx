@@ -23,6 +23,7 @@ const requests = [];
 let revision = 0;
 let refuse = null;
 let refuseEvent = null;
+let loseAnswer = false; // the next hook change is saved, but its answer never arrives
 const answer = (status, body) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
 globalThis.fetch = async (path, { method, body } = {}) => {
   const data = body ? JSON.parse(body) : undefined;
@@ -44,6 +45,7 @@ globalThis.fetch = async (path, { method, body } = {}) => {
     if (seen !== hook.revision) return answer(409, "this hook changed somewhere else; check it and try again");
     Object.assign(hook, patch, { problem: patch.target ? undefined : hook.problem, revision: `r${++revision}` });
   }
+  if (loseAnswer && method === "PATCH") { loseAnswer = false; throw new TypeError("Failed to fetch"); }
   if (method === "PATCH" && !name) server.public_url = data.public_url;
   if (method === "DELETE") server.hooks = server.hooks.filter((h) => h !== hook);
   return answer(200, structuredClone(server));
@@ -228,6 +230,27 @@ expect(requests.slice(posts).some((r) => r.path.endsWith("/route"))).toBe(false)
   await click("Retry");
   expect(writes()).toEqual(["PATCH /api/event-hooks/orders", "POST /api/events/ev_1/route"]);
   expect(server.hooks[0].target.id).toBe("own_1");
+
+  // Saved, then moved to another owner before Retry: that choice stands.
+  refuseEvent = [500, "disk full"];
+  await choose();
+  Object.assign(server.hooks[0], { target: { kind: "owner", id: "own_2", name: "Bookshop" }, revision: "moved" });
+  setState({ eventHooks: { ...store.get().eventHooks, hooks: structuredClone(server.hooks) } });
+  await settle();
+  posts = requests.length;
+  await click("Retry");
+  expect(writes()).toEqual(["POST /api/events/ev_1/route"]);
+  expect(requests.findLast((r) => r.path.endsWith("/route")).data).toEqual({ owner_id: "own_1" });
+  expect(server.hooks[0].target.id).toBe("own_2");
+
+  // Saved, but the answer was lost: Retry sees it is done and only sends the event.
+  loseAnswer = true;
+  await choose();
+  expect(writes()).toEqual(["PATCH /api/event-hooks/orders"]);
+  expect(server.hooks[0].target.id).toBe("own_1");
+  posts = requests.length;
+  await click("Retry");
+  expect(writes()).toEqual(["POST /api/events/ev_1/route"]);
 }
 
 // ── Deleting asks first and goes back to the list ──
