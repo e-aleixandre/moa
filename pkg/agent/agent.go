@@ -279,6 +279,19 @@ func (q *steerQueue) clearAuthored() []core.SteerItem {
 	return removed
 }
 
+// remove drops the item with this ID and reports whether it was there.
+func (q *steerQueue) remove(id string) (core.SteerItem, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for i, it := range q.items {
+		if it.ID == id {
+			q.items = append(q.items[:i:i], q.items[i+1:]...)
+			return it, true
+		}
+	}
+	return core.SteerItem{}, false
+}
+
 // len returns the number of queued items (steers and barriers).
 func (q *steerQueue) len() int {
 	q.mu.Lock()
@@ -2144,6 +2157,14 @@ func (a *Agent) RecallSteers() []core.SteerItem {
 	a.steerMu.Lock()
 	defer a.steerMu.Unlock()
 	return a.steers.clearAuthored()
+}
+
+// WithdrawSteer drops one queued item that has lost its purpose, and reports
+// whether it was still queued. Same locking as CancelSteer.
+func (a *Agent) WithdrawSteer(id string) (core.SteerItem, bool) {
+	a.steerMu.Lock()
+	defer a.steerMu.Unlock()
+	return a.steers.remove(id)
 }
 
 // DrainSteers removes and returns all steer messages still queued for

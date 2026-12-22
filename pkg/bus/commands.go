@@ -206,6 +206,13 @@ type CancelSteer struct {
 	RecallID        string // echoed on SteersCanceled
 }
 
+// WithdrawSteer drops one queued message, by ID, that has lost its purpose.
+// Nothing happens if the run already took it.
+type WithdrawSteer struct {
+	SessionID string
+	SteerID   string
+}
+
 // RedirectQueue marks every queued instruction of the session Redirect, so the
 // run reads the queue before its next tool starts (see Agent.RedirectQueued).
 // Redirected reports the IDs it marked; empty when nothing was left to mark.

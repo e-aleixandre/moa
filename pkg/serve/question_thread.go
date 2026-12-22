@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/askuser"
+	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 )
@@ -49,6 +50,37 @@ func renderQuestionMessage(q tasks.Question, body string) (title, text string) {
 	}
 	fmt.Fprintf(&b, "Message: %s\n</question_message>", xmlText(body))
 	return "About your question", b.String()
+}
+
+// unqueueMessages takes back what the user asked about a question that just
+// closed unanswered from the queue of a working session, so the model does not
+// spend a turn on it. Under the session's lock, the one its delivery holds: a
+// message is either cancelled before it is queued, or found here. One the run
+// already took is read, and says it answers nothing.
+func (q *questionService) unqueueMessages(ctx context.Context, sessionID, id string) {
+	sess, live := q.m.Get(sessionID)
+	if !live {
+		return
+	}
+	steers, _ := bus.QueryTyped[bus.GetPendingSteers, []core.SteerItem](sess.runtime.Bus, bus.GetPendingSteers{})
+	if len(steers) == 0 {
+		return
+	}
+	thread, err := q.repo.QuestionThread(ctx, id)
+	if err != nil {
+		slog.Warn("questions: reading a closed question's messages failed", "session", sessionID, "question", id, "error", err)
+		return
+	}
+	for _, msg := range thread {
+		for _, steer := range steers {
+			if msg.NoticeID == "" || steer.Custom["id"] != msg.NoticeID {
+				continue
+			}
+			if err := sess.runtime.Bus.Execute(bus.WithdrawSteer{SessionID: sessionID, SteerID: steer.ID}); err != nil {
+				slog.Warn("questions: taking back a queued message failed", "session", sessionID, "error", err)
+			}
+		}
+	}
 }
 
 // questionMessageCustom is the message's metadata: a task notice (so any

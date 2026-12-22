@@ -169,6 +169,19 @@ func registerCancelSteerHandler(sctx *SessionContext) {
 		}
 		return nil
 	})
+	b.OnCommand(func(cmd WithdrawSteer) error {
+		agent, ok := sctx.Agent.(interface {
+			WithdrawSteer(id string) (core.SteerItem, bool)
+		})
+		if !ok {
+			return nil
+		}
+		if item, ok := agent.WithdrawSteer(cmd.SteerID); ok {
+			dropped := []core.SteerItem{item}
+			sctx.Bus.Publish(SteersCanceled{SessionID: sctx.SessionID, AttachmentIDs: steerAttachmentIDs(dropped), SteerIDs: visibleSteerIDs(dropped)})
+		}
+		return nil
+	})
 	b.OnCommand(func(cmd CancelSteer) error {
 		// A recall hands back what was written; incoming items (events, task
 		// notices, reports) stay queued for the run, untouched.

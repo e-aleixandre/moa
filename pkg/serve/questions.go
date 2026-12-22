@@ -160,6 +160,7 @@ func (q *questionService) close(ctx context.Context, sessionID, id string, to ta
 	if changed {
 		q.m.withdrawQuestionCall(question)
 		q.retire(sessionID, id)
+		q.unqueueMessages(ctx, sessionID, id)
 	}
 	return question, nil
 }
