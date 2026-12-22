@@ -63,7 +63,7 @@ export function CaseThread({ messages, pending = false, blocked = false, full = 
             ? <div key={m.id} class="dc-msg is-you"><p>{keepUnits(m.text)}</p></div>
             : (
               <div key={m.id} class="dc-msg is-agent">
-                {owner && <OwnerAvatarFor owner={owner} size={24} />}
+                {owner && <OwnerAvatarFor owner={owner} state="idle" size={24} />}
                 <p>{keepUnits(m.text)}</p>
               </div>
             )
@@ -71,7 +71,7 @@ export function CaseThread({ messages, pending = false, blocked = false, full = 
         {sending && <div class="dc-msg is-you is-sending"><p>{sending}</p></div>}
         {waiting && (
           <div class="dc-msg is-agent is-waiting" role="status">
-            {owner && <OwnerAvatarFor owner={owner} state="working" size={24} />}
+            {owner && <OwnerAvatarFor owner={owner} state={blocked && !sending ? "asks" : "working"} size={24} />}
             <p>{sending ? "Sending…"
               : blocked ? `${project || "The session"} needs your OK on something else first. Find it in For you.`
                 : "Looking into it. You can leave, the answer will be here."}</p>

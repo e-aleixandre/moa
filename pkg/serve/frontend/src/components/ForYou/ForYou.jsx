@@ -5,6 +5,7 @@ import { useStore } from "../../hooks/useStore.js";
 import { forYouSlice, forgetForYouItem, forYouCaseId, isStopped, isWorking, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, openForYouCase, orderWaiting } from "../../data/for-you.js";
 import { forYouScopeIds } from "../../data/for-you-session.js";
 import { ownersSlice } from "../../data/owners.js";
+import { ownerRows, ownerState } from "../../data/owners-model.js";
 import { rosterSessions } from "../../data/roster.js";
 import { navigate } from "../../data/router.js";
 import { renderMarkdown } from "../../data/util/markdown.js";
@@ -65,31 +66,37 @@ function ClosedTitle({ item }) {
 
 // joinItems puts each item next to who asked it: the session's title and the
 // project owner it reports to, from the roster and the owners list.
+export function joinItems(items, sessions, list) {
+  // The rows the sidebar draws, so an owner has one face in both.
+  const owners = ownerRows(list, sessions);
+  const ownerBySession = new Map(owners.filter((o) => o.session_id).map((o) => [o.session_id, o]));
+  const ownerById = new Map(owners.map((o) => [o.id, o]));
+  return orderWaiting(items).map((item) => {
+    const sess = sessions[item.session_id];
+    // Its own conversation waits for the user, and that wins over anything
+    // else about it, whatever the owners list says yet.
+    const found = ownerBySession.get(item.session_id);
+    const ownConv = found ? { ...found, session_state: "permission" } : null;
+    const owner = ownConv || (sess?.ownerId ? ownerById.get(sess.ownerId) : null) || null;
+    return {
+      item,
+      owner,
+      ownConversation: !!ownConv,
+      stopped: isStopped(item, sessions, owner),
+      working: isWorking(item, sessions, owner),
+      blocked: sess?.state === "permission",
+      session: ownConv ? ownConv.name : (sess?.title || "A session"),
+    };
+  });
+}
+
 function useRows(scope) {
   const all = useStore((s) => forYouSlice(s).items);
   const items = useMemo(() => (scope ? all.filter((it) => scope.has(it.session_id)) : all), [all, scope]);
   const loaded = useStore((s) => forYouSlice(s).loaded);
   const sessions = useStore((s) => rosterSessions(s.sessions));
-  const owners = useStore((s) => ownersSlice(s).list);
-  const rows = useMemo(() => {
-    const ownerBySession = new Map(owners.filter((o) => o.session_id).map((o) => [o.session_id, o]));
-    const ownerById = new Map(owners.map((o) => [o.id, o]));
-    const list = orderWaiting(items).map((item) => {
-      const sess = sessions[item.session_id];
-      const ownConv = ownerBySession.get(item.session_id) || null;
-      const owner = ownConv || (sess?.ownerId ? ownerById.get(sess.ownerId) : null) || null;
-      return {
-        item,
-        owner,
-        ownConversation: !!ownConv,
-        stopped: isStopped(item, sessions, owner),
-        working: isWorking(item, sessions, owner),
-        blocked: sess?.state === "permission",
-        session: ownConv ? ownConv.name : (sess?.title || "A session"),
-      };
-    });
-    return list;
-  }, [items, sessions, owners]);
+  const list = useStore((s) => ownersSlice(s).list);
+  const rows = useMemo(() => joinItems(items, sessions, list), [items, sessions, list]);
   return { rows, loaded };
 }
 
@@ -171,7 +178,7 @@ export function Row({ row, open, phone, current, onToggle, onOpenCase, onLeave }
   return (
     <li class={`fy-row${isCase ? " is-case" : ""}${open ? " is-open" : ""}${current ? " is-current" : ""}`} data-item={item.id} data-flip={item.id}>
       <button type="button" class="fy-row-head" aria-expanded={isCase ? undefined : open} aria-current={current ? "true" : undefined} onClick={isCase ? () => onOpenCase?.(row) : onToggle}>
-        <span class={`fy-ico is-${item.kind}`}>{owner ? <OwnerAvatarFor owner={owner} size={28} /> : <KindIcon item={item} />}</span>
+        <span class={`fy-ico is-${item.kind}`}>{owner ? <OwnerAvatarFor owner={owner} state={ownerState(owner)} size={28} /> : <KindIcon item={item} />}</span>
         <span class="fy-main">
           <span class={`fy-title${item.kind === "permission" && !open ? " is-line" : ""}`}>{open ? title(item) : <ClosedTitle item={item} />}</span>
           {!isCase && !open && item.questions?.[0]?.context && <span class="fy-ctx">{keepUnits(item.questions[0].context)}</span>}

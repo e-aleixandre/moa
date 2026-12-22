@@ -71,7 +71,7 @@ export function CaseStack({ store, waiting, children }) {
             <CaseReview cases={review} live={store.byId} actions={store.actions} waiting={waiting} phone onSettled={forgetForYouItem} onExit={edge.back} />
           ) : (
             <>
-              <CaseHead owner={known.owner} project={known.project} onBack={edge.back} backLabel="Back to For you" />
+              <CaseHead owner={known.owner} closed={!live} project={known.project} onBack={edge.back} backLabel="Back to For you" />
               <DecisionCase key={store.openId} data={live} initial={known} phone {...store.actions(known)} doneLabel="Back to For you" onDone={() => done(known.id)} />
             </>
           )}
@@ -95,7 +95,7 @@ export function CasePane({ store, shortcuts }) {
   return (
     <section class="fy-pane" aria-label={known.question}>
       <div class="fy-pane-case" key={store.openId}>
-        <CaseHead owner={known.owner} project={known.project} />
+        <CaseHead owner={known.owner} closed={!live} project={known.project} />
         <DecisionCase data={live} initial={known} shortcuts={shortcuts} {...store.actions(known)} onDone={() => { store.close(); forgetForYouItem(known.id); }} />
       </div>
     </section>

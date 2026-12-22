@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Check } from "lucide-preact";
+import { ownerState } from "../../data/owners-model.js";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
 import { BackIcon, Keycap } from "../Tasks/parts.jsx";
 import { MOTION, prefersReducedMotion } from "../../hooks/motion.js";
@@ -13,12 +14,12 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // CaseHead — the head of a case and of the review: whose it is, and the way
 // back. The project is the title, so nothing under it needs to repeat it.
-export function CaseHead({ owner, project, onBack, backLabel = "Back", children }) {
+export function CaseHead({ owner, closed = false, project, onBack, backLabel = "Back", children }) {
   return (
     <header class="dc-head">
       {onBack && <button type="button" class="zi-back" onClick={onBack} aria-label={backLabel}><BackIcon /></button>}
       <span class="dc-head-t" key={project}>
-        {owner && <OwnerAvatarFor owner={owner} size={22} />}
+        {owner && <OwnerAvatarFor owner={owner} state={closed ? "idle" : ownerState(owner)} size={22} />}
         <span>{project}</span>
       </span>
       {children}
