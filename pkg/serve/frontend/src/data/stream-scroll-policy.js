@@ -23,7 +23,9 @@ export function followsTail(following, previousScrollTop, scrollTop, scrollHeigh
 
 // pendingPromptKey identifies what the session is waiting on inline (ask_user,
 // secret request). A new key pins the stream to the tail once so the owner
-// lands on the prompt; after that they can scroll up freely.
+// lands on the prompt; after that they can scroll up freely. An asynchronous
+// question is not in the stream (the live bar holds it), so it moves nothing.
 export function pendingPromptKey(session) {
-  return [session?.pendingAsk?.id, session?.pendingSecrets?.[0]?.id].filter(Boolean).join("|");
+  const ask = session?.pendingAsk?.async ? null : session?.pendingAsk;
+  return [ask?.id, session?.pendingSecrets?.[0]?.id].filter(Boolean).join("|");
 }

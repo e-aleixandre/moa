@@ -121,7 +121,7 @@ test("one sidebar serves both densities: the phone chassis mounts it, not a copy
 test("grid panes share the status strip and put activity above the composer", () => {
   const paneGrid = readFileSync(new URL("../PaneGrid/PaneGrid.jsx", import.meta.url), "utf8");
   expect(paneGrid).toContain("<StatusStrip");
-  expect(paneGrid).toContain("<LiveBar");
+  expect(paneGrid).toContain("<SessionLiveBar");
   expect(paneGrid).not.toMatch(/<StatusStrip[\s\S]*\btask=/);
   expect(paneGrid).toContain("compact");
 });

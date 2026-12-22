@@ -7,8 +7,7 @@ import { AskUserPrompt, SecretActionPrompt } from "../../components/index.js";
 // and each keys its own card by request id so transcript updates never do.
 export function pendingPromptsTail(session) {
   // An asynchronous question does not stop the session, so it does not take
-  // the transcript either: it is the compact pin over the composer
-  // (AsyncAskPin). Only a blocking question asks inline.
+  // the transcript either: the live bar's tally holds it. Only a blocking question asks inline.
   const ask = !!session.pendingAsk && !session.pendingAsk.async;
   const secret = session.pendingSecrets?.length > 0;
   if (!ask && !secret) return null;

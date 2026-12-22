@@ -3,7 +3,7 @@ import { createPortal } from "preact/compat";
 import { ChatHead } from "../ChatHead/ChatHead.jsx";
 import { Stream } from "../Stream/Stream.jsx";
 import { pendingPromptsTail } from "../Stream/pending-prompts.jsx";
-import { LiveBar } from "../LiveBar/LiveBar.jsx";
+import { SessionLiveBar } from "../LiveBar/SessionLiveBar.jsx";
 import { SubagentView } from "../SubagentView/SubagentView.jsx";
 import { BashJobView } from "../BashJobView/BashJobView.jsx";
 import { Composer } from "../Composer/Composer.jsx";
@@ -39,10 +39,8 @@ import { Plus } from "lucide-preact";
 import { addToast } from "../../data/notifications.js";
 import { configureSession, openPersistedSubagent, openBashJob, rewindToMessage, setSessionFast, daybreakSelectorProps, stopRun } from "../../data/session-actions.js";
 import { toggleSessionPanel, sessionPanelView, openSessionPanel, taskPanelPage } from "../../data/session-panel.js";
-import { PinnedTaskLine } from "../../components/Tasks/PinnedTaskLine.jsx";
 import { MessageSearchBar } from "../../components/MessageSearch/MessageSearchBar.jsx";
 import { closeMessageSearch, openMessageSearch } from "../../data/message-search.js";
-import { AsyncAskPin } from "../../components/AskUserCard/AsyncAskPin.jsx";
 import { useOwnerStatusItem } from "../../components/Owners/OwnerChipEntry.jsx";
 import { useSessionTasksStatus } from "../../components/Tasks/useSessionTasksStatus.js";
 import { cacheAlertLabel } from "../../data/cache-usage.js";
@@ -347,15 +345,11 @@ export function ConversationScreen() {
                   takes it only when the foreground is silent, and its tally is
                   the door to the panel. The panel's open state persists per
                   session (session.dockOpen). flex:none, so it pushes the stream
-                  up instead of overlaying the composer. Above it, what the
-                  session asked of you, pinned so it does not sink. */}
-              <AsyncAskPin session={session} />
-              <PinnedTaskLine
-                sessionId={session.id}
-                onOpenTask={(id) => openSessionPanel(session.id, taskPanelPage(id))}
-              />
-              <LiveBar
+                  up instead of overlaying the composer. What the session asked
+                  of you and what is scheduled into it are in there too. */}
+              <SessionLiveBar
                 key={session.id}
+                onOpenTask={(id) => openSessionPanel(session.id, taskPanelPage(id))}
                 session={session}
                 agents={liveAgents}
                 open={!!session.dockOpen}

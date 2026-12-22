@@ -596,24 +596,6 @@ export function schedActions(t) {
 
 // ── One session ───────────────────────────────────────────────────────────
 
-// schedPin — the line over the composer: what is scheduled into this
-// session, what waits for your OK first, "+N" for the rest. Paused ones stay
-// in the list, off the line.
-export function schedPin(scheduled, now, tz) {
-  const rows = scheduledRows(scheduled).filter((t) => stateOf(t) === 'late' || (stateOf(t) !== 'paused' && t.next));
-  if (!rows.length) return null;
-  const t = rows[0];
-  const late = stateOf(t) === 'late';
-  return {
-    task: t,
-    more: rows.length - 1,
-    late,
-    key: late ? 'Waiting for you' : 'Scheduled',
-    when: late ? 'Run now?' : (t.next - now < 3 * 3600000 ? inWords(t.next, now) : whenShort(t.next, now, tz)),
-    byAgent: !!t.created_by_session_id,
-  };
-}
-
 // scheduleVerdict — the schedule half of a session's Tasks words.
 export function scheduleVerdict(scheduled, now, tz) {
   const rows = scheduledRows(scheduled);

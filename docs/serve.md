@@ -592,9 +592,14 @@ ordinary sessions. It posts a durable question, returns a `question_id` to the
 agent immediately, and leaves the conversation free to continue. The return
 value is an acknowledgement, **not your answer**.
 
-The question sits in a compact block above the composer, and in **[For
-you](#for-you)** even when its conversation is not open. **Answer** expands it
-in place on desktop and opens a bottom sheet on a phone. The agent can include
+The question sits in the live bar above the composer, and in **[For
+you](#for-you)** even when its conversation is not open. When it arrives, the
+bar shows its text once for a few seconds, without moving the conversation or
+the message box; tap the text to answer. After that the bar's button keeps an
+amber count, such as *1 question*. Tap the button to unfold **Asked of you**
+(questions, late runs and requests), **Scheduled**, and then the sessions,
+subagents and commands in the background. **Answer** expands the question in
+place on desktop, and opens a sheet on a phone or in a grid pane. The agent can include
 `context` explaining what is happening, why it asks and what each option
 changes; use **More** to read a long explanation. Questions can offer a single
 choice or multiple choices, with optional free text. Multiple picks arrive
@@ -1310,8 +1315,10 @@ Keyboard, in the view: `j`/`k` or `↓`/`↑` move between tasks, `c` creates on
 Inside a conversation, the session panel's **Tasks** row lists what that
 session asked you under **Requests**, separately from its own checklist and
 scheduled tasks, with **Add a task** to give it one.
-While the session has an open request for you, its first one is pinned above
-the message box with **Done**, and `+N` when there are more.
+The live bar above the message box counts the session's open requests and says
+how long is left until its next scheduled run. Unfold it to see both lists:
+each request has **Done**, and a run that is late and needs your OK is in amber
+with **Review**.
 
 In Tasks, when a gesture would tell a session that is saved rather than open, moa asks
 before sending anything: **Wake and notify** opens it now; **Notify when

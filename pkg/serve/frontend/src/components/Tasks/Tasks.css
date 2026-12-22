@@ -300,26 +300,6 @@ button.tk-group:hover { color: var(--zl-t2); }
 .tk-detail.is-phone .tk-foot .zl-ask-btn { height: 44px; padding: 0 16px; }
 .tk-detail.is-phone .tk-foot .tk-icon { width: 44px; height: 44px; }
 
-/* ── The line pinned in the dock: LiveBar's metrics ─────────────────────── */
-.tk-pin-host { margin-bottom: 6px; }
-.tk-pin { border-radius: var(--zl-r-md); background: var(--zl-sheet); box-shadow: var(--zl-rim-2); animation: tk-pin-in var(--motion-base) var(--motion-ease); }
-@keyframes tk-pin-in { from { opacity: 0; transform: translateY(var(--motion-rise)); } }
-.tk-pin.is-open { padding: 10px; }
-.tk-pin-bar { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 4px 0 10px; }
-.tk-pin.is-phone .tk-pin-bar { min-height: 44px; padding: 0 4px 0 12px; }
-.tk-pin-ico { flex: none; display: inline-flex; color: var(--zl-accent); }
-.tk-pin-ico svg { width: 15px; height: 15px; }
-.tk-pin-k { flex: none; color: var(--zl-t3); font-weight: 500; }
-.tk-pin-t { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--zl-t1); font-family: inherit; font-size: var(--zl-fs-body); font-weight: 500; letter-spacing: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.tk-pin-t:hover { text-decoration: underline; text-decoration-color: var(--zl-t4); text-underline-offset: 3px; }
-.tk-pin-more { flex: none; color: var(--zl-t4); }
-.tk-pin-done {
-  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--zl-r-sm);
-  background: var(--zl-control); box-shadow: var(--zl-rim); color: var(--zl-t1); font-family: inherit; font-size: var(--zl-fs-meta); font-weight: 500; cursor: pointer;
-}
-.tk-pin-done:hover { background: color-mix(in srgb, var(--zl-control) 70%, var(--zl-t4)); }
-.tk-pin.is-phone .tk-pin-done { height: 36px; padding: 0 12px; font-size: var(--zl-fs-body); }
-
 /* ── Session › Tasks page ─────────────────────────────────────────────── */
 .zl-panel-body.tk-panel-body { padding: 0 8px 16px; }
 .tk-panel-body .tk-list { padding: 0 0 16px; }
@@ -340,7 +320,7 @@ button.tk-group:hover { color: var(--zl-t2); }
 .tk-page { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: zl-push var(--motion-fast) var(--motion-ease); }
 
 @media (prefers-reduced-motion: reduce) {
-  .tk-pop, .tk-pin, .tk-page { animation: none; }
+  .tk-pop, .tk-page { animation: none; }
 }
 
 /* "Waits for" on the desktop opens in the detail's own flow, not over it:
@@ -461,16 +441,6 @@ button.tk-group:hover { color: var(--zl-t2); }
 .sch-page-fact { margin: 12px 2px 0; font-size: var(--zl-fs-meta); color: var(--zl-t3); }
 .sch-page-foot { margin-top: auto; padding: 16px 0 calc(16px + var(--shell-bottom, 0px)); }
 .sch-page-foot .zl-ask-btn { height: 48px; }
-
-/* ── Over the composer ─────────────────────────────────────────────────── */
-.sch-pin .tk-pin-k { color: var(--zl-t3); }
-.sch-pin-ico { flex: none; display: inline-flex; color: var(--zl-t3); }
-.sch-pin.is-attn { box-shadow: 0 0 0 1px color-mix(in srgb, var(--zl-yellow) 40%, transparent); }
-.sch-pin.is-attn .sch-pin-ico, .sch-pin.is-attn .tk-pin-k, .sch-pin.is-attn .sch-pin-when { color: var(--zl-yellow); }
-.sch-pin .tk-pin-t { font-weight: 400; }
-.sch-pin-by { flex: none; font-size: var(--zl-fs-meta); color: var(--zl-t4); }
-.sch-pin-when { flex: none; padding-right: 8px; color: var(--zl-t3); }
-.sch-pin .tk-pin-more { padding-right: 8px; }
 
 .sch-later.is-on { background: var(--zl-hi); color: var(--zl-t1); }
 .sch-later-pop {

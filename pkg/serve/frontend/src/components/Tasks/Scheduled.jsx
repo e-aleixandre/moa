@@ -748,24 +748,3 @@ export function ReroutePage({ taskId, onDone }) {
     </div>
   );
 }
-
-// ── Over the composer ────────────────────────────────────────────────────
-
-// SchedPinBar — what is scheduled into this session, in the line over the
-// composer: quieter than "For you" (nothing is asked of you), amber only when
-// a run waits for your OK.
-export function SchedPinBar({ pin, phone, onOpenTask }) {
-  const t = pin.task;
-  return (
-    <div class={`tk-pin sch-pin${phone ? " is-phone" : ""}${pin.late ? " is-attn" : ""}`} role="region" aria-label="Scheduled here">
-      <div class="tk-pin-bar">
-        <span class="sch-pin-ico">{isRepeat(t) ? <Repeat size={14} aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}</span>
-        <span class="tk-pin-k">{pin.key}</span>
-        <button type="button" class="tk-pin-t" onClick={() => onOpenTask?.(t.id)}>{t.title}</button>
-        {pin.byAgent && !phone && <span class="sch-pin-by">by the agent</span>}
-        <span class="tk-data sch-pin-when">{pin.when}</span>
-        {pin.more > 0 && <span class="tk-pin-more tk-data" aria-label={`${pin.more} more`}>+{pin.more}</span>}
-      </div>
-    </div>
-  );
-}

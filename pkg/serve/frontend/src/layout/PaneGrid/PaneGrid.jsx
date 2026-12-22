@@ -1,12 +1,11 @@
 import { useCallback, useMemo, useRef, useState, useEffect, useLayoutEffect } from "preact/hooks";
-import { AsyncAskPin } from "../../components/AskUserCard/AsyncAskPin.jsx";
 import { createPortal } from "preact/compat";
 import { MessageSquarePlus } from "lucide-preact";
 import { Pane } from "../Pane/Pane.jsx";
 import { Stream } from "../Stream/Stream.jsx";
 import { Composer } from "../Composer/Composer.jsx";
 import { StatusStrip } from "../StatusStrip/StatusStrip.jsx";
-import { LiveBar } from "../LiveBar/LiveBar.jsx";
+import { SessionLiveBar } from "../LiveBar/SessionLiveBar.jsx";
 import {
   McpBanner, PermissionPrompt, SecretActionPrompt, AskUserPrompt, ModelSelector, ArtifactsPaneButton,
 } from "../../components/index.js";
@@ -40,7 +39,7 @@ import { useTouchDrag, registerDropTarget } from "../../hooks/useTouchDrag.js";
 import { addToast } from "../../data/notifications.js";
 import { registerOverlay } from "../../data/overlays.js";
 import { setPopoverOpenFromClick } from "../../data/popover-click.js";
-import { openSessionPanel } from "../../data/session-panel.js";
+import { openSessionPanel, taskPanelPage } from "../../data/session-panel.js";
 import { positionModelPopover } from "./model-popover-position.js";
 import "./PaneGrid.css";
 
@@ -198,7 +197,7 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
     const t = e.target;
     if (t && t.closest && t.closest(
       'input, textarea, [contenteditable="true"], .ask-user-card, .zl-composer, .composer, '
-      + '.zl-status, .status-strip, .status-strip-anchor, '
+      + '.zl-live-panel, .zl-status, .status-strip, .status-strip-anchor, '
       + '.zl-pane-head, .p-tools, .head-popover, .status-strip-usage-popover, button, a, [role="menu"]'
     )) {
       focusTile(tileId, { focusInput: false });
@@ -344,14 +343,14 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
   const blocks = projectStream(streamView);
   const dotState = sessionDisplayDotState(session);
   const thinking = session.thinking === "none" ? "off" : (session.thinking || "off");
-  const blocking = (session.untrustedMcp || session.pendingPerm || session.pendingAsk || session.pendingSecrets?.length > 0) ? (
+  // An asynchronous question does not block: the live bar holds it.
+  const blockingAsk = !!session.pendingAsk && !session.pendingAsk.async;
+  const blocking = (session.untrustedMcp || session.pendingPerm || blockingAsk || session.pendingSecrets?.length > 0) ? (
     <>
       {session.untrustedMcp && <McpBanner key={session.id} sessionId={session.id} />}
       {session.pendingPerm && <PermissionPrompt key={session.id} session={session} />}
       {session.pendingSecrets?.length > 0 && <SecretActionPrompt key={session.id} session={session} />}
-      {session.pendingAsk && (session.pendingAsk.async
-        ? <AsyncAskPin key={session.id} session={session} />
-        : <AskUserPrompt key={session.id} session={session} />)}
+      {blockingAsk && <AskUserPrompt key={session.id} session={session} />}
     </>
   ) : null;
 
@@ -428,8 +427,14 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
         <Composer key={session.id} sessionId={session.id} session={session} compact onSecret={(aliases) => onSecret(session.id, aliases)} />
       )}
       dock={(
-        <LiveBar
+        <SessionLiveBar
           key={session.id}
+          // The grid has no dossier: a task opens in its conversation, as
+          // usage and MCP do from the status line below.
+          onOpenTask={(id) => {
+            navigate(null, { session: session.id });
+            openSessionPanel(session.id, taskPanelPage(id));
+          }}
           session={session}
           agents={liveAgents}
           dense

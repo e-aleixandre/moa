@@ -4,11 +4,12 @@
 import { test, expect } from 'bun:test';
 import {
   attentionCount, canReroute, confirmBody, createWhenInput, deliverySummary, isScheduled, lateBanner, lateRun, modelLabel,
-  previewResult, rebaseSchedDraft, runOpenSession, runRows, schedActions, schedDraft, schedEyebrow, schedPin, schedRight,
+  previewResult, rebaseSchedDraft, runOpenSession, runRows, schedActions, schedDraft, schedEyebrow, schedRight,
   scheduleBody, schedulePatch, scheduledRows, sendLaterBody, submitSendLater, targetFromDest, targetName, targetSessionId,
   waitingCount, whenLong, whenShort, ruleShort, ruleText, inWords, DEFAULT_DELIVERY, deviceZone,
 } from './schedule-model.js';
-import { groupTasks, pinnedLine, sessionRecords, sessionTasksStatus, sessionTasksVerdict } from './tasks-model.js';
+import { sessionPins } from './session-pins.js';
+import { groupTasks, sessionTasksStatus, sessionTasksVerdict } from './tasks-model.js';
 import { projectStream } from './stream-model.js';
 import { filterCommands } from './composer-suggest.js';
 
@@ -280,29 +281,26 @@ test('scheduledLateFailureControls', () => {
     .toBe('claude-sonnet-5-5 · medium · Skips if late');
 });
 
-// ── scheduledSessionStatusAndPinnedLine ──────────────────────────────────
+// ── scheduledSessionStatusAndLiveBar ──────────────────────────────────
 
-test('scheduledSessionStatusAndPinnedLine', () => {
+test('scheduledSessionStatusAndLiveBar', () => {
   // Only a self-made schedule: the status line still has a Tasks entry.
   const own = { requests: [], checklist: [], scheduled: [tmpl(1, { created_by_session_id: 'ci', next: at(30, 17) })] };
   expect(sessionTasksVerdict(own, NOW, TZ)).toBe('next 17:00');
   expect(sessionTasksStatus(own, NOW, TZ)).toEqual({ text: 'next 17:00', forYou: 0, pending: 0, short: 'next 17:00' });
-  expect(schedPin(own.scheduled, NOW, TZ)).toMatchObject({ task: { id: 1 }, more: 0, late: false, key: 'Scheduled', when: 'in 20 min', byAgent: true });
+  expect(sessionPins({ tasks: own }).upcoming.map((t) => t.id)).toEqual([1]);
 
-  // A late run and a request: the request keeps the pinned line; the late
-  // run is what the schedule pin shows first.
+  // A late run waits for the user apart from what is to come; a paused
+  // template is in Tasks, not in the bar.
   const mixed = {
     requests: [{ id: 5, title: 'Pick a name', status: 'pending', created_at: 1 }],
     checklist: [{ id: 6, title: 'a', status: 'done' }, { id: 7, title: 'b', status: 'pending' }, { id: 8, title: 'c', status: 'done' }],
     scheduled: [tmpl(2, { next: at(30, 17) }), weekly(3, { schedule_state: 'late', late_count: 1 }), weekly(4, { schedule_state: 'paused' })],
   };
-  expect(pinnedLine(sessionRecords(mixed, 'ci')).task.id).toBe(5);
-  const pin = schedPin(mixed.scheduled, NOW, TZ);
-  expect(pin.task.id).toBe(3);
-  expect(pin.late).toBe(true);
-  expect(pin.key).toBe('Waiting for you');
-  expect(pin.when).toBe('Run now?');
-  expect(pin.more).toBe(1);
+  const pins = sessionPins({ tasks: mixed, sessionId: 'ci' });
+  expect(pins.requests.map((t) => t.id)).toEqual([5]);
+  expect(pins.late.map((t) => t.id)).toEqual([3]);
+  expect(pins.upcoming.map((t) => t.id)).toEqual([2]);
   expect(sessionTasksVerdict(mixed, NOW, TZ)).toBe('1 request · 1 waiting · next 17:00 · 1 open');
   // Without schedules the words are unchanged.
   expect(sessionTasksVerdict({ requests: [], checklist: [{ id: 1, status: 'done' }] })).toBe('0 open');

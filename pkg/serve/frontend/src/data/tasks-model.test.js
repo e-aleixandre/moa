@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import {
   createBody, completeNotifies, completePatch, deleteNotifies, deletePath, deliverFields, editorActions, editorDraft, groupTasks, latestUndelivered,
-  movePatch, needsDeliverChoice, noticeLine, openRequestCount, pinnedLine, rebaseDraft, recipientFor, savePatch,
+  movePatch, needsDeliverChoice, noticeLine, openRequestCount, openSessionRequests, rebaseDraft, recipientFor, savePatch,
   sessionTasksVerdict, startNotifyGesture,
 } from "./tasks-model.js";
 
@@ -23,9 +23,9 @@ test("the foot counts only the requests agents made that are still open", () => 
   expect(openRequestCount(undefined)).toBe(0);
 });
 
-// ── The line pinned over the composer ───────────────────────────────────
+// ── What the session asked of you ───────────────────────────────────────
 
-test("the pinned line shows the first open request and +N for the rest", () => {
+test("a session's open requests, oldest first", () => {
   const data = {
     requests: [
       { id: 9, title: "second", status: "pending", created_at: 20 },
@@ -33,14 +33,10 @@ test("the pinned line shows the first open request and +N for the rest", () => {
       { id: 8, title: "gone", status: "done", created_at: 5 },
       { id: 6, title: "third", status: "in_progress", created_at: 30 },
     ],
-    checklist: [],
+    checklist: [{ id: 2, status: "pending" }],
   };
-  const pin = pinnedLine(data);
-  expect(pin.task.title).toBe("first");
-  expect(pin.more).toBe(2);
-  expect(pinnedLine({ requests: [{ id: 1, title: "only", status: "pending" }] }).more).toBe(0);
-  expect(pinnedLine({ requests: [{ id: 1, status: "done" }], checklist: [{ id: 2, status: "pending" }] })).toBeNull();
-  expect(pinnedLine(null)).toBeNull();
+  expect(openSessionRequests(data).map((t) => t.title)).toEqual(["first", "second", "third"]);
+  expect(openSessionRequests(null)).toEqual([]);
 });
 
 test("the session's Tasks row says requests and checklist progress once", () => {

@@ -16,7 +16,8 @@ beforeEach(() => {
   runtime.useEffect = () => {};
 });
 
-const { PinnedTaskLine } = await import("./PinnedTaskLine.jsx");
+const { RequestRow } = await import("../../layout/LiveBar/PinRows.jsx");
+const { sessionPins } = await import("../../data/session-pins.js");
 const { TaskDetail } = await import("./TaskDetail.jsx");
 const { TaskRow } = await import("./parts.jsx");
 const { ThreadComposer } = await import("./Thread.jsx");
@@ -66,11 +67,12 @@ const PROJECTION = {
 
 // ── R6 ────────────────────────────────────────────────────────────────────
 
-test("R6: the real session projection makes the pinned line offer Answer, not Done", async () => {
+test("R6: the real session projection makes the live panel offer Answer, not Done", async () => {
   globalThis.fetch = async () => new Response(JSON.stringify(PROJECTION), { status: 200 });
   setState({ tasks: { ...TASKS_INITIAL } });
   await tasksData.loadSessionTasks("s-moa");
-  const tree = expand(PinnedTaskLine({ sessionId: "s-moa", onOpenTask() {} }));
+  const pins = sessionPins({ tasks: store.get().tasks.bySession["s-moa"], sessionId: "s-moa" });
+  const tree = expand(RequestRow({ task: pins.requests[0], onOpenTask() {} }));
   expect(labels(tree)).toContain("Answer");
   expect(labels(tree)).not.toContain("Done");
 });

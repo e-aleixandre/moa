@@ -53,8 +53,13 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 0 4px 0 8px;
+  padding: 0 4px 0 11px;
 }
+/* One 14px box for whatever marks the sentence (the dot, the dash, a
+   question's icon), so the words start at the same place in every state and
+   line up with the panel's rows above. */
+.zl-live-slot .zl-live-now > .zl-live-dot { margin-inline: 3.5px; }
+.zl-live-slot .zl-live-ended-mark { margin-inline: 1px; }
 
 /* The sentence: dot, words, counter. Words in Outfit 14/500 t3 (the same
    voice as the status line), the counter in mono t4. */
@@ -131,6 +136,9 @@
      `fit-content` makes the pseudo-element as wide as its own text, so the
      sweep happens over the glyphs and nowhere else. */
   width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background-image: linear-gradient(
     90deg,
     transparent 0%,
@@ -258,6 +266,8 @@
 .zl-live-ended-summary {
   min-width: 0;
   overflow: hidden;
+  position: relative;
+  top: 0.5px; /* 12px beside 14px, centred: down to its baseline */
   color: var(--zl-t4);
   font-size: var(--zl-fs-meta);
   text-overflow: ellipsis;
@@ -313,7 +323,7 @@
   .zl-live-tally:hover { background: var(--zl-raised); color: var(--zl-t1); }
   .zl-live-tally.is-waiting:hover {
     color: var(--zl-yellow);
-    background: color-mix(in srgb, var(--zl-yellow) 20%, var(--zl-control));
+    background: color-mix(in srgb, var(--zl-yellow) 15%, transparent);
   }
 }
 .zl-live-tally:focus-visible {
@@ -326,8 +336,78 @@
    session is not moving. */
 .zl-live-tally.is-waiting {
   color: var(--zl-yellow);
-  background: color-mix(in srgb, var(--zl-yellow) 14%, var(--zl-control));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zl-yellow) 40%, transparent);
+  background: color-mix(in srgb, var(--zl-yellow) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zl-yellow) 28%, transparent);
+}
+
+/* What the conversation holds for the user, counted in the same chip: amber
+   for what waits on him, quiet for a request and for the time to the next
+   run. The background count stays last, beside the chevron, where it was. */
+.zl-live-seg { display: inline-flex; align-items: center; gap: 4px; color: var(--zl-t2); }
+.zl-live-seg svg { flex: none; width: 14px; height: 14px; }
+.zl-live-seg.is-wait { color: var(--zl-yellow); }
+.zl-live-seg.is-wait .zl-data,
+.zl-live-seg.is-wait .zl-live-word { font-weight: 500; }
+.zl-live-seg.is-next { color: var(--zl-t3); }
+.zl-live-seg.is-next svg { width: 13px; height: 13px; }
+.zl-live-word { font-size: var(--zl-fs-meta); font-weight: 500; white-space: nowrap; }
+.zl-live-seg + .zl-live-seg, .zl-live-seg + .zl-live-n { margin-left: 6px; }
+/* One face for the chip: words and figures sit side by side in it. */
+.has-pins .zl-live-tally .zl-data { font-family: inherit; font-weight: 500; }
+.has-pins .zl-live-n { display: inline-flex; align-items: center; gap: 4px; }
+.has-pins .zl-live-n svg { flex: none; width: 12px; height: 12px; }
+.has-pins .zl-live-n.is-quiet { color: var(--zl-t3); }
+/* Words where they fit, the mark and the number where they do not. */
+.zl-live-word.is-extra { display: none; }
+@container (min-width: 560px) {
+  .zl-live-word.is-extra { display: inline; }
+  .zl-live-seg.is-next .zl-live-until { display: none; }
+}
+@container (min-width: 340px) {
+  .is-roomy .zl-live-word.is-extra { display: inline; }
+  .is-roomy .zl-live-seg.is-next .zl-live-until { display: none; }
+}
+@container (max-width: 460px) {
+  /* The words of the background are one tap away, in the panel. */
+  .has-pins .zl-live-ended-summary { display: none; }
+  .has-pins:not(.is-ended) .zl-live-seg.is-wait .zl-live-word { display: none; }
+  .is-crowded .zl-live-stop-t, .is-announcing .zl-live-stop-t { display: none; }
+  /* While the question speaks, the chip keeps only its count and its door. */
+  .is-announcing .zl-live-seg:not(.is-wait),
+  .is-announcing .zl-live-word,
+  .is-announcing .zl-live-n { display: none; }
+}
+@container (max-width: 330px) {
+  .zl-live-seg.is-wait .zl-live-word { display: none; }
+}
+
+/* The notice: a question that just arrived, said once in the sentence's own
+   place. It lies over the sentence, so nothing changes size; on the phone the
+   row is tall enough for two lines. Leaving, it moves toward its count. */
+.zl-live-slot { position: relative; flex: 1; min-width: 0; display: flex; align-self: stretch; align-items: center; }
+.zl-live-now, .zl-live-slot > .zl-live-now { transition: opacity var(--motion-fast) var(--motion-ease); }
+.zl-live-slot.is-noticing > .zl-live-now { opacity: 0; }
+.zl-live-notice {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0; border: 0; border-radius: var(--zl-r-sm); background: none;
+  color: var(--zl-t1); font-family: inherit; font-size: var(--zl-fs-body); font-weight: 500; letter-spacing: inherit; text-align: left;
+  cursor: pointer;
+  animation: zl-notice-in var(--motion-base) var(--motion-ease);
+}
+.zl-live-notice svg { flex: none; width: 14px; height: 14px; color: var(--zl-yellow); }
+.zl-live-notice.is-leaving { pointer-events: none; animation: zl-notice-out var(--motion-exit-base) var(--motion-ease-exit) forwards; }
+.zl-live-notice:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
+/* The clamp is on the span: WebKit ignores -webkit-line-clamp on a button. */
+.zl-live-notice-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; line-height: 1.3; overflow-wrap: anywhere; }
+.zl-phone .zl-live-notice-t,
+.mconv .zl-live-notice-t { -webkit-line-clamp: 2; font-size: 13px; }
+@keyframes zl-notice-in { from { opacity: 0; transform: translateY(var(--motion-rise)); } }
+@keyframes zl-notice-out { to { opacity: 0; transform: translateX(var(--motion-push)); } }
+.zl-live-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .zl-live-notice, .zl-live-notice.is-leaving { animation: none; }
+  .zl-live-now { transition: none; }
 }
 
 /* Stop: the subagent head's control (WorkChrome `.wk-stop`), drawn in the
@@ -399,10 +479,11 @@
 .zl-live-panel.has-overflow::after {
   content: "";
   position: sticky;
+  z-index: 1;
   display: block;
-  bottom: 0;
-  height: 14px;
-  margin: -14px -4px 0;
+  bottom: -4px;
+  height: 28px;
+  margin: -28px -4px -4px;
   pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--zl-sheet));
 }
@@ -493,7 +574,7 @@ div.zl-live-row { cursor: default; }
   height: 44px;
   background: transparent;
   box-shadow: none;
-  padding: 0 3px;
+  padding: 0 8px;
 }
 /* Phone: 44 in BOTH axes. Measured: with only a count and a chevron the chip
    came out 36px wide, which is a target on paper and a miss under a thumb. */
@@ -546,8 +627,8 @@ div.zl-live-row { cursor: default; }
 .mconv .zl-live-tally.is-waiting { background: transparent; box-shadow: none; }
 .zl-phone .zl-live-tally.is-waiting::before,
 .mconv .zl-live-tally.is-waiting::before {
-  background: color-mix(in srgb, var(--zl-yellow) 14%, var(--zl-control));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zl-yellow) 40%, transparent);
+  background: color-mix(in srgb, var(--zl-yellow) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zl-yellow) 28%, transparent);
 }
 .zl-phone .zl-live-row,
 .mconv .zl-live-row { min-height: 44px; }
@@ -556,13 +637,29 @@ div.zl-live-row { cursor: default; }
 
 /* Dense (pane): 32px row, the panel's rows too, three of them before it
    scrolls. */
-.zl-live.is-dense .zl-live-bar { min-height: 32px; padding-left: 6px; gap: 6px; }
+.zl-live.is-dense .zl-live-bar { min-height: 32px; gap: 6px; }
 .zl-live.is-dense .zl-live-now { font-size: var(--zl-fs-body); }
 .zl-live.is-dense .zl-live-tally { height: 26px; }
 .zl-live.is-dense .zl-live-stop { height: 26px; }
 .zl-live.is-dense .zl-live-row { min-height: 32px; }
 .zl-live.is-dense .zl-live-row-d { display: none; }
 .zl-live.is-dense .zl-live-panel { max-height: 160px; }
+
+/* With something held for the user the panel is taller: his part goes first
+   and the sessions under it must still be in sight. */
+.zl-live.has-pins .zl-live-panel { max-height: min(42vh, 320px); }
+.mconv .zl-live.has-pins .zl-live-panel { max-height: min(46dvh, 380px); }
+.zl-live.is-dense.has-pins .zl-live-panel { max-height: min(30vh, 240px); }
+/* Answering in place (desktop): the card gets the room, and scrolls past it. */
+.zl-live.has-pins .zl-live-panel.is-answering { max-height: min(56vh, 520px); }
+
+/* A pane is short: an open panel gives way (it scrolls) before the composer
+   and the status line leave the pane. */
+.zl-dock.is-pane { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.zl-dock.is-pane > * { flex: none; }
+.zl-dock.is-pane > .zl-live { flex: 0 1 auto; min-height: 32px; display: flex; flex-direction: column; }
+.zl-dock.is-pane > .zl-live > * { flex: none; }
+.zl-dock.is-pane > .zl-live > .zl-live-panel { flex: 0 1 auto; min-height: 0; }
 
 /* Degradation by the zone's own width: the counter goes. The verb is the
    last thing, and it only truncates. */

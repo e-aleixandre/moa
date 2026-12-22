@@ -1,11 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { Lock, Square } from "lucide-preact";
+import { AlertTriangle, Clock3, LoaderCircle, Lock, MessageCircleQuestionMark, Square } from "lucide-preact";
 import { activityPhase, activityText, backgroundSummarizing, formatElapsed } from "../../data/util/activity.js";
 import { StateDot } from "../../primitives/StateDot/StateDot.jsx";
 import { PendingReports } from "../../components/Owners/PendingReports.jsx";
 import { LiveSentence } from "./LiveSentence.jsx";
 import { waitsOnYou } from "../../data/owners-model.js";
 import { ProviderWaitInfo } from './ProviderWaitInfo.jsx';
+import { MobileSheet } from "../mobile/MobileSheet/MobileSheet.jsx";
+import { Sheet } from "../../components/Sheet/Sheet.jsx";
+import { AskUserPrompt } from "../../components/AskUserCard/AskUserPrompt.jsx";
+import { TasksGlyph } from "../../components/Tasks/TasksGlyph.jsx";
+import { openForYouCase } from "../../data/for-you.js";
+import { pinsSpoken, pinsTally, questionLine } from "../../data/session-pins.js";
+import { usePresence } from "../../hooks/usePresence.js";
+import { MOTION } from "../../hooks/motion.js";
+import { FoldedRows, PinGroup, QuestionNeeds, QuestionRow, RequestRow, ScheduledRow } from "./PinRows.jsx";
+import { useQuestionNotice } from "./useQuestionNotice.js";
 import "./LiveBar.css";
 
 // LiveBar — ONE bar of live work above the composer. Markup and CSS are the
@@ -48,6 +58,16 @@ import "./LiveBar.css";
 // absent in repose (returns null); and while the run is parked on you it goes
 // amber WITHOUT motion — animating something that is not moving would lie.
 //
+// WHAT THE CONVERSATION HOLDS FOR THE USER lives here too (`pins`,
+// data/session-pins.js): an open question that does not block, the requests
+// it made and what is scheduled into it. They used to be blocks stacked over
+// this bar; the owner asked for them inside the tally (22/12), because he does
+// not always want to answer yet. Folded, the tally counts them: amber for what
+// waits on you, grey for the time to the next run. Unfolded, they are the
+// first groups. A question that just arrived says its text once in the
+// sentence's place (useQuestionNotice), so nothing moves, and then folds into
+// its count. Blocking questions, permissions and passwords keep their cards.
+//
 // STOP lives here, not in the composer. This row is the one that says the
 // agent is working, so "stop it" is its verb; the composer holds what the
 // owner is about to say. It used to sit in the composer next to the mic,
@@ -89,7 +109,7 @@ const SUMMARIZING_TEXT = "Summarizing context…";
 // ever represented by the tally and its panel. `tally.waiting` is what turns
 // the chip amber. Null means repose — no bar, the
 // transcript reclaims the space.
-export function liveBarModel(session, agents, nowMs) {
+export function liveBarModel(session, agents, nowMs, pins = null) {
   const list = Array.isArray(agents) ? agents : [];
   const fg = foregroundLine(session, nowMs);
 
@@ -108,13 +128,19 @@ export function liveBarModel(session, agents, nowMs) {
     sentence = { kind: "summary", text: SUMMARIZING_TEXT, waiting: false, elapsed: "", phase: "working" };
   } else if (session?.pendingReports?.count > 0) {
     sentence = { kind: "reports" };
-  } else if (list.length) {
-    sentence = { kind: "ended", waiting: false, elapsed: "" };
+  } else if (list.length || pins) {
+    // A conversation that only has something scheduled may never have run.
+    const ran = list.length > 0 || session?.messages?.length > 0;
+    sentence = { kind: ran ? "ended" : "quiet", waiting: false, elapsed: "" };
   }
   if (!sentence) return null;
 
-  const tally = list.length
-    ? { count: list.length, waiting: list.some((a) => a.kind === "session" && waitsOnYou(a.state)) }
+  const tally = list.length || pins
+    ? {
+      count: list.length,
+      waiting: list.some((a) => a.kind === "session" && waitsOnYou(a.state)),
+      ...(pins ? { pins: pinsTally(pins, nowMs) } : {}),
+    }
     : null;
   return { sentence, tally, secondary };
 }
@@ -139,11 +165,18 @@ export function LiveBar({
   onStop,
   dense = false,
   forceCompact = false,
+  pins = null,
+  phone = false,
+  onOpenTask,
 }) {
   const list = Array.isArray(agents) ? agents : [];
-  const panelRows = list.map((agent) => `${agent.kind}:${agent.id}`).join(",");
+  const ask = pins?.ask || null;
+  const listed = list.length + (ask ? 1 : 0) + (pins ? pins.requests.length + pins.late.length + pins.upcoming.length : 0);
+  const panelRows = list.map((agent) => `${agent.kind}:${agent.id}`).join(",") + `|${listed}`;
   const fgActive = activityPhase(session) !== null;
+  // With nothing running, only the minutes to the next run move.
   const alive = fgActive || list.length > 0 || backgroundSummarizing(session);
+  const tick = alive ? 1000 : pins?.upcoming.length > 0 ? 15000 : 0;
 
   // Own clock, used only when the caller does not supply one (ConversationScreen
   // already runs a one-second tick). Hooks run unconditionally; the interval is
@@ -151,11 +184,11 @@ export function LiveBar({
   const driven = nowMsProp != null;
   const [ownNowMs, setOwnNowMs] = useState(() => Date.now());
   useEffect(() => {
-    if (driven || !alive) return;
+    if (driven || !tick) return;
     setOwnNowMs(Date.now());
-    const t = setInterval(() => setOwnNowMs(Date.now()), 1000);
+    const t = setInterval(() => setOwnNowMs(Date.now()), tick);
     return () => clearInterval(t);
-  }, [driven, alive]);
+  }, [driven, tick]);
   // The timer ORIGIN is always the server-stamped runStartedAtMs; the clock only
   // supplies "now".
   const nowMs = driven ? nowMsProp : ownNowMs;
@@ -163,7 +196,10 @@ export function LiveBar({
   const [localExpanded, setLocalExpanded] = useState(false);
   const [forceCompactOverride, setForceCompactOverride] = useState(false);
   const panelRef = useRef(null);
+  const panelId = `live-panel-${session?.id || "0"}`;
+  const tallyRef = useRef(null);
   const [panelOverflows, setPanelOverflows] = useState(false);
+  const [answering, setAnswering] = useState(false);
   const controlled = onToggle != null;
   const expanded = controlled ? !!openProp : localExpanded;
   const setExpanded = (next) => {
@@ -173,7 +209,7 @@ export function LiveBar({
   // The keyboard state is inferred from the viewport and can briefly be stale
   // on iOS. A deliberate tap on this primary navigation control wins over that
   // heuristic, rather than leaving live work inaccessible until a reload.
-  const openPanel = expanded && list.length > 0 && (!forceCompact || forceCompactOverride);
+  const openPanel = expanded && listed > 0 && (!forceCompact || forceCompactOverride);
 
   // The lower wash is a claim that rows are clipped. Measure the mounted panel
   // before paint so that claim is never shown for a list that fits. Its row
@@ -181,15 +217,55 @@ export function LiveBar({
   // current without a persistent observer.
   useLayoutEffect(() => {
     const panel = panelRef.current;
-    const next = !!panel && panelHasOverflow(panel);
-    setPanelOverflows((current) => current === next ? current : next);
-  }, [openPanel, panelRows, dense]);
+    const measure = () => {
+      const next = !!panel && panelHasOverflow(panel);
+      setPanelOverflows((current) => current === next ? current : next);
+    };
+    measure();
+    // A row can grow by itself (a note, "N more", a long answer).
+    if (!panel || !pins || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    for (const group of panel.children) observer.observe(group);
+    return () => observer.disconnect();
+  }, [openPanel, panelRows, dense, answering]);
 
   useEffect(() => {
     if (!forceCompact) setForceCompactOverride(false);
   }, [forceCompact]);
 
-  const model = liveBarModel(session, list, nowMs);
+  const model = liveBarModel(session, list, nowMs, pins);
+
+  // The desktop conversation answers inside the panel. The phone has its
+  // bottom sheet, and a grid pane a sheet too: half a pane shows a question
+  // or its options, never both.
+  const inPlace = !phone && !dense;
+  // Answering is of ONE question, and in place of an open panel.
+  const foldAfter = useRef(false);
+  useEffect(() => { setAnswering(false); foldAfter.current = false; }, [ask?.id]);
+  useEffect(() => { if (!openPanel && inPlace) setAnswering(false); }, [openPanel]);
+  // The card and the row that opened it replace each other, which drops the
+  // focus: hand it on, but never take it from anywhere else (the composer).
+  const wasAnswering = useRef(false);
+  useEffect(() => {
+    const before = wasAnswering.current;
+    wasAnswering.current = answering;
+    if (!inPlace || before === answering || document.activeElement !== document.body) return;
+    const next = answering
+      ? panelRef.current?.querySelector(".ask-user-prompt")
+      : panelRef.current?.querySelector(".zl-pin-act") || tallyRef.current;
+    next?.focus({ preventScroll: true });
+  }, [answering]);
+  // Unfolding stays as the user left it, with one exception: once the last
+  // thing held for him is gone there is no panel to see, and the next question
+  // must not arrive unfolded over the conversation.
+  const heldOnly = useRef(false);
+  useEffect(() => {
+    if (listed > 0) heldOnly.current = list.length === 0;
+    else if (heldOnly.current && expanded) setExpanded(false);
+  }, [listed, list.length, expanded]);
+
+  const notice = useQuestionNotice({ sessionId: session?.id, askId: ask?.id, listed: openPanel });
+  const noticed = usePresence(notice.on, MOTION.exitBase);
 
   const [stopArmed, setStopArmed] = useState(false);
   useEffect(() => {
@@ -222,17 +298,61 @@ export function LiveBar({
     setExpanded((v) => !v);
   };
 
+  // A decision case is read and answered on its own page.
+  const answer = () => {
+    if (ask.questions[0].case) { openForYouCase(ask.id); return; }
+    if (inPlace && !openPanel) {
+      foldAfter.current = true;
+      if (forceCompact) setForceCompactOverride(true);
+      setExpanded(true);
+    }
+    setAnswering(true);
+  };
+  const later = () => {
+    setAnswering(false);
+    if (foldAfter.current) setExpanded(false);
+    foldAfter.current = false;
+  };
+
+  const AnswerSheet = phone ? MobileSheet : Sheet;
   const { sentence, tally, secondary } = model;
   const sessions = list.filter((a) => a.kind === "session");
   const subs = list.filter((a) => a.kind === "subagent");
   const bashes = list.filter((a) => a.kind === "bash");
   const waiting = sentence.waiting;
   const summary = backgroundSummary(list);
+  const held = tally?.pins;
+  // An open card names itself, so its group's heading would say it twice.
+  const asked = (ask?.questions.length || 0) + (pins ? pins.late.length + pins.requests.length : 0);
+  // The phone says the chip in words while they fit: at rest, with two things
+  // or fewer in it. With three, a running sentence needs Stop's word too.
+  const things = held ? [held.waiting, held.requests, held.next, tally.count].filter(Boolean).length : 0;
+  const crowded = things > 2;
+  const roomy = things > 0 && !crowded && (sentence.kind === "ended" || sentence.kind === "quiet");
+  const spoken = [...pinsSpoken(held), tally?.count > 0 && `${tally.count} in the background`, tally?.waiting && "something waits on you"].filter(Boolean).join(", ");
 
   return (
-    <div class={`zl-live${dense ? " is-dense" : ""}${openPanel ? " is-open" : ""}${sentence.kind === "ended" ? " is-ended" : ""}`}>
+    <div class={`zl-live${dense ? " is-dense" : ""}${openPanel ? " is-open" : ""}${sentence.kind === "ended" ? " is-ended" : ""}${held ? " has-pins" : ""}${crowded ? " is-crowded" : ""}${roomy ? " is-roomy" : ""}${notice.on ? " is-announcing" : ""}`}>
       {openPanel && (
-        <div ref={panelRef} class={`zl-live-panel${panelOverflows ? " has-overflow" : ""}`} role="region" aria-label="Live in the background">
+        <div
+          ref={panelRef}
+          id={panelId}
+          class={`zl-live-panel${panelOverflows ? " has-overflow" : ""}${answering && inPlace ? " is-answering" : ""}`}
+          role="region"
+          aria-label={pins ? "Asked of you, scheduled and in the background" : "Live in the background"}
+        >
+          {asked > 0 && (
+            <PinGroup title={answering && inPlace ? null : "Asked of you"} n={asked}>
+              {ask && <QuestionRow session={session} ask={ask} open={answering && inPlace} onAnswer={answer} onLater={later} />}
+              {pins.late.map((t) => <ScheduledRow key={t.id} t={t} now={nowMs} late onOpenTask={onOpenTask} />)}
+              <FoldedRows rows={pins.requests} row={(t) => <RequestRow key={t.id} task={t} phone={phone} onOpenTask={onOpenTask} />} />
+            </PinGroup>
+          )}
+          {pins?.upcoming.length > 0 && (
+            <PinGroup title="Scheduled" n={pins.upcoming.length}>
+              <FoldedRows rows={pins.upcoming} row={(t) => <ScheduledRow key={t.id} t={t} now={nowMs} onOpenTask={onOpenTask} />} />
+            </PinGroup>
+          )}
           {[["Sessions", sessions], ["Subagents", subs], ["Commands", bashes]].map(([title, items]) => items.length > 0 && (
             <div class="zl-live-grp" key={title}>
               <div class="zl-group">
@@ -246,43 +366,90 @@ export function LiveBar({
       )}
 
       <div class="zl-live-bar">
-        {sentence.kind === "foreground" || sentence.kind === "summary" ? (
-          <div class={`zl-live-now${waiting ? " is-waiting" : ""}`} role="status" aria-live="polite">
-            <span class={`zl-live-dot is-${sentence.phase || "working"}`} aria-hidden="true" />
-            {/* LiveSentence owns the shimmer and the cross-fade: it keeps the
-                outgoing words on screen while the new ones arrive, which is
-                what makes the change visible at all. Shimmering only while
-                something runs -- never on "Waiting for you". */}
-            <LiveSentence
-              class="zl-live-txt"
-              text={sentence.text}
-              shimmer={!waiting && sentence.phase !== "waiting"}
-            />
-            {!!sentence.elapsed && <span class="zl-live-el zl-data">{sentence.elapsed}</span>}
-          </div>
-        ) : sentence.kind === "reports" ? (
-          <div class="zl-live-now">
-            <PendingReports batch={session.pendingReports} chat />
-          </div>
-        ) : (
-          <div class="zl-live-now is-ended" role="status" aria-live="polite">
-            <span class="zl-live-ended-mark" aria-hidden="true" />
-            <span class="zl-live-ended-title">Turn ended</span>
-            <span class={`zl-live-ended-summary${openPanel ? " is-silent" : ""}`} aria-hidden={openPanel}>
-              {summary}
-            </span>
-          </div>
-        )}
+        <div class={`zl-live-slot${notice.on ? " is-noticing" : ""}`}>
+          {sentence.kind === "foreground" || sentence.kind === "summary" ? (
+            <div class={`zl-live-now${waiting ? " is-waiting" : ""}`} role="status" aria-live="polite">
+              <span class={`zl-live-dot is-${sentence.phase || "working"}`} aria-hidden="true" />
+              {/* LiveSentence owns the shimmer and the cross-fade: it keeps the
+                  outgoing words on screen while the new ones arrive, which is
+                  what makes the change visible at all. Shimmering only while
+                  something runs -- never on "Waiting for you". */}
+              <LiveSentence
+                class="zl-live-txt"
+                text={sentence.text}
+                shimmer={!waiting && sentence.phase !== "waiting"}
+              />
+              {!!sentence.elapsed && <span class="zl-live-el zl-data">{sentence.elapsed}</span>}
+            </div>
+          ) : sentence.kind === "reports" ? (
+            <div class="zl-live-now">
+              <PendingReports batch={session.pendingReports} chat />
+            </div>
+          ) : sentence.kind === "quiet" ? null : (
+            <div class="zl-live-now is-ended" role="status" aria-live="polite">
+              <span class="zl-live-ended-mark" aria-hidden="true" />
+              <span class="zl-live-ended-title">Turn ended</span>
+              <span class={`zl-live-ended-summary${openPanel ? " is-silent" : ""}`} aria-hidden={openPanel}>
+                {summary}
+              </span>
+            </div>
+          )}
+          {noticed.mounted && ask && (
+            <button
+              type="button"
+              class={`zl-live-notice${noticed.leaving ? " is-leaving" : ""}`}
+              onClick={answer}
+              onPointerEnter={() => notice.hold(true)}
+              onPointerLeave={() => notice.hold(false)}
+              onFocus={() => notice.hold(true)}
+              onBlur={() => notice.hold(false)}
+              aria-label={`Answer: ${ask.questions[0].question}`}
+            >
+              <MessageCircleQuestionMark size={14} aria-hidden="true" />
+              <span class="zl-live-notice-t">{questionLine(ask.questions[0].question)}</span>
+            </button>
+          )}
+        </div>
+        <span class="zl-live-sr" role="status">{notice.on ? `New question: ${ask.questions[0].question}` : ""}</span>
 
         {tally && (
           <button
+            ref={tallyRef}
             type="button"
-            class={`zl-live-tally${tally.waiting ? " is-waiting" : ""}`}
+            class={`zl-live-tally${tally.waiting || held?.waiting ? " is-waiting" : ""}`}
             onClick={toggle}
             aria-expanded={openPanel}
-            aria-label={`${tally.count} in the background${tally.waiting ? ", something waits on you" : ""}${openPanel ? ", collapse" : ", expand"}`}
+            aria-controls={openPanel ? panelId : undefined}
+            aria-label={`${spoken}${openPanel ? ", collapse" : ", expand"}`}
           >
-            <span class="zl-live-n zl-data">{tally.count}</span>
+            {held?.waiting && (
+              <span class="zl-live-seg is-wait">
+                {held.waiting.question ? <MessageCircleQuestionMark size={14} aria-hidden="true" /> : <AlertTriangle size={13} aria-hidden="true" />}
+                <span class="zl-data">{held.waiting.n}</span>
+                <span class="zl-live-word">{held.waiting.word}</span>
+              </span>
+            )}
+            {held?.requests && (
+              <span class="zl-live-seg">
+                <TasksGlyph />
+                <span class="zl-data">{held.requests.n}</span>
+                <span class="zl-live-word is-extra">{held.requests.word}</span>
+              </span>
+            )}
+            {held?.next && (
+              <span class="zl-live-seg is-next">
+                <Clock3 size={13} aria-hidden="true" />
+                <span class="zl-data zl-live-until">{held.next.short}</span>
+                <span class="zl-live-word is-extra">{held.next.long}</span>
+              </span>
+            )}
+            {tally.count > 0 && (
+              <span class={`zl-live-n zl-data${tally.waiting ? "" : " is-quiet"}`}>
+                {/* Alone, the number is the bar's; beside others it says which. */}
+                {held && <LoaderCircle size={12} aria-hidden="true" />}
+                {tally.count}
+              </span>
+            )}
             <ChevIcon up={!openPanel} />
           </button>
         )}
@@ -296,10 +463,19 @@ export function LiveBar({
             title={stopArmed ? "Tap again to stop" : sentence.kind === "summary" ? "Stop — cancels the summary" : "Stop — ends the run (Esc in the composer)"}
           >
             <Square size={11} fill="currentColor" aria-hidden="true" />
-            <span>{stopArmed ? "sure?" : "Stop"}</span>
+            <span class={stopArmed ? undefined : "zl-live-stop-t"}>{stopArmed ? "sure?" : "Stop"}</span>
           </button>
         )}
       </div>
+
+      {!inPlace && ask && (
+        <AnswerSheet open={answering} onClose={() => setAnswering(false)} title={ask.questions.length > 1 ? `${ask.questions.length} questions` : "Question"}>
+          <div class="zl-pin-sheet">
+            <span class="zl-pin-needs"><QuestionNeeds session={session} ask={ask} /></span>
+            <AskUserPrompt key={ask.id} session={session} />
+          </div>
+        </AnswerSheet>
+      )}
 
       {/* An idle compaction keeps its Stop control; the incoming batch is
           still due, so it gets the same secondary slot as other side work. */}
@@ -337,7 +513,7 @@ function backgroundSummary(agents) {
 // production agents carry a named accent (`--sky` etc.).
 function LiveId({ agent }) {
   if (agent.kind === "session") {
-    return <StateDot state={agent.state || "running"} size={7} aria-hidden="true" />;
+    return <span class="zl-live-id"><StateDot state={agent.state || "running"} size={7} aria-hidden="true" /></span>;
   }
   if (agent.kind === "subagent") {
     return <span class="zl-live-id is-agent" style={liveIdStyle(agent)} aria-hidden="true" />;

@@ -302,13 +302,6 @@ export function openSessionRequests(data) {
   return reqs.filter(isOpen).sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
 }
 
-// pinnedLine — the first open request of the session and how many more.
-export function pinnedLine(data) {
-  const open = openSessionRequests(data);
-  if (!open.length) return null;
-  return { task: open[0], more: open.length - 1 };
-}
-
 // checklistWords — what is left of a checklist, and what was finished after
 // the device last opened its list: "17 open · +3 done" (long), "17 · +3"
 // (short). The finished ones already seen are not counted.

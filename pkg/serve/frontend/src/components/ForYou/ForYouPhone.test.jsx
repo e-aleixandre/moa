@@ -13,7 +13,7 @@ mock.module("preact/hooks", () => ({
 }));
 
 const { Row } = await import("./ForYou.jsx");
-const { AsyncAskPin } = await import("../AskUserCard/AsyncAskPin.jsx");
+const { QuestionNeeds, QuestionRow } = await import("../../layout/LiveBar/PinRows.jsx");
 
 function descendants(node, result = []) {
   if (node == null || typeof node !== "object") return result;
@@ -42,28 +42,21 @@ test("a For you row says Only you can answer in words on both platforms, not onl
   }
 });
 
-test("on the phone the pin says Only you can answer in words", () => {
-  const session = { id: "s1", pendingAsk: { id: "q1", async: true, requires_tap: true, questions: tapItem.questions } };
-  const bar = descendants(AsyncAskPin({ session, phone: true })).find((n) => n.props?.class === "tk-pin-bar");
-  expect(text(bar)).toContain("Only you can answer");
+test("the live panel's question says Only you can answer in words", () => {
+  expect(text(QuestionNeeds({ session: { id: "s1" }, ask: { id: "q1", async: true, requires_tap: true, questions: tapItem.questions } }).props.children[0].type())).toContain("Only you can answer");
 });
 
-test("on the phone the pin never cuts the question to one line: it takes two lines, clamped on a span (WebKit ignores the clamp on a button), with its needs in one row below", async () => {
+test("the live panel's question is clamped on a span (WebKit ignores the clamp on a button), and any tap on the row answers", async () => {
   const { readFileSync } = await import("node:fs");
-  const session = { id: "s1", pendingAsk: { id: "q1", async: true, requires_tap: true, questions: tapItem.questions } };
-  const nodes = descendants(AsyncAskPin({ session, phone: true }));
-  const main = nodes.find((n) => n.props?.class === "aq-pin-main");
-  expect(main).toBeTruthy();
-  const inMain = descendants(main);
-  expect(inMain.some((n) => n.props?.class === "tk-pin-t")).toBe(true);
-  expect(inMain.some((n) => n.props?.class === "aq-pin-meta")).toBe(true);
-  // The text lives in a span inside the button, and the clamp is on the span.
-  const button = inMain.find((n) => n.props?.class === "tk-pin-t");
-  expect(descendants(button.props.children).some((n) => n.props?.class === "aq-pin-q")).toBe(true);
-  const css = readFileSync(new URL("../AskUserCard/AsyncAskPin.css", import.meta.url), "utf8");
-  expect(css).toMatch(/\.aq-pin-q \{[^}]*-webkit-line-clamp: 2/);
-  expect(css).not.toMatch(/\.tk-pin-t \{[^}]*-webkit-line-clamp/);
-  expect(css).toMatch(/\.aq-pin-meta \{[^}]*flex-wrap: nowrap/);
+  let answered = 0;
+  const row = QuestionRow({ session: { id: "s1" }, ask: { id: "q1", async: true, questions: tapItem.questions }, onAnswer: () => { answered++; } });
+  const words = descendants(row).find((n) => /is-wrap/.test(n.props?.class || ""));
+  expect(words.type).toBe("span");
+  row.props.onClick();
+  descendants(row).find((n) => n.type === "button").props.onClick({ stopPropagation() {} });
+  expect(answered).toBe(2);
+  const css = readFileSync(new URL("../../layout/LiveBar/PinRows.css", import.meta.url), "utf8");
+  expect(css).toMatch(/\.zl-pin-t\.is-wrap \{[^}]*-webkit-line-clamp: 4/);
 });
 
 test("the meta has no separator elements of its own: each item carries its dot, clipped at a line start", async () => {
@@ -79,7 +72,7 @@ test("the meta has no separator elements of its own: each item carries its dot, 
   expect(css).toMatch(/\.fy-row-head \.fy-meta \{[^}]*margin-left: -14px;[^}]*clip-path: inset\(0 0 0 14px\)/);
 });
 
-test("an idle owner's question call can be stopped from the pin and the For you row; the question stays", async () => {
+test("an idle owner's question call can be stopped from the live panel and the For you row; the question stays", async () => {
   const { StopQuestionCall } = await import("./QuestionCall.jsx");
   const { setState } = await import("../../data/store.js");
   const calling = { ...tapItem, call_state: "pending", call_at: new Date(Date.now() + 8 * 60000).toISOString() };
@@ -87,7 +80,7 @@ test("an idle owner's question call can be stopped from the pin and the For you 
   const inRow = descendants(Row({ row, phone: true, open: true })).find((n) => n.type === StopQuestionCall);
   expect(inRow?.props.item).toMatchObject({ id: "q1", session_id: "s1" });
   const session = { id: "s1", pendingAsk: { id: "q1", async: true, call_state: "pending", call_at: calling.call_at, questions: tapItem.questions } };
-  const inPin = descendants(AsyncAskPin({ session })).find((n) => n.type === StopQuestionCall);
+  const inPin = descendants(QuestionNeeds({ session, ask: session.pendingAsk })).find((n) => n.type === StopQuestionCall);
   expect(inPin?.props.item).toMatchObject({ id: "q1", session_id: "s1", call_state: "pending" });
 
   setState({ sessions: { s1: { id: "s1", state: "idle" } } });

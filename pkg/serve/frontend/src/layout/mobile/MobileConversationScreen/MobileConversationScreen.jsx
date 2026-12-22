@@ -39,8 +39,6 @@ import { openSettingsView, closeSettingsView } from "../../../data/settings-view
 import { MobileForYouView } from "../../../components/ForYou/ForYou.jsx";
 import { SessionForYouSheet, useSessionForYou } from "../../../components/ForYou/SessionForYou.jsx";
 import { sessionForYouSheetFor, setSessionForYouSheet } from "../../../data/for-you-session.js";
-import { PinnedTaskLine } from "../../../components/Tasks/PinnedTaskLine.jsx";
-import { AsyncAskPin } from "../../../components/AskUserCard/AsyncAskPin.jsx";
 import { MobileTasksView } from "../../../components/Tasks/MobileTasksView.jsx";
 import { cacheAlertLabel } from "../../../data/cache-usage.js";
 import { consumeProviderSettings, subscribeProviderSettings } from "../../../data/providers.js";
@@ -51,7 +49,7 @@ import { MobileStream } from "./MobileStream.jsx";
 import { MobileSubagentView } from "./MobileSubagentView.jsx";
 import { MobileBashJobView } from "./MobileBashJobView.jsx";
 import { MobileInboxView } from "./MobileInboxView.jsx"; // wake-on-event
-import { LiveBar } from "../../LiveBar/LiveBar.jsx";
+import { SessionLiveBar } from "../../LiveBar/SessionLiveBar.jsx";
 import { useEdgeSwipeDrawer } from "../../../hooks/useEdgeSwipeDrawer.js";
 import { selectMobileChrome } from "./chrome.js";
 import "./MobileConversationScreen.css";
@@ -273,20 +271,14 @@ function MobileConversationBody({ forceMobile = false }) {
         {/* One bar of live work between the transcript and the composer: the
             foreground run owns the sentence, the background takes it only
             when the foreground is silent, and the tally is the door to the
-            panel. While the keyboard is up the panel stays shut (writing
+            panel, where what this session asked of you comes first. While the keyboard is up the panel stays shut (writing
             wins) without losing the stored preference. Inside the dock, so
             the fade stretches over the bar the way the catalogue drew it. */}
         <MobileComposer key={session.id} session={session} usage={usage} onSecret={setSecretAliases}>
-          {/* What this session asked of you, pinned where you would answer
-              it, in the gap above the live bar. */}
-          <AsyncAskPin phone session={session} />
-          <PinnedTaskLine
-            phone
-            sessionId={session.id}
-            onOpenTask={(id) => openSessionPanel(session.id, taskPanelPage(id))}
-          />
-          <LiveBar
+          <SessionLiveBar
             key={session.id}
+            phone
+            onOpenTask={(id) => openSessionPanel(session.id, taskPanelPage(id))}
             session={session}
             agents={liveAgents}
             open={!!session.dockOpen}
