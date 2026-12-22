@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
 import { ChevronUp, ChevronDown, Check } from "lucide-preact";
 import { AskUserCard } from "./AskUserCard.jsx";
 import { resolveAskUser, dismissAskUser } from "../../data/session-actions.js";
@@ -23,8 +23,9 @@ import "./AskUserPrompt.css";
 // `ask` and `sessionId` let a view that is not the session's own (For you)
 // drive the same card for a question it read elsewhere; `compact` drops the
 // card's own frame and note when it sits inside a pinned bar; `onDone` hears
-// the outcome ("answered" | "dismissed").
-export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, compact = false, onDone }) {
+// the outcome ("answered" | "dismissed"); `onStep` that another question of
+// the batch is on screen.
+export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, compact = false, onDone, onStep }) {
   const ask = askProp || session?.pendingAsk;
   const sid = sessionId || session?.id;
   const questions = ask?.questions || [];
@@ -69,6 +70,12 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
   // question was on screen at mount.
   const currentRef = useRef(current);
   currentRef.current = current;
+  const steppedFrom = useRef(current);
+  useLayoutEffect(() => {
+    if (steppedFrom.current === current) return;
+    steppedFrom.current = current;
+    onStep?.();
+  }, [current]);
   const questionsRef = useRef(questions);
   questionsRef.current = questions;
   // Scopes the keyboard shortcut to this card (see the effect below).
@@ -247,7 +254,8 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
     else goTo(current + 1);
   };
   // With one question there is nowhere to jump: the blank one is on screen.
-  const continueLabel = last ? (canSubmit || questions.length === 1 ? "Submit" : "Submit — jump to unanswered") : "Continue";
+  const jumps = last && !canSubmit && questions.length > 1;
+  const continueLabel = last && !jumps ? "Submit" : "Continue";
   // The ⏎ drawn on Continue is a real key: Enter with focus on the card (a
   // click inside gives it focus) but not in the field or on a button, which
   // answer Enter themselves. Focus is never pulled from the composer.
@@ -326,7 +334,9 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
             </button>
           )}
           <button type="button" class="ask-user-prompt-submit" disabled={blocked} onClick={handleContinue}>
-            {continueLabel}
+            {/* A phone's foot has no room for the long one (AskUserPrompt.css). */}
+            {jumps && <span class="ask-user-prompt-jump">Submit — jump to unanswered</span>}
+            <span class={jumps ? "ask-user-prompt-jump-short" : undefined}>{continueLabel}</span>
             <kbd class="ask-user-prompt-key" aria-hidden="true">⏎</kbd>
           </button>
         </div>

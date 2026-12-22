@@ -202,6 +202,8 @@ export function LiveBar({
   const [answering, setAnswering] = useState(false);
   // The request whose note is open in the phone's sheet.
   const [completing, setCompleting] = useState(null);
+  const completingRef = useRef(null);
+  completingRef.current = completing;
   useEffect(() => { setCompleting(null); }, [session?.id]);
   const controlled = onToggle != null;
   const expanded = controlled ? !!openProp : localExpanded;
@@ -243,6 +245,7 @@ export function LiveBar({
   // The sheet still shows its task while it leaves.
   const noteTask = useRef(null);
   if (completing) noteTask.current = completing;
+  const answerSheet = useRef(null);
 
   const model = liveBarModel(session, list, nowMs, pins);
 
@@ -326,16 +329,28 @@ export function LiveBar({
     foldAfter.current = false;
   };
 
-  const closeSheet = () => {
-    // The keyboard leaves after the sheet; the panel must not blink meanwhile.
-    // Read now: Done calls this once the server answers, with the keyboard
-    // perhaps already gone, and an override left behind would outlive it.
-    if (keyboardUp.current) setForceCompactOverride(true);
+  // The keyboard leaves after a sheet; the panel must not blink meanwhile.
+  // Read now: Done closes once the server answers, with the keyboard perhaps
+  // already gone, and an override left behind would outlive it.
+  const keepPanel = () => { if (keyboardUp.current) setForceCompactOverride(true); };
+  const closeAnswer = () => {
+    keepPanel();
     setAnswering(false);
+  };
+  // Of ONE request: a slow answer finds another one's note open, or none.
+  const closeNote = (task) => {
+    if (!task || completingRef.current?.id !== task.id) return;
+    keepPanel();
     setCompleting(null);
+  };
+  // The next question is read from its start.
+  const toTop = () => {
+    const body = answerSheet.current?.parentNode;
+    if (body) body.scrollTop = 0;
   };
 
   const AnswerSheet = phone ? MobileSheet : Sheet;
+  const note = noteTask.current;
   const { sentence, tally, secondary } = model;
   const sessions = list.filter((a) => a.kind === "session");
   const subs = list.filter((a) => a.kind === "subagent");
@@ -431,7 +446,7 @@ export function LiveBar({
             </button>
           )}
         </div>
-        <span class="zl-live-sr" role="status">{notice.on ? `New question: ${ask.questions[0].question}` : null}</span>
+        <span class="zl-live-sr" role="status">{notice.said && ask ? `New question: ${ask.questions[0].question}` : null}</span>
 
         {tally && (
           <button
@@ -490,16 +505,16 @@ export function LiveBar({
       </div>
 
       {!inPlace && ask && (
-        <AnswerSheet open={answering} onClose={closeSheet} title={ask.questions.length > 1 ? `${ask.questions.length} questions` : "Question"}>
-          <div class="zl-pin-sheet">
+        <AnswerSheet open={answering} onClose={closeAnswer} title={ask.questions.length > 1 ? `${ask.questions.length} questions` : "Question"} {...(phone ? { aboveKeyboard: true } : {})}>
+          <div class="zl-pin-sheet" ref={answerSheet}>
             <span class="zl-pin-needs"><QuestionNeeds session={session} ask={ask} /></span>
-            <AskUserPrompt key={ask.id} session={session} />
+            <AskUserPrompt key={ask.id} session={session} onStep={toTop} />
           </div>
         </AnswerSheet>
       )}
       {phone && (
-        <MobileSheet open={!!completing} onClose={closeSheet} title={noteTask.current?.title} aboveKeyboard>
-          <RequestNote key={noteTask.current?.id} task={noteTask.current} phone onClose={closeSheet} />
+        <MobileSheet open={!!completing} onClose={() => closeNote(completing)} title={note?.title} aboveKeyboard>
+          <RequestNote key={note?.id} task={note} phone onClose={() => closeNote(note)} />
         </MobileSheet>
       )}
 

@@ -21,6 +21,33 @@
   padding: 0 2px;
 }
 
+/* On the phone's sheets, and anywhere that stands on the keyboard: the foot
+   stays in sight and the question scrolls under it. The field is brought into
+   view clear of it. A host on another surface says which (--ask-foot). */
+.msheet .zl-pin-sheet .ask-user-prompt-foot,
+[data-keyboard] .ask-user-prompt-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0 -4px;
+  padding: 0 6px 12px;
+  background: var(--ask-foot, var(--zl-sheet));
+}
+.msheet .zl-pin-sheet .ask-user-prompt-foot::before,
+[data-keyboard] .ask-user-prompt-foot::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: 10px;
+  background: var(--ask-foot, var(--zl-sheet));
+  -webkit-mask-image: linear-gradient(to top, #000, transparent);
+  mask-image: linear-gradient(to top, #000, transparent);
+  pointer-events: none;
+}
+[data-keyboard] .ask-free .field-input { scroll-margin-block: 24px 106px; }
+[data-keyboard] .ask-user-prompt-async { display: none; }
+[data-keyboard] .msheet-body:has(.ask-user-prompt) { padding-bottom: 0; }
+
 .ask-user-prompt-async {
   padding: 0 2px;
   font-size: var(--zl-fs-meta);
@@ -175,3 +202,16 @@
 }
 .mconv .ask-user-prompt-actions { flex: 1 1 auto; }
 .mconv .ask-user-prompt-step { width: 44px; height: 44px; }
+
+/* Steppers and both buttons share one line, whole, down to 320px: the first
+   chevron's own air goes over the edge, and the buttons give up some of theirs. */
+.ask-user-prompt-jump-short { display: none; }
+@media (max-width: 480px) {
+  .ask-user-prompt-jump { display: none; }
+  .ask-user-prompt-jump-short { display: inline; }
+}
+@media (max-width: 360px) {
+  .ask-user-prompt-nav { margin-left: -12px; }
+  .ask-user-prompt-foot:has(.ask-user-prompt-nav) { gap: 4px; }
+  .ask-user-prompt-foot:has(.ask-user-prompt-nav) :is(.ask-user-prompt-submit, .ask-user-prompt-skip) { padding: 0 8px; }
+}

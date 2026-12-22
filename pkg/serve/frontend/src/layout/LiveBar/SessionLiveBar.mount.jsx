@@ -13,6 +13,7 @@ globalThis.fetch = async () => new Response(JSON.stringify({ requests: [], check
 const { store, setState, updateSession, TASKS_INITIAL } = await import("../../data/store.js");
 const { SessionLiveBar } = await import("./SessionLiveBar.jsx");
 const { NOTICE_MS } = await import("./useQuestionNotice.js");
+const { getToasts } = await import("../../data/notifications.js");
 const { __resetQuestionNoticesForTests } = await import("../../data/question-notice.js");
 
 let now = 1_000_000;
@@ -184,6 +185,161 @@ act(() => render(null, root));
   expect(one("zl-live-panel")).toBeNull();
   globalThis.fetch = fetched;
   act(() => { setState({ tasks: { ...TASKS_INITIAL } }); updateSession("s1", { dockOpen: false }); });
+  act(() => render(null, root));
+}
+
+// A note is lost neither when sending it fails nor to another request's slow
+// answer.
+{
+  const phone = { phone: true };
+  const requests = [
+    { id: 9, title: "Send the photos", status: "pending", place: "you", revision: 1, created_at: 1, requester_session_id: "s1" },
+    { id: 10, title: "Confirm the hours", status: "pending", place: "you", revision: 1, created_at: 1, requester_session_id: "s1" },
+  ];
+  const patches = []; // { id, body, answer(status) }
+  let offline = false;
+  const fetched = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const id = Number(/tasks\/(\d+)$/.exec(String(url))?.[1]);
+    if (init?.method === "PATCH") {
+      const status = await new Promise((answer) => patches.push({ id, body: JSON.parse(init.body), answer }));
+      if (status !== 200) return new Response("boom", { status });
+    } else if (id && offline) throw new TypeError("Failed to fetch");
+    const task = requests.find((r) => r.id === id);
+    return new Response(JSON.stringify({ ...task, task, requests, checklist: [], scheduled: [] }), { status: 200 });
+  };
+  const settle = async () => { for (let i = 0; i < 8; i++) await Bun.sleep(1); paint(phone); };
+  const write = (text) => {
+    const field = one("tk-note-field");
+    field.value = text;
+    act(() => field.dispatch("input"));
+    paint(phone);
+  };
+  const press = async () => { act(() => one("tk-note-acts").childNodes[1].dispatch("click")); await settle(); };
+  const openNote = async (i) => { tap(root.byClass("zl-pin-act")[i], phone); advance(16); await settle(); };
+  act(() => setState((s) => ({ tasks: { ...s.tasks, bySession: { s1: { loaded: true, checklist: [], scheduled: [], requests } } } })));
+  set({ pendingAsk: null, dockOpen: true }, phone);
+
+  await openNote(0);
+  write("One is missing");
+  await press();
+  patches[0].answer(500);
+  await settle();
+  advance(1000);
+  expect(one("tk-note-field").value).toBe("One is missing");
+  expect(one("tk-note-error").getAttribute("role")).toBe("alert");
+  expect(one("tk-note-error").textContent).toContain("Your note is still here.");
+  // Still no connection: the task cannot even be read again.
+  offline = true;
+  await press();
+  advance(1000);
+  expect(patches).toHaveLength(1);
+  expect(one("tk-note-field").value).toBe("One is missing");
+  expect(one("tk-note-error")).toBeTruthy();
+  offline = false;
+  await press();
+  expect(one("tk-note-error")).toBeNull();
+  expect(patches[1].body).toMatchObject({ status: "done", completion_note: "One is missing" });
+  patches[1].answer(200);
+  await settle();
+  advance(1000);
+  paint(phone);
+  expect(one("tk-note-field")).toBeNull();
+
+  // Closed while it is being sent, and another one opened: each answer, good
+  // or bad, is only about its own request.
+  for (const status of [200, 500]) {
+    const sent = patches.length;
+    await openNote(0);
+    await press();
+    act(() => one("msheet-x").dispatch("click"));
+    paint(phone);
+    advance(1000);
+    await openNote(1);
+    write("Second note");
+    patches[sent].answer(status);
+    await settle();
+    advance(1000);
+    paint(phone);
+    expect(one("msheet-title").textContent).toBe("Confirm the hours");
+    expect(one("tk-note-field").value).toBe("Second note");
+    expect(one("tk-note-error")).toBeNull();
+    act(() => one("msheet-x").dispatch("click"));
+    paint(phone);
+    advance(1000);
+  }
+  expect(getToasts().map((t) => t.title)).toEqual(["Could not complete “Send the photos”"]);
+  // Nor does it close a question being answered.
+  const sent = patches.length;
+  await openNote(0);
+  await press();
+  act(() => one("msheet-x").dispatch("click"));
+  paint(phone);
+  advance(1000);
+  set({ pendingAsk: ask("q2d") }, phone);
+  tap(one("is-ask"), phone);
+  expect(one("zl-pin-sheet")).toBeTruthy();
+  patches[sent].answer(200);
+  await settle();
+  advance(1000);
+  paint(phone);
+  expect(one("zl-pin-sheet")).toBeTruthy();
+  globalThis.fetch = fetched;
+  act(() => { setState({ tasks: { ...TASKS_INITIAL } }); updateSession("s1", { dockOpen: false, pendingAsk: null }); });
+  act(() => render(null, root));
+}
+
+// Typing an answer: the sheet stands on the keyboard, the field is brought
+// back into view as it is typed in, and the next question starts at its top.
+{
+  const phone = { phone: true };
+  const seen = {};
+  const viewport = { height: 800, offsetTop: 0, scale: 1, addEventListener: (t, fn) => { seen[t] = fn; }, removeEventListener() {} };
+  globalThis.visualViewport = viewport;
+  globalThis.window = { innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+  const two = { questions: [{ question: "First?", options: ["Yes", "No"] }, { question: "Second?", options: ["Yes", "No"] }] };
+  set({ pendingAsk: ask("q2e", two) }, phone);
+  tap(one("zl-live-notice"), phone);
+  advance(16);
+  paint(phone);
+  viewport.height = 460;
+  act(() => seen.resize());
+  const scrim = one("msheet-scrim");
+  expect(scrim.hasAttribute("data-keyboard")).toBe(true);
+  expect(scrim.style["--kb-height"]).toBe("460px");
+  const field = one("ask-free").all((n) => n.localName === "input")[0];
+  let revealed = 0;
+  field.scrollIntoView = () => { revealed += 1; };
+  field.value = "Neither";
+  act(() => field.dispatch("input"));
+  advance(16);
+  expect(revealed).toBe(1);
+  const body = one("msheet-body");
+  body.scrollTop = 120;
+  tap(one("ask-user-prompt-submit"), phone);
+  expect(one("ask-q").textContent).toBe("Second?");
+  expect(body.scrollTop).toBe(0);
+  delete globalThis.visualViewport;
+  delete globalThis.window;
+  set({ pendingAsk: null }, phone);
+  act(() => render(null, root));
+}
+
+// With the panel open the row says the question; the screen reader hears it.
+{
+  const phone = { phone: true };
+  set({ dockOpen: true, pendingAsk: null }, phone);
+  const agents = [{ id: "c1", kind: "session", name: "Stock", state: "running", action: "Running" }];
+  paint({ ...phone, agents });
+  expect(one("zl-live-panel")).toBeTruthy();
+  set({ pendingAsk: ask("q2f") }, { ...phone, agents });
+  paint({ ...phone, agents });
+  expect(one("zl-live-notice")).toBeNull();
+  expect(one("zl-live-sr").textContent).toBe("New question: Ship q2f?");
+  advance(NOTICE_MS + 1);
+  paint({ ...phone, agents });
+  expect(one("zl-live-sr").textContent).toBe("");
+  set({ dockOpen: false, pendingAsk: null }, phone);
   act(() => render(null, root));
 }
 

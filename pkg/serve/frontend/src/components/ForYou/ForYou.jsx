@@ -30,6 +30,7 @@ import { CasePane, CaseStack, useCases } from "./ForYouCases.jsx";
 import { CaseReview } from "../DecisionCase/CaseReview.jsx";
 import { BackIcon } from "../Tasks/parts.jsx";
 import { usePageEscape } from "../../hooks/usePageEscape.js";
+import { useKeyboardBox } from "../../hooks/useKeyboardBox.js";
 
 function age(since) {
   const t = Date.parse(since || "");
@@ -682,10 +683,12 @@ export function ForYouScreen() {
 // a page over it.
 export function MobileForYouView() {
   const { cases, waiting } = useForYouCases();
+  const page = useRef(null);
+  useKeyboardBox(page);
   return (
     <div class="minbox is-place" role="main" aria-label="For you" tabIndex={-1}>
       <CaseStack store={cases} waiting={waiting}>
-        <div class="zi-inbox is-phone fy-phone">
+        <div class="zi-inbox is-phone fy-phone" ref={page}>
           <div class="zi-head">
             <PlaceMenu />
             <span class="zi-title">For you</span>

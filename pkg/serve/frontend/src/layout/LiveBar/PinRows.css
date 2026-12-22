@@ -49,6 +49,10 @@
 /* The way out of a question is always in sight, however short the panel. */
 .zl-live-panel .ask-user-prompt-foot { position: sticky; bottom: -4px; z-index: 1; padding: 8px 0; background: var(--zl-sheet); }
 .zl-pin-sheet { display: flex; flex-direction: column; gap: 8px; padding: 0 2px 8px; }
+/* The phone's sheet ends in the question's foot, which carries its margin. */
+.msheet-body:has(> .zl-pin-sheet) { padding-bottom: 0; }
+.msheet .zl-pin-sheet { padding-bottom: 0; }
+.msheet-scrim:not([data-keyboard]) .zl-pin-sheet .ask-user-prompt-foot { padding-bottom: calc(28px + var(--shell-bottom)); }
 
 .zl-pin-row:focus-visible, .zl-pin-act:focus-visible, .zl-pin-later:focus-visible, .zl-pin-link:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }
 @media (hover: hover) {

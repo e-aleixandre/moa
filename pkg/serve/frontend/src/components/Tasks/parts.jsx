@@ -4,7 +4,7 @@ import { Kbd } from "../../primitives/Kbd/Kbd.jsx";
 import { formatShortcut } from "../../data/util/shortcut.js";
 import { addToast } from "../../data/notifications.js";
 import { useStore } from "../../hooks/useStore.js";
-import { loadTask, patchTask, isNewRequest } from "../../data/tasks.js";
+import { loadTask, patchTask, isNewRequest, tasksSlice } from "../../data/tasks.js";
 import {
   canCheck, canMove, handoffOrphan, closeReady, completeNotifies, completePatch, deliverOptions, errorText, isCantDo, isHere, isOpen, isRequest,
   executionLine, needsDeliverChoice, noticeStateWords, noteSummary, projectLabelOf, recipientFor, relAge, rowFrom, sessionName, startNotifyGesture, taskProjectName,
@@ -159,7 +159,7 @@ export function useNotifyGesture() {
 // Can't do requires the note: its answers stay disabled until there is one.
 export function CompleteNote({
   who, saved = false, onCancel, onDone, inline, phone, preset = "", busy,
-  label = "Done", required = false, placeholder, savedName,
+  label = "Done", required = false, placeholder, savedName, error = "",
 }) {
   const [note, setNote] = useState(preset);
   const blocked = busy || (required && !closeReady("cant_do", note));
@@ -181,6 +181,7 @@ export function CompleteNote({
           if (e.key === "Enter" && (e.metaKey || e.altKey || e.ctrlKey) && !saved && !blocked) { e.preventDefault(); onDone(note, null); }
         }}
       />
+      {error && <p class="tk-note-error" role="alert">{error}</p>}
       {saved ? (
         <>
           <div class="tk-choice-q"><span><b>{savedName || who}</b> is saved</span></div>
@@ -197,7 +198,7 @@ export function CompleteNote({
         <div class="tk-note-acts">
           <button type="button" class="zl-ask-btn is-quiet" onClick={onCancel}>Cancel</button>
           <button type="button" class="zl-ask-btn is-primary" disabled={blocked} onClick={() => onDone(note, null)}>
-            {label}{!phone && <Keycap>{MOD_ENTER}</Keycap>}
+            {error ? "Try again" : label}{!phone && <Keycap>{MOD_ENTER}</Keycap>}
           </button>
         </div>
       )}
@@ -213,15 +214,20 @@ function failed(title, error) {
 // fresh at once (its revision, and whether the session to tell is loaded right
 // now), while a request already shows its note. When that session is saved,
 // the confirmation is the wake/hold answer itself: one line of decision.
+// A request that could not be completed stays as it was, note and all, says
+// so there and can be sent again; if it was closed meanwhile, a toast says it.
 export function CompletionFlow({ task, sessions, phone, inline, preset, onDone, onCancel }) {
   const request = isRequest(task);
   const [fresh, setFresh] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const loading = useRef(null);
+  const here = useRef(true);
+  useEffect(() => () => { here.current = false; }, []);
   const read = () => {
     if (!loading.current) {
       loading.current = loadTask(task.id).then((rec) => {
-        if (rec) setFresh(rec);
+        if (rec) setFresh(rec); else loading.current = null;
         return rec;
       });
     }
@@ -232,9 +238,25 @@ export function CompletionFlow({ task, sessions, phone, inline, preset, onDone, 
   const recipient = recipientFor(fresh || task, sessions);
   const saved = needsDeliverChoice(recipient);
 
+  const stay = (reason, note) => {
+    if (!here.current) {
+      addToast({ title: `Could not complete “${task.title}”`, detail: reason, type: "error" });
+      return;
+    }
+    // Read again before the next try: the task may have moved on.
+    loading.current = null;
+    setError(`Couldn't complete this request. ${reason || (note.trim() ? "Your note is still here." : "")}`.trim());
+    setBusy(false);
+  };
+
   const finish = async (note, choice) => {
     setBusy(true);
+    setError("");
     const rec = await read();
+    if (!rec && request && !tasksSlice(store.get()).details[task.id]?.gone) {
+      stay("", note);
+      return;
+    }
     if (!rec) {
       addToast({ title: "Could not complete the task", detail: "It is no longer available.", type: "error" });
       onCancel?.();
@@ -250,6 +272,11 @@ export function CompletionFlow({ task, sessions, phone, inline, preset, onDone, 
       await patchTask(rec.id, completePatch(rec, { note, choice }));
       onDone?.();
     } catch (error) {
+      if (request) {
+        // What the server refused has its reason; a failed send only a retry.
+        stay(error?.status >= 400 && error.status < 500 && error.status !== 409 ? errorText(error) : "", note);
+        return;
+      }
       failed("Could not complete the task", error);
       onCancel?.();
     }
@@ -264,6 +291,7 @@ export function CompletionFlow({ task, sessions, phone, inline, preset, onDone, 
         phone={phone}
         preset={preset}
         busy={busy}
+        error={error}
         onCancel={onCancel}
         onDone={finish}
       />
@@ -436,8 +464,8 @@ export function TaskGroups({ groups, selected, onSelect, phone, context, session
                     sessions={sessions}
                     phone={phone}
                     inline
-                    onDone={() => setCompletingId(null)}
-                    onCancel={() => setCompletingId(null)}
+                    onDone={() => setCompletingId((id) => (id === t.id ? null : id))}
+                    onCancel={() => setCompletingId((id) => (id === t.id ? null : id))}
                   />
                 )}
                 onCheck={onCheck}

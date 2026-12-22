@@ -19,11 +19,13 @@ function beingRead(sessionId) {
 // It starts the first time the question is on screen and ends by itself, when
 // the question closes, or when the panel opens (its row says it whole).
 // `end()` is for when it is opened to be answered: it has been read.
+// `said` is for the screen reader, which hears it with the panel open too.
 // `hold(true)` keeps it while the pointer or the focus is on it.
 export function useQuestionNotice({ sessionId, askId, listed }) {
   const [active, setActive] = useState(null);
   const [held, hold] = useState(false);
   const [wait, setWait] = useState(NOTICE_MS);
+  const [said, setSaid] = useState(null);
 
   useEffect(() => {
     if (!askId || questionNoticed(askId)) return undefined;
@@ -32,6 +34,7 @@ export function useQuestionNotice({ sessionId, askId, listed }) {
       if (!beingRead(sessionId)) return false;
       stop();
       markQuestionNoticed(askId);
+      setSaid(askId);
       if (!listed) { setWait(NOTICE_MS); hold(false); setActive(askId); }
       return true;
     };
@@ -53,5 +56,11 @@ export function useQuestionNotice({ sessionId, askId, listed }) {
     return () => clearTimeout(t);
   }, [active, on, held, wait]);
 
-  return { on, end: () => setActive(null), hold: (h) => { if (h) setWait(AFTER_HOLD_MS); hold(h); } };
+  useEffect(() => {
+    if (!said) return undefined;
+    const t = setTimeout(() => setSaid(null), NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [said]);
+
+  return { on, said: !!askId && said === askId, end: () => setActive(null), hold: (h) => { if (h) setWait(AFTER_HOLD_MS); hold(h); } };
 }

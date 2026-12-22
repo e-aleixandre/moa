@@ -14,6 +14,16 @@ test("the notice lies over the sentence, so the bar keeps its height, and reduce
   expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.zl-live-notice, \.zl-live-notice\.is-leaving \{ animation: none; \}/);
 });
 
+test("over the keyboard a question scrolls under its foot, and its field stops clear of it", () => {
+  const css = readFileSync(new URL("../../components/AskUserCard/AskUserPrompt.css", import.meta.url), "utf8");
+  expect(css).toMatch(/\.msheet \.zl-pin-sheet \.ask-user-prompt-foot,\s*\[data-keyboard\] \.ask-user-prompt-foot \{\s*position: sticky;\s*bottom: 0;/);
+  expect(css).toMatch(/\[data-keyboard\] \.ask-free \.field-input \{ scroll-margin-block: 24px 106px; \}/);
+  // For you answers with the same card: its sheet and its page do the same.
+  const forYou = (f) => readFileSync(new URL(`../../components/ForYou/${f}`, import.meta.url), "utf8");
+  expect(forYou("SessionForYou.jsx")).toMatch(/<MobileSheet [^>]*aboveKeyboard/);
+  expect(forYou("ForYou.jsx")).toContain("useKeyboardBox(page)");
+});
+
 test("nothing is pinned over the composer at any density: each host mounts the one bar", () => {
   for (const host of ["../ConversationScreen/ConversationScreen.jsx", "../PaneGrid/PaneGrid.jsx", "../mobile/MobileConversationScreen/MobileConversationScreen.jsx"]) {
     const src = readFileSync(new URL(host, import.meta.url), "utf8");

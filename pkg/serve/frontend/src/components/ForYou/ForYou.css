@@ -52,6 +52,9 @@
 
 .fy-body { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 16px 56px; animation: dc-reveal var(--motion-fast) var(--motion-ease); }
 .fy-phone .fy-body { padding: 0 12px 16px; }
+.fy-phone { --ask-foot: linear-gradient(var(--zl-hi), var(--zl-hi)), var(--zl-raised); }
+.zi-inbox.fy-phone[data-keyboard] { flex: none; top: var(--kb-top); height: var(--kb-height); }
+.fy-phone[data-keyboard] .fy-scroll { padding-bottom: 0; }
 .fy-body .ask-user-prompt { max-width: 560px; }
 
 .fy-cmd + .fy-actions { margin-top: 12px; }

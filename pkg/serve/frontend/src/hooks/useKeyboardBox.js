@@ -5,7 +5,8 @@ import { useEffect } from "preact/hooks";
 // opens, so a surface sized by the layout keeps its foot under the keys;
 // while it is open the element gets `--kb-top` and `--kb-height` and the
 // attribute `data-keyboard`, and its stylesheet sizes itself with them. The
-// field being typed in is then brought into view.
+// field being typed in is then brought into view, and again as it is typed in:
+// it grows, and what surrounds it may have changed or been scrolled.
 const KEYBOARD_MIN = 150;
 
 export function useKeyboardBox(ref, on = true) {
@@ -29,10 +30,24 @@ export function useKeyboardBox(ref, on = true) {
         document.activeElement.scrollIntoView?.({ block: "nearest" });
       }
     };
+    const box = ref.current;
+    let frame = 0;
+    const typed = ({ target }) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        // Only at the end of a text: earlier in a long one, its end would
+        // take the line being edited out of sight.
+        if (!box.hasAttribute("data-keyboard") || target.selectionEnd < target.value?.length) return;
+        target.scrollIntoView?.({ block: "nearest" });
+      });
+    };
     sync();
+    box?.addEventListener("input", typed);
     vv.addEventListener("resize", sync);
     vv.addEventListener("scroll", sync);
     return () => {
+      cancelAnimationFrame(frame);
+      box?.removeEventListener("input", typed);
       vv.removeEventListener("resize", sync);
       vv.removeEventListener("scroll", sync);
     };
