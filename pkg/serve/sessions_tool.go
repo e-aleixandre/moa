@@ -180,18 +180,12 @@ func getStrings(params map[string]any, key string) []string {
 	return out
 }
 
-// inCodebase reports whether a directory belongs to the owner's codebase. It
-// is the single authorization check of this tool: everything an owner can
-// reach is reached through a cwd.
-func inCodebase(own owner.Owner, cwd string) bool {
-	if cwd == "" {
-		return false
-	}
-	canonical, err := core.CanonicalizePath(cwd)
-	if err != nil {
-		canonical = cwd
-	}
-	return core.CodebaseKey(canonical) == own.CodebaseKey
+// inCodebase reports whether a session (or, with no recorded key, a
+// directory) belongs to the owner's codebase. It is the single authorization
+// check of this tool.
+func inCodebase(own owner.Owner, recordedKey, cwd string) bool {
+	key := core.SessionCodebaseKey(recordedKey, cwd)
+	return key != "" && key == own.CodebaseKey
 }
 
 // ownerSession resolves a target session and verifies it belongs to the
@@ -207,7 +201,7 @@ func (m *Manager) ownerSession(own owner.Owner, id string) (SessionInfo, error) 
 		if info.ID != id {
 			continue
 		}
-		if err := ownerTargetError(own, info.ID, info.Kind, info.CWD, info.ownerDetached); err != nil {
+		if err := ownerTargetError(own, info.ID, info.Kind, info.codebaseKey, info.CWD, info.ownerDetached); err != nil {
 			return SessionInfo{}, err
 		}
 		return info, nil
@@ -215,11 +209,11 @@ func (m *Manager) ownerSession(own owner.Owner, id string) (SessionInfo, error) 
 	return SessionInfo{}, fmt.Errorf("session %s not found", id)
 }
 
-func ownerTargetError(own owner.Owner, id, kind, cwd string, detached bool) error {
+func ownerTargetError(own owner.Owner, id, kind, recordedKey, cwd string, detached bool) error {
 	if id == own.SessionID {
 		return errors.New("that is your own conversation")
 	}
-	if kind == session.KindOwner || !inCodebase(own, cwd) {
+	if kind == session.KindOwner || !inCodebase(own, recordedKey, cwd) {
 		return fmt.Errorf("session %s does not belong to this project", id)
 	}
 	if detached {
@@ -249,7 +243,7 @@ func rosterState(info SessionInfo) string {
 func (m *Manager) ownerListSessions(own owner.Owner) core.Result {
 	var mine, strays []SessionInfo
 	for _, info := range m.List() {
-		if inCodebase(own, info.CWD) {
+		if inCodebase(own, info.codebaseKey, info.CWD) {
 			mine = append(mine, info)
 			continue
 		}
@@ -425,7 +419,7 @@ func (m *Manager) ownerSendCustom(own owner.Owner, id, text string, custom map[s
 			if cwd == "" {
 				cwd = m.workspaceRoot
 			}
-			return ownerTargetError(own, saved.ID, saved.Kind(), cwd, saved.OwnerDetached())
+			return ownerTargetError(own, saved.ID, saved.Kind(), session.CodebaseKeyIn(saved.Metadata), cwd, saved.OwnerDetached())
 		}); err != nil {
 			// A concurrent resume may have completed between Get and
 			// resumeSessionValidated. In that case the target is ready despite
@@ -477,7 +471,7 @@ func (m *Manager) ownerSendCustom(own owner.Owner, id, text string, custom map[s
 		return core.ErrorResult(tapQuestionMessage(id, ask))
 	}
 	action, msgID, _, err := m.sendValidated(id, text, nil, "", "", custom, redirect, func(sess *ManagedSession) error {
-		if err := ownerTargetError(own, sess.ID, sess.Kind, sess.CWD, sess.ownerDetached.Load()); err != nil {
+		if err := ownerTargetError(own, sess.ID, sess.Kind, sess.codebaseKey, sess.CWD, sess.ownerDetached.Load()); err != nil {
 			return err
 		}
 		if _, linking := liveTaskOf(custom); linking {
@@ -578,7 +572,7 @@ func (m *Manager) ownerNewSession(ctx context.Context, own owner.Owner, params m
 	if cwd == "" {
 		cwd = own.Root
 	}
-	if !inCodebase(own, cwd) {
+	if !inCodebase(own, "", cwd) {
 		return core.ErrorResult(fmt.Sprintf("%s does not belong to this project", cwd))
 	}
 	prompt := getStr(params, "text")

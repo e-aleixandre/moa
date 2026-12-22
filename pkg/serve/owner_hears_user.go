@@ -90,12 +90,14 @@ func (m *Manager) relayUserSaid(sessionID string, said userSaid) {
 	}
 	var (
 		origin, kind, cwd, title string
+		recordedKey              string
 		detached                 bool
 		live                     *ManagedSession
 	)
 	if sess, ok := m.Get(sessionID); ok {
 		live = sess
 		origin, kind, cwd, title, detached = sess.Origin, sess.Kind, sess.CWD, sess.title(), sess.ownerDetached.Load()
+		recordedKey = sess.codebaseKey
 	} else {
 		// An asleep child is answered through the question store without being
 		// loaded; its identity is on disk.
@@ -107,6 +109,7 @@ func (m *Manager) relayUserSaid(sessionID string, said userSaid) {
 			origin, _ = sum.Metadata[session.MetaOrigin].(string)
 			kind, _ = sum.Metadata[session.MetaKind].(string)
 			cwd, _ = sum.Metadata["cwd"].(string)
+			recordedKey = session.CodebaseKeyIn(sum.Metadata)
 			title, detached = sum.Title, session.OwnerDetachedIn(sum.Metadata)
 			found = true
 			break
@@ -118,7 +121,7 @@ func (m *Manager) relayUserSaid(sessionID string, said userSaid) {
 	if origin != "owner" || kind == session.KindOwner || detached || cwd == "" {
 		return
 	}
-	own, found, err := reports.store.FindByDir(cwd)
+	own, found, err := reports.store.FindBySession(recordedKey, cwd)
 	if err != nil || !found {
 		return
 	}

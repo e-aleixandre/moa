@@ -121,12 +121,11 @@ func mentionedSessions(caller *ManagedSession) map[string]struct{} {
 	return out
 }
 
-// sameCodebase reports whether two non-empty directories share a CodebaseKey.
-func sameCodebase(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	return codebaseKeyOf(a) == codebaseKeyOf(b)
+// sameCodebase reports whether two sessions, each given by its recorded key
+// and directory, belong to one project.
+func sameCodebase(recordedA, cwdA, recordedB, cwdB string) bool {
+	a := core.SessionCodebaseKey(recordedA, cwdA)
+	return a != "" && a == core.SessionCodebaseKey(recordedB, cwdB)
 }
 
 // newReadSessionTool builds the read-only handle with which a normal
@@ -139,8 +138,8 @@ func sameCodebase(a, b string) bool {
 // are readable from a normal session; owners get no access from this tool.
 func newReadSessionTool(mgr *Manager, callerID string, caller func() *ManagedSession) core.Tool {
 	return core.Tool{
-		Name:  ReadSessionToolName,
-		Label: "Read session",
+		Name:        ReadSessionToolName,
+		Label:       "Read session",
 		Description: "Read another project session the user @-mentioned here. Returns abridged recent messages; message_id reads one whole (offset pages), tools=true adds tool calls.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
@@ -173,7 +172,7 @@ func newReadSessionTool(mgr *Manager, callerID string, caller func() *ManagedSes
 			callerCWD := self.CWD
 			self.mu.Unlock()
 			snapshot, err := mgr.conversationSnapshotFor(id, func(target readTarget) error {
-				if target.kind == session.KindOwner || !sameCodebase(callerCWD, target.cwd) {
+				if target.kind == session.KindOwner || !sameCodebase(self.codebaseKey, callerCWD, target.codebaseKey, target.cwd) {
 					return fmt.Errorf("session %s is not in this conversation's project", id)
 				}
 				return nil
@@ -228,16 +227,19 @@ func handleMentionSessions(mgr *Manager) http.HandlerFunc {
 			writeJSON(w, http.StatusOK, rows)
 			return
 		}
-		selfKey := codebaseKeyOf(selfCWD)
-		keys := map[string]string{selfCWD: selfKey}
-		sameKey := func(cwd string) bool {
+		keys := map[string]string{}
+		keyOf := func(recorded, cwd string) string {
+			if recorded != "" {
+				return recorded
+			}
 			key, known := keys[cwd]
 			if !known {
-				key = codebaseKeyOf(cwd)
+				key = core.SessionCodebaseKey("", cwd)
 				keys[cwd] = key
 			}
-			return key == selfKey
+			return key
 		}
+		selfKey := keyOf(self.codebaseKey, selfCWD)
 		// The roster (its saved part is cached) only enumerates candidates; a
 		// saved one is offered from its current record, loaded read-only, so a
 		// session that moved codebase or was deleted since the scan is omitted.
@@ -256,7 +258,7 @@ func handleMentionSessions(mgr *Manager) http.HandlerFunc {
 			if query != "" && !strings.Contains(strings.ToLower(info.Title), query) {
 				continue
 			}
-			if !sameKey(info.CWD) {
+			if keyOf(info.codebaseKey, info.CWD) != selfKey {
 				continue
 			}
 			if info.State == StateSaved {
@@ -266,7 +268,7 @@ func handleMentionSessions(mgr *Manager) http.HandlerFunc {
 				}
 				cwd, _ := current.Metadata[session.MetaCWD].(string)
 				kind, _ := current.Metadata[session.MetaKind].(string)
-				if kind == session.KindOwner || cwd == "" || !sameKey(cwd) ||
+				if kind == session.KindOwner || cwd == "" || keyOf(session.CodebaseKeyIn(current.Metadata), cwd) != selfKey ||
 					(selfKind == session.KindOwner && session.OwnerDetachedIn(current.Metadata)) ||
 					(query != "" && !strings.Contains(strings.ToLower(current.Title), query)) {
 					continue

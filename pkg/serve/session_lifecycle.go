@@ -380,6 +380,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	}
 
 	bs, err := bootstrap.BuildSession(bootstrap.SessionConfig{
+		CodebaseKey:         recordedCodebaseKey(opts),
 		CWD:                 cwd,
 		Model:               model,
 		Provider:            prov,
@@ -698,7 +699,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	// conversation: a child directing its siblings has no owner's view to do
 	// it from.
 	if opts != nil && opts.ownerSession {
-		core.RegisterOrLog(bs.ToolReg, newSessionsTool(m, core.CodebaseKey(bs.CWD), askAsync))
+		core.RegisterOrLog(bs.ToolReg, newSessionsTool(m, core.SessionCodebaseKey(recordedCodebaseKey(opts), bs.CWD), askAsync))
 		core.RegisterOrLog(bs.ToolReg, m.newRequestCallTool(id, bs.AskBridge, askAsync))
 	} else {
 		// A normal conversation reads the sessions its user selected with @.
@@ -821,6 +822,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 		serverInstance:      m.serverInstance,
 		Title:               title,
 		CWD:                 cwd,
+		codebaseKey:         recordedCodebaseKey(opts),
 		Created:             time.Now(),
 		Updated:             time.Now(),
 		modelProvider:       model.Provider,

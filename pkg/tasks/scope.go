@@ -16,6 +16,8 @@ type Scope struct {
 	sessionID string
 	cwd       string
 	tz        string
+	// recordedKey is the project recorded in the session, "" for none.
+	recordedKey string
 
 	owners       OwnerDirectory
 	ownerSession bool
@@ -34,6 +36,13 @@ func NewScope(repo *Repo, sessionID, cwd string) *Scope {
 
 // WithTZ records the IANA zone of the device that created the session ("" when
 // unknown). Set once at construction, before the scope is shared.
+// WithProjectKey sets the project recorded in the session, which wins over its
+// directory (core.SessionCodebaseKey).
+func (s *Scope) WithProjectKey(key string) *Scope {
+	s.recordedKey = key
+	return s
+}
+
 func (s *Scope) WithTZ(tz string) *Scope {
 	s.tz = tz
 	return s
@@ -71,9 +80,7 @@ func (s *Scope) SessionID() string { return s.sessionID }
 // lazily: it runs git, and most sessions never touch tasks.
 func (s *Scope) Actor() Actor {
 	s.keyOnce.Do(func() {
-		if s.cwd != "" {
-			s.key = core.CodebaseKey(s.cwd)
-		}
+		s.key = core.SessionCodebaseKey(s.recordedKey, s.cwd)
 	})
 	return Actor{SessionID: s.sessionID, ProjectKey: s.key, ProjectCWD: s.cwd, TZ: s.tz}
 }

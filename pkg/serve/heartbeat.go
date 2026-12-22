@@ -297,7 +297,7 @@ func sameHeartbeatState(a, b HeartbeatRecord) bool {
 func (h *heartbeatService) sessionsOf(own owner.Owner) []heartbeatSession {
 	var out []heartbeatSession
 	for _, info := range h.mgr.ListWith(ListOptions{IncludeOwners: true}) {
-		if info.Kind == session.KindOwner || info.ownerDetached || !inCodebase(own, info.CWD) {
+		if info.Kind == session.KindOwner || info.ownerDetached || !inCodebase(own, info.codebaseKey, info.CWD) {
 			continue
 		}
 		out = append(out, heartbeatSession{

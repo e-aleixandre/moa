@@ -468,11 +468,7 @@ func (m *Manager) liveChildrenOfRoot(root string) []string {
 		if sess == nil || sess.Kind == session.KindOwner {
 			continue
 		}
-		cwd, err := core.CanonicalizePath(sess.CWD)
-		if err != nil {
-			cwd = sess.CWD
-		}
-		if core.CodebaseKey(cwd) == key {
+		if core.SessionCodebaseKey(sess.codebaseKey, sess.CWD) == key {
 			ids = append(ids, id)
 		}
 	}

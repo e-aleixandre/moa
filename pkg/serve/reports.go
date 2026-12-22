@@ -610,7 +610,7 @@ func (m *Manager) otherChildWorking(key, reporterID string) bool {
 		}
 		state := s.runtime.State.Current()
 		working := state == bus.StateRunning || (state == bus.StateIdle && s.runtime.BackgroundJobs() > 0)
-		if working && m.ownerRefFor(s.CWD).key == key {
+		if working && m.ownerRefFor(s.codebaseKey, s.CWD).key == key {
 			return true
 		}
 	}
@@ -1095,7 +1095,7 @@ func (m *Manager) subscribeOwnerReports(sess *ManagedSession, ownerSession bool)
 	if reports == nil {
 		return
 	}
-	own, found, err := reports.store.FindByDir(sess.CWD)
+	own, found, err := reports.store.FindBySession(sess.codebaseKey, sess.CWD)
 	if err != nil {
 		slog.Warn("owner reports: cannot resolve the owner of a session", "session", sess.ID, "error", err)
 		return

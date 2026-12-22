@@ -65,6 +65,9 @@ type ManagedSession struct {
 	ID      string    `json:"id"`
 	CWD     string    `json:"cwd"`
 	Created time.Time `json:"created"`
+	// codebaseKey is the project recorded in the session, "" for none. It
+	// wins over CWD (core.SessionCodebaseKey).
+	codebaseKey string
 	// Origin is who created the session ("user" for a human, or a caller-chosen
 	// label for automation). Mirrors session.Session metadata.
 	Origin string `json:"origin"`
@@ -391,6 +394,9 @@ type SessionInfo struct {
 	// ownerDetached carries the persisted detach marker into withOwnerRef,
 	// which is the only place that turns it into the fields above.
 	ownerDetached bool
+	// codebaseKey is the project recorded in the session (see
+	// core.SessionCodebaseKey), "" for sessions that have none.
+	codebaseKey string
 	// PendingSince is when this session started waiting on the user (the
 	// ask_user or permission it is blocked on was requested then), and
 	// PendingID is what it is waiting on. Both are zero/empty when nothing is
@@ -651,6 +657,7 @@ func (s *ManagedSession) info() SessionInfo {
 		Origin:            nonUserOrigin(s.Origin),
 		Kind:              s.Kind,
 		ownerDetached:     s.ownerDetached.Load(),
+		codebaseKey:       s.codebaseKey,
 		Error:             stateErr,
 		ErrorDetail:       stateErrDetail,
 		UntrustedMCP:      s.infra.UntrustedMCP,
@@ -725,9 +732,19 @@ type ownerRef struct {
 	sessionID string
 }
 
-func (m *Manager) ownerRefFor(cwd string) ownerRef {
-	if cwd == "" {
-		return ownerRef{}
+// ownerRefKey is what an owner was resolved from: the recorded key alone when
+// there is one, else the directory.
+type ownerRefKey struct{ recorded, cwd string }
+
+// ownerRefFor is the owner of a session, given by its recorded project key
+// and its directory (core.SessionCodebaseKey).
+func (m *Manager) ownerRefFor(recordedKey, cwd string) ownerRef {
+	memo := ownerRefKey{recorded: recordedKey}
+	if recordedKey == "" {
+		if cwd == "" {
+			return ownerRef{}
+		}
+		memo.cwd = cwd
 	}
 	// The lock is held across the resolution, not only around the map. It
 	// used to be released while disk was read, and an owner created in that
@@ -739,19 +756,19 @@ func (m *Manager) ownerRefFor(cwd string) ownerRef {
 	// instead of one each.
 	m.ownerRefMu.Lock()
 	defer m.ownerRefMu.Unlock()
-	if ref, ok := m.ownerRefs[cwd]; ok {
+	if ref, ok := m.ownerRefs[memo]; ok {
 		return ref
 	}
 	ref := ownerRef{}
 	if store, err := m.ownerStore(); err == nil {
-		if own, found, err := store.FindByCodebase(codebaseKeyOf(cwd)); err == nil && found {
+		if own, found, err := store.FindBySession(recordedKey, cwd); err == nil && found {
 			ref = ownerRef{id: own.ID, name: own.Name, key: own.CodebaseKey, sessionID: own.SessionID}
 		}
 	}
 	if m.ownerRefs == nil {
-		m.ownerRefs = map[string]ownerRef{}
+		m.ownerRefs = map[ownerRefKey]ownerRef{}
 	}
-	m.ownerRefs[cwd] = ref
+	m.ownerRefs[memo] = ref
 	return ref
 }
 
@@ -770,7 +787,7 @@ func (m *Manager) withOwnerRef(info SessionInfo) SessionInfo {
 	if info.Kind == session.KindOwner {
 		return info
 	}
-	ref := m.ownerRefFor(info.CWD)
+	ref := m.ownerRefFor(info.codebaseKey, info.CWD)
 	if info.ownerDetached {
 		info.DetachedOwnerID, info.DetachedOwnerName = ref.id, ref.name
 		return info
@@ -786,7 +803,7 @@ func (m *Manager) ownerPendingReports(info SessionInfo) *PendingReports {
 	if info.Kind != session.KindOwner || !m.reports.anyPending() {
 		return nil
 	}
-	ref := m.ownerRefFor(info.CWD)
+	ref := m.ownerRefFor(info.codebaseKey, info.CWD)
 	if ref.sessionID != info.ID {
 		return nil
 	}
@@ -1082,7 +1099,7 @@ type Manager struct {
 	// ownerRefMu is held across the resolution, not only around the map: see
 	// ownerRefFor.
 	ownerRefMu sync.Mutex
-	ownerRefs  map[string]ownerRef
+	ownerRefs  map[ownerRefKey]ownerRef
 	// ownerEdit serializes read-modify-write edits of an owner's identity, so
 	// two concurrent renames cannot each save a whole owner and drop the
 	// other's field. See UpdateOwner.
@@ -1873,6 +1890,7 @@ func (m *Manager) ListWith(opts ListOptions) []SessionInfo {
 			Origin:         nonUserOrigin(origin),
 			Kind:           kind,
 			ownerDetached:  session.OwnerDetachedIn(sum.Metadata),
+			codebaseKey:    session.CodebaseKeyIn(sum.Metadata),
 			Created:        sum.Created,
 			Updated:        sum.Updated,
 			Unseen:         m.isUnseen(sum.ID),

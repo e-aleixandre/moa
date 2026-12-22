@@ -242,8 +242,9 @@ func (m *Manager) conversationSnapshot(id string) (conversationSnapshot, error) 
 // readTarget is the identity of the object a read projects: the live runtime
 // or the saved record it is about to load.
 type readTarget struct {
-	kind string
-	cwd  string
+	kind        string
+	codebaseKey string
+	cwd         string
 }
 
 // conversationSnapshotFor is conversationSnapshot with an admission check made
@@ -253,7 +254,7 @@ func (m *Manager) conversationSnapshotFor(id string, admit func(readTarget) erro
 	if sess, ok := m.Get(id); ok {
 		if admit != nil {
 			sess.mu.Lock()
-			target := readTarget{kind: sess.Kind, cwd: sess.CWD}
+			target := readTarget{kind: sess.Kind, codebaseKey: sess.codebaseKey, cwd: sess.CWD}
 			sess.mu.Unlock()
 			if err := admit(target); err != nil {
 				return conversationSnapshot{}, err
@@ -274,7 +275,7 @@ func (m *Manager) conversationSnapshotFor(id string, admit func(readTarget) erro
 	}
 	if admit != nil {
 		cwd, _ := saved.Metadata["cwd"].(string)
-		if err := admit(readTarget{kind: saved.Kind(), cwd: cwd}); err != nil {
+		if err := admit(readTarget{kind: saved.Kind(), codebaseKey: session.CodebaseKeyIn(saved.Metadata), cwd: cwd}); err != nil {
 			return conversationSnapshot{}, err
 		}
 	}

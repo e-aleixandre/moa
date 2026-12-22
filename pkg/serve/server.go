@@ -1101,7 +1101,7 @@ func handleWebSocket(mgr *Manager) http.HandlerFunc {
 		// the signal for a batch change without a session state transition.
 		var reportKey string
 		if sess.Kind == session.KindOwner {
-			ref := mgr.ownerRefFor(sess.CWD)
+			ref := mgr.ownerRefFor(sess.codebaseKey, sess.CWD)
 			if ref.sessionID == sess.ID {
 				reportKey = ref.key
 				initData.PendingReports = mgr.reports.pendingFor(reportKey)

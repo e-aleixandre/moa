@@ -38,7 +38,7 @@ func TestOwnerRefSurvivesAnInvalidationMidResolution(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		// Resolves a codebase that has no owner on disk yet.
-		mgr.ownerRefFor(root)
+		mgr.ownerRefFor("", root)
 	}()
 
 	// Long enough for the resolution to be under way (the git exec it runs
@@ -59,7 +59,7 @@ func TestOwnerRefSurvivesAnInvalidationMidResolution(t *testing.T) {
 	mgr.ownerRefMu.Unlock()
 	wg.Wait()
 
-	if ref := mgr.ownerRefFor(root); ref.id != own.ID {
+	if ref := mgr.ownerRefFor("", root); ref.id != own.ID {
 		t.Fatalf("a resolution in flight wrote over the invalidation: owner ref = %q, want %q",
 			ref.id, own.ID)
 	}
@@ -80,7 +80,7 @@ func TestOwnerRefIsDroppedByACreationThatFailed(t *testing.T) {
 	root := t.TempDir()
 
 	// The memo learns there is no owner here.
-	if ref := mgr.ownerRefFor(root); ref.id != "" {
+	if ref := mgr.ownerRefFor("", root); ref.id != "" {
 		t.Fatalf("a fresh directory already has an owner: %q", ref.id)
 	}
 	// One appears on disk without going through CreateOwner, as another
@@ -93,7 +93,7 @@ func TestOwnerRefIsDroppedByACreationThatFailed(t *testing.T) {
 	if _, err := mgr.CreateOwner(CreateOwnerOpts{Root: root, Name: "Winerim"}); !errors.Is(err, owner.ErrExists) {
 		t.Fatalf("creating over an existing owner: error = %v, want %v", err, owner.ErrExists)
 	}
-	if ref := mgr.ownerRefFor(root); ref.id != own.ID {
+	if ref := mgr.ownerRefFor("", root); ref.id != own.ID {
 		t.Fatalf("a creation that failed left the memo behind: owner ref = %q, want %q", ref.id, own.ID)
 	}
 }

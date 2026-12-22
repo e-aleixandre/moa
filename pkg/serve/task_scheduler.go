@@ -276,7 +276,7 @@ func (s *taskScheduler) assign(ctx context.Context, id int64, dest tasks.Destina
 // run, an unreadable header or sessions directory is retried.
 func (m *Manager) sessionDestination(id string) (tasks.Destination, string, error) {
 	if sess, ok := m.Get(id); ok {
-		return tasks.Destination{SessionID: id, ProjectKey: m.projectKey(sess.CWD), ProjectCWD: sess.CWD}, "", nil
+		return tasks.Destination{SessionID: id, ProjectKey: m.sessionProjectKey(sess.codebaseKey, sess.CWD), ProjectCWD: sess.CWD}, "", nil
 	}
 	saved, _, err := session.FindSessionSummaryReadOnly(m.sessionBaseDir, id)
 	if errors.Is(err, session.ErrNotFound) {
@@ -289,7 +289,8 @@ func (m *Manager) sessionDestination(id string) (tasks.Destination, string, erro
 	if cwd == "" {
 		cwd = m.workspaceRoot
 	}
-	return tasks.Destination{SessionID: id, ProjectKey: m.projectKey(cwd), ProjectCWD: cwd}, "", nil
+	key := m.sessionProjectKey(session.CodebaseKeyIn(saved.Metadata), cwd)
+	return tasks.Destination{SessionID: id, ProjectKey: key, ProjectCWD: cwd}, "", nil
 }
 
 // ownerDestination resolves an owner entity to its conversation now; the
@@ -356,7 +357,7 @@ func (s *taskScheduler) provisionNew(ctx context.Context, o tasks.Occurrence) bo
 	t := cur.Spec.Target
 	var dest tasks.Destination
 	if sess, ok := m.Get(id); ok {
-		dest = tasks.Destination{SessionID: id, ProjectKey: m.projectKey(sess.CWD), ProjectCWD: sess.CWD}
+		dest = tasks.Destination{SessionID: id, ProjectKey: m.sessionProjectKey(sess.codebaseKey, sess.CWD), ProjectCWD: sess.CWD}
 		return s.assign(ctx, o.ID, dest)
 	}
 	m.mu.RLock()
@@ -385,7 +386,8 @@ func (s *taskScheduler) provisionNew(ctx context.Context, o tasks.Occurrence) bo
 		if cwd == "" {
 			cwd = t.CWD
 		}
-		return s.assign(ctx, o.ID, tasks.Destination{SessionID: id, ProjectKey: m.projectKey(cwd), ProjectCWD: cwd})
+		key := m.sessionProjectKey(session.CodebaseKeyIn(saved.Metadata), cwd)
+		return s.assign(ctx, o.ID, tasks.Destination{SessionID: id, ProjectKey: key, ProjectCWD: cwd})
 	}
 	sess, err := m.CreateSession(CreateOpts{
 		Title: cur.Spec.Title, CWD: t.CWD, Model: t.Model, Thinking: t.Thinking,
@@ -409,7 +411,7 @@ func (s *taskScheduler) provisionNew(ctx context.Context, o tasks.Occurrence) bo
 	if s.hooks.afterSessionSave != nil {
 		s.hooks.afterSessionSave(sess.ID, o.ID)
 	}
-	dest = tasks.Destination{SessionID: sess.ID, ProjectKey: m.projectKey(sess.CWD), ProjectCWD: sess.CWD}
+	dest = tasks.Destination{SessionID: sess.ID, ProjectKey: m.sessionProjectKey(sess.codebaseKey, sess.CWD), ProjectCWD: sess.CWD}
 	return s.assign(ctx, o.ID, dest)
 }
 

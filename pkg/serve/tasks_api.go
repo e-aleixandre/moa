@@ -89,17 +89,24 @@ func (m *Manager) tasksChanged(rev int64) {
 
 // sessionCWD returns the working directory of a live or saved session.
 func (m *Manager) sessionCWD(id string) (cwd string, known bool) {
+	_, cwd, known = m.sessionProject(id)
+	return cwd, known
+}
+
+// sessionProject returns the recorded project key and the working directory of
+// a live or saved session.
+func (m *Manager) sessionProject(id string) (recordedKey, cwd string, known bool) {
 	if s, ok := m.Get(id); ok {
-		return s.CWD, true
+		return s.codebaseKey, s.CWD, true
 	}
 	saved, _ := m.loadSavedSessions()
 	for _, sum := range saved {
 		if sum.ID == id {
 			c, _ := sum.Metadata[session.MetaCWD].(string)
-			return c, true
+			return session.CodebaseKeyIn(sum.Metadata), c, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 func writeTaskError(w http.ResponseWriter, err error) {
@@ -288,6 +295,15 @@ func handleSessionTasks(m *Manager) http.HandlerFunc {
 	}
 }
 
+// sessionProjectKey is projectKey for a session, whose recorded key wins over
+// its directory (core.SessionCodebaseKey).
+func (m *Manager) sessionProjectKey(recordedKey, cwd string) string {
+	if recordedKey != "" {
+		return recordedKey
+	}
+	return m.projectKey(cwd)
+}
+
 func (m *Manager) projectKey(cwd string) string {
 	if v, ok := m.projectKeys.Load(cwd); ok {
 		return v.(string)
@@ -410,14 +426,14 @@ func handleCreateTask(m *Manager) http.HandlerFunc {
 			}
 		}
 		if b.Place == tasks.PlaceAgent && def == nil {
-			cwd, known := m.sessionCWD(b.AssigneeSessionID)
+			key, cwd, known := m.sessionProject(b.AssigneeSessionID)
 			if !known {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown assignee session"})
 				return
 			}
 			// The project comes from the session's persisted directory, never
 			// from whatever the browser happens to be looking at.
-			in.ProjectKey, in.ProjectCWD = "", cwd
+			in.ProjectKey, in.ProjectCWD = key, cwd
 		}
 		rec, err := m.tasks.Create(r.Context(), in)
 		if err != nil {
@@ -495,13 +511,16 @@ func handlePatchTask(m *Manager) http.HandlerFunc {
 					assignee = *b.AssigneeSessionID
 				}
 				if assignee != "" {
-					cwd, known := m.sessionCWD(assignee)
+					key, cwd, known := m.sessionProject(assignee)
 					if !known {
 						writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown assignee session"})
 						return
 					}
 					// An assigned task always belongs to the target session's project.
 					p.ProjectKey, p.ProjectCWD = nil, &cwd
+					if key != "" {
+						p.ProjectKey = &key
+					}
 				}
 			}
 		}

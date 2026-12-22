@@ -53,6 +53,23 @@ func CodebaseKey(dir string) string {
 	return hashKey(canonical)
 }
 
+// SessionCodebaseKey is the project a session belongs to, and with it its
+// owner: the key recorded when it was created, else the one its directory
+// resolves to now. "" when it has neither.
+//
+// The recorded key wins even when the directory is still there: a session
+// belongs to the project it was opened in, and the directory may since have
+// been removed, moved, or taken by another repository.
+func SessionCodebaseKey(recorded, dir string) string {
+	if recorded != "" {
+		return recorded
+	}
+	if dir == "" {
+		return ""
+	}
+	return CodebaseKey(dir)
+}
+
 // RepoCodebaseKey is CodebaseKey restricted to directories git recognizes as
 // part of a repository: it reports no key at all instead of falling back to
 // the path hash.

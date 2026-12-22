@@ -21,6 +21,10 @@ index.
   index in its prompt, gets a read-only `book` tool, and reports to the owner
   when its run ends, fails, or stops to ask. You can detach a session
   (yours or one the owner launched) (see [Detaching a session](#detaching-a-session)).
+- **A session keeps its owner when its directory goes away.** The codebase
+  key is recorded in the session when it is created and wins over the
+  directory, so removing a merged worktree does not orphan its sessions.
+  Sessions saved before the key was recorded are resolved by directory only.
 - **The owner's conversation is a normal session** with `kind: "owner"`,
   hidden from `GET /api/sessions` unless `?include=owners`. It cannot be
   deleted through the generic session route, and an inbox event reaches it only

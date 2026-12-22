@@ -303,6 +303,16 @@ func (s *Store) FindByDir(dir string) (Owner, bool, error) {
 	return s.FindByCodebase(core.CodebaseKey(dir))
 }
 
+// FindBySession returns the owner a session belongs to, from the key
+// recorded in it and its directory (core.SessionCodebaseKey).
+func (s *Store) FindBySession(recordedKey, dir string) (Owner, bool, error) {
+	key := core.SessionCodebaseKey(recordedKey, dir)
+	if key == "" {
+		return Owner{}, false, nil
+	}
+	return s.FindByCodebase(key)
+}
+
 // FindByID scans the codebase directories for an owner with this ID. Owners
 // are few (one per project), so a scan is cheaper than a second index that
 // could disagree with the files.

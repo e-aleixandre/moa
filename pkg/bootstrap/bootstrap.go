@@ -150,6 +150,10 @@ type SessionConfig struct {
 	// other session of the same codebase is a child: it reads the book, and is
 	// told so in its prompt, but never writes it.
 	OwnerSession bool
+
+	// CodebaseKey is the project recorded in the session's metadata, which
+	// names it even after CWD is gone. "" resolves it from CWD.
+	CodebaseKey string
 	// SessionTitle names a session by id, for the owner's tasks list to say
 	// which session executes each task. Nil where there is no roster.
 	SessionTitle func(id string) string
@@ -466,7 +470,7 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 	}
 	// An owner's conversation may also send tasks to other owners; the tool
 	// still checks the session against owner.json on every send.
-	taskStore := tasks.NewScope(taskRepo, taskSessionID, cfg.CWD).WithTZ(cfg.CreatorTZ).
+	taskStore := tasks.NewScope(taskRepo, taskSessionID, cfg.CWD).WithProjectKey(cfg.CodebaseKey).WithTZ(cfg.CreatorTZ).
 		WithOwners(ownerDirectory{}, cfg.OwnerSession).WithSessionTitles(cfg.SessionTitle)
 	core.RegisterOrLog(toolReg, tasks.NewTool(taskStore))
 
@@ -641,7 +645,7 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 	// memory is scoped by, so every worktree of the repository reads the same
 	// book without anything being linked by hand. A codebase with no owner adds
 	// nothing to the prompt.
-	projectOwner, ownerStore := loadProjectOwner(cfg.CWD)
+	projectOwner, ownerStore := loadProjectOwner(cfg.CodebaseKey, cfg.CWD)
 	var bookGuard extension.Extension
 	var actionGate extension.Extension
 	if projectOwner.ID != "" && ownerStore != nil {
@@ -1114,16 +1118,17 @@ func tailLines(s string, n int) (string, bool) {
 	return strings.Join(lines[len(lines)-n:], "\n"), true
 }
 
-// loadProjectOwner resolves the owner of the codebase containing cwd. A store
+// loadProjectOwner resolves the owner of a session (see
+// owner.Store.FindBySession). A store
 // that cannot be opened, or a codebase with no owner, yields a zero Owner: the
 // feature is opt-in per project and its absence must never fail a build.
-func loadProjectOwner(cwd string) (owner.Owner, *owner.Store) {
+func loadProjectOwner(codebaseKey, cwd string) (owner.Owner, *owner.Store) {
 	store, err := owner.Default()
 	if err != nil {
 		slog.Warn("owners unavailable", "error", err)
 		return owner.Owner{}, nil
 	}
-	own, found, err := store.FindByDir(cwd)
+	own, found, err := store.FindBySession(codebaseKey, cwd)
 	if err != nil {
 		slog.Warn("owners: cannot read the owner of this codebase", "cwd", cwd, "error", err)
 		return owner.Owner{}, store

@@ -759,7 +759,7 @@ func (m *Manager) callingOwner(sessionID string) (owner.Owner, error) {
 	if !ok || sess.Kind != session.KindOwner {
 		return owner.Owner{}, errors.New("request_call is only available to project owners")
 	}
-	ref := m.ownerRefFor(sess.CWD)
+	ref := m.ownerRefFor(sess.codebaseKey, sess.CWD)
 	store, err := m.ownerStore()
 	if err != nil || ref.id == "" {
 		return owner.Owner{}, errors.New("this conversation has no owner")

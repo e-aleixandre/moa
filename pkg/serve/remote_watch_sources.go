@@ -91,8 +91,8 @@ func (m *Manager) remoteOwnerOf(sessionID string) string {
 		}
 		return m.withOwnerRef(s.info()).OwnerID
 	}
-	if cwd, known := m.sessionCWD(sessionID); known && cwd != "" {
-		return m.ownerRefFor(cwd).id
+	if key, cwd, known := m.sessionProject(sessionID); known {
+		return m.ownerRefFor(key, cwd).id
 	}
 	return ""
 }

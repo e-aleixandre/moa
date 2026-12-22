@@ -376,7 +376,7 @@ func (m *Manager) voiceCalledOwner(called string) (owner.Owner, error) {
 	if !ok || sess.Kind != session.KindOwner {
 		return owner.Owner{}, errScope
 	}
-	ref := m.ownerRefFor(sess.CWD)
+	ref := m.ownerRefFor(sess.codebaseKey, sess.CWD)
 	store, err := m.ownerStore()
 	if ref.id == "" || err != nil {
 		return owner.Owner{}, errScope
@@ -411,7 +411,7 @@ func (m *Manager) voiceBookOwner(called string) (string, error) {
 	if !ok {
 		return "", errors.New("the called session is not available")
 	}
-	ref := m.ownerRefFor(sess.CWD)
+	ref := m.ownerRefFor(sess.codebaseKey, sess.CWD)
 	if ref.id == "" {
 		return "", errors.New("this session has no project book")
 	}

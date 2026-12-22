@@ -168,7 +168,7 @@ const (
 func (m *Manager) voiceActiveWork(own owner.Owner) string {
 	var open []SessionInfo
 	for _, info := range m.List() {
-		if info.Kind == session.KindOwner || info.ownerDetached || info.State == StateSaved || info.ID == own.SessionID || !inCodebase(own, info.CWD) {
+		if info.Kind == session.KindOwner || info.ownerDetached || info.State == StateSaved || info.ID == own.SessionID || !inCodebase(own, info.codebaseKey, info.CWD) {
 			continue
 		}
 		open = append(open, info)

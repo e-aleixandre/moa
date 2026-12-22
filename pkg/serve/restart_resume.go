@@ -578,7 +578,7 @@ func (m *Manager) subscribeRestartLedger(sess *ManagedSession, ownerSession bool
 		return
 	}
 	if m.reports != nil {
-		if own, found, err := m.reports.store.FindByDir(sess.CWD); err == nil && found {
+		if own, found, err := m.reports.store.FindBySession(sess.codebaseKey, sess.CWD); err == nil && found {
 			sess.restartKey = own.CodebaseKey
 			sess.restartRole = restartRoleChild
 			if ownerSession {
