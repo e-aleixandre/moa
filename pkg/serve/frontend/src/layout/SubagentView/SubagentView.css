@@ -78,14 +78,13 @@
 .msa .zl-live-stop::before {
   content: "";
   position: absolute;
-  inset: 4px 0;
-  border-radius: var(--zl-r-md);
+  inset: 6px 0;
+  border-radius: 8px;
   background: var(--zl-hi);
-  box-shadow: var(--zl-rim);
 }
 .msa .zl-live-stop.is-armed::before {
   background: color-mix(in srgb, var(--zl-red) 16%, var(--zl-control));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zl-red) 45%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zl-red) 45%, transparent);
 }
 
 .sa-promote {

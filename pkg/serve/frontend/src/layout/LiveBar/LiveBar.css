@@ -53,12 +53,17 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 0 4px 0 11px;
+  padding: 0 0 0 12px;
+  margin-right: -1px;
 }
-/* One 14px box for whatever marks the sentence (the dot, the dash, a
-   question's icon), so the words start at the same place in every state and
-   line up with the panel's rows above. */
-.zl-live-slot .zl-live-now > .zl-live-dot { margin-inline: 3.5px; }
+/* The bar and its panel share one grid, measured from the composer's edges:
+   marks start at 12px in a 14px box, words at 34px, and the last control of
+   the row ends where the panel and the composer end. Those two draw their rim
+   1px OUTSIDE their box; the chips have none, or draw it inside, so the row is
+   1px wider and the edges you see are one vertical. The box holds whatever
+   marks the line (the dot, the dash, a question's icon), so the words start at
+   the same place in every state. */
+.zl-live-now > .zl-live-dot { margin-inline: 3.5px; }
 .zl-live-slot .zl-live-ended-mark { margin-inline: 1px; }
 
 /* The sentence: dot, words, counter. Words in Outfit 14/500 t3 (the same
@@ -235,14 +240,14 @@
   align-items: center;
   gap: 8px;
   min-height: 24px;
-  padding: 0 4px 0 8px;
+  padding: 0 0 0 12px;
   color: var(--zl-t4);
   font-size: var(--zl-fs-meta);
 }
 .zl-live-dot.is-summary {
   width: 5px;
   height: 5px;
-  margin: 0 1px;
+  margin: 0 4.5px;
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--zl-t4);
 }
@@ -289,8 +294,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 .zl-live-id.is-agent::before {
   content: "";
@@ -447,7 +452,7 @@
 }
 .zl-live-stop.is-armed {
   background: color-mix(in srgb, var(--zl-red) 16%, var(--zl-control));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zl-red) 45%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zl-red) 45%, transparent);
 }
 .zl-live-chev {
   width: 12px;
@@ -464,7 +469,7 @@
 .zl-live-panel {
   position: relative;
   max-height: 208px;
-  margin: 0 0 4px;
+  margin: 0 0 6px;
   padding: 2px 4px 4px;
   border-radius: var(--zl-r-md);
   background: var(--zl-sheet);
@@ -510,7 +515,7 @@
 .zl-live-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   min-height: 36px;
   padding: 4px 8px;
@@ -550,7 +555,9 @@ div.zl-live-row { cursor: default; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.zl-live-go { width: 12px; height: 12px; flex: none; color: var(--zl-t4); }
+/* The glyph ends 3px short of its box: pull it out to the edge the buttons and
+   times of the other rows end at. */
+.zl-live-go { width: 12px; height: 12px; margin-right: -3px; flex: none; color: var(--zl-t4); }
 
 /* Phone: the row and every panel row are 44 for the thumb; the tally is
    a full 44 hit too, with its visible chip inside.
@@ -574,7 +581,6 @@ div.zl-live-row { cursor: default; }
   height: 44px;
   background: transparent;
   box-shadow: none;
-  padding: 0 8px;
 }
 /* Phone: 44 in BOTH axes. Measured: with only a count and a chevron the chip
    came out 36px wide, which is a target on paper and a miss under a thumb. */
@@ -606,7 +612,7 @@ div.zl-live-row { cursor: default; }
 .zl-phone .zl-live-stop.is-armed::before,
 .mconv .zl-live-stop.is-armed::before {
   background: color-mix(in srgb, var(--zl-red) 16%, var(--zl-control));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zl-red) 45%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zl-red) 45%, transparent);
 }
 .zl-phone .zl-live-tally > *,
 .mconv .zl-live-tally > * { position: relative; }

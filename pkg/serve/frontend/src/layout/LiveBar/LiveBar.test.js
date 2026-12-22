@@ -220,6 +220,16 @@ test('the counter is anchored to the end of the foreground sentence slot', () =>
   expect(rule('\\.zl-live-el(?![-\\w])')).not.toMatch(/(?:min-)?width:/);
 });
 
+test('the row ends on the outer edge of the panel and composer rims', () => {
+  const css = readFileSync(new URL('./LiveBar.css', import.meta.url), 'utf8');
+  const bar = css.match(/\n\.zl-live-bar \{([^}]*)\}/)[1];
+  expect(bar).toMatch(/padding: 0 0 0 12px;/);
+  expect(bar).toMatch(/margin-right: -1px;/);
+  // A hairline outside its box would push that chip past the others.
+  expect(css.match(/\n\.zl-live-tally\.is-waiting \{([^}]*)\}/)[1]).toMatch(/box-shadow: inset/);
+  expect(css.match(/\n\.zl-live-stop\.is-armed \{([^}]*)\}/)[1]).toMatch(/box-shadow: inset/);
+});
+
 // ── Stop lives here, once ──────────────────────────────────────────────────
 // Stop moved from the composer to this row. Two guards on the source: the bar
 // is the ONLY place that draws the run's Stop square, and the composer draws

@@ -1,13 +1,13 @@
 /* PinRows — the live panel's "For you" and "Scheduled" groups. The rows share
-   the background rows' grid (LiveBar.css .zl-live-row): a 12px mark, the
+   the background rows' grid (LiveBar.css .zl-live-row): a 14px mark, the
    words, what is at the right edge. Amber is only what waits on the user. */
 .zl-pin-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 4px 8px;
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 4px 8px;
   border: 0; border-radius: var(--zl-r-sm); background: transparent; box-sizing: border-box;
   color: var(--zl-t2); font-family: inherit; font-size: var(--zl-fs-body); letter-spacing: inherit; text-align: left;
   cursor: pointer; transition: background var(--motion-hover) ease;
 }
-.zl-pin-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 20px; color: var(--zl-t3); }
+.zl-pin-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 20px; color: var(--zl-t3); }
 .zl-pin-ico svg { flex: none; width: 14px; height: 14px; }
 .zl-pin-ico.is-amber { color: var(--zl-yellow); }
 .zl-pin-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -34,11 +34,11 @@
 .zl-pin-more { color: var(--zl-t3); font-size: var(--zl-fs-meta); }
 
 .zl-pin-card { padding: 6px 8px 10px; }
-.zl-pin-card-head { display: flex; align-items: center; gap: 10px; min-height: 32px; padding-bottom: 4px; }
+.zl-pin-card-head { display: flex; align-items: center; gap: 8px; min-height: 32px; padding-bottom: 4px; }
 .zl-pin-card-t { flex: none; max-width: 60%; color: var(--zl-t2); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .zl-pin-card-head .zl-pin-needs { flex: 1; min-width: 0; }
 .zl-pin-later {
-  flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px;
+  flex: none; margin: 0 -8px 0 auto; display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px;
   border: 0; border-radius: var(--zl-r-sm); background: transparent; color: var(--zl-t3); font-family: inherit; font-size: var(--zl-fs-meta); cursor: pointer;
 }
 /* The card loses its own frame inside the panel: the panel already is one. */
@@ -47,7 +47,7 @@
 .ask-user-prompt.is-compact .ask .ask-head { display: none; }
 .ask-user-prompt.is-compact .ask .ask-q { margin-top: 0; }
 /* The way out of a question is always in sight, however short the panel. */
-.zl-live-panel .ask-user-prompt-foot { position: sticky; bottom: -4px; z-index: 1; padding-block: 8px; background: var(--zl-sheet); }
+.zl-live-panel .ask-user-prompt-foot { position: sticky; bottom: -4px; z-index: 1; padding: 8px 0; background: var(--zl-sheet); }
 .zl-pin-sheet { display: flex; flex-direction: column; gap: 8px; padding: 0 2px 8px; }
 
 .zl-pin-row:focus-visible, .zl-pin-act:focus-visible, .zl-pin-later:focus-visible, .zl-pin-link:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }
