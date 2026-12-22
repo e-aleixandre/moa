@@ -39,6 +39,12 @@ const (
 // with the change that ends its question.
 const cancelCallSet = `call_state = CASE WHEN call_state IN ('pending','calling') THEN 'cancelled' ELSE call_state END`
 
+// settledWithoutTalk reports a call that will not be made again: the user
+// said not to, missed it, or a restart cut it.
+func (s CallState) settledWithoutTalk() bool {
+	return s == CallCancelled || s == CallMissed || s == CallInterrupted
+}
+
 func cancelledCall(s CallState) CallState {
 	if s == CallPending || s == CallCalling {
 		return CallCancelled
