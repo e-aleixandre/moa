@@ -120,6 +120,12 @@ export function isStopped(item, sessions, owner = null) {
     && Object.values(sessions).some((s) => s.ownerId === owner.id && works(s)));
 }
 
+// isWorking — whether the session that asked carries on meanwhile. Not the
+// opposite of isStopped: of a session this client does not know, neither holds.
+export function isWorking(item, sessions, owner = null) {
+  return !!item?.async && !!sessions?.[item.session_id] && !isStopped(item, sessions, owner);
+}
+
 export function forYouCount(state) {
   return forYouSlice(state).items.filter(isWaitingItem).length;
 }

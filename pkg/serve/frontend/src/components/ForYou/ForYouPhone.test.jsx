@@ -163,3 +163,14 @@ test("moa's own news (no session) says it is from moa and offers no conversation
   const bound = NewsRow({ n: { ...n, session_id: "s1" }, open: true, phone: true });
   expect(descendants(bound).some((node) => node.props?.class === "fy-open")).toBe(true);
 });
+
+test("a row shows only a session still working; that it is stopped is there to be heard", () => {
+  const draw = (state) => Row({ row: { item: tapItem, owner: null, session: "Tienda", ...state }, phone: true, open: false });
+  const metaOf = (tree) => descendants(tree).find((n) => n.props?.class === "fy-meta");
+  const stopped = metaOf(draw({ stopped: true, working: false }));
+  expect(descendants(stopped).filter((n) => n.props?.class === "fy-sr").map(text)).toEqual([", stopped until you answer"]);
+  expect(text(stopped)).not.toContain("Still working");
+  const working = metaOf(draw({ stopped: false, working: true }));
+  expect(text(working)).toContain("Still working");
+  expect(descendants(working).some((n) => n.props?.class === "fy-sr" || /fy-block/.test(n.props?.class || ""))).toBe(false);
+});

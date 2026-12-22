@@ -31,7 +31,6 @@
   flex: none; display: inline-grid; place-items: center; width: 28px; height: 22px;
   color: var(--zl-t3);
 }
-.fy-row.is-blocking .fy-ico { color: var(--zl-yellow); }
 /* A face is taller than the title's line: it hangs from it. */
 .fy-row[data-item]:not(.fy-req) .fy-ico { height: 28px; margin: 6px 0 0; }
 
@@ -44,6 +43,7 @@
 .fy-who { color: var(--zl-t2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .fy-sep { color: var(--zl-t4); }
 .fy-block { color: var(--zl-yellow); }
+.fy-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .fy-chev { flex: none; align-self: center; color: var(--zl-t4); transition: transform var(--motion-fast) var(--motion-ease); }
 .fy-row.is-open .fy-chev { transform: rotate(90deg); }
@@ -217,7 +217,7 @@
 
 /* The number beside "Waiting on you" is the amber of the door. */
 .fy-sec-n { margin-left: 4px; color: var(--zl-yellow); font-variant-numeric: tabular-nums; }
-/* Amber is a session stopped, or the count; a call on its way is not one. */
+/* Amber is the count; a call on its way is not one. */
 .fy-row .qc-call.is-amber { color: var(--zl-t3); }
 .fy-title.is-line { overflow-wrap: anywhere; }
 .fy-code { font-family: var(--mono); font-size: 0.875em; font-weight: 500; letter-spacing: 0; }

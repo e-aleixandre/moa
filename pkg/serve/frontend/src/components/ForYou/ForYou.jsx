@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { RememberedBlock } from "../RememberedSecrets/RememberedSecrets.jsx";
 import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, UserCheck, Hourglass } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
-import { forYouSlice, forgetForYouItem, forYouCaseId, isStopped, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, openForYouCase, orderWaiting } from "../../data/for-you.js";
+import { forYouSlice, forgetForYouItem, forYouCaseId, isStopped, isWorking, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, openForYouCase, orderWaiting } from "../../data/for-you.js";
 import { forYouScopeIds } from "../../data/for-you-session.js";
 import { ownersSlice } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
@@ -83,6 +83,7 @@ function useRows(scope) {
         owner,
         ownConversation: !!ownConv,
         stopped: isStopped(item, sessions, owner),
+        working: isWorking(item, sessions, owner),
         blocked: sess?.state === "permission",
         session: ownConv ? ownConv.name : (sess?.title || "A session"),
       };
@@ -156,7 +157,8 @@ function Answer({ row, phone, onDone, onLeave }) {
 }
 
 // Row — one thing that waits. The project's face leads, then the question,
-// then whose it is and whether it is stopped. A decision case opens as a page
+// then whose it is. Most sessions here are stopped, so a row only shows the
+// exception, one still working; a screen reader hears both. A decision case opens as a page
 // (onOpenCase); the rest answers in place.
 export function Row({ row, open, phone, current, onToggle, onOpenCase, onLeave }) {
   const { item, owner } = row;
@@ -167,15 +169,15 @@ export function Row({ row, open, phone, current, onToggle, onOpenCase, onLeave }
     if (outcome === "dismissed") addToast({ title: "Dismissed", detail: row.session, type: "info" });
   };
   return (
-    <li class={`fy-row${isCase ? " is-case" : ""}${open ? " is-open" : ""}${current ? " is-current" : ""}${row.stopped ? " is-blocking" : ""}`} data-item={item.id} data-flip={item.id}>
+    <li class={`fy-row${isCase ? " is-case" : ""}${open ? " is-open" : ""}${current ? " is-current" : ""}`} data-item={item.id} data-flip={item.id}>
       <button type="button" class="fy-row-head" aria-expanded={isCase ? undefined : open} aria-current={current ? "true" : undefined} onClick={isCase ? () => onOpenCase?.(row) : onToggle}>
         <span class={`fy-ico is-${item.kind}`}>{owner ? <OwnerAvatarFor owner={owner} size={28} /> : <KindIcon item={item} />}</span>
         <span class="fy-main">
           <span class={`fy-title${item.kind === "permission" && !open ? " is-line" : ""}`}>{open ? title(item) : <ClosedTitle item={item} />}</span>
           {!isCase && !open && item.questions?.[0]?.context && <span class="fy-ctx">{keepUnits(item.questions[0].context)}</span>}
           <span class="fy-meta">
-            <span class="fy-mi fy-mi-who"><span class="fy-who">{owner ? owner.name : row.session}</span></span>
-            {row.stopped && <span class="fy-mi fy-block">Stopped</span>}
+            <span class="fy-mi fy-mi-who"><span class="fy-who">{owner ? owner.name : row.session}</span>{row.stopped && <span class="fy-sr">, stopped until you answer</span>}</span>
+            {row.working && <span class="fy-mi">Still working</span>}
             <span class="fy-mi fy-age">{age(item.since)}</span>
             {more > 0 && <span class="fy-mi">+{more} question{more > 1 ? "s" : ""}</span>}
             {item.call_state && (!isCase || item.call_state !== "pending") && <span class="fy-mi"><QuestionCall item={item} /></span>}

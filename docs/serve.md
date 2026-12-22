@@ -1163,8 +1163,8 @@ or news. A violet dot means unread news. Simply looking at a question does
 not close it. The main sections are:
 
 - **Waiting on you** — questions, permissions and passwords, newest first.
-  The row distinguishes an agent that keeps working from one stopped until
-  you answer. Answer a question or allow/deny a permission there; **Enter
+  A row says **Still working** when the agent carries on meanwhile; the others
+  are stopped until you answer. Answer a question or allow/deny a permission there; **Enter
   password** opens that conversation's secure input. Tap-only questions keep
   their human-only requirement wherever you answer them.
 - **News** — deliberate updates from an owner or a session in a project

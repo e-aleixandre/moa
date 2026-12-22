@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isStopped } from "./for-you.js";
+import { isStopped, isWorking } from "./for-you.js";
 
 const q = { kind: "question", id: "q", session_id: "s", async: true };
 
@@ -19,4 +19,11 @@ test("an owner whose sessions work is not stopped by its own question", () => {
   expect(isStopped(q, { ...sessions, c: { ...sessions.c, state: "idle" } }, owner)).toBe(true);
   // A child's own question is about the child.
   expect(isStopped({ ...q, session_id: "k" }, { ...sessions, k: { id: "k", state: "idle", ownerId: "o" } }, owner)).toBe(true);
+});
+
+test("still working is said only of a session known to carry on", () => {
+  expect(isWorking(q, { s: { id: "s", state: "running" } })).toBe(true);
+  expect(isWorking(q, { s: { id: "s", state: "idle" } })).toBe(false);
+  expect(isWorking(q, {})).toBe(false);
+  expect(isWorking({ ...q, async: false, blocking: true }, { s: { id: "s", state: "running" } })).toBe(false);
 });
