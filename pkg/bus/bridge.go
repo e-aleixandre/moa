@@ -1881,6 +1881,14 @@ func projectLiveCustom(custom map[string]any) map[string]any {
 			}
 		}
 	}
+	// What the user asks about a question names it and carries their words.
+	if source == "event" && custom["kind"] == "question_message" {
+		for _, key := range []string{"kind", "question_id", "question", "message"} {
+			if value, ok := custom[key].(string); ok {
+				projected[key] = value
+			}
+		}
+	}
 	// An answer to a question names the question and when it was asked and
 	// answered; the answers themselves are the message body.
 	if source == "question_answer" {

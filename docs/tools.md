@@ -105,10 +105,38 @@ questions, but a session can have **only one invocation open at a time**.
 Each question is limited to 4 KiB of text, 2,000 bytes of context and up to
 32 predefined options of 1 KiB each.
 
+A question that is a real decision can carry a `case`, posted as the only
+question of its call and with a single choice. Everything in it is optional:
+
+| Field | Holds |
+| --- | --- |
+| `facts` | What was checked: up to 12 `text`, each with its `source` |
+| `consequences` | What follows from each option: one entry per option, in order |
+| `recommended`, `why` | The exact text of one option, and the reason |
+| `if_no_answer` | What happens if nobody answers |
+| `material` | Up to 6 items to look at, each with a `title` and a `kind` |
+
+`kind: "images"` takes `images` (`path`, `name`, `caption`), `"page"` the
+`path` of one self-contained HTML file, and `"comparison"` 2-3 `columns` and
+up to 16 `rows` (`label`, one of `values` per column, `better`). Files are
+**copied when the question is posted**, under the same workspace and deny
+rules as `read`: up to 12 images (PNG, JPEG, WebP or GIF, 8 MB each) and 4
+pages (2 MB each), 32 MB in all. Changing or deleting the file later changes
+nothing. If one cannot be read, nothing is posted.
+
+An open question never changes. To correct it, post again with `replaces` set
+to its ID: the old one closes and can no longer be answered, and what was said
+about it moves to the new one.
+
+Before deciding, the user can ask about the question from
+[For you](./serve.md#decisions). It arrives as a `<question_message>` event
+with the `question_id`; `action: "reply"` with `question_id` and `text` answers
+beside the question. Neither message answers it or authorizes anything.
+
 The result is a durable `question_id`, not an answer. The later
 `<question_answer>` event includes the original question, both timestamps and
 the responder. The agent gets a bounded current inventory on each request;
-`action: "list"` reads the full open questions, and `action: "withdraw"` with
+`action: "list"` reads the full open questions and what was said about them, and `action: "withdraw"` with
 `question_id` and `reason` retires an obsolete one without granting approval.
 Open questions survive Stop, compaction, Start fresh and restarts; rewind
 invalidates questions whose origin left the active branch. **Dismiss** closes

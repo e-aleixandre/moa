@@ -43,6 +43,9 @@ type Question struct {
 	// any free text, so every responder (UI, automation, owner) keeps the
 	// same []string contract.
 	Multiple bool `json:"multiple,omitempty"`
+	// Case carries what the user needs to decide, when the question is more
+	// than a formality. Only durable questions have one. Additive.
+	Case *Case `json:"case,omitempty"`
 }
 
 // MaxContextBytes bounds a question's context: a few lines, not a report.

@@ -244,6 +244,9 @@ func authorOf(m *Message) string {
 			name, _ := m.Custom["owner_name"].(string)
 			return "message from the owner agent " + quoteName(name) + ", not the user"
 		}
+		if m.Custom["kind"] == "question_message" {
+			return "user, asking about an open question"
+		}
 		return "user-role message from " + short(src, sourceNameBytes)
 	default:
 		return "user-role message from " + short(src, sourceNameBytes)

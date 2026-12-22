@@ -52,6 +52,12 @@ type ForYouItem struct {
 	// Additive.
 	CallAt    *time.Time `json:"call_at,omitempty"`
 	CallState string     `json:"call_state,omitempty"`
+	// Replaces are the earlier versions of this question: a client reading
+	// one of them knows this is what it became. Thread is what was said about
+	// it, and ThreadWaiting whether a reply can still come. Additive.
+	Replaces      []string        `json:"replaces,omitempty"`
+	Thread        []ForYouMessage `json:"thread,omitempty"`
+	ThreadWaiting bool            `json:"thread_waiting,omitempty"`
 }
 
 // openQuestionIDsBySession maps each session to its open asynchronous
@@ -80,13 +86,22 @@ func (m *Manager) openQuestionIDsBySession() map[string][]string {
 func (m *Manager) ForYou(ctx context.Context) []ForYouItem {
 	items := []ForYouItem{}
 	if m.tasks != nil {
-		if qs, err := m.tasks.AllOpenQuestions(ctx); err == nil {
+		if qs, err := m.tasks.AllOpenQuestions(ctx); err == nil && len(qs) > 0 {
+			threads, err := m.tasks.OpenQuestionThreads(ctx)
+			if err != nil {
+				slog.Warn("for you: reading the questions' threads failed", "error", err)
+			}
+			earlier, err := m.tasks.EarlierVersions(ctx)
+			if err != nil {
+				slog.Warn("for you: reading the questions' versions failed", "error", err)
+			}
 			for _, q := range qs {
 				item := ForYouItem{
 					Kind: "question", ID: q.ID, SessionID: q.SessionID,
 					Since: time.UnixMilli(q.AskedAt), Async: true,
-					RequiresTap: q.RequiresTap, Questions: q.Questions,
+					RequiresTap: q.RequiresTap, Questions: q.Questions, Replaces: earlier[q.ID],
 				}
+				item.Thread, item.ThreadWaiting = m.questionThreadView(q.SessionID, threads[q.ID])
 				at, state := questionCallView(q)
 				if !at.IsZero() {
 					item.CallAt = &at

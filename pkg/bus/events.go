@@ -907,6 +907,8 @@ type AskQuestion struct {
 	Options []string `json:"options,omitempty"`
 	// Multiple: several options may be chosen; the answer joins them with "; ".
 	Multiple bool `json:"multiple,omitempty"`
+	// Case: the decision's facts, consequences and material. Additive.
+	Case *askuser.Case `json:"case,omitempty"`
 }
 
 // Describe renders the question for a machine responder (an owner, a report).

@@ -11,9 +11,9 @@ import (
 	"testing"
 )
 
-// compat8Tables is how many tables compat 8 adds (owner_threads and
-// owner_messages); it also rebuilds task_notifications with the same rows.
-const compat8Tables = 2
+// compat8Tables is how many tables compat 8 and later add: owner_threads,
+// owner_messages and (compat 10) question_messages.
+const compat8Tables = 3
 
 // sameAfterLaterCompat compares a reviewFullDump entry across a migration
 // that may include compat 8: the outbox's CHECK widens there, its rows stay.

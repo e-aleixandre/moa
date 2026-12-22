@@ -260,6 +260,10 @@ func author(m *core.AgentMessage) string {
 		case core.SourceRemoteMCP:
 			name, _ := m.Custom["client_name"].(string)
 			return fmt.Sprintf("user (via %s)", short(name, nameBytes))
+		case "event":
+			if m.Custom["kind"] == "question_message" {
+				return "user, asking about an open question"
+			}
 		}
 		return "user-role message from " + short(source, nameBytes)
 	case "assistant":

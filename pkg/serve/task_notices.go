@@ -227,10 +227,10 @@ func (d *noticeDispatcher) pass(ctx context.Context) {
 		switch n.State {
 		case tasks.NoticePending:
 			waiting := n.Reason == noticeReasonBusyWait || n.Reason == tasks.ReasonQuestionPending
-			// An accepted answer is never given up on a full house or a failed
+			// An accepted answer (or what the user asked first) is never given up on a full house or a failed
 			// resume: the next tick tries again, with nobody having to reopen
 			// the session.
-			waiting = waiting || n.Kind == tasks.NoticeQuestionAnswer
+			waiting = waiting || n.Kind == tasks.NoticeQuestionAnswer || n.Kind == tasks.NoticeQuestionMessage
 			retry := trig.retryAll || trig.retry[to] || (waiting && trig.retryWaiting)
 			if n.Reason != "" && !retry {
 				continue
@@ -357,6 +357,21 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 		}
 		answered = q
 	}
+	// What the user asked about a question names the question it is about.
+	var asked tasks.QuestionMessage
+	if n.Kind == tasks.NoticeQuestionMessage {
+		msg, q, err := m.tasks.QuestionMessageByNotice(ctx, n.ID)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("task notices: reading a question's message failed", "notice", n.ID, "error", err)
+			}
+			if errors.Is(err, tasks.ErrQuestionNotFound) {
+				d.setState(ctx, &n, tasks.NoticeChange{State: tasks.NoticeFailed, Reason: reasonQuestionMissing})
+			}
+			return n
+		}
+		asked, answered = msg, q
+	}
 	to := n.RecipientSessionID
 	if _, live := m.Get(to); !live {
 		if _, known := m.sessionCWD(to); !known {
@@ -456,8 +471,8 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 	if m.planner != nil && m.planner.hooks.beforeAdmit != nil {
 		m.planner.hooks.beforeAdmit(n.ID)
 	}
-	if n.Kind == tasks.NoticeQuestionAnswer {
-		// A Stop or a recall may have landed since the reservation. Its fence
+	if n.Kind == tasks.NoticeQuestionAnswer || n.Kind == tasks.NoticeQuestionMessage {
+		// A Stop, a recall or (for a message) the question's end may have landed since the reservation. Its fence
 		// is committed, so the row is the authority, read under the session's
 		// lock and kept under it until the message is in: what was decided
 		// first by the durable order is what happens.
@@ -490,6 +505,9 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 		Custom: func(steer bool) map[string]any {
 			if n.Kind == tasks.NoticeQuestionAnswer {
 				return questionAnswerCustom(n, answered, run, steer)
+			}
+			if n.Kind == tasks.NoticeQuestionMessage {
+				return questionMessageCustom(n, asked, answered, run, steer)
 			}
 			c := noticeCustom(n, run, steer)
 			if n.Kind == tasks.NoticeOwnerMessage {

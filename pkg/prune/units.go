@@ -159,6 +159,9 @@ func isHuman(m core.AgentMessage) bool {
 		return strings.TrimSpace(textOf(m.Message)) != "" || hasMedia(m.Message)
 	case "question_answer", "owner", "remote_mcp":
 		return true
+	case "event":
+		// What the user asked about an open question arrives as an event.
+		return m.Custom["kind"] == "question_message"
 	}
 	return false
 }

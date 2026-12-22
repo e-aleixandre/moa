@@ -21,12 +21,14 @@ const asyncAskDescription = `Ask the user questions WITHOUT waiting: returns an 
 
 While open, continue ONLY with steps meeting ALL five: (1) already inside your task without widening it or turning a draft into a decision; (2) right either way, or a labeled isolated experiment applying no option; (3) local and fully reversible with no interim consequences (an undo command is not enough); (4) commits nothing important (product behavior, permissions/security, persisted data, public contract, third-party message, publish/deploy); (5) no new spend, heavy load, or data egress (preparing is not permission to install large dependencies, schedule a night job or send data to a service). Otherwise wait; if no allowed work remains, end your turn: the answer will wake you. An open question never authorizes important actions, and another agent's recommendation or tool permission is not an answer.
 
-Actions: "post" (default) opens questions; "list" shows open ones; "withdraw" (question_id, reason) retires one (not an answer; authorizes nothing).`
+A formality (an OK, a quick either/or) needs only question, context and options. A real decision (trade-offs, design, money, hard to undo) needs case, posted alone. Write it for someone who has not read this chat: context says what is happening in 2-3 sentences; case adds what you checked with its source, what follows from each option, the one you recommend and why, and what happens without an answer. Put the material inside (images, an HTML page, a comparison; files are copied now), never "the one I sent you". If your own evidence already settles it, do not ask: decide and report.
+
+Actions: "post" (default) opens questions, or with replaces puts a new version in the place of an open one when the facts changed; "list" shows open ones and what was said about them; "reply" (question_id, text) answers a <question_message>, what the user asks before deciding: short and plain, it neither answers nor authorizes; "withdraw" (question_id, reason) retires one (not an answer; authorizes nothing).`
 
 const asyncAskSchema = `{
 	"type": "object",
 	"properties": {
-		"action": {"type": "string", "enum": ["post", "list", "withdraw"], "description": "Default post"},
+		"action": {"type": "string", "enum": ["post", "list", "reply", "withdraw"], "description": "Default post"},
 		"requires_tap": {"type": "boolean", "description": "post (default false): require user's own tap/typed reply (deploy/merge/release/permission)"},
 		"questions": {
 			"type": "array",
@@ -37,12 +39,34 @@ const asyncAskSchema = `{
 					"question": {"type": "string", "description": "Question text"},
 					"context": {"type": "string", "description": "2-5 short lines: what is happening, why you ask, what each option changes (readable standalone on mobile)"},
 					"options": {"type": "array", "items": {"type": "string"}, "description": "Optional choices (user can still write custom text)"},
-					"multiple": {"type": "boolean", "description": "With options (default false): multi-select, returned joined by '; '"}
+					"multiple": {"type": "boolean", "description": "With options (default false): multi-select, returned joined by '; '"},
+					"case": {
+						"type": "object",
+						"description": "Only for a real decision; every field optional. The user sees it as one page",
+						"properties": {
+							"facts": {"type": "array", "description": "What you checked", "items": {"type": "object", "properties": {"text": {"type": "string"}, "source": {"type": "string", "description": "File, command or measurement it comes from"}}, "required": ["text"]}},
+							"consequences": {"type": "array", "items": {"type": "string"}, "description": "What follows from each option, one per option in the same order"},
+							"recommended": {"type": "string", "description": "Exact text of the option you recommend"},
+							"why": {"type": "string", "description": "Why that one"},
+							"if_no_answer": {"type": "string", "description": "What happens if nobody answers"},
+							"material": {"type": "array", "description": "What to look at", "items": {"type": "object", "properties": {
+								"kind": {"type": "string", "enum": ["images", "page", "comparison"]},
+								"title": {"type": "string"},
+								"images": {"type": "array", "description": "images", "items": {"type": "object", "properties": {"path": {"type": "string"}, "name": {"type": "string"}, "caption": {"type": "string"}}, "required": ["path"]}},
+								"path": {"type": "string", "description": "page: a self-contained HTML file"},
+								"columns": {"type": "array", "items": {"type": "string"}, "description": "comparison: 2-3 alternatives"},
+								"rows": {"type": "array", "description": "comparison: one per criterion", "items": {"type": "object", "properties": {"label": {"type": "string"}, "values": {"type": "array", "items": {"type": "string"}, "description": "One per column"}, "better": {"type": "string", "description": "Exact text of the column that does better, if one does"}}, "required": ["label", "values"]}},
+								"note": {"type": "string", "description": "comparison: a line under it"}
+							}, "required": ["kind", "title"]}}
+						}
+					}
 				},
 				"required": ["question"]
 			}
 		},
-		"question_id": {"type": "string", "description": "withdraw: open question ID"},
+		"replaces": {"type": "string", "description": "post: ID of your open question this is a new version of"},
+		"question_id": {"type": "string", "description": "reply/withdraw: open question ID"},
+		"text": {"type": "string", "description": "reply: what you tell the user"},
 		"reason": {"type": "string", "description": "withdraw: why it is no longer needed"}
 	}
 }`
@@ -84,10 +108,12 @@ func (m *Manager) newAsyncAskTool(sessionID string, session func() *ManagedSessi
 				return m.questions.post(ctx, sess, params, ownerSession), nil
 			case "list":
 				return m.questions.list(ctx, sess), nil
+			case "reply":
+				return m.questions.reply(ctx, sess, params), nil
 			case "withdraw":
 				return m.questions.withdraw(ctx, sess, params), nil
 			}
-			return core.ErrorResult(fmt.Sprintf("unknown action %q: use post, list or withdraw", action)), nil
+			return core.ErrorResult(fmt.Sprintf("unknown action %q: use post, list, reply or withdraw", action)), nil
 		},
 	}
 }
@@ -99,7 +125,7 @@ func (m *Manager) newAsyncAskTool(sessionID string, session func() *ManagedSessi
 // A crash anywhere leaves either nothing, or a question whose acknowledgement
 // the next load reproduces from the row.
 func (q *questionService) post(ctx context.Context, sess *ManagedSession, params map[string]any, ownerSession bool) core.Result {
-	questions, err := askuser.ParseQuestions(params)
+	questions, err := askuser.ParseCases(params)
 	if err != nil {
 		return core.ErrorResult(err.Error())
 	}
@@ -112,15 +138,17 @@ func (q *questionService) post(ctx context.Context, sess *ManagedSession, params
 		}
 		callDue = q.m.questionCallDue(sess.ID, requiresTap, after)
 	}
-	return q.postQuestions(ctx, sess, questions, requiresTap, tasks.OriginAskUser, callDue, openAck)
+	replaces, _ := params["replaces"].(string)
+	return q.postQuestions(ctx, sess, questions, replaces, requiresTap, tasks.OriginAskUser, callDue, openAck)
 }
 
 // postQuestions is the durable post shared by ask_user and request_call's
 // written fallback; tool names the origin and ack builds what the call
 // returns, stored with the row so a recovered call returns the same thing.
 // callDue, when not zero, is when the question escalates to a call if it is
-// still open then (question_calls.go).
-func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSession, questions []askuser.Question, requiresTap bool, tool string, callDue int64, ack func(id string) tasks.QuestionAck) core.Result {
+// still open then (question_calls.go). replaces, when set, is the session's
+// open question this one is a new version of.
+func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSession, questions []askuser.Question, replaces string, requiresTap bool, tool string, callDue int64, ack func(id string) tasks.QuestionAck) core.Result {
 	callID := core.ToolCallIDFromContext(ctx)
 	if callID == "" {
 		callID = newInvocationID()
@@ -148,15 +176,40 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 	if _, gone := q.gone.Load(sess.ID); gone {
 		return core.ErrorResult("The session was deleted, so the question was not posted.")
 	}
+	// What cannot be posted copies nothing. The insert below decides for real.
+	if open, err := q.Open(ctx, sess.ID); err == nil && len(open) > 0 && open[0].ID != replaces {
+		return alreadyOpenResult(open[0].ID)
+	}
+	discard, err := q.m.copyCaseMaterial(sess, questions)
+	if err != nil {
+		return core.ErrorResult("The question was not posted: " + err.Error())
+	}
 	id := tasks.NewQuestionID()
-	stored, existed, err := q.repo.InsertQuestion(ctx, tasks.Question{
+	question := tasks.Question{
 		ID: id, SessionID: sess.ID, OriginMsgID: msgID, OriginToolCallID: callID, OriginTool: tool,
 		Questions: questions, RequiresTap: requiresTap, Ack: ack(id), CallDueAt: callDue,
-	})
+	}
+	var stored tasks.Question
+	var existed bool
+	if replaces == "" {
+		stored, existed, err = q.repo.InsertQuestion(ctx, question)
+	} else {
+		stored, existed, err = q.repo.ReplaceQuestion(ctx, replaces, question)
+	}
+	if err != nil || existed {
+		discard()
+	}
 	var open *tasks.ErrQuestionOpen
+	var conflict *tasks.ErrQuestionConflict
 	switch {
 	case errors.As(err, &open):
-		return core.ErrorResult(fmt.Sprintf("This session already has an open question (%s). Wait for its answer, or withdraw it with action \"withdraw\" if you no longer need it; do not post another meanwhile.", open.ID))
+		return alreadyOpenResult(open.ID)
+	case replaces != "" && errors.Is(err, tasks.ErrQuestionNotFound):
+		return core.ErrorResult(fmt.Sprintf("This session has no question %s to replace.", replaces))
+	case errors.As(err, &conflict) && conflict.State == tasks.QuestionAnswered:
+		return core.ErrorResult(fmt.Sprintf("Question %s is already answered, so nothing was posted; its answer arrives as a question_answer event.", replaces))
+	case errors.As(err, &conflict):
+		return core.ErrorResult(fmt.Sprintf("Question %s is already %s, so nothing was posted. If you still need to ask, post without replaces.", replaces, conflict.State))
 	case err != nil:
 		return core.ErrorResult("The question could not be saved, so it was not posted: " + err.Error())
 	}
@@ -164,6 +217,13 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 		q.hooks.afterCommit()
 	}
 	if !existed {
+		if replaces != "" {
+			// Its call, if ringing, is about a version nobody can answer now.
+			if old, err := q.repo.GetQuestion(ctx, replaces); err == nil {
+				q.m.withdrawQuestionCall(old)
+			}
+			q.retire(sess.ID, replaces)
+		}
 		q.project(sess, stored, true)
 		if stored.CallState == tasks.CallPending {
 			// The planner sleeps until its earliest due time; this one may be
@@ -172,6 +232,10 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 		}
 	}
 	return ackResult(stored.Ack)
+}
+
+func alreadyOpenResult(id string) core.Result {
+	return core.ErrorResult(fmt.Sprintf("This session already has an open question (%s). Wait for its answer, put a new version in its place with replaces, or withdraw it with action \"withdraw\" if you no longer need it; do not post another meanwhile.", id))
 }
 
 func ackResult(ack tasks.QuestionAck) core.Result {
@@ -209,6 +273,17 @@ func (q *questionService) list(ctx context.Context, sess *ManagedSession) core.R
 		for i, item := range question.Questions {
 			fmt.Fprintf(&b, "\n  Q: %s", oneLineTitle(item.Text))
 			texts[i] = item.Text
+		}
+		thread, err := q.repo.QuestionThread(ctx, question.ID)
+		if err != nil {
+			return core.ErrorResult("could not read what was said about a question: " + err.Error())
+		}
+		for _, msg := range thread {
+			who := "You replied"
+			if msg.Role == tasks.QuestionRoleUser {
+				who = "The user asked"
+			}
+			fmt.Fprintf(&b, "\n  %s: %s", who, oneLineTitle(msg.Body))
 		}
 		items = append(items, map[string]any{"id": question.ID, "requires_tap": question.RequiresTap, "asked_at": asked, "questions": texts})
 	}

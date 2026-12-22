@@ -121,7 +121,7 @@ func (m *Manager) newRequestCallTool(sessionID string, bridge *askuser.Bridge, a
 					ack.Custom["call_request"] = map[string]any{"id": id, "outcome": crWritten, "why": why, "reason": reason, "question_id": qid}
 					return ack
 				}
-				return m.questions.postQuestions(ctx, sess, []askuser.Question{question}, requiresTap, tasks.OriginRequestCall, 0, ackFor), nil
+				return m.questions.postQuestions(ctx, sess, []askuser.Question{question}, "", requiresTap, tasks.OriginRequestCall, 0, ackFor), nil
 			}
 			if bridge == nil {
 				return core.ErrorResult("No call (" + whyText[why] + ") and this session cannot ask in writing."), nil

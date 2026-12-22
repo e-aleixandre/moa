@@ -1,0 +1,205 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/e-aleixandre/moa/pkg/askuser"
+	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/tasks"
+)
+
+// maxThreadMessageBytes bounds one message of a question's thread.
+const maxThreadMessageBytes = 8 << 10
+
+// Ask takes what the user asks about an open question to the session that
+// posted it. The question stays open: only an answer closes it. It passes the
+// same checks as an answer (a Stop not saved yet, a question whose
+// conversation was rewound), because it can start a run just like one.
+func (q *questionService) Ask(ctx context.Context, sessionID, id, clientID, text string) error {
+	unlock := q.lock(sessionID)
+	defer unlock()
+	if q.barredLocked(ctx, sessionID) {
+		return errFenceBarred
+	}
+	if err := q.checkOrigin(ctx, sessionID, id); err != nil {
+		return err
+	}
+	if err := q.repo.AskAboutQuestion(ctx, sessionID, id, "user:"+clientID, text, renderQuestionMessage); err != nil {
+		return err
+	}
+	q.m.notices.nudge()
+	return nil
+}
+
+// renderQuestionMessage is what the session reads. It holds whether or not the
+// question was answered meanwhile, so it never claims it is still open.
+func renderQuestionMessage(q tasks.Question, body string) (title, text string) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<question_message id=\"%s\" by=\"user\">\nThe user asks about a question you posted. This is not an answer to it and authorizes nothing. "+
+		"Reply with ask_user action \"reply\" and this question_id: the user reads the reply beside the question, not in this chat.\n", xmlAttr(q.ID))
+	for _, item := range q.Questions {
+		fmt.Fprintf(&b, "Q: %s\n", xmlText(item.Text))
+	}
+	fmt.Fprintf(&b, "Message: %s\n</question_message>", xmlText(body))
+	return "About your question", b.String()
+}
+
+// questionMessageCustom is the message's metadata: a task notice (so any
+// binary recognises its receipt) that also names the question and carries the
+// user's words, and that is saved before the model reads it.
+func questionMessageCustom(n tasks.Notice, msg tasks.QuestionMessage, q tasks.Question, run, steer bool) map[string]any {
+	c := noticeCustom(n, run, steer)
+	c["question_id"] = q.ID
+	c["question"] = strings.Join(questionTexts(q), "\n")
+	c["message"] = msg.Body
+	c[core.CustomDurableAdmission] = true
+	return c
+}
+
+// projectQuestionMessage keeps, on an event that is the user asking about a
+// question, which one and what they said.
+func projectQuestionMessage(custom, projected map[string]any) {
+	if custom["kind"] != string(tasks.NoticeQuestionMessage) {
+		return
+	}
+	projected["kind"] = string(tasks.NoticeQuestionMessage)
+	for _, key := range []string{"question_id", "question", "message"} {
+		if value, ok := custom[key].(string); ok {
+			projected[key] = value
+		}
+	}
+}
+
+// reply is the agent's side of the thread.
+func (q *questionService) reply(ctx context.Context, sess *ManagedSession, params map[string]any) core.Result {
+	id, _ := params["question_id"].(string)
+	text, _ := params["text"].(string)
+	text = strings.TrimSpace(text)
+	switch {
+	case id == "" || text == "":
+		return core.ErrorResult("reply needs question_id and text")
+	case len(text) > maxThreadMessageBytes:
+		return core.ErrorResult(fmt.Sprintf("reply is too long, max %d bytes: the user reads it on a phone", maxThreadMessageBytes))
+	}
+	callID := core.ToolCallIDFromContext(ctx)
+	if callID == "" {
+		callID = newInvocationID()
+	}
+	err := q.repo.ReplyAboutQuestion(ctx, sess.ID, id, "agent:"+core.ToolCallMessageIDFromContext(ctx)+":"+callID, text)
+	var conflict *tasks.ErrQuestionConflict
+	switch {
+	case err == nil:
+		return core.TextResult(fmt.Sprintf("Replied on question %s. It is still open: your reply answers nothing and authorizes nothing.", id))
+	case errors.Is(err, tasks.ErrQuestionNotFound):
+		return core.ErrorResult(fmt.Sprintf("This session has no question %s.", id))
+	case errors.As(err, &conflict):
+		if latest, lerr := q.repo.LatestVersion(ctx, id); lerr == nil && latest.ID != id && latest.State == tasks.QuestionOpen {
+			return core.ErrorResult(fmt.Sprintf("You replaced question %s with %s: reply on that one.", id, latest.ID))
+		}
+		return core.TextResult(fmt.Sprintf("Question %s is already %s, so the reply was not posted.", id, conflict.State))
+	}
+	return core.ErrorResult("could not save the reply: " + err.Error())
+}
+
+// ForYouMessage is one message of a question's thread.
+type ForYouMessage struct {
+	ID   int64     `json:"id"`
+	Role string    `json:"role"` // user | agent
+	Text string    `json:"text"`
+	At   time.Time `json:"at"`
+}
+
+// questionThreadView is a thread as For you shows it. waiting: the user's last
+// message has no reply yet and one can still come, because it is on its way
+// to the session or the session is working; false with a message of the user
+// last means nobody is on it (Stop, or a turn that ended without replying).
+func (m *Manager) questionThreadView(sessionID string, thread []tasks.QuestionMessage) (out []ForYouMessage, waiting bool) {
+	for _, msg := range thread {
+		out = append(out, ForYouMessage{ID: msg.ID, Role: msg.Role, Text: msg.Body, At: time.UnixMilli(msg.CreatedAt)})
+	}
+	if len(thread) == 0 {
+		return nil, false
+	}
+	last := thread[len(thread)-1]
+	if last.Role != tasks.QuestionRoleUser {
+		return out, false
+	}
+	switch last.NoticeState {
+	case tasks.NoticePending, tasks.NoticeHeld:
+		return out, last.NoticeMethod == tasks.MethodRun
+	case tasks.NoticeFailed:
+		return out, false
+	}
+	sess, live := m.Get(sessionID)
+	return out, live && sessionBusy(sess)
+}
+
+// handleQuestionMessage serves POST .../questions/{qid}/messages: the user
+// asks about an open question. client_id makes a retry the same message.
+func handleQuestionMessage(mgr *Manager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if mgr.questions == nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		limitBody(w, r, maxJSONBodySize)
+		var body struct {
+			Text     string `json:"text"`
+			ClientID string `json:"client_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		body.Text = strings.TrimSpace(body.Text)
+		if body.Text == "" || body.ClientID == "" || len(body.ClientID) > 128 || len(body.Text) > maxThreadMessageBytes {
+			http.Error(w, fmt.Sprintf("text (max %d bytes) and client_id are required", maxThreadMessageBytes), http.StatusBadRequest)
+			return
+		}
+		writeQuestionResult(w, mgr.questions.Ask(r.Context(), r.PathValue("id"), r.PathValue("qid"), body.ClientID, body.Text))
+	}
+}
+
+// questionOutcome says how a question ended, for a client that was reading it
+// when it did. ID is the version it speaks of: the latest one.
+type questionOutcome struct {
+	ID      string              `json:"id"`
+	State   tasks.QuestionState `json:"state"`
+	Answers []string            `json:"answers,omitempty"`
+	// By is who answered: user, owner, automation or voice; Name, an owner's.
+	By     string `json:"by,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// handleQuestionOutcome serves GET .../questions/{qid}.
+func handleQuestionOutcome(mgr *Manager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if mgr.tasks == nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		q, err := mgr.tasks.LatestVersion(r.Context(), r.PathValue("qid"))
+		switch {
+		case errors.Is(err, tasks.ErrQuestionNotFound) || (err == nil && q.SessionID != r.PathValue("id")):
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		case err != nil:
+			slog.Warn("questions: reading an outcome failed", "error", err)
+			http.Error(w, "question store error", http.StatusInternalServerError)
+			return
+		}
+		out := questionOutcome{ID: q.ID, State: q.State, Answers: q.Answers, By: q.Responder.Kind, Reason: q.Reason}
+		if q.Responder.Kind == askuser.ResponderOwner {
+			out.Name = q.Responder.Name
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
+}

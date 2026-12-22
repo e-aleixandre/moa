@@ -52,6 +52,24 @@ const (
 	OriginRequestCall = "request_call"
 )
 
+// replacedBy, followed by an ID, is the reason of a question that a new
+// version took the place of. A question never changes: a new version is a new
+// question that closes the one before it, so an answer always names the
+// version it was given to.
+const replacedBy = "replaced:"
+
+// ReplacedBy is the question that took this one's place, "" if none did.
+func (q Question) ReplacedBy() string {
+	if q.State != QuestionWithdrawn {
+		return ""
+	}
+	id, _ := strings.CutPrefix(q.Reason, replacedBy)
+	if id == q.Reason {
+		return ""
+	}
+	return id
+}
+
 // ReasonRewound closes a question whose origin the conversation left.
 const ReasonRewound = "rewound"
 
@@ -277,6 +295,22 @@ func (r *Repo) HasQuestions(ctx context.Context) bool {
 // one gets it back (existed), so a retry is idempotent; a session at its bound
 // gets *ErrQuestionOpen. q.ID, q.Ack and the origin are the caller's.
 func (r *Repo) InsertQuestion(ctx context.Context, q Question) (Question, bool, error) {
+	return r.insertQuestion(ctx, "", q)
+}
+
+// ReplaceQuestion is InsertQuestion for a new version of the session's open
+// question old. In one transaction the old one closes as withdrawn (see
+// ReplacedBy), the new one opens and the thread moves to it, so nobody ever sees
+// both or neither. An old question already closed is a *ErrQuestionConflict
+// and nothing is posted.
+func (r *Repo) ReplaceQuestion(ctx context.Context, old string, q Question) (Question, bool, error) {
+	if old == "" {
+		return Question{}, false, ErrQuestionNotFound
+	}
+	return r.insertQuestion(ctx, old, q)
+}
+
+func (r *Repo) insertQuestion(ctx context.Context, old string, q Question) (Question, bool, error) {
 	if q.ID == "" || q.SessionID == "" || q.OriginToolCallID == "" {
 		return Question{}, false, invalid("a question needs an id, a session and an origin")
 	}
@@ -305,6 +339,25 @@ func (r *Repo) InsertQuestion(ctx context.Context, q Question) (Question, bool, 
 			out, existed = found[0], true
 			return false, nil
 		}
+		now := r.now().UnixMilli()
+		if old != "" {
+			prev, err := r.queryQuestions(ctx, tx, "id = ?", old)
+			switch {
+			case err != nil:
+				return false, err
+			case len(prev) == 0 || prev[0].SessionID != q.SessionID:
+				return false, ErrQuestionNotFound
+			case prev[0].State != QuestionOpen:
+				return false, &ErrQuestionConflict{State: prev[0].State}
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE questions SET state = 'withdrawn', reason = ?, closed_at = ?, updated_at = ?,
+				`+cancelCallSet+` WHERE id = ?`, replacedBy+q.ID, now, now, old); err != nil {
+				return false, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE question_messages SET question_id = ? WHERE question_id = ?`, q.ID, old); err != nil {
+				return false, err
+			}
+		}
 		open, err := r.queryQuestions(ctx, tx, "session_id = ? AND state = 'open'", q.SessionID)
 		if err != nil {
 			return false, err
@@ -312,7 +365,6 @@ func (r *Repo) InsertQuestion(ctx context.Context, q Question) (Question, bool, 
 		if len(open) > 0 {
 			return false, &ErrQuestionOpen{ID: open[0].ID}
 		}
-		now := r.now().UnixMilli()
 		var callDue any
 		q.CallState, q.CallAttempt = CallNone, ""
 		if q.CallDueAt > 0 {
@@ -442,6 +494,9 @@ func (r *Repo) CloseQuestion(ctx context.Context, sessionID, id string, to Quest
 	if to != QuestionWithdrawn && to != QuestionDismissed && to != QuestionInvalidated {
 		return Question{}, false, invalid("a question cannot close as %q", to)
 	}
+	if strings.HasPrefix(reason, replacedBy) {
+		reason = "(" + reason + ")" // the model's words, not a replacement
+	}
 	var out Question
 	var changed bool
 	err := r.write(ctx, func(tx *sql.Tx) (bool, error) {
@@ -466,6 +521,9 @@ func (r *Repo) CloseQuestion(ctx context.Context, sessionID, id string, to Quest
 		now := r.now().UnixMilli()
 		if _, err := tx.ExecContext(ctx, `UPDATE questions SET state = ?, reason = ?, closed_at = ?, updated_at = ?,
 			`+cancelCallSet+` WHERE id = ? AND state = 'open'`, string(to), reason, now, now, id); err != nil {
+			return false, err
+		}
+		if err := cancelQuestionMessages(ctx, tx, id, now); err != nil {
 			return false, err
 		}
 		out.State, out.Reason, out.ClosedAt, out.UpdatedAt = to, reason, now, now
@@ -504,8 +562,11 @@ func settleDeletedQuestions(ctx context.Context, tx *sql.Tx, sessionID string, n
 		return false, err
 	}
 	if err := run(`UPDATE task_notifications SET state = 'failed', reason = ?, updated_at = ?
-		WHERE kind = 'question_answer' AND recipient_session_id = ? AND state IN ('pending','held','sent')`,
+		WHERE kind IN ('question_answer','question_message') AND recipient_session_id = ? AND state IN ('pending','held','sent')`,
 		ReasonSessionDeleted, now, sessionID); err != nil {
+		return false, err
+	}
+	if err := run(`DELETE FROM question_messages WHERE session_id = ?`, sessionID); err != nil {
 		return false, err
 	}
 	if err := run(`UPDATE questions SET work = 'stopped', updated_at = ? WHERE session_id = ? AND work = 'due'`,
@@ -534,6 +595,13 @@ func (r *Repo) AbandonQuestionAnswer(ctx context.Context, eventID, reason string
 			now, eventID); err != nil {
 			return false, err
 		}
+		var questionID string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM questions WHERE event_id = ?`, eventID).Scan(&questionID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if err := cancelQuestionMessages(ctx, tx, questionID, now); err != nil {
+			return false, err
+		}
 		return abandoned, nil
 	})
 	return abandoned, err
@@ -543,6 +611,7 @@ func (r *Repo) AbandonQuestionAnswer(ctx context.Context, eventID, reason string
 // happens to answers already accepted: an answer not yet admitted stays in
 // the outbox as an append (it joins the transcript, it starts nothing), and
 // with stopRun the continuation an admitted one still owes is cancelled too.
+// What the user asked about a question (question_message) is fenced alike.
 // It is the durable order the dispatcher re-reads before admitting, so a Stop
 // that lands between "accepted" and "admitted" cannot be raced by a reserved
 // attempt. It returns how many rows it changed.
@@ -568,7 +637,7 @@ func (r *Repo) FenceQuestionAnswers(ctx context.Context, sessionID string, stopR
 			}
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE task_notifications SET method = 'append', updated_at = ?
-			WHERE kind = 'question_answer' AND recipient_session_id = ? AND state IN ('pending','held','sent') AND method <> 'append'`+noticeSkip,
+			WHERE kind IN ('question_answer','question_message') AND recipient_session_id = ? AND state IN ('pending','held','sent') AND method <> 'append'`+noticeSkip,
 			append([]any{now, sessionID}, skipArgs...)...)
 		if err != nil {
 			return false, err

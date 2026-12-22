@@ -656,6 +656,51 @@ CREATE INDEX owner_threads_pair ON owner_threads(owner_a, owner_b, updated_at DE
 CREATE INDEX owner_threads_b ON owner_threads(owner_b);
 CREATE INDEX owner_messages_thread ON owner_messages(thread_id, id);
 CREATE INDEX owner_messages_notice ON owner_messages(notice_id) WHERE notice_id <> '';`,
+	// 10: a question's own thread (question_messages.go), in its own table.
+	// What the user asks reaches the session as an outbox row of kind
+	// question_message with task_id 0, so the outbox is rebuilt only to widen
+	// the kinds, as in 8.
+	//
+	// Rollback limit: an older binary reads and answers the open questions as
+	// before (a case is a key of questions_json it skips), does not show the
+	// thread, and delivers an open question_message as a generic Tasks notice
+	// (its title and body are rendered at commit, so it still reads right).
+	`CREATE TABLE question_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN ('user','agent')),
+  body TEXT NOT NULL CHECK(length(trim(body)) > 0),
+  client_id TEXT NOT NULL,
+  notice_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE(session_id, client_id)
+);
+CREATE INDEX question_messages_question ON question_messages(question_id, id);
+CREATE INDEX question_messages_notice ON question_messages(notice_id) WHERE notice_id <> '';
+CREATE TABLE task_notifications_new (
+  id TEXT PRIMARY KEY,
+  task_id INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('assigned','updated','request_done','agent_done','agent_deleted',
+    'handoff','comment','handoff_closed','handoff_declined','question_answer','owner_message','question_message')),
+  recipient_session_id TEXT NOT NULL,
+  deliver TEXT NOT NULL CHECK(deliver IN ('wake','hold')),
+  method TEXT NOT NULL CHECK(method IN ('run','append')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('pending','held','sent','delivered','failed')),
+  reason TEXT NOT NULL DEFAULT '',
+  steer_id TEXT,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, delivered_at INTEGER
+);
+INSERT INTO task_notifications_new(rowid, id, task_id, kind, recipient_session_id, deliver, method, title, body,
+  state, reason, steer_id, created_at, updated_at, delivered_at)
+  SELECT rowid, id, task_id, kind, recipient_session_id, deliver, method, title, body,
+  state, reason, steer_id, created_at, updated_at, delivered_at FROM task_notifications ORDER BY rowid;
+DROP TABLE task_notifications;
+ALTER TABLE task_notifications_new RENAME TO task_notifications;
+CREATE INDEX task_notifications_task ON task_notifications(task_id, created_at);
+CREATE INDEX task_notifications_open ON task_notifications(state, created_at);`,
 }
 
 // newsCompatLevel is the compat migration that created the news table.
@@ -867,6 +912,8 @@ var compatTempTables = []struct{ name, ddl string }{
   state TEXT, burst INTEGER, state_at INTEGER, created_at INTEGER, updated_at INTEGER, subject TEXT NOT NULL DEFAULT '');`},
 	{"owner_messages", `CREATE TEMP TABLE owner_messages (id INTEGER PRIMARY KEY, thread_id INTEGER, from_owner_id TEXT, from_owner_name TEXT,
   to_owner_id TEXT, to_owner_name TEXT, body TEXT, task_id INTEGER, final INTEGER, held INTEGER, turn INTEGER, notice_id TEXT, created_at INTEGER);`},
+	{"question_messages", `CREATE TEMP TABLE question_messages (id INTEGER PRIMARY KEY, session_id TEXT, question_id TEXT, role TEXT, body TEXT,
+  client_id TEXT, notice_id TEXT, created_at INTEGER);`},
 }
 
 // missingCompatTables is the script creating the stand-ins for the compat
