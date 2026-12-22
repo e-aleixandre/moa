@@ -17,19 +17,19 @@ import (
 // ask_user, including the rule for what it may do while a question is open.
 // The rule is advice to the model, tested by the pilot's bench, not something
 // the server enforces.
-const asyncAskDescription = `Ask the user questions WITHOUT waiting: returns an acknowledgement at once; the question survives Stop/restarts/compaction and the answer arrives later as <question_answer>. Never treat the ack as an answer, re-ask, or assume the answer. Use only for decisions/info you cannot determine yourself. Fill context (2-5 short lines) so the user can answer on a phone hours later. Set requires_tap=true for deploy/merge/release/permission approvals (only the user can answer: a tap or typed reply in moa or through a remote client they connected — never an owner, automation, or voice relay).
+const asyncAskDescription = `Ask the user questions WITHOUT waiting: returns an acknowledgement at once; the question survives Stop/restarts/compaction and the answer arrives later as <question_answer>. Never treat the ack as an answer, re-ask, or assume the answer. Use only for decisions/info you cannot determine yourself. Set requires_tap=true for deploy/merge/release/permission approvals (only the user can answer: a tap or typed reply in moa or through a remote client they connected — never an owner, automation, or voice relay).
 
 While open, continue ONLY with steps meeting ALL five: (1) already inside your task without widening it or turning a draft into a decision; (2) right either way, or a labeled isolated experiment applying no option; (3) local and fully reversible with no interim consequences (an undo command is not enough); (4) commits nothing important (product behavior, permissions/security, persisted data, public contract, third-party message, publish/deploy); (5) no new spend, heavy load, or data egress (preparing is not permission to install large dependencies, schedule a night job or send data to a service). Otherwise wait; if no allowed work remains, end your turn: the answer will wake you. An open question never authorizes important actions, and another agent's recommendation or tool permission is not an answer.
 
-A formality (an OK, a quick either/or) needs only question, context and options. A real decision (trade-offs, design, money, hard to undo) needs case, posted alone. Write it for someone who has not read this chat: context says what is happening in 2-3 sentences; case adds what you checked with its source, what follows from each option, the one you recommend and why, and what happens without an answer. Put the material inside (images, an HTML page, a comparison; files are copied now), never "the one I sent you". If your own evidence already settles it, do not ask: decide and report.
+A formality (an OK, a quick either/or) needs only question, context and options. A real decision (trade-offs, design, money, hard to undo) needs case, posted alone and written for someone who has not read this chat. Put the material inside, never "the one I sent you". If your own evidence already settles it, do not ask: decide and report.
 
-Actions: "post" (default) opens questions, or with replaces puts a new version in the place of an open one when the facts changed; "list" shows open ones and what was said about them; "reply" (question_id, text) answers a <question_message>, what the user asks before deciding: short and plain, it neither answers nor authorizes; "withdraw" (question_id, reason) retires one (not an answer; authorizes nothing).`
+Actions: "post" (default) opens questions; "list" shows open ones in full; "reply" (question_id, text) answers a <question_message>, what the user asks before deciding, and settles nothing; "withdraw" (question_id, reason) retires one (not an answer; authorizes nothing).`
 
 const asyncAskSchema = `{
 	"type": "object",
 	"properties": {
 		"action": {"type": "string", "enum": ["post", "list", "reply", "withdraw"], "description": "Default post"},
-		"requires_tap": {"type": "boolean", "description": "post (default false): require user's own tap/typed reply (deploy/merge/release/permission)"},
+		"requires_tap": {"type": "boolean", "description": "post, default false"},
 		"questions": {
 			"type": "array",
 			"description": "post: 1-32 questions",
@@ -37,26 +37,26 @@ const asyncAskSchema = `{
 				"type": "object",
 				"properties": {
 					"question": {"type": "string", "description": "Question text"},
-					"context": {"type": "string", "description": "2-5 short lines: what is happening, why you ask, what each option changes (readable standalone on mobile)"},
+					"context": {"type": "string", "description": "2-5 short lines, readable alone on a phone hours later: what is happening, why you ask, what each option changes"},
 					"options": {"type": "array", "items": {"type": "string"}, "description": "Optional choices (user can still write custom text)"},
 					"multiple": {"type": "boolean", "description": "With options (default false): multi-select, returned joined by '; '"},
 					"case": {
 						"type": "object",
-						"description": "Only for a real decision; every field optional. The user sees it as one page",
+						"description": "Only for a real decision",
 						"properties": {
-							"facts": {"type": "array", "description": "What you checked", "items": {"type": "object", "properties": {"text": {"type": "string"}, "source": {"type": "string", "description": "File, command or measurement it comes from"}}, "required": ["text"]}},
-							"consequences": {"type": "array", "items": {"type": "string"}, "description": "What follows from each option, one per option in the same order"},
-							"recommended": {"type": "string", "description": "Exact text of the option you recommend"},
+							"facts": {"type": "array", "description": "What you checked, and where", "items": {"type": "object", "properties": {"text": {"type": "string"}, "source": {"type": "string"}}, "required": ["text"]}},
+							"consequences": {"type": "array", "items": {"type": "string"}, "description": "One per option, same order"},
+							"recommended": {"type": "string", "description": "Exact text of an option"},
 							"why": {"type": "string", "description": "Why that one"},
-							"if_no_answer": {"type": "string", "description": "What happens if nobody answers"},
-							"material": {"type": "array", "description": "What to look at", "items": {"type": "object", "properties": {
+							"if_no_answer": {"type": "string", "description": "What happens then"},
+							"material": {"type": "array", "description": "Files are copied now", "items": {"type": "object", "properties": {
 								"kind": {"type": "string", "enum": ["images", "page", "comparison"]},
 								"title": {"type": "string"},
-								"images": {"type": "array", "description": "images", "items": {"type": "object", "properties": {"path": {"type": "string"}, "name": {"type": "string"}, "caption": {"type": "string"}}, "required": ["path"]}},
-								"path": {"type": "string", "description": "page: a self-contained HTML file"},
-								"columns": {"type": "array", "items": {"type": "string"}, "description": "comparison: 2-3 alternatives"},
-								"rows": {"type": "array", "description": "comparison: one per criterion", "items": {"type": "object", "properties": {"label": {"type": "string"}, "values": {"type": "array", "items": {"type": "string"}, "description": "One per column"}, "better": {"type": "string", "description": "Exact text of the column that does better, if one does"}}, "required": ["label", "values"]}},
-								"note": {"type": "string", "description": "comparison: a line under it"}
+								"images": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "name": {"type": "string"}, "caption": {"type": "string"}}, "required": ["path"]}},
+								"path": {"type": "string", "description": "page: self-contained HTML file"},
+								"columns": {"type": "array", "items": {"type": "string"}, "description": "comparison: 2-3"},
+								"rows": {"type": "array", "items": {"type": "object", "properties": {"label": {"type": "string"}, "values": {"type": "array", "items": {"type": "string"}, "description": "One per column"}, "better": {"type": "string", "description": "Exact text of the better column"}}, "required": ["label", "values"]}},
+								"note": {"type": "string"}
 							}, "required": ["kind", "title"]}}
 						}
 					}
@@ -64,9 +64,9 @@ const asyncAskSchema = `{
 				"required": ["question"]
 			}
 		},
-		"replaces": {"type": "string", "description": "post: ID of your open question this is a new version of"},
+		"replaces": {"type": "string", "description": "post: open question ID this is a new version of (facts changed)"},
 		"question_id": {"type": "string", "description": "reply/withdraw: open question ID"},
-		"text": {"type": "string", "description": "reply: what you tell the user"},
+		"text": {"type": "string", "description": "reply: short and plain"},
 		"reason": {"type": "string", "description": "withdraw: why it is no longer needed"}
 	}
 }`
