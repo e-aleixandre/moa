@@ -498,6 +498,10 @@ export function inboxGroups(cards) {
 
 // inboxSig is the change signal the chrome selectors compare on: identity, the
 // event's state, and the sessions its sheet would offer.
+function destinationSig(o) {
+  return [o.id, o.name, o.session_state, o.unseen ? '1' : '0', o.avatar?.shape, o.avatar?.color, o.avatar?.tone].join(':');
+}
+
 export function inboxSig(cards) {
   return (cards || [])
     .map((c) => [
@@ -512,8 +516,8 @@ export function inboxSig(cards) {
       c.routedToTitle || '',
       c.routedToAvailable ? 'available' : 'unavailable',
       c.sessions.map((s) => `${s.id}:${s.state}:${s.when}:${s.brief || ''}:${s.path || ''}:${s.origin || ''}`).join(','),
-      c.owner ? `${c.owner.id}:${c.owner.name}:${c.owner.session_state || ''}:${c.owner.unseen ? '1' : '0'}` : '',
-      (c.owners || []).map((o) => `${o.id}:${o.name}:${o.session_state || ''}:${o.unseen ? '1' : '0'}`).join(','),
+      c.owner ? destinationSig(c.owner) : '',
+      (c.owners || []).map(destinationSig).join(','),
     ].join('\0'))
     .join('\n');
 }

@@ -18,7 +18,7 @@ import "./MobileEmptyState.css";
 // One row by default, not a second horizontal gesture beside the drawer edge.
 const OWNERS_PER_ROW = 4;
 // The face communicates this visually, but is hidden from screen readers.
-const OWNER_STATUS = { asks: "needs you", unread: "unread", working: "working", idle: "idle", saved: "closed" };
+const OWNER_STATUS = { asks: "needs you", error: "stopped with an error", unread: "unread", working: "working", idle: "idle", saved: "closed" };
 
 function Owners({ owners, onOwner }) {
   const [expanded, setExpanded] = useState(false);
@@ -43,7 +43,7 @@ function Owners({ owners, onOwner }) {
           <button
             type="button"
             key={owner.id}
-            aria-label={`${owner.name}, project owner, ${OWNER_STATUS[owner.state]}${owner.pendingReports?.count > 0 ? `, ${reportCount(owner.pendingReports.count)} pending` : ""}`}
+            aria-label={`${owner.name}, project owner, ${OWNER_STATUS[owner.session_state === "error" ? "error" : owner.state]}${owner.pendingReports?.count > 0 ? `, ${reportCount(owner.pendingReports.count)} pending` : ""}`}
             onClick={() => onOwner(owner)}
           >
             <OwnerAvatarFor owner={owner} state={owner.state} size={46} />

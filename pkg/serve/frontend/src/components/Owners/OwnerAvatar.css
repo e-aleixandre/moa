@@ -1,9 +1,3 @@
-/* OwnerAvatar — the root rules every owner mark shares. The product draws
-   the Mirada face (OwnerFace.css); `.ow-av` is kept on it because the
-   surfaces around the mark already select it (StatusStrip's
-   `.zl-st-owner .ow-av`). The previous static tile's sheet, and the two
-   proposals that wore it, moved to the catalog (catalog/owner-faces-alt.css). */
-
 .ow-av {
   flex: none;
   display: block;
@@ -12,7 +6,3 @@
      with a long shadow is a sticker. */
   filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.45));
 }
-
-/* A saved owner is parked on purpose, so its mark steps back the way the
-   saved dot does by not being drawn — one step of opacity, not a grey. */
-.ow-av.is-saved { opacity: 0.66; }

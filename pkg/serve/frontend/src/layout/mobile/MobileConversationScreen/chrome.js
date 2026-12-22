@@ -114,6 +114,7 @@ export function recentOwners(owners = [], sessions = {}) {
       avatar: own.avatar,
       codebase_key: own.codebase_key,
       state: ownerState(own),
+      session_state: own.session_state,
       ...(own.pendingReports && { pendingReports: own.pendingReports }),
     }));
 }
@@ -131,15 +132,16 @@ export function titleOwner(session, owners = []) {
     avatar: own.avatar,
     codebase_key: own.codebase_key,
     state: ownerState(own),
+    session_state: own.session_state,
   };
 }
 
 function titleOwnerSig(o) {
-  return o ? [o.id, o.avatar?.shape || "", o.avatar?.color || "", o.codebase_key || "", o.state].join("\0") : "";
+  return o ? [o.id, o.avatar?.shape || "", o.avatar?.color || "", o.avatar?.tone || "", o.session_state || "", o.codebase_key || "", o.state].join("\0") : "";
 }
 
 function recentOwnersSig(list) {
-  return (list || []).map((o) => [o.id, o.name, o.session_id || "", o.avatar?.shape || "", o.avatar?.color || "", o.state || "", o.pendingReports?.count, o.pendingReports?.due_at].join("\0")).join("\n");
+  return (list || []).map((o) => [o.id, o.name, o.session_id || "", o.avatar?.shape || "", o.avatar?.color || "", o.avatar?.tone || "", o.session_state || "", o.state || "", o.pendingReports?.count, o.pendingReports?.due_at].join("\0")).join("\n");
 }
 
 function cardSig(row) {
@@ -168,7 +170,7 @@ const sameRecentOwners = sameBy(recentOwnersSig);
 const sameInbox = sameBy(inboxSig);
 const sameProjects = sameBy((list) => (list || []).map((p) => `${p.cwd}\0${p.updated}`).join("\n"));
 
-function mobileChromeEqual(a, b) {
+export function mobileChromeEqual(a, b) {
   return a.activeId === b.activeId
     && a.drawerOpen === b.drawerOpen
     && a.drawerStep === b.drawerStep

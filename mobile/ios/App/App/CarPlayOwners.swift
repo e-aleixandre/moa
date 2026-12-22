@@ -337,8 +337,10 @@ final class CarPlayClient: NSObject, URLSessionTaskDelegate, CarPlayServer {
 // MARK: Avatars
 
 // The owner's face as the web draws it (pkg/serve/frontend
-// avatar-identity.js): the shape's outline in a 32×32 box, filled with the
-// identity colour at its tone, and two open eyes. No motion, no state.
+// OwnerFace.jsx, OwnerFace.css and avatar-identity.js): a sheet of paper cut
+// to the shape in a 32×32 box, one corner folded over, and two ink eyes. No
+// motion, no state: always the web's idle face. The car draws it at 44 pt and
+// up, so only the web's detail for faces above 32 px is here.
 enum CarPlayAvatar {
     static let shapes = [
         "circle", "squircle", "blob", "hexagon", "drop", "pill",
@@ -348,34 +350,50 @@ enum CarPlayAvatar {
     // SHAPE_PATHS, copied verbatim.
     static let paths: [String: String] = [
         "circle": "M16 1.5a14.5 14.5 0 1 1 0 29 14.5 14.5 0 0 1 0-29Z",
-        "squircle": "M16 1.5C26 1.5 30.5 6 30.5 16S26 30.5 16 30.5 1.5 26 1.5 16 6 1.5 16 1.5Z",
-        "blob": "M17.3 1.9c6.3-.5 11.5 3.2 12.9 9.2 1.3 6-1.4 11.7-6.4 15.1-5 3.3-11.5 3-15.4-1.1C4.2 20.8 2.4 14 5.1 8.6 7.5 3.9 11.5 2.4 17.3 1.9Z",
-        "hexagon": "M16 1.5 28.6 8.75v14.5L16 30.5 3.4 23.25V8.75Z",
-        "drop": "M16 1.8c5.8 6 11.7 8.4 11.7 15.4a11.7 11.7 0 1 1-23.4 0c0-7 5.9-9.4 11.7-15.4Z",
-        "pill": "M11.5 6h9a10 10 0 0 1 0 20h-9a10 10 0 0 1 0-20Z",
-        "triangle": "M13.2 5.4Q16 .9 18.8 5.4L29.3 23.4Q31.9 28 26.6 28H5.4Q.1 28 2.7 23.4Z",
-        "cloud": "M9.2 27.2A6.4 6.4 0 0 1 7.7 14.6 8.4 8.4 0 0 1 24 12.1 7.5 7.5 0 0 1 24.4 27.2Z",
-        "ghost": "M16 2.5C23.2 2.5 28 7.8 28 15v13.4q-2-2.8-4 0t-4 0-4 0-4 0-4 0-4 0V15C4 7.8 8.8 2.5 16 2.5Z",
-        "bean": "M10.4 4.3C14.6 2.8 17.4 6 21.6 5.4 26.8 4.8 30.2 9.4 29.8 15.6 29.4 23.4 23.8 28.6 16 28.6 7.6 28.6 2.4 23.2 2.4 15.2 2.4 9.6 5.8 6 10.4 4.3Z",
-        "diamond": "M13.9 2.9Q16 .8 18.1 2.9L29.1 13.9Q31.2 16 29.1 18.1L18.1 29.1Q16 31.2 13.9 29.1L2.9 18.1Q.8 16 2.9 13.9Z",
-        "shield": "M4 5.6Q4 3 6.6 3H25.4Q28 3 28 5.6V15C28 22.4 22.2 27.6 16 30.2 9.8 27.6 4 22.4 4 15Z",
-        "bell": "M16 2.4C22 2.4 24.6 7.4 24.6 13V18.6C24.6 22.4 28.6 23.8 28.6 26.6 28.6 28.3 27.4 29 25.6 29H6.4C4.6 29 3.4 28.3 3.4 26.6 3.4 23.8 7.4 22.4 7.4 18.6V13C7.4 7.4 10 2.4 16 2.4Z",
+        "squircle": "M16 1C27.5 1 31 4.5 31 16S27.5 31 16 31 1 27.5 1 16 4.5 1 16 1Z",
+        "blob": "M2 14C2 6 8 2 16 2S31 6 31 15 24 28 16 28Q13 28 10 27L4 30Q1 31 2 28L4 22Q2 19 2 14Z",
+        "hexagon": "M13 2.2Q16 .6 19 2.2L27.4 7Q30 8.5 30 11.6V20.4Q30 23.5 27.4 25L19 29.8Q16 31.4 13 29.8L4.6 25Q2 23.5 2 20.4V11.6Q2 8.5 4.6 7Z",
+        "drop": "M14 2Q16 0 18 2C23 7 29 10 29 18A13 13 0 0 1 3 18C3 10 9 7 14 2Z",
+        "pill": "M12 5h8a11 11 0 0 1 0 22h-8a11 11 0 0 1 0-22Z",
+        "triangle": "M10 5Q16 -1 22 5L30 20Q34 30 24 30H8Q-2 30 2 20Z",
+        "cloud": "M8 28A7 7 0 0 1 7 14 9 9 0 0 1 24.9 12.2 8 8 0 0 1 23 28Z",
+        "flower": "M9 6C11 -1 21 -1 23 6C31 4 35 14 29 19C33 26 24 33 16 28C8 33 -1 26 3 19C-3 14 1 4 9 6Z",
+        "ghost": "M16 2C24 2 29 8 29 16V27Q29 31 26 29L24 27.5Q22.5 26.4 21 27.6L18 30Q16 31.4 14 30L11 27.6Q9.5 26.4 8 27.5L6 29Q3 31 3 27V16C3 8 8 2 16 2Z",
+        "bean": "M16 7C8 -2 0 5 1 14Q2 21 13 29Q16 31 19 29Q30 21 31 14C32 5 24 -2 16 7Z",
+        "diamond": "M12 3Q16 -1 20 3L29 12Q33 16 29 20L20 29Q16 33 12 29L3 20Q-1 16 3 12Z",
+        "shield": "M3 9Q3 3 9 3H23Q29 3 29 9V15C29 22 23 28 16 31C9 28 3 22 3 15Z",
+        "bell": "M3 6Q3 0 7 3L12 7Q16 6 20 7L25 3Q29 0 29 6L30 18C30 26 24 30 16 30S2 26 2 18Z",
     ]
 
-    // EYE_CENTER.
-    static let eyeCenters: [String: CGPoint] = [
-        "circle": CGPoint(x: 16, y: 15), "squircle": CGPoint(x: 16, y: 15), "blob": CGPoint(x: 16.4, y: 15),
-        "hexagon": CGPoint(x: 16, y: 15.2), "drop": CGPoint(x: 16, y: 18), "pill": CGPoint(x: 16, y: 16),
-        "triangle": CGPoint(x: 16, y: 19.4), "cloud": CGPoint(x: 16.4, y: 19), "flower": CGPoint(x: 16, y: 15.4),
-        "ghost": CGPoint(x: 16, y: 14), "bean": CGPoint(x: 16, y: 16), "diamond": CGPoint(x: 16, y: 15),
-        "shield": CGPoint(x: 16, y: 13.6), "bell": CGPoint(x: 16, y: 12.6),
+    // CUTS: where the eyes sit and how big they are, and where the crease
+    // crosses x = 16 and at what angle.
+    struct Cut {
+        let eyes: CGPoint
+        let eyeScale: CGFloat
+        let fold: CGFloat
+        let degrees: CGFloat
+    }
+    static let cuts: [String: Cut] = [
+        "circle": Cut(eyes: CGPoint(x: 16, y: 15.6), eyeScale: 1, fold: 28, degrees: -25),
+        "squircle": Cut(eyes: CGPoint(x: 16, y: 15.6), eyeScale: 1, fold: 28, degrees: -24),
+        "blob": Cut(eyes: CGPoint(x: 16, y: 14.6), eyeScale: 1, fold: 26, degrees: -23),
+        "hexagon": Cut(eyes: CGPoint(x: 16, y: 15.6), eyeScale: 1, fold: 27, degrees: -24),
+        "drop": Cut(eyes: CGPoint(x: 16, y: 18), eyeScale: 1, fold: 28, degrees: -22),
+        "pill": Cut(eyes: CGPoint(x: 16, y: 15), eyeScale: 1, fold: 25, degrees: -15),
+        "triangle": Cut(eyes: CGPoint(x: 16, y: 17.7), eyeScale: 0.94, fold: 28, degrees: -22),
+        "cloud": Cut(eyes: CGPoint(x: 16, y: 18), eyeScale: 0.94, fold: 27, degrees: -19),
+        "flower": Cut(eyes: CGPoint(x: 16, y: 15.7), eyeScale: 0.94, fold: 28, degrees: -22),
+        "ghost": Cut(eyes: CGPoint(x: 16, y: 14.6), eyeScale: 1, fold: 27, degrees: -24),
+        "bean": Cut(eyes: CGPoint(x: 16, y: 14.6), eyeScale: 0.94, fold: 24.7, degrees: -22),
+        "diamond": Cut(eyes: CGPoint(x: 16, y: 15.7), eyeScale: 0.96, fold: 25.6, degrees: -24),
+        "shield": Cut(eyes: CGPoint(x: 16, y: 14.4), eyeScale: 1, fold: 26, degrees: -24),
+        "bell": Cut(eyes: CGPoint(x: 16, y: 17.2), eyeScale: 1, fold: 27, degrees: -24),
     ]
 
-    // AVATAR_COLORS: hue, and the chroma at the dark and pale tones.
-    private static let colors: [String: (hue: Double, dark: Double, pale: Double)] = [
-        "peach": (56, 0.146, 0.102), "mauve": (313, 0.17, 0.11), "sage": (124, 0.148, 0.11),
-        "sky": (203, 0.102, 0.11), "azure": (236, 0.128, 0.092), "rose": (345, 0.17, 0.11),
-        "mint": (163, 0.128, 0.11), "lilac": (282, 0.17, 0.08),
+    // AVATAR_COLORS: hue.
+    private static let hues: [String: Double] = [
+        "peach": 56, "mauve": 314, "sage": 124, "sky": 198,
+        "azure": 242, "rose": 345, "mint": 163, "lilac": 278,
     ]
     private static let renamedColors = ["sand": "sage"]
 
@@ -389,15 +407,15 @@ enum CarPlayAvatar {
         return raw
     }
 
-    // bodyOklch: L and C by tone, the colour's hue; an unknown colour is the
+    // PAPER: L and C by tone, the colour's hue; an unknown colour is the
     // first one, as on the web.
     static func bodyOklch(color raw: String?, tone rawTone: String?) -> (l: Double, c: Double, h: Double) {
         let id = renamedColors[raw ?? ""] ?? raw ?? ""
-        let entry = colors[id] ?? colors["peach"]!
+        let hue = hues[id] ?? hues["peach"]!
         switch tone(rawTone) {
-        case "dark": return (0.60, entry.dark, entry.hue)
-        case "pale": return (0.84, entry.pale, entry.hue)
-        default: return (0.68, 0.12, entry.hue)
+        case "dark": return (0.716, 0.143, hue)
+        case "pale": return (0.883, 0.083, hue)
+        default: return (0.81, 0.125, hue)
         }
     }
 
@@ -419,17 +437,32 @@ enum CarPlayAvatar {
         return (gamma(lr), gamma(lg), gamma(lb))
     }
 
-    static func bodyColor(_ avatar: CarPlayDirectory.Avatar?) -> UIColor {
-        let o = bodyOklch(color: avatar?.color, tone: avatar?.tone)
-        let c = srgb(l: o.l, c: o.c, h: o.h)
-        return UIColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
+    // The sheet's gradient, corner to corner, and the folded back's, from its
+    // crease inwards.
+    static func paperColors(_ avatar: CarPlayDirectory.Avatar?) -> (sheet: [UIColor], back: [UIColor]) {
+        let (l, c, h) = bodyOklch(color: avatar?.color, tone: avatar?.tone)
+        return (
+            sheet: blend((l + 0.05, c * 0.88, h + 6), (l - 0.05, c * 1.12, h - 8)),
+            back: blend((0.947 + (l - 0.81) * 0.49, c * 0.5, h + 9), (l + 0.048, c * 0.82, h))
+        )
+    }
+
+    // blend is a gradient's evenly spaced stops. A browser mixes oklch stops
+    // in OKLab, which Core Graphics cannot do between two sRGB ends.
+    private static func blend(_ from: (l: Double, c: Double, h: Double), _ to: (l: Double, c: Double, h: Double)) -> [UIColor] {
+        let (h1, h2) = (from.h * .pi / 180, to.h * .pi / 180)
+        return (0...16).map { step -> UIColor in
+            let t = Double(step) / 16
+            let a = from.c * cos(h1) * (1 - t) + to.c * cos(h2) * t
+            let b = from.c * sin(h1) * (1 - t) + to.c * sin(h2) * t
+            let rgb = srgb(l: from.l * (1 - t) + to.l * t, c: hypot(a, b), h: atan2(b, a) * 180 / .pi)
+            return UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+        }
     }
 
     // path is the outline in the 32×32 box.
     static func path(_ rawShape: String?) -> UIBezierPath {
-        let name = shape(rawShape)
-        if name == "flower" { return flowerPath() }
-        return SVGPath.parse(paths[name] ?? paths["circle"]!)
+        SVGPath.parse(paths[shape(rawShape)]!)
     }
 
     static func image(_ avatar: CarPlayDirectory.Avatar?, size: CGSize, scale: CGFloat, enabled: Bool = true) -> UIImage {
@@ -442,27 +475,67 @@ enum CarPlayAvatar {
             cg.translateBy(x: (size.width - side) / 2, y: (size.height - side) / 2)
             cg.scaleBy(x: side / 32, y: side / 32)
             let name = shape(avatar?.shape)
-            let body = bodyColor(avatar).withAlphaComponent(enabled ? 1 : 0.4)
-            body.setFill()
-            path(name).fill()
-            let eye = tone(avatar?.tone) == "pale" ? UIColor(red: 0x12 / 255, green: 0x12 / 255, blue: 0x1a / 255, alpha: 1) : .white
-            eye.withAlphaComponent(enabled ? 1 : 0.6).setFill()
-            let center = eyeCenters[name] ?? eyeCenters["circle"]!
-            for side in [-1.0, 1.0] {
-                let x = center.x + CGFloat(side) * 4.9
-                UIBezierPath(ovalIn: CGRect(x: x - 2.2, y: center.y + 0.2 - 2.2, width: 4.4, height: 4.4)).fill()
+            let cut = cuts[name]!
+            let paper = paperColors(avatar)
+
+            // One layer, so a dimmed sheet does not show through its fold.
+            cg.saveGState()
+            cg.setAlpha(enabled ? 1 : 0.4)
+            cg.beginTransparencyLayer(auxiliaryInfo: nil)
+            path(name).addClip()
+            gradient(cg, paper.sheet, from: CGPoint(x: 6.4, y: 0), to: CGPoint(x: 23.04, y: 32))
+            cg.translateBy(x: 16, y: cut.fold)
+            cg.rotate(by: cut.degrees * .pi / 180)
+            SVGPath.parse(foldPath).addClip()
+            gradient(cg, paper.back, from: CGPoint(x: 0, y: -2), to: CGPoint(x: 0, y: 9))
+            cg.endTransparencyLayer()
+            cg.restoreGState()
+
+            ink.withAlphaComponent(enabled ? 1 : 0.6).setFill()
+            cg.translateBy(x: cut.eyes.x, y: cut.eyes.y)
+            cg.scaleBy(x: cut.eyeScale, y: cut.eyeScale)
+            for side: CGFloat in [-1, 1] {
+                cg.saveGState()
+                cg.translateBy(x: side * 4.9, y: side * 0.2)
+                cg.rotate(by: (side * 4 - 7) * .pi / 180)
+                eyePath().fill()
+                cg.restoreGState()
             }
         }
     }
 
-    private static func flowerPath() -> UIBezierPath {
+    static let ink = UIColor(red: 0x20 / 255, green: 0x19 / 255, blue: 0x2c / 255, alpha: 1)
+
+    // .of-fold: the back of the paper, its crease along y = 0.
+    private static let foldPath = "M-24 3 Q-7 3 0 0 T24 1 V30 H-24Z"
+
+    private static func gradient(_ cg: CGContext, _ colors: [UIColor], from: CGPoint, to: CGPoint) {
+        guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                        colors: colors.map(\.cgColor) as CFArray, locations: nil) else { return }
+        cg.drawLinearGradient(gradient, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
+
+    // .of-eye: 3.68×6.68 around the origin with the uneven corners of
+    // border-radius 48% 52% 47% 53% / 43% 51% 49% 57%, which leave no straight
+    // side: four quarter ellipses.
+    static func eyePath() -> UIBezierPath {
+        let w: CGFloat = 3.68, h: CGFloat = 6.68
+        let k: CGFloat = 0.5522847498
+        let top = CGPoint(x: w * (0.48 - 0.5), y: -h / 2)
+        let right = CGPoint(x: w / 2, y: h * (0.51 - 0.5))
+        let bottom = CGPoint(x: w * (0.53 - 0.5), y: h / 2)
+        let left = CGPoint(x: -w / 2, y: h * (0.43 - 0.5))
         let path = UIBezierPath()
-        for i in 0..<84 {
-            let t = Double(i) / 84 * 2 * .pi
-            let r = 12.6 + 1.9 * cos(7 * t)
-            let p = CGPoint(x: 16 + r * sin(t), y: 16.4 - r * cos(t))
-            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        func quarter(_ from: CGPoint, _ to: CGPoint, corner: CGPoint) {
+            path.addCurve(to: to,
+                          controlPoint1: CGPoint(x: from.x + (corner.x - from.x) * k, y: from.y + (corner.y - from.y) * k),
+                          controlPoint2: CGPoint(x: to.x + (corner.x - to.x) * k, y: to.y + (corner.y - to.y) * k))
         }
+        path.move(to: top)
+        quarter(top, right, corner: CGPoint(x: right.x, y: top.y))
+        quarter(right, bottom, corner: CGPoint(x: right.x, y: bottom.y))
+        quarter(bottom, left, corner: CGPoint(x: left.x, y: bottom.y))
+        quarter(left, top, corner: CGPoint(x: left.x, y: top.y))
         path.close()
         return path
     }

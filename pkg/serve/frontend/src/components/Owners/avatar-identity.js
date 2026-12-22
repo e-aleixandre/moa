@@ -1,13 +1,5 @@
-// avatar-identity — WHO an owner is, as data: the two identity axes (shape ×
-// colour), the deterministic default and the state mapping the face reads.
-// No drawing lives here. It is its own module because both drawings import it
-// (OwnerAvatar and OwnerFace, which OwnerAvatar now renders): kept inside
-// OwnerAvatar.jsx the two files would import each other, and a module cycle
-// here is the one that once left Owners.jsx half-initialised under the test
-// runner (see OwnerIdentityPicker.jsx). pkg/owner/avatar.go is the other side
-// of the contract; nothing here may change without it.
-
-// ── The two identity axes ───────────────────────────────────────────────
+// The identity contract is shared with pkg/owner/avatar.go. Only the client
+// knows how the stored shape, colour and tone look.
 
 // DEFAULT_AVATAR_SHAPES is the pool the deterministic default hashes over, and
 // it must never change: the default is `hash % length`, so appending to it
@@ -19,81 +11,29 @@ export const AVATAR_SHAPES = [
   ...DEFAULT_AVATAR_SHAPES, "triangle", "cloud", "flower", "ghost", "bean", "diamond", "shield", "bell",
 ];
 
-// The identity palette. EIGHT HUES SPREAD ROUND THE WHEEL, not eight tints of
-// the theme: the first attempt derived them from `--peach` / `--mauve` /
-// `--sky` / `--teal` / `--lavender` / `--flamingo` and muted each one, which
-// put six of the eight inside a 90° arc and left `mauve`/`lilac` 0.011 apart
-// in OKLab once mixed into the fill. On a phone that is one colour, and the
-// owner said so after using it.
-//
-// So they are computed rather than picked: one lightness and one chroma
-// (oklch L 0.80, C 0.115, clamped to sRGB) at eight hues, chosen to maximise
-// the smallest distance between any two of them AFTER the mix with
-// `--zl-raised`, while staying clear of the state dots. Measured on the fill
-// actually drawn, the closest pair went from dE 0.011 to dE 0.031 — the same
-// separation the product already has between two dots you never confuse.
-//
-// What "clear of the state dots" means (CRITERIO §1): no hue within 28° of
-// amber #f9e2af (waiting on you), 18° of red #f38ba8 (error) or 18° of green
-// #a6e3a1. Blue and mauve are not vetoed — `azure` and `lilac` do live near
-// them — because those two dots are "running" and "unread" rather than alarms,
-// and a 7px dot beside a 32px mark with eyes is not read as the same object.
-// `sand` is GONE for this reason: it was the amber-ish tile, and amber is the
-// one colour the owner named as unusable.
-//
-// The IDS are unchanged apart from sand→azure, so no owner.json is rewritten;
-// a stored `sand` is migrated in pkg/owner/avatar.go and below.
-//
-// `dark` and `pale` are the chroma each hue can carry at the two extra tones
-// (AVATAR_TONES below) without leaving sRGB, measured rather than guessed: a
-// chroma the screen cannot show is clipped per channel by the browser, which
-// is what turns a dark orange into brown.
+// The paper colour is measured at the middle of the sheet. Use this same
+// colour for the picker's chips and its distance between proposed faces.
+// IDs (including the implicit deep) are the closed lists in pkg/owner/avatar.go.
 export const AVATAR_COLORS = [
-  { id: "peach", hex: "#f6aa73", oklch: "0.80 0.115 56", dark: 0.146, pale: 0.102 },
-  { id: "mauve", hex: "#d8a8f3", oklch: "0.80 0.115 313", dark: 0.17, pale: 0.11 },
-  { id: "sage", hex: "#aeca76", oklch: "0.80 0.115 124", dark: 0.148, pale: 0.11 },
-  { id: "sky", hex: "#4dd3de", oklch: "0.80 0.115 203", dark: 0.102, pale: 0.11 },
-  { id: "azure", hex: "#6ec9fe", oklch: "0.80 0.115 236", dark: 0.128, pale: 0.092 },
-  { id: "rose", hex: "#f39fcf", oklch: "0.80 0.115 345", dark: 0.17, pale: 0.11 },
-  { id: "mint", hex: "#71d5a8", oklch: "0.80 0.115 163", dark: 0.128, pale: 0.11 },
-  { id: "lilac", hex: "#b2b5ff", oklch: "0.80 0.109 282", dark: 0.17, pale: 0.08 },
+  { id: "peach", hue: 56 },
+  { id: "mauve", hue: 314 },
+  { id: "sage", hue: 124 },
+  { id: "sky", hue: 198 },
+  { id: "azure", hue: 242 },
+  { id: "rose", hue: 345 },
+  { id: "mint", hue: 163 },
+  { id: "lilac", hue: 278 },
 ];
 
-/* ── The tone: the same hue at three lightnesses ─────────────────────────
-   pkg/owner/avatar.go's AvatarTones. Absent means `deep`, the body every
-   owner had before tones existed, so a stored avatar without one is drawn
-   exactly as before. No new hue is added, so no tone can land on a state
-   colour; and there is no grey tone, because a grey owner reads as the
-   muted, parked mark.
-
-     deep — oklch L 0.68, C 0.12: today's body, white eyes (eye/body ≈ 2.8:1).
-     dark — L 0.60 at the most chroma the hue carries (≤ 0.17), white eyes
-            (≈ 4:1). The first try (L 0.50, C 0.11) turned peach into brown:
-            dark orange with little chroma IS brown, so the fix is chroma,
-            not a different hue. It also sank into the sidebar once saved's
-            opacity was applied, which is why a saved dark face steps back
-            less (OwnerFace.css) — measured to keep the same silhouette
-            contrast as a saved deep one (≈ 3.1–3.5:1 on --zl-sheet).
-     pale — L 0.84, C ≤ 0.11, INK eyes (≈ 10:1). White eyes cannot stand on
-            a pale body; ink ones are the same four drawings in a colour
-            that can. The closest pale pair (mauve/lilac, ΔE 0.058) is about
-            as far apart as the closest deep pair (0.064). */
 export const AVATAR_TONES = ["deep", "dark", "pale"];
-const TONE_L = { deep: 0.68, dark: 0.6, pale: 0.84 };
+const PAPER = { deep: [0.81, 0.125], dark: [0.716, 0.143], pale: [0.883, 0.083] };
 
-// avatarTone answers the tone to draw: itself while it is listed, `deep`
-// otherwise (absent, or written by a build that knows more tones).
 export function avatarTone(tone) {
   return AVATAR_TONES.includes(tone) ? tone : "deep";
 }
 
-// bodyOklch is the body the face wears, as the three oklch numbers. `deep`
-// keeps today's exact value (0.68 0.12 h).
 export function bodyOklch(colorId, tone) {
-  const c = avatarColor(colorId);
-  const h = Number(c.oklch.split(" ")[2]);
-  const t = avatarTone(tone);
-  return [TONE_L[t], t === "deep" ? 0.12 : c[t], h];
+  return [...PAPER[avatarTone(tone)], avatarColor(colorId).hue];
 }
 
 // RENAMED_COLORS is pkg/owner/avatar.go's `renamedAvatarColors`: an id that
@@ -109,90 +49,33 @@ export function avatarColor(id) {
   return COLOR_BY_ID.get(id) || AVATAR_COLORS[0];
 }
 
-/* The outlines, in one 32×32 box so the two sizes are one drawing scaled.
-   Hand-written paths rather than a library: eight shapes is not a dependency,
-   and clip-path would have cost a second definition per shape for the rim.
-   The ids are pkg/owner/avatar.go's AvatarShapes, in that order. */
+// Pliegue's paper cuts. Stored IDs are stable, not names of SVG paths: in
+// particular the old blob and bean now pick a bubble and a heart. One-to-one
+// means no two existing identities collapse, even in an older client.
 export const SHAPE_PATHS = {
   circle: "M16 1.5a14.5 14.5 0 1 1 0 29 14.5 14.5 0 0 1 0-29Z",
-  // A cubic superellipse: the corner never becomes a radius, which is what
-  // separates it from the rounded square at a glance.
-  squircle: "M16 1.5C26 1.5 30.5 6 30.5 16S26 30.5 16 30.5 1.5 26 1.5 16 6 1.5 16 1.5Z",
-  blob: "M17.3 1.9c6.3-.5 11.5 3.2 12.9 9.2 1.3 6-1.4 11.7-6.4 15.1-5 3.3-11.5 3-15.4-1.1C4.2 20.8 2.4 14 5.1 8.6 7.5 3.9 11.5 2.4 17.3 1.9Z",
-  hexagon: "M16 1.5 28.6 8.75v14.5L16 30.5 3.4 23.25V8.75Z",
-  drop: "M16 1.8c5.8 6 11.7 8.4 11.7 15.4a11.7 11.7 0 1 1-23.4 0c0-7 5.9-9.4 11.7-15.4Z",
-  pill: "M11.5 6h9a10 10 0 0 1 0 20h-9a10 10 0 0 1 0-20Z",
-  // Selectable only (not in the default pool). A triangle with softened
-  // corners, and a cloud whose flat base gives the eyes somewhere to sit.
-  triangle: "M13.2 5.4Q16 .9 18.8 5.4L29.3 23.4Q31.9 28 26.6 28H5.4Q.1 28 2.7 23.4Z",
-  cloud: "M9.2 27.2A6.4 6.4 0 0 1 7.7 14.6 8.4 8.4 0 0 1 24 12.1 7.5 7.5 0 0 1 24.4 27.2Z",
-  // Selectable only too. Each one changes the SILHOUETTE, which is what still
-  // reads at 20px: seven lobes, a wavy hem, a dent on top, a point on four
-  // sides, a flat top over a point, a flared base.
-  flower: flowerPath(),
-  ghost: "M16 2.5C23.2 2.5 28 7.8 28 15v13.4q-2-2.8-4 0t-4 0-4 0-4 0-4 0-4 0V15C4 7.8 8.8 2.5 16 2.5Z",
-  bean: "M10.4 4.3C14.6 2.8 17.4 6 21.6 5.4 26.8 4.8 30.2 9.4 29.8 15.6 29.4 23.4 23.8 28.6 16 28.6 7.6 28.6 2.4 23.2 2.4 15.2 2.4 9.6 5.8 6 10.4 4.3Z",
-  diamond: "M13.9 2.9Q16 .8 18.1 2.9L29.1 13.9Q31.2 16 29.1 18.1L18.1 29.1Q16 31.2 13.9 29.1L2.9 18.1Q.8 16 2.9 13.9Z",
-  shield: "M4 5.6Q4 3 6.6 3H25.4Q28 3 28 5.6V15C28 22.4 22.2 27.6 16 30.2 9.8 27.6 4 22.4 4 15Z",
-  bell: "M16 2.4C22 2.4 24.6 7.4 24.6 13V18.6C24.6 22.4 28.6 23.8 28.6 26.6 28.6 28.3 27.4 29 25.6 29H6.4C4.6 29 3.4 28.3 3.4 26.6 3.4 23.8 7.4 22.4 7.4 18.6V13C7.4 7.4 10 2.4 16 2.4Z",
+  squircle: "M16 1C27.5 1 31 4.5 31 16S27.5 31 16 31 1 27.5 1 16 4.5 1 16 1Z",
+  blob: "M2 14C2 6 8 2 16 2S31 6 31 15 24 28 16 28Q13 28 10 27L4 30Q1 31 2 28L4 22Q2 19 2 14Z",
+  hexagon: "M13 2.2Q16 .6 19 2.2L27.4 7Q30 8.5 30 11.6V20.4Q30 23.5 27.4 25L19 29.8Q16 31.4 13 29.8L4.6 25Q2 23.5 2 20.4V11.6Q2 8.5 4.6 7Z",
+  drop: "M14 2Q16 0 18 2C23 7 29 10 29 18A13 13 0 0 1 3 18C3 10 9 7 14 2Z",
+  pill: "M12 5h8a11 11 0 0 1 0 22h-8a11 11 0 0 1 0-22Z",
+  triangle: "M10 5Q16 -1 22 5L30 20Q34 30 24 30H8Q-2 30 2 20Z",
+  cloud: "M8 28A7 7 0 0 1 7 14 9 9 0 0 1 24.9 12.2 8 8 0 0 1 23 28Z",
+  flower: "M9 6C11 -1 21 -1 23 6C31 4 35 14 29 19C33 26 24 33 16 28C8 33 -1 26 3 19C-3 14 1 4 9 6Z",
+  ghost: "M16 2C24 2 29 8 29 16V27Q29 31 26 29L24 27.5Q22.5 26.4 21 27.6L18 30Q16 31.4 14 30L11 27.6Q9.5 26.4 8 27.5L6 29Q3 31 3 27V16C3 8 8 2 16 2Z",
+  bean: "M16 7C8 -2 0 5 1 14Q2 21 13 29Q16 31 19 29Q30 21 31 14C32 5 24 -2 16 7Z",
+  diamond: "M12 3Q16 -1 20 3L29 12Q33 16 29 20L20 29Q16 33 12 29L3 20Q-1 16 3 12Z",
+  shield: "M3 9Q3 3 9 3H23Q29 3 29 9V15C29 22 23 28 16 31C9 28 3 22 3 15Z",
+  bell: "M3 6Q3 0 7 3L12 7Q16 6 20 7L25 3Q29 0 29 6L30 18C30 26 24 30 16 30S2 26 2 18Z",
 };
 
-// A scalloped outline, sampled from r(θ) rather than written by hand: seven
-// shallow lobes, so it is a flower and not a gear.
-function flowerPath() {
-  const pts = [];
-  for (let i = 0; i < 84; i++) {
-    const t = (i / 84) * Math.PI * 2;
-    const r = 12.6 + 1.9 * Math.cos(7 * t);
-    pts.push(`${(16 + r * Math.sin(t)).toFixed(2)} ${(16.4 - r * Math.cos(t)).toFixed(2)}`);
-  }
-  return `M${pts.join("L")}Z`;
-}
+// The face complements the row's words. Unread is news, not an expression.
+export const AVATAR_EYE_STATES = ["idle", "working", "asks", "error", "saved"];
 
-// Where the eyes sit inside each outline. A drop is heavy at the bottom and a
-// pill has no top, so a single centre would have put eyes on an edge.
-export const EYE_CENTER = {
-  circle: [16, 15],
-  squircle: [16, 15],
-  blob: [16.4, 15],
-  hexagon: [16, 15.2],
-  drop: [16, 18],
-  pill: [16, 16],
-  // Both are heavy at the bottom, like the drop.
-  triangle: [16, 19.4],
-  cloud: [16.4, 19],
-  flower: [16, 15.4],
-  ghost: [16, 14],
-  bean: [16, 16],
-  diamond: [16, 15],
-  shield: [16, 13.6],
-  // The bell's head is narrow and its flare is below: eyes in the head.
-  bell: [16, 12.6],
-};
-
-/* ── The one state axis: the eyes ────────────────────────────────────────
-
-   Four drawings, mapped from the owner's own conversation:
-     idle    — open, level, looking at you
-     working — both pupils moved to one side, STATIC. A held glance reads as
-               "busy with something over there" without a single frame of
-               motion; a drifting eye would be the animation this refuses.
-     asks    — open, plus one raised brow. The brow is the interrogative: a
-               "‽" glyph at 20px was a smudge, and a mouth would have made the
-               mark a face rather than a token.
-     saved   — shut. The same "parked on purpose" the saved session dot says
-               by not being drawn at all. */
-export const AVATAR_EYE_STATES = ["idle", "working", "asks", "saved"];
-
-// eyeStateFor maps an owner's row state onto the four drawings. `unread` is
-// deliberately NOT a fifth face: an unread report is news waiting in the row's
-// line, not something the owner is doing, and a face per state would make the
-// avatar a second status display competing with the dot.
 export function eyeStateFor(state) {
-  if (state === "working" || state === "running") return "working";
-  if (state === "asks" || state === "permission" || state === "error") return "asks";
-  if (state === "saved") return "saved";
-  return "idle";
+  if (state === "running") return "working";
+  if (state === "permission") return "asks";
+  return AVATAR_EYE_STATES.includes(state) ? state : "idle";
 }
 
 /* ── Deterministic default ──────────────────────────────────────────────

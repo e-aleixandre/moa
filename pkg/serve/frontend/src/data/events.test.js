@@ -512,3 +512,8 @@ for (const isMobile of [true, false]) {
     }
   });
 }
+
+test("editing only a destination owner's tone repaints its face", () => {
+  const sig = (tone) => inboxSig(inboxCards(sessions, [event()], [owner({ avatar: { shape: "drop", color: "sky", tone } })]));
+  expect(sig("pale")).not.toBe(sig("dark"));
+});

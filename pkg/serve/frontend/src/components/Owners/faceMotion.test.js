@@ -1,4 +1,4 @@
-// faceMotion.test.js — the animated owner face's clock (lab candidate).
+// faceMotion.test.js — the animated owner face's clock.
 //
 // What has to hold: a face is the same creature on every load (personality and
 // script are a function of codebase_key alone), the two Winerim owners are not
@@ -44,15 +44,14 @@ function recorder() {
   return { events, apply: (ev) => events.push(ev) };
 }
 
-const script = (key, n, calm, mode) => {
-  const s = motionScript(facePersonality(key), { calm, mode });
+const script = (key, n, mode) => {
+  const s = motionScript(facePersonality(key), { mode });
   return Array.from({ length: n }, () => [s.blink(), s.gaze()]);
 };
 
 test("the same key is the same personality and the same script", () => {
   expect(facePersonality("winerim-backend")).toEqual(facePersonality("winerim-backend"));
   expect(script("moa", 40)).toEqual(script("moa", 40));
-  expect(script("moa", 40, true)).toEqual(script("moa", 40, true));
 });
 
 test("different keys are different creatures", () => {
@@ -74,14 +73,14 @@ test("the Winerim pair do not blink or look around alike", () => {
 test("personalities stay inside their ranges", () => {
   for (let i = 0; i < 500; i++) {
     const p = facePersonality(`k${i}`);
-    expect(p.blinkMean).toBeGreaterThanOrEqual(2500);
-    expect(p.blinkMean).toBeLessThanOrEqual(6000);
-    expect(p.gazeRange).toBeLessThanOrEqual(0.6);
+    expect(p.blinkMean).toBeGreaterThanOrEqual(4600);
+    expect(p.blinkMean).toBeLessThanOrEqual(6900);
+    expect(p.gazeRange).toBeLessThanOrEqual(0.72);
     const s = motionScript(p);
     for (let j = 0; j < 20; j++) {
       const g = s.gaze();
-      expect(Math.abs(g.gx)).toBeLessThanOrEqual(0.6);
-      expect(Math.abs(g.gy)).toBeLessThanOrEqual(0.6);
+      expect(Math.abs(g.gx)).toBeLessThanOrEqual(0.72);
+      expect(Math.abs(g.gy)).toBeLessThanOrEqual(0.72);
       expect(g.delay).toBeGreaterThan(0);
     }
   }
@@ -175,6 +174,24 @@ test("scrolling back in does not replay what fell due while away", () => {
   expect(r.events.slice(at).filter((e) => e.blink === true)).toEqual([]);
 });
 
+test("hiding mid-glance never skips the return to rest", () => {
+  for (const mode of ["idle", "working"]) {
+    const env = fakeEnv();
+    const sch = createFaceScheduler(env);
+    const r = recorder();
+    const h = sch.register({ seedKey: "paper", mode, apply: r.apply });
+    h.setVisible(true);
+    const gazes = () => r.events.filter((e) => "gx" in e);
+    for (let i = 0; i < 300 && !gazes().length; i++) env.advance(50);
+    expect(gazes()[0].gx).not.toBe(0);
+    sch.setHidden(true);
+    env.advance(60000);
+    sch.setHidden(false);
+    env.advance(400);
+    expect(gazes()[1]).toEqual({ gx: 0, gy: 0 });
+  }
+});
+
 test("a hidden document stops everything; frozen keeps the pose", () => {
   const env = fakeEnv({ hidden: true });
   const sch = createFaceScheduler(env);
@@ -188,7 +205,7 @@ test("a hidden document stops everything; frozen keeps the pose", () => {
   expect(at).toBeGreaterThan(0);
   sch.setFrozen(true);
   const frozenAt = r.events.length;
-  // Freezing may reopen a lid and stop the breath; it never moves the gaze.
+  // Freezing may reopen a lid and stop transitions; it never moves the gaze.
   expect(r.events.slice(at).every((e) => e.blink === false || e.live === false)).toBe(true);
   env.advance(30000);
   expect(r.events.length).toBe(frozenAt);
@@ -223,33 +240,32 @@ test("state poses: working rests low and aside, asks is pinned on you", () => {
   for (let i = 0; i < 200; i++) {
     const g = w.gaze();
     const [x, y] = combineGaze("working", g.gx, g.gy);
-    expect(x).toBeGreaterThan(0.25);
+    expect(x).toBeGreaterThan(0.15);
     expect(y).toBeGreaterThan(0.25);
   }
   // Waiting for you is pinned on you whatever the script says.
   expect(combineGaze("asks", 0.6, -0.6)).toEqual([0, 0]);
   // The head turn: the far eye is the foreshortened one.
-  const v = poseVars(p, "circle", 1, 0);
+  const v = poseVars(1, 0);
   expect(v["--rs"]).toBeLessThan(v["--ls"]);
-  expect(v["--rs"]).toBeLessThan(0.7);
+  expect(v["--rs"]).toBeLessThan(1);
 });
 test("a state change writes the rest pose over the scheduler's last gaze", () => {
   // The scheduler sets custom properties on the element behind the renderer's
   // back; the rendered style does not change for idle → saved / asks, so the
   // stale gaze has to be overwritten explicitly.
-  const p = facePersonality("k");
   const style = new Map();
   const el = { style: { setProperty: (k, v) => style.set(k, v) } };
-  syncPose(el, poseVars(p, "circle", 0.6, -0.4));
-  expect(Number(style.get("--lx"))).not.toBe(Number(poseVars(p, "circle", 0, 0)["--lx"]));
+  syncPose(el, poseVars(0.6, -0.4));
+  expect(Number(style.get("--gx"))).not.toBe(Number(poseVars(0, 0)["--gx"]));
   for (const eyes of ["saved", "asks"]) {
-    syncPose(el, poseVars(p, "circle", ...combineGaze(eyes, 0, 0)));
-    for (const [k, v] of Object.entries(poseVars(p, "circle", ...combineGaze(eyes, 0, 0)))) expect(style.get(k)).toBe(String(v));
+    syncPose(el, poseVars(...combineGaze(eyes, 0, 0)));
+    for (const [k, v] of Object.entries(poseVars(...combineGaze(eyes, 0, 0)))) expect(style.get(k)).toBe(String(v));
   }
 });
 test("each state has its own deterministic script", () => {
   for (const mode of ["idle", "working", "asks"]) {
-    expect(script("moa", 20, false, mode)).toEqual(script("moa", 20, false, mode));
+    expect(script("moa", 20, mode)).toEqual(script("moa", 20, mode));
   }
   const p = facePersonality("moa");
   const idle = motionScript(p, { mode: "idle" });
@@ -273,13 +289,13 @@ test("waiting for you nudges and holds the gaze; idle never nudges", () => {
   env.advance(30000);
   expect(asks.events.filter((e) => "gx" in e)).toEqual([]);
   const on = asks.events.filter((e) => e.nudge === true).length;
-  expect(on).toBeGreaterThan(4);
+  expect(on).toBeGreaterThan(1);
   expect(asks.events.filter((e) => e.nudge === false).length).toBe(on);
   expect(idle.events.some((e) => "nudge" in e)).toBe(false);
   expect(NUDGE_MS).toBeLessThan(400);
 });
 
-test("live (the breath) is on only while the face is visible and running", () => {
+test("live (CSS transitions) is on only while the face is visible and running", () => {
   const env = fakeEnv();
   const sch = createFaceScheduler(env);
   const r = recorder();
@@ -314,10 +330,16 @@ test("the added shapes are selectable but never a default; the pool is unchanged
   }
   expect(ownerAvatar({ codebase_key: "moa", avatar: { shape: "star", color: "sky" } }).shape).toBe("circle");
 });
-test("each eye stroke leans its own way for most owners", () => {
-  let asymmetric = 0;
-  for (let i = 0; i < 200; i++) if (facePersonality(`k${i}`).skew !== 0) asymmetric++;
-  expect(asymmetric).toBeGreaterThan(180);
+test("a working glance returns to the task, with seconds of stillness before the next", () => {
+  const work = motionScript(facePersonality("paper"), { mode: "working" });
+  for (let i = 0; i < 100; i++) {
+    const away = work.gaze();
+    expect(away.gx).not.toBe(0);
+    expect(away.delay).toBeGreaterThan(1500);
+    const back = work.gaze();
+    expect([back.gx, back.gy]).toEqual([0, 0]);
+    expect(back.delay).toBeLessThan(650);
+  }
 });
 
 test("events due close together are played in one task", () => {

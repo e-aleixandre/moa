@@ -330,12 +330,15 @@ export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToT
     // Needs attention — but the sentence it produces is exactly what this row
     // paints instead. Same projection as a session row, one place, so the two
     // can never describe the same stopped conversation differently.
-    const reason = mine ? sessionRowReason({ ...mine, kind: "" }, now) : null;
     const state = mine?.state || own.session_state;
-    // An open asynchronous question of the owner's own conversation asks the
-    // user just like a blocking one, whether or not that conversation is
-    // loaded: the roster names it (open_question_ids).
-    const asks = state !== "error" && (own.open_question_ids?.length > 0 || waitsForYou(mine));
+    // A turn can fail after leaving a question open. A loaded prompt has
+    // its own reason; a roster-only question uses the row's "Asks you".
+    const waiting = waitsForYou(mine);
+    const asks = waiting || own.open_question_ids?.length > 0;
+    let reason = mine ? sessionRowReason({ ...mine, kind: "" }, now) : null;
+    if (state === "error" && !waiting) {
+      reason = asks ? null : sessionRowReason({ state }, now);
+    }
     return {
       ...own,
       pendingReports: mine ? mine.pendingReports : own.pending_reports,

@@ -9,7 +9,7 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { combineGaze, poseVars } from "./OwnerFace.jsx";
 import { eyeStateFor } from "./avatar-identity.js";
-import { __resetFaceMotionForTests, facePersonality } from "./faceMotion.js";
+import { __resetFaceMotionForTests } from "./faceMotion.js";
 
 class Node_ {
   constructor(name, nodeType) {
@@ -109,11 +109,10 @@ async function body() {
   // The scheduler is a singleton bound to the window it first saw.
   __resetFaceMotionForTests();
   const root = new Node_("div", 1);
-  const p = facePersonality("mount-key");
   const mount = (state) => act(() => render(h(OwnerFace, { seedKey: "mount-key", shape: "circle", state }), root));
   const face = () => root.firstChild;
   const expectRest = (state) => {
-    const want = poseVars(p, "circle", ...combineGaze(eyeStateFor(state), 0, 0));
+    const want = poseVars(...combineGaze(eyeStateFor(state), 0, 0));
     for (const [k, v] of Object.entries(want)) expect(face().props.get(k)).toBe(String(v));
   };
 
@@ -129,16 +128,17 @@ async function body() {
   expect(faceMotion()).not.toBeNull();
   expectRest("idle");
   lookAround();
-  const idleRest = poseVars(p, "circle", 0, 0);
-  expect(face().props.get("--lx")).not.toBe(String(idleRest["--lx"]));
+  const idleRest = poseVars(0, 0);
+  expect(face().props.get("--gx")).not.toBe(String(idleRest["--gx"]));
 
   // The transitions whose rendered style does not change (idle → asks, idle →
   // saved) are the ones only the effect's rewrite can fix: each starts from an
   // idle face that has just looked away.
-  for (const state of ["asks", "saved"]) {
+  for (const state of ["asks", "error", "saved"]) {
     await mount(state);
     expectRest(state);
-    expect(face().props.get("--lx")).toBe(String(idleRest["--lx"]));
+    expect(face().props.get("--gx")).toBe(String(idleRest["--gx"]));
+    if (state !== "asks") expect(faceMotion().core.timerArmed()).toBe(false);
     await mount("idle");
     expectRest("idle");
     lookAround();
@@ -150,7 +150,21 @@ async function body() {
     // asks is pinned on you (scale 0): nothing to look around at.
     if (state === "working") lookAround();
   }
-  expect(face().props.get("--lx")).toBe(String(idleRest["--lx"]));
+  expect(face().props.get("--gx")).toBe(String(idleRest["--gx"]));
+  // A state change mid-blink must not leave the eyes squeezed or create
+  // a replacement root (which would cut short the crease transition).
+  const same = face();
+  await mount("working");
+  for (let i = 0; i < 500 && !same.classes.has("is-blink"); i++) advance(50);
+  expect(same.classes.has("is-blink")).toBe(true);
+  for (const state of ["error", "saved", "asks", "working", "idle"]) {
+    await mount(state);
+    expectRest(state);
+    expect(face()).toBe(same);
+    expect(same.classes.size).toBe(0);
+  }
   await act(() => render(null, root));
+  expect(faceMotion().core.size()).toBe(0);
+  expect(timers.size).toBe(0);
   __resetFaceMotionForTests();
 }

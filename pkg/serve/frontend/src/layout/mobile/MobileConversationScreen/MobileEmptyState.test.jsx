@@ -102,3 +102,16 @@ test("no owners with saved sessions: browse opens the list and search opens the 
     setState({ paletteOpen, paletteStep });
   }
 });
+
+test("an error on the home grid is announced as it is drawn, unless an answer is pending", () => {
+  const list = [{ name: "Atlas", session_id: "a", session_state: "error" }];
+  for (const pending of [{ questionIds: ["q"] }, { pendingPerm: {} }, { pendingAsk: {} }, {}, null]) {
+    const waiting = pending == null || Object.keys(pending).length > 0;
+    const sessions = pending ? { a: { kind: "owner", state: "error", ...pending } } : {};
+    const roster = pending ? list : [{ ...list[0], open_question_ids: ["q"] }];
+    const chrome = selectMobileChrome({ sessions, owners: { list: roster }, isMobile: true });
+    render(h(MobileEmptyState, { chrome }), root);
+    expect(owners()[0].getAttribute("aria-label")).toBe(`Atlas, project owner, ${waiting ? "needs you" : "stopped with an error"}`);
+    expect(owners()[0].byClass(waiting ? "is-asks" : "is-error")).toHaveLength(1);
+  }
+});

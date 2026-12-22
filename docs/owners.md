@@ -274,12 +274,11 @@ An owner without an avatar gets a deterministic default derived from its
 `codebase_key`, computed identically in `pkg/owner/avatar.go` and
 `components/Owners/avatar-identity.js`; it only ever picks from the first six
 shapes and the default tone, so adding shapes or tones never changes the face of
-an owner that never chose one. `tone` is optional and absent means `deep`, the
-body every owner had before tones existed: `deep` is the colour one step deeper
-than the palette, `dark` deeper still with the chroma kept up so it does not go
-brown, and `pale` light, with the eyes drawn in ink instead of white. None of the
-axes ever carries state: the palette has no amber, red or green in it, because
-those are the product's state dots, and every tone is one of the same eight hues.
+an owner that never chose one. The default tone is `deep`; `dark` is more
+saturated and `pale` lighter. All three have dark ink eyes. The stored shape
+IDs are stable even where the paper cut has changed: `blob` is a speech
+bubble, `bean` a heart, and `bell` a cat. Picking or previewing a face does
+not migrate existing owners.
 
 **New owner proposes a face nobody has.** Before you touch anything, the picker
 holds the combination no existing owner wears that stands furthest from all of
@@ -288,13 +287,12 @@ are), with the project folder breaking ties. You can change any axis. With no
 owners yet, or with every combination taken, it falls back to the deterministic
 default.
 
-What moves with state is the eyes, and only the eyes, in every tone. Idle looks
-around, working narrows them on a point low and aside, asks opens them wider and
-looks straight at you, saved shuts them and dims the face. The faces are alive,
-in the list too: they blink, idle breathes, and asks gives a small nudge every
-few seconds. All of it runs on one shared timer that sleeps between events, each
-owner on its own slow rhythm, and nothing moves offscreen, in a hidden tab or
-under reduced motion.
+The folded corner rises like a blanket when an owner is closed. Idle eyes
+glance around, working eyes narrow on a point low and aside, and an owner
+asking for input looks straight at you with wide eyes. An error squeezes them
+shut (`> <`). Closed and errored faces hold still. The others blink and glance
+on one shared timer that sleeps between events, each owner on its own rhythm.
+Nothing moves offscreen, in a hidden tab or under reduced motion.
 
 `+ New owner` sits at the end of the section and opens a dialog (a bottom
 sheet on a phone), so the list it was launched from stays in view. **Edit

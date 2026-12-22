@@ -169,7 +169,10 @@ final class CarPlayOwnersTests: XCTestCase {
 
     func testEveryShapeHasAnOutlineInsideTheBox() {
         for shape in CarPlayAvatar.shapes {
-            let bounds = CarPlayAvatar.path(shape).bounds
+            XCTAssertNotNil(CarPlayAvatar.paths[shape], shape)
+            XCTAssertNotNil(CarPlayAvatar.cuts[shape], shape)
+            // The drawn outline: UIBezierPath.bounds would count control points.
+            let bounds = CarPlayAvatar.path(shape).cgPath.boundingBoxOfPath
             XCTAssertFalse(bounds.isEmpty, shape)
             XCTAssertGreaterThan(bounds.width, 16, shape)
             XCTAssertGreaterThan(bounds.height, 16, shape)
@@ -181,17 +184,17 @@ final class CarPlayOwnersTests: XCTestCase {
     }
 
     func testCircleArcsMakeTheWebCircle() {
-        let bounds = CarPlayAvatar.path("circle").bounds
+        let bounds = CarPlayAvatar.path("circle").cgPath.boundingBoxOfPath
         XCTAssertEqual(bounds.minX, 1.5, accuracy: 0.05)
         XCTAssertEqual(bounds.minY, 1.5, accuracy: 0.05)
         XCTAssertEqual(bounds.width, 29, accuracy: 0.05)
         XCTAssertEqual(bounds.height, 29, accuracy: 0.05)
         XCTAssertTrue(CarPlayAvatar.path("circle").contains(CGPoint(x: 16, y: 16)))
-        let pill = CarPlayAvatar.path("pill").bounds
-        XCTAssertEqual(pill.minX, 1.5, accuracy: 0.05)
-        XCTAssertEqual(pill.maxX, 30.5, accuracy: 0.05)
-        XCTAssertEqual(pill.minY, 6, accuracy: 0.05)
-        XCTAssertEqual(pill.maxY, 26, accuracy: 0.05)
+        let pill = CarPlayAvatar.path("pill").cgPath.boundingBoxOfPath
+        XCTAssertEqual(pill.minX, 1, accuracy: 0.05)
+        XCTAssertEqual(pill.maxX, 31, accuracy: 0.05)
+        XCTAssertEqual(pill.minY, 5, accuracy: 0.05)
+        XCTAssertEqual(pill.maxY, 27, accuracy: 0.05)
     }
 
     func testUnknownShapeFallsBackToCircle() {
@@ -203,11 +206,11 @@ final class CarPlayOwnersTests: XCTestCase {
 
     func testBodyColourFollowsToneAndFallsBack() {
         let deep = CarPlayAvatar.bodyOklch(color: "sky", tone: nil)
-        XCTAssertEqual(deep.l, 0.68)
-        XCTAssertEqual(deep.c, 0.12)
-        XCTAssertEqual(deep.h, 203)
-        XCTAssertEqual(CarPlayAvatar.bodyOklch(color: "sky", tone: "pale").l, 0.84)
-        XCTAssertEqual(CarPlayAvatar.bodyOklch(color: "mauve", tone: "dark").c, 0.17)
+        XCTAssertEqual(deep.l, 0.81)
+        XCTAssertEqual(deep.c, 0.125)
+        XCTAssertEqual(deep.h, 198)
+        XCTAssertEqual(CarPlayAvatar.bodyOklch(color: "sky", tone: "pale").l, 0.883)
+        XCTAssertEqual(CarPlayAvatar.bodyOklch(color: "mauve", tone: "dark").c, 0.143)
         XCTAssertEqual(CarPlayAvatar.bodyOklch(color: "sand", tone: nil).h, 124, "sand was renamed sage")
         XCTAssertEqual(CarPlayAvatar.bodyOklch(color: "nope", tone: "nope").h, 56, "unknown colour is peach, unknown tone is deep")
         // The palette's own sRGB for peach at L 0.80, C 0.115: #f6aa73.
@@ -221,5 +224,39 @@ final class CarPlayOwnersTests: XCTestCase {
         let image = CarPlayAvatar.image(.init(shape: "hexagon", color: "mint", tone: "dark"), size: CGSize(width: 44, height: 44), scale: 2)
         XCTAssertEqual(image.size, CGSize(width: 44, height: 44))
         XCTAssertEqual(image.scale, 2)
+    }
+
+    func testTheFaceIsPaperWithInkEyesAndAFoldedCorner() throws {
+        for tone in ["deep", "dark", "pale"] {
+            let face = CarPlayDirectory.Avatar(shape: "circle", color: "sky", tone: tone)
+            let pixel = try pixels(CarPlayAvatar.image(face, size: CGSize(width: 64, height: 64), scale: 1))
+            XCTAssertEqual(pixel(1, 1).a, 0, "outside the cut")
+            for x in [11.1, 20.9] {
+                let eye = pixel(x, 15.6)
+                XCTAssertEqual(eye.r, 0x20, accuracy: 3, tone)
+                XCTAssertEqual(eye.g, 0x19, accuracy: 3, tone)
+                XCTAssertEqual(eye.b, 0x2c, accuracy: 3, tone)
+            }
+            // The back of the paper is lighter than the sheet above its crease.
+            let sheet = pixel(22, 23), fold = pixel(24, 26)
+            XCTAssertEqual(fold.a, 255)
+            XCTAssertGreaterThan(fold.r, sheet.r + 20, tone)
+        }
+    }
+
+    // Reads an image's pixels by their place in the 32×32 box.
+    private func pixels(_ image: UIImage) throws -> (Double, Double) -> (r: Double, g: Double, b: Double, a: Double) {
+        let cg = try XCTUnwrap(image.cgImage)
+        let (w, h) = (cg.width, cg.height)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let data = Array(UnsafeBufferPointer(start: bytes, count: w * h * 4))
+        return { x, y in
+            let i = (Int(y / 32 * Double(h)) * w + Int(x / 32 * Double(w))) * 4
+            return (Double(data[i]), Double(data[i + 1]), Double(data[i + 2]), Double(data[i + 3]))
+        }
     }
 }

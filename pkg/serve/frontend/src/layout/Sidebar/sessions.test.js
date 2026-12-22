@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { spineSessions, paneBadges, focusedTileSessionId, sessionRowBrief, sessionRowReason, selectDesktopChrome, __resetDesktopChromeForTests } from "./sessions.js";
+import { ownersSig, spineSessions, paneBadges, focusedTileSessionId, sessionRowBrief, sessionRowReason, selectDesktopChrome, __resetDesktopChromeForTests } from "./sessions.js";
 
 test("open sessions sort newest first and keep saved in their own list", () => {
   const { active, saved } = spineSessions({
@@ -124,4 +124,10 @@ test("selectDesktopChrome replaces the snapshot when the brief or title changes"
   expect(second).not.toBe(first);
   expect(second.active[0].title).toBe("Renamed");
   expect(second.active[0].brief).toBe("Needs your answer");
+});
+
+test("owner rows repaint for a tone-only edit or a change within asks", () => {
+  const sig = (tone, session_state) => ownersSig([{ id: "o", avatar: { tone }, session_state }]);
+  expect(sig("dark", "error")).not.toBe(sig("pale", "error"));
+  expect(sig("dark", "error")).not.toBe(sig("dark", "permission"));
 });

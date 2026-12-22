@@ -11,15 +11,6 @@ import { hash } from "./avatar-identity.js";
 // flips a class or a few custom properties and CSS transitions do the tween.
 // Between events nothing animates and no frame is rendered.
 //
-// STATE. The owner asked for behaviour by state, as a complement to the words
-// that still say it (the face never replaces them). So the script has a MODE:
-//   idle     — looks around, dwells, blinks; the component also breathes.
-//   working  — concentrated: small quick saccades around a point low and to
-//              the side, and fewer blinks (people blink less when focused).
-//   asks     — looks at you and holds it; every few seconds a small nudge.
-//   calm     — Sobria's conservative script, whatever the state.
-// Saved has no script at all: the face is resting and does not move.
-//
 // DETERMINISM. Everything is seeded from the owner's codebase_key through the
 // avatar's own FNV hash (with a seed of its own, so personality does not march
 // in lockstep with shape or colour). Same owner → same personality → the same
@@ -42,8 +33,6 @@ export const FOLLOW_HOLD_MS = 2000;
 // them 5 ms apart paid one style recalc each. 48 ms early is invisible.
 export const COALESCE_MS = 48;
 
-export const EYE_STYLES = ["lens", "capsule", "round"];
-
 // mulberry32 — tiny, fast and good enough to make a face look random; what
 // matters is that it is seedable and identical on every engine.
 export function mulberry32(seed) {
@@ -59,116 +48,48 @@ export function mulberry32(seed) {
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
-// facePersonality derives the owner's temperament. The ranges are narrow on
-// purpose: every face must still read as calm in a list looked at for hours;
-// the personality is in the rhythm, not in how much it moves.
+// A column should read as mostly still. Glances are short excursions
+// followed by long rests, not a random walk; only the timing varies by owner.
 export function facePersonality(seedKey) {
   const seed = hash(String(seedKey || ""), PERSONALITY_SEED);
   const r = mulberry32(seed);
   return {
     seed,
-    blinkMean: Math.round(2500 + r() * 3500), // ms between blinks, before jitter
-    doubleBlink: round2(0.06 + r() * 0.22), // chance a blink comes in a pair
-    dwellMean: Math.round(1400 + r() * 3200), // ms the gaze rests (restlessness⁻¹)
-    gazeRange: round2(0.36 + r() * 0.24), // how far from centre it wanders, 0..1
-    centerBias: round2(0.25 + r() * 0.35), // chance the next glance is "back to you"
-    eyeStyle: EYE_STYLES[Math.floor(r() * EYE_STYLES.length)],
-    tilt: Math.round((r() * 2 - 1) * 10), // degrees, the pair's lean (Mirada)
-    eyeGap: round2(4.1 + r() * 0.9), // half the distance between the eyes
-    pupil: round2(1.45 + r() * 0.4), // Pupilas' pupil radius
-    sclera: r() < 0.5 ? "round" : "tall",
-    // Appended last so adding them did not reshuffle the traits above.
-    breath: Math.round(4800 + r() * 2400), // ms per breath, idle only
-    nudgeEvery: Math.round(2600 + r() * 1600), // ms between "your turn" nudges
-    strokeLen: round2(3.4 + r() * 1.4), // Mirada's eye stroke length
-    // Each stroke leans its own way around the pair's tilt: the asymmetry is
-    // where the expression comes from (a level pair reads as a glyph).
-    // Biased towards tops apart (friendly); tops together reads as a frown, so
-    // it is allowed only mildly.
-    skew: Math.round(-5 + r() * 17),
+    blinkMean: Math.round(4600 + r() * 2300),
+    doubleBlink: round2(0.04 + r() * 0.06),
+    dwellMean: Math.round(6200 + r() * 4700),
+    gazeRange: round2(0.52 + r() * 0.2),
+    nudgeEvery: Math.round(8500 + r() * 3300),
   };
 }
 
-// motionScript is the owner's endless, deterministic sequence of moves. Two
-// independent streams, so how often it blinks never depends on how often it
-// has looked around (and pausing one cannot shift the other).
-export const MOTION_MODES = ["idle", "working", "asks", "calm"];
-
-export function motionScript(p, { mode = "idle", calm = false } = {}) {
-  if (calm) mode = "calm";
+export function motionScript(p, { mode = "idle" } = {}) {
   const br = mulberry32(p.seed ^ 0xb1b1b1b1);
   const gr = mulberry32(p.seed ^ 0x6a2e1f37);
   const nr = mulberry32(p.seed ^ 0x3c6ef372);
-  const blinkMean = p.blinkMean * (mode === "working" ? 1.5 : 1);
+  const working = mode === "working";
   let away = false;
-  let gx = 0;
-  let gy = 0;
   return {
     blink() {
-      // 45%–155% of the mean, and now and then a long pause: a metronome
-      // blink is the one thing that reads as mechanical.
-      let d = blinkMean * (0.45 + br() * 1.1);
-      if (br() < 0.12) d *= 1.8;
-      return { delay: Math.round(d), double: br() < p.doubleBlink };
+      const delay = p.blinkMean * (working ? 1.5 : 1) * (0.55 + br());
+      return { delay: Math.round(delay), double: br() < p.doubleBlink };
     },
-    // nudge is the delay to the next "your turn" nudge, or null when this
-    // mode has none.
     nudge() {
-      if (mode !== "asks") return null;
-      return Math.round(p.nudgeEvery * (0.7 + nr() * 0.6));
+      return mode === "asks" ? Math.round(p.nudgeEvery * (0.7 + nr() * 0.6)) : null;
     },
-    // gaze is the next move, or null when the eyes hold still (asks: it is
-    // looking at you, and that is the whole message).
     gaze() {
       if (mode === "asks") return null;
-      let nx;
-      let ny;
-      let delay;
-      if (mode === "working") {
-        // Saccades: short hops around the point it is working on, reading
-        // something rather than looking around. Offsets from the working rest.
-        nx = (gr() - 0.5) * 0.5;
-        ny = (gr() - 0.5) * 0.3;
-        delay = 350 + gr() * 800;
-        gx = nx;
-        gy = ny;
-        return { delay: Math.round(delay), gx: round2(nx), gy: round2(ny), blink: false };
+      away = !away;
+      if (!away) return { delay: Math.round((working ? 250 : 550) + gr() * 350), gx: 0, gy: 0 };
+      const delay = Math.round(p.dwellMean * (working ? 0.48 : 1) * (0.55 + gr()));
+      if (working) {
+        return { delay, gx: round2(gr() < 0.7 ? -0.39 : 0.21), gy: round2((gr() - 0.5) * 0.32) };
       }
-      if (mode === "calm") {
-        // Sobria: long rests looking at you, broken by a short glance that
-        // comes straight back.
-        if (away) {
-          nx = 0;
-          ny = 0;
-          delay = 500 + gr() * 700;
-        } else {
-          const a = gr() * Math.PI * 2;
-          const m = p.gazeRange * (0.6 + gr() * 0.4);
-          nx = Math.cos(a) * m;
-          ny = Math.sin(a) * m * 0.6;
-          delay = p.dwellMean * (1.4 + gr() * 1.6);
-        }
-        away = !away;
-      } else if (away && gr() < p.centerBias) {
-        nx = 0;
-        ny = 0;
-        delay = p.dwellMean * (0.4 + gr() * 1.2);
-        away = false;
-      } else {
-        const a = gr() * Math.PI * 2;
-        const m = p.gazeRange * (0.45 + gr() * 0.55);
-        nx = Math.cos(a) * m;
-        ny = Math.sin(a) * m * 0.6;
-        delay = p.dwellMean * (0.4 + gr() * 1.2);
-        away = true;
-      }
-      // A big saccade is often accompanied by a blink, which is what makes a
-      // move read as a glance rather than as a slide.
-      const moved = Math.hypot(nx - gx, ny - gy);
-      const blink = moved > p.gazeRange * 0.6 && gr() < 0.35;
-      gx = nx;
-      gy = ny;
-      return { delay: Math.round(delay), gx: round2(nx), gy: round2(ny), blink };
+      const angle = gr() * Math.PI * 2;
+      return {
+        delay, gx: round2(Math.cos(angle) * p.gazeRange), gy: round2(Math.sin(angle) * 0.42),
+        blink: gr() < 0.3,
+      };
     },
   };
 }
@@ -190,7 +111,7 @@ export function createFaceScheduler(env) {
   const running = () => !frozen && !hidden && !reduced();
   const active = (f) => f.visible && running();
 
-  // live says whether the face may run its continuous CSS (the idle breath):
+  // live gates CSS transitions (including going to sleep or waking up):
   // only while it is on screen and the clock is running.
   function setLive(f) {
     const v = active(f);
@@ -305,7 +226,12 @@ export function createFaceScheduler(env) {
     if (f.blinking) endBlink(f, t);
     if (f.nudgeEnd < Infinity) endNudge(f);
     if (f.nextBlink < t) drawBlink(f, t);
-    if (f.nextGaze < t) f.nextGaze = t + 400;
+    // Never discard the return half of a glance. Otherwise we could hold
+    // a sidelong look for an entire dwell after coming back to the app.
+    if (f.nextGaze < t) {
+      if (f.pending.gx === 0 && f.pending.gy === 0) f.nextGaze = t + 400;
+      else drawGaze(f, t);
+    }
     if (f.nextNudge < t) drawNudge(f, t);
   }
 
@@ -341,7 +267,7 @@ export function createFaceScheduler(env) {
   }
 
   return {
-    // register takes { seedKey | personality, mode, calm, follow, apply } and returns
+    // register takes { seedKey | personality, mode, follow, apply } and returns
     // the face's handle. A face starts invisible: the IntersectionObserver (or
     // the test) says when it is on screen.
     register(spec) {
@@ -349,7 +275,7 @@ export function createFaceScheduler(env) {
       const f = {
         spec,
         personality,
-        script: motionScript(personality, { mode: spec.mode, calm: !!spec.calm }),
+        script: motionScript(personality, { mode: spec.mode }),
         apply: spec.apply,
         follow: !!spec.follow,
         visible: false,
@@ -366,9 +292,13 @@ export function createFaceScheduler(env) {
         live: false,
       };
       const t = env.now();
-      drawBlink(f, t);
-      drawGaze(f, t);
-      drawNudge(f, t);
+      // Closed eyes still observe visibility for CSS state transitions,
+      // but have no scheduled events and never arm a timer.
+      if (spec.mode !== "saved" && spec.mode !== "error") {
+        drawBlink(f, t);
+        drawGaze(f, t);
+        drawNudge(f, t);
+      }
       faces.add(f);
       const handle = {
         face: f,
@@ -454,7 +384,7 @@ export function faceMotion() {
     ? new IntersectionObserver((entries) => {
       for (const e of entries) byEl.get(e.target)?.setVisible(e.isIntersecting);
       syncPointer();
-    }, { rootMargin: "48px" })
+    })
     : null;
 
   let px = 0;

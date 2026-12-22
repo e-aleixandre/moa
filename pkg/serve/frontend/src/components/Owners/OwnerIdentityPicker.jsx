@@ -2,6 +2,8 @@ import { useState } from "preact/hooks";
 import { AVATAR_COLORS, AVATAR_SHAPES, AVATAR_TONES, OwnerAvatar } from "./OwnerAvatar.jsx";
 import { OwnerFace, faceBodyColor } from "./OwnerFace.jsx";
 
+const SHAPE_LABEL = { blob: "speech bubble", bean: "heart", bell: "cat" };
+
 /* OwnerIdentityPicker — the three rows that choose a face, in their own file.
 
    It lives apart from Owners.jsx because BOTH the New owner form and the Edit
@@ -65,7 +67,7 @@ export function OwnerIdentityPicker({
                 type="button"
                 role="radio"
                 aria-checked={s === shape}
-                aria-label={s}
+                aria-label={SHAPE_LABEL[s] || s}
                 class={`ow-swatch${s === shape ? " is-on" : ""}`}
                 key={s}
                 onClick={() => onShape(s)}
@@ -135,7 +137,7 @@ export function OwnerIdentityPicker({
               type="button"
               role="radio"
               aria-checked={s === shape}
-              aria-label={s}
+              aria-label={SHAPE_LABEL[s] || s}
               class={`ow-swatch${s === shape ? " is-on" : ""}`}
               key={s}
               onClick={() => onShape(s)}

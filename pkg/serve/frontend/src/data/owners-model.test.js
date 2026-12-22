@@ -493,3 +493,31 @@ test("ownerSignal is null when everything is stopped, parked owners included", (
   expect(ownerSignal({ session_state: "idle", children: [] })).toBe(null);
   expect(ownerSignal({ session_state: "saved", children: [running] })).toBe(null);
 });
+
+test("an error face has matching words before the owner's session loads", () => {
+  const [row] = ownerRows([{ session_id: "o", session_state: "error" }], {});
+  expect(ownerState(row)).toBe("asks");
+  expect(ownerSignal(row)).toEqual({ text: "Stopped with an error", tone: "yellow" });
+  expect(ownerLine(row).lead.text).toBe("Stopped with an error");
+});
+
+for (const [label, session, ids, expected] of [
+  ["loaded async question", { questionIds: ["q"] }, [], "Needs your answer"],
+  ["unloaded async question", null, ["q"], "Asks you"],
+  ["roster ahead of loaded conversation", {}, ["q"], "Asks you"],
+  ["permission", { pendingPerm: { id: "p" } }, [], "Needs your answer"],
+  ["blocking question", { pendingAsk: { id: "a" } }, [], "Needs your answer"],
+  ["no question", {}, [], "Stopped with an error"],
+]) {
+  test(`an owner's error with ${label}: words, face and urgency`, () => {
+    const owner = { session_id: "o", session_state: "error", open_question_ids: ids };
+    const sessions = session ? { o: { id: "o", state: "error", kind: "owner", origin: "owner", ...session } } : {};
+    const [row] = ownerRows([owner], sessions);
+    expect(ownerSignal(row)).toEqual({ text: expected, tone: "yellow" });
+    expect(ownerLine(row).lead.text).toBe(expected);
+    expect(row.session_state).toBe(expected === "Stopped with an error" ? "error" : "permission");
+    expect(ownerState(row)).toBe("asks");
+    expect(ownersWaiting([row])).toBe(1);
+    expect(owner.session_state).toBe("error");
+  });
+}

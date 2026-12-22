@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { selectMobileChrome, __resetMobileChromeForTests } from "./chrome.js";
+import { mobileChromeEqual, selectMobileChrome, __resetMobileChromeForTests } from "./chrome.js";
 
 test("selectMobileChrome reuses the snapshot when only streaming text changes", () => {
   __resetMobileChromeForTests();
@@ -54,7 +54,7 @@ test("the empty state's owners: most recent conversation first, each with its ow
   const sessions = { sa: { id: "sa", updated: 10 }, sb: { id: "sb", updated: 30 } };
   const rows = recentOwners(owners, sessions);
   expect(rows.map((o) => o.id)).toEqual(["b", "a", "c"]);
-  expect(Object.keys(rows[1]).sort()).toEqual(["avatar", "codebase_key", "id", "name", "session_id", "state"]);
+  expect(Object.keys(rows[1]).sort()).toEqual(["avatar", "codebase_key", "id", "name", "session_id", "session_state", "state"]);
   // The sidebar's own words: ownerState, not the raw session state.
   expect(rows.map((o) => o.state)).toEqual(["working", "saved", "asks"]);
 });
@@ -66,7 +66,7 @@ test("the title capsule wears a face only in an owner's own conversation", async
   ];
   expect(titleOwner({ id: "os", kind: "owner" }, owners)).toEqual({
     id: "o1", name: "Winerim", avatar: { shape: "cloud", color: "sky" },
-    codebase_key: "winerim-backend", state: "asks",
+    codebase_key: "winerim-backend", state: "asks", session_state: "permission",
   });
   // An ordinary session, or one of the owner's children, keeps a plain title.
   expect(titleOwner({ id: "x", kind: "" }, owners)).toBeNull();
@@ -107,3 +107,28 @@ test("selectMobileChrome repaints when the server closes an owner", () => {
   expect(closed).not.toBe(open);
   expect(closed.owners[0].session_state).toBe("saved");
 });
+
+test("the home and title faces keep the error behind the same urgency word", async () => {
+  const { recentOwners, titleOwner } = await import("./chrome.js");
+  const owners = [{ id: "o", session_id: "s", session_state: "error" }];
+  for (const row of [recentOwners(owners)[0], titleOwner({ id: "s", kind: "owner" }, owners)]) {
+    expect(row.state).toBe("asks");
+    expect(row.session_state).toBe("error");
+  }
+});
+
+// Keep the drawer's owners identical so its own signature cannot mask a
+// missing field in the title or the home grid.
+for (const surface of ["titleOwner", "recentOwners"]) {
+  test(`${surface} invalidates on tone and on error vs permission within asks`, () => {
+    const base = selectMobileChrome({ isMobile: true, sessions: {} });
+    const snapshot = (tone, session_state) => {
+      const face = { id: "o", state: "asks", avatar: { tone }, session_state };
+      return { ...base, [surface]: surface === "titleOwner" ? face : [face] };
+    };
+    const before = snapshot("dark", "error");
+    expect(mobileChromeEqual(before, snapshot("dark", "error"))).toBe(true);
+    expect(mobileChromeEqual(before, snapshot("dark", "permission"))).toBe(false);
+    expect(mobileChromeEqual(before, snapshot("pale", "error"))).toBe(false);
+  });
+}
