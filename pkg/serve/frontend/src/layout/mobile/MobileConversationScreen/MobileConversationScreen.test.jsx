@@ -367,13 +367,12 @@ test('session lifecycle menus are the shared ones, in both densities', () => {
   };
   collectMenus(Sidebar({
     active: [{ id: 'open', title: 'Open', state: 'idle' }],
-    saved: [{ id: 'saved', title: 'Saved', saved: true }],
     onCloseSession,
     onReopenSession,
     onDeleteSession,
   }));
 
-  expect(menus).toHaveLength(2);
+  expect(menus).toHaveLength(1);
   expect(menus[0].props).toMatchObject({
     onClose: onCloseSession,
     onReopen: onReopenSession,

@@ -1,0 +1,215 @@
+/* The sidebar's second level (SidebarLevel.jsx): the closed owners and the
+   saved sessions, each a screen that slides over the list.
+
+   Same stack as the phone's Settings (GlobalSettings.css `.zl-set-layer`): the
+   list underneath stays mounted, shifted left and dimmed. Its resting pose must
+   match useEdgeSwipeBack's PARENT_SHIFT (0.3) and PARENT_DIM (0.72). */
+
+/* clip, not hidden: a focus on a screen that is sliding in must not be able to
+   scroll the column sideways. */
+.zl-side-body {
+  overflow: clip;
+  /* The column's own tone, solid: the level covers the list while it slides. */
+  --sl-surface: color-mix(in srgb, var(--zl-sheet) 60%, var(--zl-canvas));
+}
+.sdrawer .zl-side-body { --sl-surface: var(--zl-sheet); }
+
+.sl-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  transition: transform var(--motion-exit-base) var(--motion-ease), filter var(--motion-exit-base) var(--motion-ease);
+}
+.sl-root:focus { outline: none; }
+/* Under a level it goes once it is covered, so nothing paints behind it. */
+.sl-root.is-under {
+  transform: translateX(-30%);
+  filter: brightness(0.72);
+  visibility: hidden;
+  transition:
+    transform var(--motion-base) var(--motion-ease),
+    filter var(--motion-base) var(--motion-ease),
+    visibility 0s linear var(--motion-base);
+}
+/* Going back: the hook moves it, it only has to be there. */
+.sl-root.is-under.is-revealed { visibility: visible; transition: none; }
+
+.sl-level {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--sl-surface);
+  /* The column's right edge, which this surface covers; and its own left one,
+     which only shows while it moves (at rest the column clips it). */
+  box-shadow: inset -1px 0 0 var(--zl-line), -1px 0 0 var(--zl-line), -12px 0 32px rgb(0 0 0 / 0.4);
+  /* The list scrolls; sideways belongs to the stack and to the drawer. */
+  touch-action: pan-y;
+  animation: sl-level-in var(--motion-base) var(--motion-ease);
+}
+.sl-level * { touch-action: pan-y; }
+.sl-level.is-swiping { will-change: transform; }
+@keyframes sl-level-in { from { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .sl-level { animation: none; }
+  .sl-root, .sl-root.is-under { transition: none; }
+}
+
+/* ── Head and filter ──────────────────────────────────────────────────── */
+
+.sl-top {
+  flex: none;
+  padding: 0 8px 8px;
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--motion-hover) ease;
+}
+.sl-top[data-scrolled] { border-color: var(--zl-line); }
+.sdrawer .sl-top { padding-top: var(--shell-top); }
+.sl-head { display: flex; align-items: center; gap: 4px; height: 52px; padding-right: 12px; }
+/* On one line with the head of the list, which it meets halfway as it slides. */
+.is-phone .sl-head { height: 58px; padding-top: 6px; }
+.sl-back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: transparent;
+  color: var(--zl-t2);
+  cursor: pointer;
+}
+.is-phone .sl-back { min-width: 44px; height: 44px; }
+.sl-back svg { width: 16px; height: 16px; flex: none; }
+.zl-side-body .sl-back .sl-back-n { color: var(--zl-yellow); font-weight: 600; }
+.sl-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--zl-fs-title);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.sl-title:focus, .sl-title:focus-visible { outline: none; }
+.sl-n { flex: none; color: var(--zl-t4); }
+.sl-filter.field { background: var(--zl-raised); border-color: var(--zl-line); }
+/* On a pointer the field has the focus from the start: one line says it, not
+   the full ring around half of the head. */
+.sl-filter.field:focus-within { outline-width: 1px; outline-offset: -1px; }
+.sl-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: var(--zl-r-sm);
+  background: transparent;
+  color: var(--zl-t3);
+  cursor: pointer;
+}
+/* The field's own height minus its borders, or the ✕ would make it grow. */
+.is-phone .sl-clear { width: 44px; height: 42px; margin-right: -12px; }
+@media (hover: hover) {
+  .sl-back:hover { background: var(--zl-hi); color: var(--zl-t1); }
+  .sl-clear:hover { color: var(--zl-t1); }
+}
+.sl-back:active { background: var(--zl-hi); color: var(--zl-t1); }
+
+/* ── Rows ─────────────────────────────────────────────────────────────── */
+
+.sdrawer .sl-list { padding-bottom: 16px; }
+/* No dots in here to keep on one column (SessionRow.css): the ages line up
+   with the count above them. */
+.zl-side-body .sl-list .zl-row-when { text-align: right; }
+.sl-rows .zl-session { height: calc(var(--sl-row) - 2px); margin: 0 0 2px; }
+.sl-rows .zl-row-slot { height: 100%; }
+.zl-side-body .sl-rows .zl-row { height: 100%; min-height: 0; }
+.is-phone .sl-rows .zl-row { padding-block: 0; }
+.sl-list > :first-child > .zl-group:first-child { margin-top: 0; }
+.sl-owner .zl-row { min-height: 44px; gap: 10px; padding: 6px 12px; }
+.zl-side-body.is-phone .sl-owner .zl-row { min-height: 52px; padding: 8px 12px; }
+.sl-owner-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--zl-t2);
+}
+/* One-line rows centre the 26px ⋯. */
+.zl-side-body:not(.is-phone) :is(.sl-owner, .is-line) .session-card-menu { top: 9px; }
+.sl-needs { flex: none; color: var(--zl-yellow); font-size: var(--zl-fs-meta); }
+
+.sl-none { padding: 16px 12px; color: var(--zl-t3); line-height: 20px; }
+.sl-none p { margin: 0; overflow-wrap: anywhere; }
+.sl-none q { color: var(--zl-t1); quotes: "“" "”"; }
+.sl-none-clear {
+  min-height: 36px;
+  margin: 8px 0 0 -10px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: none;
+  color: var(--zl-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.is-phone .sl-none-clear { min-height: 44px; }
+@media (hover: hover) { .sl-none-clear:hover { background: var(--zl-hi); } }
+
+/* ── The doors in the list ────────────────────────────────────────────── */
+
+.sl-door {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 2px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: none;
+  color: var(--zl-t2);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-hover) ease;
+}
+.is-phone .sl-door { min-height: 52px; }
+/* Inside a project's group it closes the group, quieter than its sessions. */
+.sl-door.is-bare { min-height: 36px; color: var(--zl-t3); font-weight: 400; }
+.is-phone .sl-door.is-bare { min-height: 44px; }
+.sl-doors { margin-top: 12px; }
+/* The slot of an owner's face, so a door's label starts where the names do. */
+.sl-door-ico { flex: none; display: inline-flex; justify-content: center; width: 32px; color: var(--zl-t3); }
+.sl-face { display: inline-flex; }
+.sl-face + .sl-face { margin-left: -8px; }
+/* What waits goes under the label, where an owner's row says it. */
+.sl-door-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sl-door-main .sl-needs { font-weight: 400; line-height: 16px; }
+.sl-door:has(.sl-needs) { min-height: 52px; }
+.sl-door-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-door-n { flex: none; color: var(--zl-t4); }
+.sl-chev { flex: none; width: 14px; height: 14px; margin: 0 -4px; color: var(--zl-t4); }
+@media (hover: hover) { .sl-door:hover { background: var(--zl-hi); color: var(--zl-t1); } }
+.sl-door:active { background: var(--zl-hi); }
+.sl-door:focus-visible,
+.sl-back:focus-visible,
+.sl-clear:focus-visible,
+.sl-none-clear:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: -2px;
+}

@@ -13,6 +13,14 @@ class Node {
     this.parentNode = null;
     this.attributes = {};
     this.listeners = {};
+    this.scrollTop = 0;
+    this.clientHeight = 0;
+    const names = () => this.className.split(" ").filter(Boolean);
+    this.classList = {
+      contains: (c) => names().includes(c),
+      add: (...cs) => this.setAttribute("class", [...new Set([...names(), ...cs])].join(" ")),
+      remove: (...cs) => this.setAttribute("class", names().filter((c) => !cs.includes(c)).join(" ")),
+    };
     this.style = { setProperty: (k, v) => { this.style[k] = v; } };
   }
   get firstChild() { return this.childNodes[0] || null; }
@@ -78,6 +86,7 @@ class Node {
     return out;
   }
   // Nothing is laid out here.
+  scrollIntoView() {}
   focus() {}
   scrollIntoView() {}
   byClass(name) { return this.all((n) => n.className.split(/\s+/).includes(name)); }

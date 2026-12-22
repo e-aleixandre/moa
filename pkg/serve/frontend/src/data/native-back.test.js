@@ -39,7 +39,13 @@ describe('handleBack priorities', () => {
   test('the drawer closes before any pushed view', () => {
     const { calls, opts } = harness({ drawerOpen: true, inboxOpen: true });
     expect(handleBack(opts)).toBe(true);
-    expect(calls).toEqual(['closeDrawer']);
+    expect(calls).toEqual(['escape', 'closeDrawer']);
+  });
+
+  test('a level of the sidebar goes back before the drawer closes', () => {
+    const { calls, opts } = harness({ drawerOpen: true }, { escapeEvent: { defaultPrevented: true } });
+    expect(handleBack(opts)).toBe(true);
+    expect(calls).toEqual(['escape']);
   });
 
   test('inbox, subagent and bash detail step back', () => {

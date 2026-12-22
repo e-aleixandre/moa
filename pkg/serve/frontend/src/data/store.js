@@ -171,8 +171,8 @@ let state = {
   // silently reset the preference of anyone who set it.
   sidebarMode: persisted.sidebarMode || (persisted.groupByProject ? 'project' : 'recent'),
   drawerCollapsed: persisted.drawerCollapsed || {},
-  // collapsedSections — the Recent list's own accordion (Owners, Active,
-  // Saved), persisted beside the folder one for the same reason: folding a
+  // collapsedSections — the Recent list's own accordion (Owners and
+  // Active), persisted beside the folder one for the same reason: folding a
   // section on the phone and finding it open on the desktop is the same list
   // disagreeing with itself.
   collapsedSections: persisted.collapsedSections || {},

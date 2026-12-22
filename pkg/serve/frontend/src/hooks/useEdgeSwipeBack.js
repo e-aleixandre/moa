@@ -1,5 +1,6 @@
 import { useRef, useState, useCallback, useEffect } from "preact/hooks";
 import { MOTION, prefersReducedMotion } from "./motion.js";
+import { classifyDrag } from "../data/dismiss-gesture.js";
 
 // useEdgeSwipeBack — the iOS "back" gesture for a full-screen push: a touch that
 // starts within EDGE_ZONE of the left edge and travels right drags the screen
@@ -41,7 +42,10 @@ function paintParent(el, progress, transition) {
   el.style.filter = `brightness(${PARENT_DIM + (1 - PARENT_DIM) * progress})`;
 }
 
-export function useEdgeSwipeBack({ onBack, ignore = "", parentRef = null }) {
+// `anywhere` lets the gesture start on the whole screen instead of its edge, for
+// a surface where nothing else moves sideways (the sidebar's levels). There the
+// direction is read as the drawer around it reads it: the axis that dominates.
+export function useEdgeSwipeBack({ onBack, ignore = "", parentRef = null, anywhere = false }) {
   const screenRef = useRef(null);
   const [dragging, setDragging] = useState(false);
 
@@ -158,11 +162,11 @@ export function useEdgeSwipeBack({ onBack, ignore = "", parentRef = null }) {
     // is what the gesture drags.
     const el = screenRef.current;
     const left = el ? el.getBoundingClientRect().left : 0;
-    if (t.clientX - left > EDGE_ZONE) return;
+    if (!anywhere && t.clientX - left > EDGE_ZONE) return;
     startRef.current = { x: t.clientX, y: t.clientY };
     activeRef.current = false;
     samplesRef.current = [{ t: performance.now(), x: t.clientX }];
-  }, [ignore]);
+  }, [ignore, anywhere]);
 
   const onTouchMove = useCallback(
     (e) => {
@@ -171,7 +175,13 @@ export function useEdgeSwipeBack({ onBack, ignore = "", parentRef = null }) {
       const dx = t.clientX - startRef.current.x;
       const dy = t.clientY - startRef.current.y;
 
-      if (!activeRef.current) {
+      if (!activeRef.current && anywhere) {
+        const verdict = classifyDrag(dx, dy, { axis: "x", sign: 1 });
+        if (verdict === "abandon") startRef.current = null;
+        if (verdict !== "drag") return;
+        activeRef.current = true;
+        setDragging(true);
+      } else if (!activeRef.current) {
         if (Math.abs(dy) > VERTICAL_SLOP || dx < 0) {
           // Vertical (let the transcript scroll) or leftward — not ours.
           startRef.current = null;
@@ -194,7 +204,7 @@ export function useEdgeSwipeBack({ onBack, ignore = "", parentRef = null }) {
       if (s.length > 6) s.shift();
       paint(travel);
     },
-    [paint]
+    [paint, anywhere]
   );
 
   const endGesture = useCallback(() => {

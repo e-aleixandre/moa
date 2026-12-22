@@ -1,8 +1,8 @@
 import { test, expect } from "bun:test";
 import {
   attentionKind, defaultProjectCollapsed, filterProjectSections, groupProjectSessions,
-  hiddenProjectSavedCount, projectCollapsed, projectSectionOrder, pruneDrawerCollapsed,
-  previewSavedSessions, SAVED_PREVIEW_LIMIT, sessionSearchMatch, visibleProjectSessions,
+  matchIndex, projectCollapsed, projectSectionOrder, pruneDrawerCollapsed,
+  searchIndex, sessionSearchMatch,
 } from "./project-sessions.js";
 
 const session = (id, cwd, state, updated, extra = {}) => ({ id, cwd, state, updated, title: id, ...extra });
@@ -98,18 +98,6 @@ test("session search avoids subsequence noise in representative long titles", ()
   expect(sessionSearchMatch("opus", { title: "Untitled", model: "Claude Opus 5" })).toBe(true);
 });
 
-test("project previews never hide open sessions and reveal every saved row on search or expansion", () => {
-  const [section] = groupProjectSessions([
-    ...Array.from({ length: 7 }, (_, i) => session(`open-${i}`, "/work/a", "idle", 100 - i)),
-    ...Array.from({ length: 8 }, (_, i) => session(`saved-${i}`, "/work/a", "saved", 100 - i)),
-  ]);
-  expect(visibleProjectSessions(section).filter((row) => row.state !== "saved")).toHaveLength(7);
-  expect(visibleProjectSessions(section)).toHaveLength(12);
-  expect(hiddenProjectSavedCount(section)).toBe(3);
-  expect(visibleProjectSessions(section, false, true)).toHaveLength(15);
-  expect(visibleProjectSessions(section, true)).toHaveLength(15);
-});
-
 test("accordion integration preserves the user fold across search and restore", () => {
   const sections = groupProjectSessions([session("open", "/work/open", "idle", 2), session("saved", "/work/saved", "saved", 1)]);
   const [open, saved] = sections;
@@ -127,23 +115,17 @@ test("prunes collapsed keys only when their project has no sessions", () => {
   expect(pruneDrawerCollapsed({ "/work/a": true, "/gone": false }, [session("a", "/work/a/", "idle", 1)])).toEqual({ "/work/a": true });
 });
 
-test("the recency view previews a long saved list and reports the remainder", () => {
-  const sessions = Array.from({ length: 199 }, (_, i) => ({ id: `s${i}`, state: "saved" }));
-  const preview = previewSavedSessions(sessions);
-  expect(preview.visible).toHaveLength(SAVED_PREVIEW_LIMIT);
-  expect(preview.hidden).toBe(199 - SAVED_PREVIEW_LIMIT);
-  // The preview is the newest slice, not an arbitrary one.
-  expect(preview.visible[0]).toBe(sessions[0]);
-});
-
-test("a saved list that already fits is not capped, and asking for all reveals them", () => {
-  const sessions = Array.from({ length: SAVED_PREVIEW_LIMIT }, (_, i) => ({ id: `s${i}`, state: "saved" }));
-  expect(previewSavedSessions(sessions)).toEqual({ visible: sessions, hidden: 0 });
-
-  const many = Array.from({ length: 60 }, (_, i) => ({ id: `s${i}`, state: "saved" }));
-  expect(previewSavedSessions(many, { expanded: true }).visible).toHaveLength(60);
-  // Searching must reach the whole roster: a hidden match reads as data loss.
-  expect(previewSavedSessions(many, { searching: true }).visible).toHaveLength(60);
+test("a filter over a long list folds accents and wants every word", () => {
+  const rows = [
+    { title: "Sesión guardada", place: "moa ~/dev/moa/main" },
+    { title: "Carta de vinos", place: "bistro ~/dev/bistro" },
+    { title: "", place: "moa ~/dev/moa/main" },
+  ];
+  const index = searchIndex(rows, (r) => `${r.title} ${r.place}`);
+  expect(matchIndex(rows, index, "sesion MOA")).toEqual([rows[0]]);
+  expect(matchIndex(rows, index, "moa")).toEqual([rows[0], rows[2]]);
+  expect(matchIndex(rows, index, "carta moa")).toEqual([]);
+  expect(matchIndex(rows, index, "  ")).toBe(rows);
 });
 
 test("An owner whose project has no session still gets a group, open by default", () => {

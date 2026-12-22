@@ -44,7 +44,11 @@ export function handleBack({
     if (s.share?.status === 'ready') { act.dismissShare(); return true; }
     if (s.paletteOpen) { act.closePalette(); return true; }
     if (overlayOpen()) { escape(); return true; }
-    if (s.drawerOpen) { act.closeDrawer(); return true; }
+    if (s.drawerOpen) {
+      // A level of the sidebar (closed owners, saved sessions) goes back first.
+      if (!escape()?.defaultPrevented) act.closeDrawer();
+      return true;
+    }
 
     // (b) in-app back: pushed full-screen views
     if (s.inboxOpen) { act.closeInbox(); return true; }

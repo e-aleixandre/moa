@@ -55,8 +55,8 @@ export function setSidebarMode(mode) {
   setState({ sidebarMode: next, groupByProject: next === 'project' });
 }
 
-// setSectionCollapsed folds a section of the Recent list (Owners, Active,
-// Saved) away. Same shape as the folder accordion, and persisted beside it:
+// setSectionCollapsed folds a section of the Recent list (Owners, Active)
+// away. Same shape as the folder accordion, and persisted beside it:
 // one collapsing gesture in the column, one preference behind it.
 export function setSectionCollapsed(key, collapsed) {
   if (!COLLAPSIBLE_SECTIONS.includes(key)) return;

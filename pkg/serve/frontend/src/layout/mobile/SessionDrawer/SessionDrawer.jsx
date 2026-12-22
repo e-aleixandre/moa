@@ -136,6 +136,8 @@ export function SessionDrawer({
       // and owns its own Escape and Tab; the drawer must not close under it.
       if (e.target instanceof Element && e.target.closest(".sheet-overlay")) return;
       if (e.key === "Escape") {
+        // The sidebar's own level went back with this one (usePageEscape).
+        if (e.defaultPrevented) return;
         onClose?.();
         return;
       }
@@ -144,7 +146,7 @@ export function SessionDrawer({
       if (!panel) return;
       const focusable = Array.from(
         panel.querySelectorAll(FOCUSABLE_SELECTOR)
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      ).filter((el) => (el.offsetParent !== null || el === document.activeElement) && !el.closest("[inert]"));
       if (focusable.length === 0) {
         e.preventDefault();
         panel.focus();

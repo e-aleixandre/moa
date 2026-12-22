@@ -1,7 +1,5 @@
 import { projectKey, projectLabel, shortPath, waitsForYou } from "./format.js";
 
-export const PROJECT_SAVED_PREVIEW_LIMIT = 5;
-
 // The two ways the sidebar arranges what it shows: by recency, or grouped by
 // folder. The segmented says ORDER, and nothing else — the project owners are
 // a SECTION of the list (docs/owners.md), not a third ordering of it. A mode
@@ -14,7 +12,7 @@ export const SIDEBAR_MODES = ["recent", "project"];
 // deliberately absent: it is a PROMOTION rather than a list you keep — empty
 // when nothing is wrong — and a collapsed alarm is an alarm you have chosen
 // not to hear.
-export const COLLAPSIBLE_SECTIONS = ["owners", "active", "saved"];
+export const COLLAPSIBLE_SECTIONS = ["owners", "active"];
 
 // sectionCollapsed reads the persisted accordion, defaulting to open. Same
 // shape as projectCollapsed so the column has one collapsing gesture.
@@ -187,41 +185,17 @@ export function sessionSearchMatch(query, session) {
   return terms.every((term) => haystack.includes(term));
 }
 
-// A project should reveal its shape before one archive consumes the viewport.
-// Open rows stay unconditionally visible: hiding a running or attention-needed
-// session behind an affordance is worse than a long group. The five newest
-// saved rows give useful recent context while leaving room for neighbouring
-// projects on a phone; searching and an explicit expansion reveal the archive.
-export function visibleProjectSessions(section, expanded = false, searching = false) {
-  if (expanded || searching) return section.sessions;
-  let savedShown = 0;
-  return section.sessions.filter((session) => {
-    if (!isSaved(session)) return true;
-    if (savedShown >= PROJECT_SAVED_PREVIEW_LIMIT) return false;
-    savedShown++;
-    return true;
-  });
+// searchIndex / matchIndex — the same rule over a long list that is filtered on
+// every keystroke: the text of each item is folded once, when the filter
+// starts, and each key only compares strings.
+export function searchIndex(items, textOf) {
+  return items.map((item) => searchText(textOf(item)));
 }
 
-export function hiddenProjectSavedCount(section, expanded = false, searching = false) {
-  return section.sessions.length - visibleProjectSessions(section, expanded, searching).length;
-}
-
-// The recency view lists every project in one flat run, so it needs its own
-// cap: without one the drawer builds a card per saved session on open, which a
-// phone pays for in dropped frames before the first row is readable.
-//
-// The limit is higher than a project section's because this caps the whole
-// roster rather than one folder's tail, and it only applies to the resting
-// view: an explicit expansion or an active search means the user asked for
-// those rows, so they all render.
-export const SAVED_PREVIEW_LIMIT = 20;
-
-export function previewSavedSessions(sessions, { expanded = false, searching = false } = {}) {
-  if (expanded || searching || sessions.length <= SAVED_PREVIEW_LIMIT) {
-    return { visible: sessions, hidden: 0 };
-  }
-  return { visible: sessions.slice(0, SAVED_PREVIEW_LIMIT), hidden: sessions.length - SAVED_PREVIEW_LIMIT };
+export function matchIndex(items, index, query) {
+  const terms = searchText(query).trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return items;
+  return items.filter((_, i) => terms.every((term) => index[i].includes(term)));
 }
 
 // Search stays global: it filters rows, retains their project metadata, and
