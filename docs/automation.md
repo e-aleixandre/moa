@@ -185,9 +185,10 @@ pretty-printed JSON (or the raw text), capped at 256 KiB.
 | `inbox` | — | inbox |
 
 The web UI and `moa hooks add --owner` store the owner's ID. A name written by
-hand in the file also works; when an owner is renamed, or another one is created,
-moa first replaces the names that resolve today with their IDs, so the hook keeps
-its destination.
+hand in the file also works; before an owner is renamed, or another one takes that
+name, moa replaces it with the ID so the hook keeps its destination. If it cannot
+save the file, for instance because another setting in it is wrong, it says which
+hooks are affected and leaves the owner as it was.
 
 "Open" means live in Serve — not saved on disk, not in error, not waiting on a
 permission. A busy session is still open. With `autorun: true` the event steers

@@ -214,7 +214,7 @@ func (m *Manager) CreateOwner(opts CreateOwnerOpts) (OwnerInfo, error) {
 	}
 	// A second owner with the same name would make a hook that names the first
 	// one ambiguous.
-	if err := m.pinEventHookOwners(store); err != nil {
+	if err := m.pinEventHookOwners(store, "", opts.Name); err != nil {
 		return OwnerInfo{}, err
 	}
 	own, err := store.Create(opts.Root, opts.Name, model, thinking, true, opts.Avatar)
@@ -300,8 +300,8 @@ func (m *Manager) UpdateOwner(id string, opts UpdateOwnerOpts) (OwnerInfo, error
 			return OwnerInfo{}, err
 		}
 	}
-	if own.Name != oldName {
-		if err := m.pinEventHookOwners(store); err != nil {
+	if !strings.EqualFold(own.Name, oldName) {
+		if err := m.pinEventHookOwners(store, own.ID, own.Name); err != nil {
 			return OwnerInfo{}, err
 		}
 	}
@@ -623,7 +623,7 @@ func handleCreateOwner(mgr *Manager) http.HandlerFunc {
 		}
 		info, err := mgr.CreateOwner(opts)
 		switch {
-		case errors.Is(err, owner.ErrExists), errors.Is(err, ErrProjectSessionsOpen):
+		case errors.Is(err, owner.ErrExists), errors.Is(err, ErrProjectSessionsOpen), errors.Is(err, errEventHooksNameOwner):
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		case errors.Is(err, ErrInvalidModel), errors.Is(err, ErrInvalidThinking), errors.Is(err, ErrInvalidCWD), errors.Is(err, ErrInvalidAvatar):
@@ -664,6 +664,9 @@ func handleUpdateOwner(mgr *Manager) http.HandlerFunc {
 		switch {
 		case errors.Is(err, owner.ErrNotFound):
 			http.Error(w, "not found", http.StatusNotFound)
+			return
+		case errors.Is(err, errEventHooksNameOwner):
+			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		case errors.As(err, new(*callLevelError)):
 			var cl *callLevelError

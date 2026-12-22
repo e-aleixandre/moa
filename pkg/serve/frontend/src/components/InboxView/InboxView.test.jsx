@@ -405,24 +405,6 @@ test("ignoring a failed delivery takes precedence over a stale pending reason", 
 
 const HOOK = { name: "sentry-tienda", revision: "r1", problem: "owner_missing", target: { kind: "owner", name: "Old" } };
 
-test("choosing an owner for an event of a broken hook asks about the next ones", () => {
-  const onSendOwner = mock(() => {});
-  const card = { ...CARD_WITH_OWNER, event: { ...EVENT, pending_reason: "owner_unavailable" } };
-  const props = { cards: [card], onSendOwner, hooks: { loaded: true, hooks: [HOOK] } };
-  let nodes = render(OPEN, props);
-  byClasses(nodes, "zi-dest", "is-owner")[0].props.onClick();
-  expect(onSendOwner).not.toHaveBeenCalled();
-
-  // Decide's `picked` state, on that owner.
-  const at = setters.findIndex((_, i) => { if (i < 7) return false; nodes = render({ ...OPEN, [i]: "own_1" }, props); return byClass(nodes, "zi-scope").length > 0; });
-  expect(at).toBeGreaterThan(-1);
-  const [once, always] = byClass(descendants(byClass(nodes, "zi-scope")[0]), "zi-btn");
-  once.props.onClick();
-  expect(onSendOwner).toHaveBeenLastCalledWith(EVENT.id, "own_1");
-  always.props.onClick();
-  expect(onSendOwner).toHaveBeenLastCalledWith(EVENT.id, "own_1", HOOK);
-});
-
 test("an event without a hook to change sends it at the first tap", () => {
   expect(byClass(render(OPEN, { cards: [CARD_WITH_OWNER] }), "zi-scope")).toHaveLength(0);
 });

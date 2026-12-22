@@ -261,6 +261,63 @@ func TestOwnerRenameIsRefusedWhenItsHooksCannotBeSaved(t *testing.T) {
 	}
 }
 
+// A mistake in another setting makes config.json impossible to save. It must
+// not stop owners no hook names, nor break in silence a hook that names one.
+func TestOwnerNamesWithAMistakeElsewhereInTheConfig(t *testing.T) {
+	a := newHookAdmin(t)
+	shop, bakery := a.owner("Shop"), a.owner("Bakery")
+	for _, mistake := range []string{
+		`"max_budget":"5","events":{"sources":{`,
+		`"events":{"sources":{"other":{"secret":"s3cr3t","target":"inbox","rate":"many"},`,
+	} {
+		config := `{` + mistake + `"orders":{"secret":"s3cr3t","target":{"owner":"shop"}}}}}`
+		a.writeConfig(config)
+		rename := func(id, name string, want int) string {
+			t.Helper()
+			return a.call("PATCH", "/api/owners/"+id, fmt.Sprintf(`{"name":%q}`, name), want)
+		}
+		rename(bakery.ID, "Patisserie", 200)
+		rename(bakery.ID, "Bakery", 200)
+		rename(shop.ID, "SHOP", 200) // still the name the hook uses
+		a.owner("Cellar")
+
+		// The hook names this owner, or would stop telling two apart.
+		if out := rename(shop.ID, "Store", 409); !strings.Contains(out, "orders") {
+			t.Fatalf("the refusal does not name the hook: %s", out)
+		}
+		rename(bakery.ID, "Shop", 409)
+		a.call("POST", "/api/owners", fmt.Sprintf(`{"root":%q,"name":"Shop"}`, t.TempDir()), 409)
+		if got, _ := a.mgr.GetOwner(shop.ID); got.Name != "SHOP" {
+			t.Fatalf("name = %q after a refused rename", got.Name)
+		}
+		if data, _ := os.ReadFile(core.ConfigSubdir("config.json")); string(data) != config {
+			t.Fatalf("config rewritten: %s", data)
+		}
+	}
+	if strings.Contains(a.seen.String(), "s3cr3t") {
+		t.Fatal("an answer or a log carries the secret")
+	}
+}
+
+// Without its key a revision would let whoever reads the list test guesses of
+// a weak secret.
+func TestEventHookRevisionDependsOnAPrivateKey(t *testing.T) {
+	if key := eventHookRevisionKey(); len(key) < 32 || bytes.Equal(key, make([]byte, len(key))) {
+		t.Fatal("the revision key is not random")
+	}
+	src := core.EventSourceConfig{Secret: "weak", Target: core.EventTarget{Kind: core.EventTargetInbox}}
+	first := eventHookRevision(src)
+	if first != eventHookRevision(src) {
+		t.Fatal("the same hook has two revisions")
+	}
+	original := eventHookRevisionKey
+	t.Cleanup(func() { eventHookRevisionKey = original })
+	eventHookRevisionKey = func() []byte { return []byte("another key") }
+	if eventHookRevision(src) == first {
+		t.Fatal("the revision does not depend on the key")
+	}
+}
+
 func TestEventHookEditsDoNotOverwriteEachOther(t *testing.T) {
 	a := newHookAdmin(t)
 	a.call("POST", eventHooksPath, `{"name":"ci","target":{"kind":"inbox"}}`, 201)

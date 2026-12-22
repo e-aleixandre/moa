@@ -86,7 +86,8 @@ export function waitingReason(event, slice, brief = false) {
   const hook = slice.hooks.find((h) => h.name === event.source);
   if (!hook) return "Choose where to send it.";
   const problem = problemText(hook);
-  if (!problem) return "";
+  // Fixed since it arrived: what was wrong then is no longer true.
+  if (!problem) return hook.target.kind === "owner" ? "Choose where to send it." : "";
   return brief ? "Choose where to send it." : `${problem}. Choose where to send it.`;
 }
 

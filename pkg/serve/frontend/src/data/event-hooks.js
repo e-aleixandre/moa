@@ -27,9 +27,15 @@ function accept(payload) {
   return payload;
 }
 
+// Counts the changes sent: a list asked for before one of them is older than
+// its answer, and would bring back a revision that no longer exists.
+let changes = 0;
+
 export async function loadEventHooks() {
+  const asked = changes;
   try {
-    accept(await api('GET', PATH, undefined, { cache: 'no-store' }));
+    const payload = await api('GET', PATH, undefined, { cache: 'no-store' });
+    if (asked === changes) accept(payload);
   } catch (e) {
     setState({ eventHooks: { ...hooksSlice(store.get()), error: reasonOf(e) } });
   }
@@ -54,15 +60,46 @@ export function reasonOf(e) {
 
 // change runs one request over the hook as the user sees it. The server
 // refuses it when the hook is no longer that one; the list is then read again
-// so that the second try is over what is really there.
+// so that the second try is over what is really there. Without a status nobody
+// knows whether it was saved, so the list is read again too.
 async function change(title, run) {
+  changes++;
   try {
     return accept(await run());
   } catch (e) {
     addToast({ title, detail: reasonOf(e), type: 'error' });
-    if (e?.status === 409 || e?.status === 404) await loadEventHooks();
+    if (!e?.status || e.status === 409 || e.status === 404) await loadEventHooks();
     throw e;
   }
+}
+
+// The change in flight for each hook, resolving to the hook it leaves.
+const inFlight = new Map();
+
+// inTurn sends the changes of one hook one after another. The second is made
+// before the page has seen the first, so it goes over the hook the first one
+// left. Only our own changes are chained: one made elsewhere in between is
+// still refused by the server.
+async function inTurn(hook, run) {
+  const before = inFlight.get(hook.name);
+  const result = (async () => run((await before) || hook))();
+  const left = result.then(
+    (payload) => payload?.hooks?.find((h) => h.name === hook.name),
+    () => before,
+  );
+  inFlight.set(hook.name, left);
+  try {
+    return await result;
+  } finally {
+    if (inFlight.get(hook.name) === left) inFlight.delete(hook.name);
+  }
+}
+
+// mergeCreate keeps what an earlier change just saved: `create` travels whole,
+// so only what this edit changed goes over the hook's current one.
+function mergeCreate(current = {}, seen = {}, edited = {}) {
+  const changed = Object.entries(edited).filter(([key, value]) => value !== seen[key]);
+  return { ...current, ...Object.fromEntries(changed) };
 }
 
 const at = (hook) => `${PATH}/${encodeURIComponent(hook.name)}`;
@@ -72,15 +109,19 @@ export function createEventHook(draft) {
 }
 
 export function saveEventHook(hook, patch) {
-  return change(`Could not change ${hook.name}`, () => api('PATCH', at(hook), { revision: hook.revision, ...patch }));
+  return inTurn(hook, (now) => change(`Could not change ${hook.name}`, () => api('PATCH', at(hook), {
+    revision: now.revision,
+    ...patch,
+    ...(patch.create ? { create: mergeCreate(now.create, hook.create, patch.create) } : {}),
+  })));
 }
 
 export function deleteEventHook(hook) {
-  return change(`Could not delete ${hook.name}`, () => api('DELETE', `${at(hook)}?revision=${encodeURIComponent(hook.revision)}`));
+  return inTurn(hook, (now) => change(`Could not delete ${hook.name}`, () => api('DELETE', `${at(hook)}?revision=${encodeURIComponent(now.revision)}`)));
 }
 
 export function renewEventHookSecret(hook) {
-  return change(`Could not replace the URL of ${hook.name}`, () => api('POST', `${at(hook)}/rotate`, { revision: hook.revision }));
+  return inTurn(hook, (now) => change(`Could not replace the URL of ${hook.name}`, () => api('POST', `${at(hook)}/rotate`, { revision: now.revision })));
 }
 
 export function savePublicUrl(url) {

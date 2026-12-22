@@ -22,10 +22,12 @@ const secrets = {};
 const requests = [];
 let revision = 0;
 let refuse = null;
+let refuseEvent = null;
 const answer = (status, body) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
 globalThis.fetch = async (path, { method, body } = {}) => {
   const data = body ? JSON.parse(body) : undefined;
   requests.push({ method, path, data });
+  if (path.startsWith("/api/events/") && refuseEvent) { const r = refuseEvent; refuseEvent = null; return answer(...r); }
   if (path.startsWith("/api/events/")) return answer(200, { id: "ev_1", state: "routed" });
   if (!path.startsWith("/api/event-hooks")) return answer(200, []);
   if (refuse && method !== "GET") { const r = refuse; refuse = null; return answer(...r); }
@@ -39,7 +41,7 @@ globalThis.fetch = async (path, { method, body } = {}) => {
   }
   if (method === "PATCH" && name) {
     const { revision: seen, ...patch } = data;
-    expect(seen).toBe(hook.revision);
+    if (seen !== hook.revision) return answer(409, "this hook changed somewhere else; check it and try again");
     Object.assign(hook, patch, { problem: patch.target ? undefined : hook.problem, revision: `r${++revision}` });
   }
   if (method === "PATCH" && !name) server.public_url = data.public_url;
@@ -54,6 +56,8 @@ let toasts = [];
 subscribeToasts((list) => { toasts = list; });
 const { routeEventToOwner } = await import("../../data/events.js");
 const { EventHooks } = await import("./EventHooks.jsx");
+const { InboxView } = await import("../InboxView/InboxView.jsx");
+const { useEventHooks } = await import("./useEventHooks.js");
 
 setState({ owners: { ...store.get().owners, loaded: true, list: [
   { id: "own_1", name: "Bakery", root: "/w/bakery", session_id: "s1" },
@@ -124,6 +128,20 @@ act(() => again.dispatch("blur"));
 await settle();
 expect(server.hooks[0].rate).toBe(25);
 
+// ── Changes in a row: each goes over what the one before left ──
+{
+  const from = requests.length;
+  const shown = toasts.length;
+  const title = await type("Name", "Order {title}");
+  act(() => { title.dispatch("blur"); button("Skip permissions").dispatch("click"); button("Start on its own").dispatch("click"); });
+  await settle();
+  const patches = requests.slice(from).filter((r) => r.method === "PATCH");
+  expect(patches).toHaveLength(3);
+  expect(new Set(patches.map((r) => r.data.revision)).size).toBe(3);
+  expect(server.hooks[0]).toMatchObject({ create: { title: "Order {title}", yolo: true }, autorun: false });
+  expect(toasts).toHaveLength(shown); // none refused
+}
+
 // ── A new URL asks first ──
 await click("Back");
 await click("orders");
@@ -165,6 +183,52 @@ refuse = [500, "could not read or save moa's settings"];
 posts = requests.length;
 await routeEventToOwner("ev_1", "own_1", store.get().eventHooks.hooks[0]).then(() => { throw new Error("sent anyway"); }, () => {});
 expect(requests.slice(posts).some((r) => r.path.endsWith("/route"))).toBe(false);
+
+// ── The hook was saved and the event failed: Retry only sends the event ──
+{
+  const event = { id: "ev_1", source: "orders", title: "Paid", body: "Paid", state: "new", pending_reason: "owner_unavailable", created: new Date().toISOString() };
+  const card = { event, pending: true, sessions: [], owners: store.get().owners.list };
+  const Inbox = () => <InboxView cards={[card]} variant="column" onSendOwner={routeEventToOwner} hooks={useEventHooks().hooks} />;
+  const choose = async (scope = "This and future ones") => {
+    server.hooks[0].problem = "owner_missing";
+    server.hooks[0].target = { kind: "owner", name: "Old Bakery" };
+    act(() => render(null, root));
+    act(() => render(<Inbox />, root));
+    await settle();
+    act(() => buttons().find((n) => n.textContent.includes("Paid")).dispatch("click"));
+    await settle();
+    posts = requests.length;
+    await click("Bakery");
+    expect(writes()).toEqual([]); // it asks first
+    await click(scope);
+  };
+  const writes = () => requests.slice(posts).filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
+
+  await choose("Only this one");
+  expect(writes()).toEqual(["POST /api/events/ev_1/route"]);
+
+  refuseEvent = [500, "disk full"];
+  await choose();
+  expect(writes()).toEqual(["PATCH /api/event-hooks/orders", "POST /api/events/ev_1/route"]);
+  expect(root.textContent).toContain("Future events from orders already go to Bakery. This one hasn't been sent.");
+  posts = requests.length;
+  await click("Retry");
+  expect(writes()).toEqual(["POST /api/events/ev_1/route"]);
+  expect(root.textContent).not.toContain("hasn't been sent");
+
+  // The hook changed elsewhere: Retry goes over the list read since.
+  refuse = [409, "this hook changed somewhere else; check it and try again"];
+  server.hooks[0].revision = "seen";
+  await choose();
+  expect(writes()).toEqual(["PATCH /api/event-hooks/orders"]);
+  posts = requests.length;
+  server.hooks[0].revision = "elsewhere";
+  setState({ eventHooks: { ...store.get().eventHooks, hooks: structuredClone(server.hooks) } });
+  await settle();
+  await click("Retry");
+  expect(writes()).toEqual(["PATCH /api/event-hooks/orders", "POST /api/events/ev_1/route"]);
+  expect(server.hooks[0].target.id).toBe("own_1");
+}
 
 // ── Deleting asks first and goes back to the list ──
 await show({ page: "hook", name: "orders" });

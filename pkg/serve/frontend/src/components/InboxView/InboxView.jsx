@@ -384,11 +384,19 @@ function Decide({ card, hooks, sameSource, models, defaultModel, override, onCha
     setRetry(null);
     try {
       await onAct(...args);
-    } catch {
-      setRetry(args);
+    } catch (e) {
+      setRetry({ args, followed: !!e?.followed });
     } finally {
       setBusy(false);
     }
+  };
+  // Trying again takes the hook as it is now, not as it was when the attempt
+  // failed, and leaves it alone if it already sends its events there.
+  const again = () => {
+    const [kind, arg, follow] = retry.args;
+    const now = !retry.followed && follow && hooks?.hooks?.find((h) => h.name === follow.name);
+    const pending = now && !(now.target.kind === "owner" && now.target.id === arg);
+    return pending ? act(kind, arg, now) : act(kind, arg);
   };
   const { event } = card;
   const hasProject = Boolean(event.project);
@@ -399,13 +407,16 @@ function Decide({ card, hooks, sameSource, models, defaultModel, override, onCha
   const thinking = createEvent.create_thinking || "low";
   // Any owner with a conversation can take the event; the project's own leads.
   const owners = card.owners || (card.owner ? [card.owner] : []);
+  const retryText = !retry ? ""
+    : retry.followed ? `Future events from ${event.source} already go to ${owners.find((o) => o.id === retry.args[1])?.name || "this owner"}. This one hasn't been sent.`
+      : retry.args[0].startsWith("ignore") ? "Couldn't ignore event." : "Delivery failed.";
   const offer = owners.length > 0 ? followOffer(event, hooks?.hooks) : null;
   return (
     <fieldset class="zi-actions" disabled={busy}>
       {retry && (
         <div class="zi-stale" role="alert">
-          <span class="zi-stale-t">{retry[0].startsWith("ignore") ? "Couldn't ignore event." : "Delivery failed."}</span>
-          <button type="button" class="zi-btn" onClick={() => act(...retry)}>Retry</button>
+          <span class="zi-stale-t">{retryText}</span>
+          <button type="button" class="zi-btn" onClick={again}>Retry</button>
         </div>
       )}
       {owners.length > 0 && (

@@ -345,8 +345,9 @@ export async function routeEventToNewSession(id, spec) {
 // RouteEventToOwner).
 //
 // `follow` is the hook the event came in through, when the user also wants its
-// next events there. It changes first: if that fails nothing has been sent,
-// and trying again repeats both steps safely.
+// next events there. It changes first: if that fails nothing has been sent.
+// If the event is what fails, the error says so (`followed`): the hook is
+// already saved and only the event is left to send.
 export async function routeEventToOwner(id, ownerId, follow = null) {
   if (follow) await saveEventHook(follow, { target: { kind: 'owner', id: ownerId } });
   try {
@@ -362,6 +363,7 @@ export async function routeEventToOwner(id, ownerId, follow = null) {
     return event;
   } catch (e) {
     routeFailureToast(e);
+    if (follow) e.followed = true;
     throw e;
   }
 }

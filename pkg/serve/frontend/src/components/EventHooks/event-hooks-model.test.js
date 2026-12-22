@@ -72,7 +72,8 @@ test("a waiting event tells what its hook needs now, in the hook's own words", (
   expect(waitingReason(event, slice(hook({ problem: "owner_missing" })), true)).toBe("Choose where to send it.");
   // Its hook is gone, or was fixed since; a busy chat is not the hook's fault.
   expect(waitingReason(event, slice())).toBe("Choose where to send it.");
-  expect(waitingReason(event, slice(hook()))).toBe("");
+  expect(waitingReason(event, slice(hook()))).toBe("Choose where to send it.");
+  expect(waitingReason({ ...event, pending_reason: "many_sessions" }, slice(hook({ target: { kind: "project" } })))).toBe("");
   expect(waitingReason({ ...event, pending_reason: "session_busy" }, slice())).toBe("");
   expect(waitingReason(event, { loaded: false, hooks: [] })).toBe("");
 });

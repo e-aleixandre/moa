@@ -46,6 +46,8 @@ var (
 	errEventHookNotFound = errors.New("this hook no longer exists")
 	errEventHookExists   = errors.New("a hook with that name already exists")
 	errEventHookChanged  = errors.New("this hook changed somewhere else; check it and try again")
+
+	errEventHooksNameOwner = errors.New("this name is used by event hooks that moa could not update")
 )
 
 // eventHookInputError is a request the user can correct.
@@ -383,47 +385,86 @@ func (m *Manager) deleteEventHook(name, revision string) error {
 	})
 }
 
-// pinEventHookOwners rewrites every hook that names its owner to use the ID.
-// It runs just before an owner's name changes or a new name appears, the only
-// moments a name that resolves today can stop doing so. Files nobody touches
-// keep working as written, and if the write fails the name does not change.
-func (m *Manager) pinEventHookOwners(store *owner.Store) error {
-	cfg, err := eventSourcesOnDisk()
+// eventHookOwnerRefs reads which owner each hook names, and nothing else: a
+// mistake elsewhere in the file, or in another hook, must not hide them.
+func eventHookOwnerRefs() (map[string]string, error) {
+	data, err := os.ReadFile(core.ConfigSubdir("config.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		// With an unreadable config no hook works, whatever the owner's name.
+		return nil, err
+	}
+	if !json.Valid(data) {
+		return nil, errors.New("config.json is not valid JSON")
+	}
+	var cfg struct {
+		Events struct {
+			Sources map[string]struct {
+				Target json.RawMessage `json:"target"`
+			} `json:"sources"`
+		} `json:"events"`
+	}
+	_ = json.Unmarshal(data, &cfg) // decodes every hook it can
+	refs := map[string]string{}
+	for name, src := range cfg.Events.Sources {
+		var target core.EventTarget
+		if json.Unmarshal(src.Target, &target) == nil && target.Kind == core.EventTargetOwner {
+			refs[name] = target.Owner
+		}
+	}
+	return refs, nil
+}
+
+// pinEventHookOwners rewrites to IDs the hooks whose owner name stops working
+// when the owner id takes newName: those that name it today, and those that
+// name another owner newName would make ambiguous. An empty id is an owner
+// about to be created. Other hooks and files keep working as written. If the
+// write fails the caller must not go on: the hook would break in silence.
+func (m *Manager) pinEventHookOwners(store *owner.Store, id, newName string) error {
+	refs, err := eventHookOwnerRefs()
+	if err != nil {
+		// Nobody can tell which hooks name an owner, and none works meanwhile.
 		slog.Warn("events: cannot check which hooks name an owner", "error", err)
+		return nil
+	}
+	if len(refs) == 0 {
 		return nil
 	}
 	owners, err := store.List()
 	if err != nil {
 		return err
 	}
-	named := func(src core.EventSourceConfig) (string, bool) {
-		if src.TargetKind() != core.EventTargetOwner {
+	pin := func(ref string) (string, bool) {
+		own, err := owner.Match(owners, ref)
+		if err != nil || own.ID == ref {
 			return "", false
 		}
-		own, err := owner.Match(owners, src.Target.Owner)
-		return own.ID, err == nil && own.ID != src.Target.Owner
+		return own.ID, own.ID == id || strings.EqualFold(strings.TrimSpace(ref), strings.TrimSpace(newName))
 	}
-	found := false
-	for _, src := range cfg.Sources {
-		if _, ok := named(src); ok {
-			found = true
+	var affected []string
+	for name, ref := range refs {
+		if _, ok := pin(ref); ok {
+			affected = append(affected, name)
 		}
 	}
-	if !found {
+	if len(affected) == 0 {
 		return nil
 	}
 	if err := m.saveEventSources(func(events *core.EventsConfig) error {
 		for name, src := range events.Sources {
-			if id, ok := named(src); ok {
+			if src.TargetKind() != core.EventTargetOwner {
+				continue
+			}
+			if id, ok := pin(src.Target.Owner); ok {
 				src.Target.Owner = id
 				events.Sources[name] = src
 			}
 		}
 		return nil
 	}); err != nil {
-		return fmt.Errorf("could not keep the event hooks pointing at their owners: %w", err)
+		sort.Strings(affected)
+		return fmt.Errorf("%w (%s): fix config.json and try again: %w", errEventHooksNameOwner, strings.Join(affected, ", "), err)
 	}
 	return nil
 }

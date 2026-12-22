@@ -95,7 +95,7 @@
 .zi-broken .zi-stale-d { color: var(--zl-red); font-size: 13px; }
 
 /* The event, its content and its destinations share one pair of edges. */
-.zi-actions .zi-dests { margin-inline: 12px; }
+.zi-actions :is(.zi-dests, .zi-stale) { margin-inline: 12px; }
 .zi-actions .zi-group { padding-bottom: 10px; }
 .zi-sheet .zi-head.is-sheet .zi-title { padding-left: 16px; }
 .zi-sheet .zi-head.is-sheet .zi-back + .zi-title { padding-left: 0; }
