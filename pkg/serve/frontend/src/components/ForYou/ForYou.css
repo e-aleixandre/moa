@@ -3,7 +3,7 @@
    you" here as everywhere (decisions/lenguaje-de-estado.md). */
 .fy-main { display: flex; flex-direction: column; min-height: 0; }
 .fy-head { gap: 8px; }
-.fy-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.fy-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .fy-col { max-width: 720px; margin: 0 auto; padding: 12px 24px 56px; letter-spacing: -0.01em; }
 .fy-phone .fy-scroll { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
 
@@ -43,6 +43,8 @@
 .fy-who { color: var(--zl-t2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .fy-sep { color: var(--zl-t4); }
 .fy-block { color: var(--zl-yellow); }
+/* Contained by .fy-scroll: with no positioned box around it, it would lengthen
+   the page and let a screen reader scroll the header away. */
 .fy-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .fy-chev { flex: none; align-self: center; color: var(--zl-t4); transition: transform var(--motion-fast) var(--motion-ease); }

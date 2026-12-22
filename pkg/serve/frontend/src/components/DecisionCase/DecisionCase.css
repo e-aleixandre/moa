@@ -16,7 +16,7 @@
   color: var(--zl-t2); font-family: var(--font); font-size: var(--zl-fs-body); line-height: 1.5; letter-spacing: -0.006em;
 }
 .dc.is-phone { --dc-gutter: 16px; }
-.dc-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--zl-line-2) transparent; }
+.dc-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--zl-line-2) transparent; }
 .dc-col { box-sizing: border-box; max-width: calc(640px + 2 * var(--dc-gutter)); margin: 0 auto; padding: 32px var(--dc-gutter) 40px; transition: opacity var(--motion-fast) var(--motion-ease); }
 .dc.is-phone .dc-col { padding-top: 12px; padding-bottom: 32px; }
 .dc-col.is-stale { opacity: 0.5; }
