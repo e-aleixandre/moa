@@ -134,14 +134,14 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
   };
 
   // On the desktop the thread is on the page: Ask is the way to it only while
-  // its field is out of sight.
+  // its field, or the notice in its place, is out of sight.
   const [askInView, setAskInView] = useState(false);
   useEffect(() => {
     if (phone || !askRef.current || !globalThis.IntersectionObserver) return undefined;
     const seen = new IntersectionObserver(([entry]) => setAskInView(entry.isIntersecting), { root: root.current.querySelector(".dc-scroll") });
     seen.observe(askRef.current);
     return () => seen.disconnect();
-  }, [phone]);
+  }, [phone, data?.threadFull]);
 
   const keys = useRef({});
   keys.current = { confirm, choose, options: c.options.length };

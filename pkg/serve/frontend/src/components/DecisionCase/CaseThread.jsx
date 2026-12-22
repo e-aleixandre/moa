@@ -90,7 +90,7 @@ export function CaseThread({ messages, pending = false, blocked = false, full = 
       </div>
       <div class="dc-composer-wrap">
         {failed && !full && <p class="dc-error" role="alert">{failed}</p>}
-        {full && <p class="dc-thread-full" role="status">You've asked all this case can hold. Choose an option, or write your own under “Something else”.</p>}
+        {full && <p ref={field} tabIndex={-1} class="dc-thread-full" role="status">You've asked all this case can hold. Choose an option, or write your own under “Something else”.</p>}
         {!full && <div class="dc-composer" onClick={(e) => { if (!e.target.closest("button")) field.current?.focus(); }}>
           <GrowingField
             fieldRef={field}

@@ -94,6 +94,11 @@ test("a full conversation takes no more questions and says what to do", async ()
   expect(root.textContent).toContain("Earlier messages are in the conversation that asked");
   expect(root.byClass("dc-send").length).toBe(0);
   expect(options().length).toBe(2);
+  // Ask still leads to the conversation: to the notice, with no field left.
+  let shown = 0;
+  root.byClass("dc-thread-full")[0].scrollIntoView = () => { shown++; };
+  root.byClass("is-ask")[0].dispatch("click");
+  expect(shown).toBe(1);
 });
 
 test("a closed question says how it ended, drops the amber and the choice, and only leads out", async () => {
