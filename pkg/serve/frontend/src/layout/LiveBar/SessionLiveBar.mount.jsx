@@ -37,6 +37,7 @@ const paint = (props = {}) => act(() => {
       session={session}
       agents={props.agents || []}
       phone={!!props.phone}
+      forceCompact={!!props.keyboard}
       open={!!session.dockOpen}
       onToggle={(next) => updateSession("s1", { dockOpen: next })}
       onOpenTask={(id) => opened.push(id)}
@@ -108,7 +109,83 @@ expect(one("zl-live-notice").textContent).toBe("Ship q2?");
 tap(one("zl-live-notice"), { phone: true });
 expect(one("zl-pin-sheet")).toBeTruthy();
 expect(one("zl-live-panel")).toBeNull();
+// It has been read: closing the sheet at once does not find it still there.
+advance(1000);
+paint({ phone: true });
+expect(one("zl-live-notice")).toBeNull();
+
+// Another question takes the place of one still being said (a reconnection
+// brings only the last): the new one is said too, and folds on its own time.
+set({ pendingAsk: ask("q2b") }, { phone: true });
+expect(one("zl-live-notice").textContent).toBe("Ship q2b?");
+set({ pendingAsk: ask("q2c") }, { phone: true });
+paint({ phone: true });
+advance(1000);
+paint({ phone: true });
+expect(one("zl-live-notice").textContent).toBe("Ship q2c?");
+expect(one("zl-live-notice").className).not.toContain("is-leaving");
+advance(NOTICE_MS + 1);
+advance(1000);
+expect(one("zl-live-notice")).toBeNull();
 act(() => render(null, root));
+
+// A request is completed with a note on the phone: its keyboard does not fold
+// the panel nor lose the note, and the composer's still folds it.
+{
+  const phone = { phone: true }, typing = { phone: true, keyboard: true };
+  const request = { id: 9, title: "Send the photos", status: "pending", created_at: 1 };
+  const other = { ...request, id: 10, title: "Confirm the hours" };
+  let answered;
+  const fetched = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "PATCH") await new Promise((resolve) => { answered = resolve; });
+    return new Response(JSON.stringify({ ...request, revision: 1, task: { ...request, revision: 1 }, requests: answered ? [other] : [request, other], checklist: [], scheduled: [] }), { status: 200 });
+  };
+  act(() => setState((s) => ({ tasks: { ...s.tasks, bySession: { s1: { loaded: true, checklist: [], scheduled: [], requests: [request, other] } } } })));
+  set({ pendingAsk: null, dockOpen: true }, phone);
+  paint(typing);
+  expect(one("zl-live-panel")).toBeNull();
+  paint(phone);
+  tap(one("zl-pin-act"), phone);
+  advance(16);
+  paint(typing);
+  expect(one("msheet").textContent).toContain("Send the photos");
+  const field = one("tk-note-field");
+  expect(field).toBeTruthy();
+  paint(typing);
+  expect(one("tk-note-field")).toBe(field);
+  expect(one("zl-live-panel")).toBeTruthy();
+  tap(one("tk-note-acts").childNodes[0], typing);
+  expect(one("zl-live-panel")).toBeTruthy();
+  advance(1000);
+  paint(phone);
+  expect(one("tk-note-field")).toBeNull();
+  paint(typing);
+  expect(one("zl-live-panel")).toBeNull();
+  // Done is answered after the keyboard has gone: nothing is left behind that
+  // would keep the panel open over the composer's keyboard.
+  paint(phone);
+  tap(one("zl-pin-act"), phone);
+  advance(16);
+  paint(typing);
+  const done = one("tk-note-acts").childNodes[1];
+  act(() => done.dispatch("click"));
+  for (let i = 0; i < 20 && !answered; i++) await Promise.resolve().then(() => Bun.sleep(1));
+  expect(answered).toBeTruthy();
+  paint(phone);
+  answered();
+  for (let i = 0; i < 5; i++) await Bun.sleep(1);
+  paint(phone);
+  advance(1000);
+  paint(phone);
+  expect(one("tk-note-field")).toBeNull();
+  expect(one("zl-live-panel")).toBeTruthy();
+  paint(typing);
+  expect(one("zl-live-panel")).toBeNull();
+  globalThis.fetch = fetched;
+  act(() => { setState({ tasks: { ...TASKS_INITIAL } }); updateSession("s1", { dockOpen: false }); });
+  act(() => render(null, root));
+}
 
 // The desktop answers in the panel, and Later from the notice leaves it as it
 // was: folded.

@@ -96,10 +96,16 @@ export function ScheduledRow({ t, now, late = false, onOpenTask }) {
   );
 }
 
-// RequestRow — something this session asked of the user. Done asks for its
-// optional note in place; a request to another owner is answered in its task.
-export function RequestRow({ task, phone, onOpenTask }) {
+// RequestNote — Done with its optional note.
+export function RequestNote({ task, phone, onClose }) {
   const sessions = useStore(selectSessionDirectory);
+  return <CompletionFlow task={task} sessions={sessions} phone={phone} onDone={onClose} onCancel={onClose} />;
+}
+
+// RequestRow — something this session asked of the user. Done asks for its
+// optional note in place, or where the host says (`onDone`: the phone's sheet);
+// a request to another owner is answered in its task.
+export function RequestRow({ task, onDone, onOpenTask }) {
   const [closing, setClosing] = useState(false);
   if (closing) {
     return (
@@ -108,7 +114,7 @@ export function RequestRow({ task, phone, onOpenTask }) {
           <span class="zl-pin-ico"><TasksGlyph /></span>
           <span class="zl-pin-card-t">{task.title}</span>
         </div>
-        <CompletionFlow task={task} sessions={sessions} phone={phone} onDone={() => setClosing(false)} onCancel={() => setClosing(false)} />
+        <RequestNote task={task} onClose={() => setClosing(false)} />
       </div>
     );
   }
@@ -123,7 +129,7 @@ export function RequestRow({ task, phone, onOpenTask }) {
         // declined; the task has those three answers.
         <button type="button" class="zl-pin-act" onClick={(e) => { e.stopPropagation(); onOpenTask?.(task.id); }}>Answer</button>
       ) : (
-        <button type="button" class="zl-pin-act" aria-label={`Done: ${task.title}`} onClick={(e) => { e.stopPropagation(); setClosing(true); }}>
+        <button type="button" class="zl-pin-act" aria-label={`Done: ${task.title}`} onClick={(e) => { e.stopPropagation(); if (onDone) onDone(task); else setClosing(true); }}>
           <Check size={14} strokeWidth={2.4} aria-hidden="true" />Done
         </button>
       )}

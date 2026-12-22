@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MOTION, prefersReducedMotion } from "../../../hooks/motion.js";
+import { useKeyboardBox } from "../../../hooks/useKeyboardBox.js";
 import { useSheetDismiss } from "../../../hooks/useSheetDismiss.js";
 import { useSheetLayer } from "../../../hooks/useSheetLayer.js";
 import { sheetEscape } from "../../../data/overlay-layers.js";
@@ -40,7 +41,10 @@ const FOCUSABLE_SELECTOR =
 // Escape goes back one page instead of closing, and (unless bare) the head
 // draws ‹ `backLabel` beside the page's title. The page is still this sheet —
 // one grabber, one ✕ — so a step never becomes a second sheet over the first.
-export function MobileSheet({ open, onClose, onClosed, onBack, backLabel = "Back", title, scope, bare = false, children }) {
+//
+// `aboveKeyboard` is for a sheet that is typed in: while the keyboard is up it
+// stands on it, so the field and the buttons under it stay in sight.
+export function MobileSheet({ open, onClose, onClosed, onBack, backLabel = "Back", title, scope, bare = false, aboveKeyboard = false, children }) {
   const { sheetRef, veilRef, dragging, dragBind } = useSheetDismiss({ onClose });
   const panelRef = useRef(null);
   const previousFocusRef = useRef(null);
@@ -60,6 +64,8 @@ export function MobileSheet({ open, onClose, onClosed, onBack, backLabel = "Back
     veilRef.current = el;
     layer.rootRef(el);
   }, [veilRef, layer.rootRef]);
+
+  useKeyboardBox(veilRef, aboveKeyboard && visible);
 
   // Enter/leave state machine (mirrors SessionDrawer): mount then flip `entered`
   // next frame so the .is-open transition runs; on close drop `entered` and

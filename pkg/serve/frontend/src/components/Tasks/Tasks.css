@@ -14,8 +14,7 @@
 .zl-ask-btn.is-primary .kbd.tk-kbd { background: rgba(0, 0, 0, 0.16); color: var(--zl-accent-ink); }
 .tk-root .zl-ask-btn:disabled { opacity: 0.45; cursor: default; }
 .tk-root .zl-ask-btn svg { flex: none; }
-.tk-root :is(.zl-ask-btn, .tk-chip, .tk-icon, .tk-prop-btn, .tk-pop-item, .tk-check, .tk-add, .tk-dep-t, .tk-link):focus-visible,
-.tk-pin :is(button):focus-visible {
+.tk-root :is(.zl-ask-btn, .tk-chip, .tk-icon, .tk-prop-btn, .tk-pop-item, .tk-check, .tk-add, .tk-dep-t, .tk-link):focus-visible {
   outline: 2px solid var(--zl-accent); outline-offset: 2px;
 }
 .tk-field {

@@ -18,6 +18,7 @@ function beingRead(sessionId) {
 // useQuestionNotice — whether the live bar is saying this question's text now.
 // It starts the first time the question is on screen and ends by itself, when
 // the question closes, or when the panel opens (its row says it whole).
+// `end()` is for when it is opened to be answered: it has been read.
 // `hold(true)` keeps it while the pointer or the focus is on it.
 export function useQuestionNotice({ sessionId, askId, listed }) {
   const [active, setActive] = useState(null);
@@ -31,7 +32,7 @@ export function useQuestionNotice({ sessionId, askId, listed }) {
       if (!beingRead(sessionId)) return false;
       stop();
       markQuestionNoticed(askId);
-      if (!listed) { setWait(NOTICE_MS); setActive(askId); }
+      if (!listed) { setWait(NOTICE_MS); hold(false); setActive(askId); }
       return true;
     };
     if (start()) return undefined;
@@ -44,11 +45,13 @@ export function useQuestionNotice({ sessionId, askId, listed }) {
   const on = !!askId && active === askId && !listed;
   useEffect(() => {
     if (!active) return undefined;
-    if (!on) { setActive(null); hold(false); return undefined; }
+    // Only this one: the effect above may have just started the next question.
+    const end = () => setActive((current) => (current === active ? null : current));
+    if (!on) { end(); hold(false); return undefined; }
     if (held) return undefined;
-    const t = setTimeout(() => setActive(null), wait);
+    const t = setTimeout(end, wait);
     return () => clearTimeout(t);
   }, [active, on, held, wait]);
 
-  return { on, hold: (h) => { if (h) setWait(AFTER_HOLD_MS); hold(h); } };
+  return { on, end: () => setActive(null), hold: (h) => { if (h) setWait(AFTER_HOLD_MS); hold(h); } };
 }

@@ -14,7 +14,7 @@ import { openForYouCase } from "../../data/for-you.js";
 import { pinsSpoken, pinsTally, questionLine } from "../../data/session-pins.js";
 import { usePresence } from "../../hooks/usePresence.js";
 import { MOTION } from "../../hooks/motion.js";
-import { FoldedRows, PinGroup, QuestionNeeds, QuestionRow, RequestRow, ScheduledRow } from "./PinRows.jsx";
+import { FoldedRows, PinGroup, QuestionNeeds, QuestionRow, RequestNote, RequestRow, ScheduledRow } from "./PinRows.jsx";
 import { useQuestionNotice } from "./useQuestionNotice.js";
 import "./LiveBar.css";
 
@@ -200,6 +200,9 @@ export function LiveBar({
   const tallyRef = useRef(null);
   const [panelOverflows, setPanelOverflows] = useState(false);
   const [answering, setAnswering] = useState(false);
+  // The request whose note is open in the phone's sheet.
+  const [completing, setCompleting] = useState(null);
+  useEffect(() => { setCompleting(null); }, [session?.id]);
   const controlled = onToggle != null;
   const expanded = controlled ? !!openProp : localExpanded;
   const setExpanded = (next) => {
@@ -209,7 +212,11 @@ export function LiveBar({
   // The keyboard state is inferred from the viewport and can briefly be stale
   // on iOS. A deliberate tap on this primary navigation control wins over that
   // heuristic, rather than leaving live work inaccessible until a reload.
-  const openPanel = expanded && listed > 0 && (!forceCompact || forceCompactOverride);
+  // The keyboard of a sheet the panel opened is not a reason to fold it either.
+  const inSheet = phone && (answering || !!completing);
+  const openPanel = expanded && listed > 0 && (!forceCompact || forceCompactOverride || inSheet);
+  const keyboardUp = useRef(false);
+  keyboardUp.current = forceCompact;
 
   // The lower wash is a claim that rows are clipped. Measure the mounted panel
   // before paint so that claim is never shown for a list that fits. Its row
@@ -232,6 +239,10 @@ export function LiveBar({
   useEffect(() => {
     if (!forceCompact) setForceCompactOverride(false);
   }, [forceCompact]);
+
+  // The sheet still shows its task while it leaves.
+  const noteTask = useRef(null);
+  if (completing) noteTask.current = completing;
 
   const model = liveBarModel(session, list, nowMs, pins);
 
@@ -300,6 +311,7 @@ export function LiveBar({
 
   // A decision case is read and answered on its own page.
   const answer = () => {
+    notice.end();
     if (ask.questions[0].case) { openForYouCase(ask.id); return; }
     if (inPlace && !openPanel) {
       foldAfter.current = true;
@@ -312,6 +324,15 @@ export function LiveBar({
     setAnswering(false);
     if (foldAfter.current) setExpanded(false);
     foldAfter.current = false;
+  };
+
+  const closeSheet = () => {
+    // The keyboard leaves after the sheet; the panel must not blink meanwhile.
+    // Read now: Done calls this once the server answers, with the keyboard
+    // perhaps already gone, and an override left behind would outlive it.
+    if (keyboardUp.current) setForceCompactOverride(true);
+    setAnswering(false);
+    setCompleting(null);
   };
 
   const AnswerSheet = phone ? MobileSheet : Sheet;
@@ -345,7 +366,7 @@ export function LiveBar({
             <PinGroup title={answering && inPlace ? null : "Asked of you"} n={asked}>
               {ask && <QuestionRow session={session} ask={ask} open={answering && inPlace} onAnswer={answer} onLater={later} />}
               {pins.late.map((t) => <ScheduledRow key={t.id} t={t} now={nowMs} late onOpenTask={onOpenTask} />)}
-              <FoldedRows rows={pins.requests} row={(t) => <RequestRow key={t.id} task={t} phone={phone} onOpenTask={onOpenTask} />} />
+              <FoldedRows rows={pins.requests} row={(t) => <RequestRow key={t.id} task={t} onDone={phone ? setCompleting : undefined} onOpenTask={onOpenTask} />} />
             </PinGroup>
           )}
           {pins?.upcoming.length > 0 && (
@@ -410,7 +431,7 @@ export function LiveBar({
             </button>
           )}
         </div>
-        <span class="zl-live-sr" role="status">{notice.on ? `New question: ${ask.questions[0].question}` : ""}</span>
+        <span class="zl-live-sr" role="status">{notice.on ? `New question: ${ask.questions[0].question}` : null}</span>
 
         {tally && (
           <button
@@ -469,12 +490,17 @@ export function LiveBar({
       </div>
 
       {!inPlace && ask && (
-        <AnswerSheet open={answering} onClose={() => setAnswering(false)} title={ask.questions.length > 1 ? `${ask.questions.length} questions` : "Question"}>
+        <AnswerSheet open={answering} onClose={closeSheet} title={ask.questions.length > 1 ? `${ask.questions.length} questions` : "Question"}>
           <div class="zl-pin-sheet">
             <span class="zl-pin-needs"><QuestionNeeds session={session} ask={ask} /></span>
             <AskUserPrompt key={ask.id} session={session} />
           </div>
         </AnswerSheet>
+      )}
+      {phone && (
+        <MobileSheet open={!!completing} onClose={closeSheet} title={noteTask.current?.title} aboveKeyboard>
+          <RequestNote key={noteTask.current?.id} task={noteTask.current} phone onClose={closeSheet} />
+        </MobileSheet>
       )}
 
       {/* An idle compaction keeps its Stop control; the incoming batch is
