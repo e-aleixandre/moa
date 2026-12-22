@@ -110,6 +110,20 @@ External events (a Sentry alert, a mail reply, a CI failure) reach moa through
 an inbound webhook, not the Automation API. Each source has its own secret in
 the URL; there is no bearer token and no CSRF header.
 
+**From the web UI**, open **Events → Hooks** (or **Settings → Conversations →
+Hooks**). Add a hook by giving it a name and choosing where its events go, then
+**Copy URL** and paste it in the service that sends them. On a hook's page you
+can change its destination and behavior without touching the URL, delete it, or
+**Replace URL…**, which generates a new secret and rejects the old URL from
+that moment. A hook whose destination is gone is marked in red with **Fix**.
+Changes apply to the next event, with no restart.
+
+If services reach Serve at another address than your browser does (a Funnel,
+see "Exposing the path" below), set **Public address** once: it is the origin put in
+front of the URLs you copy, stored as `events.public_url`.
+
+From a terminal:
+
 ```bash
 moa hooks add sentry-tienda --project /home/you/dev/tienda --when-none create --model terra
 # prints:
@@ -118,7 +132,9 @@ moa hooks add sentry-tienda --project /home/you/dev/tienda --when-none create --
 ```
 
 `moa hooks list` shows the path with the secret masked (`--show-secrets` to
-print it). `moa hooks rm <source>` deletes the source.
+print it). `moa hooks rm <source>` deletes the source. `moa hooks add` on an
+existing source replaces it, secret included; edit it in the web UI to keep its
+URL.
 
 The provider POSTs any JSON (or text) body to that path. Unknown source or
 wrong secret → `404`. Once stored, the reply is always `200`:
@@ -168,6 +184,11 @@ pretty-printed JSON (or the raw text), capped at 256 KiB.
 | `project` | >1 | `when_many`: inbox, or latest `Updated` |
 | `inbox` | — | inbox |
 
+The web UI and `moa hooks add --owner` store the owner's ID. A name written by
+hand in the file also works; when an owner is renamed, or another one is created,
+moa first replaces the names that resolve today with their IDs, so the hook keeps
+its destination.
+
 "Open" means live in Serve — not saved on disk, not in error, not waiting on a
 permission. A busy session is still open. With `autorun: true` the event steers
 it; with `autorun: false` (the default) a busy or queued session leaves the
@@ -208,6 +229,10 @@ on ordinary browser authentication. `model` and `thinking` are optional
 overrides: a session created from an event otherwise uses the source's own
 `create.model` / `create.thinking`, falling back to Moa's defaults.
 
+When the hook of a waiting event has no destination for it, the event also offers
+**Send the next ones there too**: the owner you choose gets this event and
+becomes the hook's destination.
+
 Routing by hand **always starts a turn**, whatever the source's `autorun` says:
 choosing a destination for an event is itself the instruction to act on it, and
 `autorun` governs unattended delivery only. Only an event still in state `new`
@@ -226,6 +251,12 @@ If the destination has gone away, the event is still readable.
 This is separate from [For you](./serve.md#for-you), which collects questions,
 news and task requests. The rename does not change the `inbox` routing token,
 `pending_reason` values or `/api/events` routes.
+
+**Managing hooks over HTTP** is reserved to the owner's browser and paired
+devices, like provider sign-ins: `GET` and `POST /api/event-hooks`, `PATCH` and
+`DELETE /api/event-hooks/{name}`, `POST /api/event-hooks/{name}/rotate` and
+`POST /api/event-hooks/{name}/url`. Only the last one returns a secret. Changes
+carry the `revision` from the list and answer `409` if the hook changed since.
 
 **Exposing the path.** Keep Serve itself private and expose only `/hooks` to
 the provider. With Tailscale Funnel, for example, mount just that prefix on a

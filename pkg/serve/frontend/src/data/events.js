@@ -16,6 +16,7 @@ import { loadSessions, resumeSession } from './session-actions.js';
 import { openSession } from './tile-actions.js';
 import { navigate } from './router.js';
 import { isPlaceView } from './places.js';
+import { saveEventHook } from './event-hooks.js';
 import { addToast, removeToast } from './notifications.js';
 import { basename, modelCodename, projectKey, projectLabel, sessionTitle } from './util/format.js';
 import { ordinarySessions, ownerForProject } from './util/project-sessions.js';
@@ -60,7 +61,7 @@ function sameEvents(prev, next) {
 // another place replaces that place.
 export function openInbox() {
   if (isPlaceView(store.get().view)) navigate(null);
-  setState({ inboxOpen: true });
+  setState({ inboxOpen: true, hooksAt: null });
 }
 export function closeInbox() { setState({ inboxOpen: false }); }
 export function toggleInbox() {
@@ -342,7 +343,12 @@ export async function routeEventToNewSession(id, spec) {
 // routeEvent, with {owner_id} instead of {session_id}. The owner steers or
 // starts a turn exactly like a session route does (pkg/serve/inbox.go
 // RouteEventToOwner).
-export async function routeEventToOwner(id, ownerId) {
+//
+// `follow` is the hook the event came in through, when the user also wants its
+// next events there. It changes first: if that fails nothing has been sent,
+// and trying again repeats both steps safely.
+export async function routeEventToOwner(id, ownerId, follow = null) {
+  if (follow) await saveEventHook(follow, { target: { kind: 'owner', id: ownerId } });
   try {
     const event = await api('POST', `/api/events/${encodeURIComponent(id)}/route`, { owner_id: ownerId });
     if (event) settleEvent(id, event);
@@ -352,6 +358,7 @@ export async function routeEventToOwner(id, ownerId) {
       closeInbox();
       openSession(target);
     }
+    if (follow) addToast({ title: 'The next ones will come here too', detail: follow.name, type: 'info' });
     return event;
   } catch (e) {
     routeFailureToast(e);

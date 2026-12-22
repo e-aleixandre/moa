@@ -289,6 +289,15 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("POST /api/events/dismiss", handleDismissEventSource(manager))
 	mux.HandleFunc("POST /api/events/{id}/route", handleRouteEvent(manager))
 	mux.HandleFunc("POST /api/events/{id}/dismiss", handleDismissEvent(manager))
+	// Its hooks hold credentials: owner-admin routes, outside /api/events so
+	// that nothing allowed to act on an event can reach them.
+	mux.HandleFunc("GET /api/event-hooks", handleListEventHooks(manager))
+	mux.HandleFunc("POST /api/event-hooks", handleCreateEventHook(manager))
+	mux.HandleFunc("PATCH /api/event-hooks", handleEventHooksAddress(manager))
+	mux.HandleFunc("PATCH /api/event-hooks/{name}", handlePatchEventHook(manager))
+	mux.HandleFunc("DELETE /api/event-hooks/{name}", handleDeleteEventHook(manager))
+	mux.HandleFunc("POST /api/event-hooks/{name}/url", handleEventHookURL(manager))
+	mux.HandleFunc("POST /api/event-hooks/{name}/rotate", handleRotateEventHook(manager))
 
 	// Remote MCP: its tools dispatch to these same routes, in process, and
 	// Settings administers its clients here (owner-admin routes).

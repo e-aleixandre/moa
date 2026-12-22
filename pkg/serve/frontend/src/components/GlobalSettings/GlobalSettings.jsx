@@ -37,6 +37,9 @@ import {
 } from "./settings-rows.js";
 import { savedSecretsBridge, listSaved } from "../../data/saved-secrets.js";
 import { savedLine, savedValue, sortSaved, withoutAlias } from "./saved-secrets-model.js";
+import { hooksValue } from "../EventHooks/event-hooks-model.js";
+import { hooksSlice, loadEventHooks, openEventHooks } from "../../data/event-hooks.js";
+import { useStore } from "../../hooks/useStore.js";
 import { OwnerCallsSettings } from "./OwnerCallsSettings.jsx";
 import { createCallsWriter } from "../../data/owner-calls.js";
 import { openOwnerConversation } from "../../data/owners.js";
@@ -106,7 +109,7 @@ function CheckIcon() {
 // Switch — the prototype's `.zl-sw`, as a real control. It draws the same box;
 // what is added is that it can be reached by a keyboard and fired by a click,
 // which a <span role="switch"> cannot.
-function Switch({ on, onChange, label, disabled }) {
+export function Switch({ on, onChange, label, disabled }) {
   return (
     <button
       type="button"
@@ -125,7 +128,7 @@ function Switch({ on, onChange, label, disabled }) {
 // Row — a setting. The <em> is the catalogue's: one line of what this does,
 // under its name, in the quiet tone. `value` is the reading on the right;
 // `onOpen` makes the row a door and gives it the caret.
-function Row({ label, hint, value, loading, onOpen, children, pageLabel, attention = 0 }) {
+export function Row({ label, hint, value, loading, onOpen, children, pageLabel, attention = 0 }) {
   const body = (
     <>
       <span class="zl-set-l">{label}{hint && <em>{hint}</em>}</span>
@@ -158,7 +161,7 @@ function Row({ label, hint, value, loading, onOpen, children, pageLabel, attenti
 // Option — one choice on a page. The current one is marked, and picking it
 // returns to the root: a choice is settled the moment it is made, so a page
 // that stayed open would be asking a question already answered.
-function Option({ label, desc, on, onPick, disabled }) {
+export function Option({ label, desc, on, onPick, disabled }) {
   return (
     <button
       type="button"
@@ -1616,7 +1619,7 @@ function AttentionNotice({ notice, onFix }) {
 
 // A titled list of rows: the label above, the rows in one card with hairlines
 // between them, an optional note under it.
-function Section({ label, note, children }) {
+export function Section({ label, note, children }) {
   return (
     <section class="zl-set-sec">
       {label && <span class="zl-set-k">{label}</span>}
@@ -1697,6 +1700,8 @@ export function GlobalSettings({
   const devices = useDevices(open);
   const saved = useSavedSecrets(open);
   const voiceSettings = useVoiceSettings(open);
+  const eventHooks = useStore(hooksSlice);
+  useEffect(() => { if (open) loadEventHooks(); }, [open]);
 
   // A row of Calls from owners opens that owner's own page, where its level lives.
   const editOwner = (owner) => {
@@ -1880,6 +1885,17 @@ export function GlobalSettings({
             </Row>
             <Row label="Spent today" value={keepAlive.loaded ? formatUsd(keepAlive.spent) : null} loading={!keepAlive.loaded} />
             <Row label="Saved today" hint="Estimated, on messages that found it ready." value={keepAlive.loaded ? formatUsd(keepAlive.saved) : null} loading={!keepAlive.loaded} />
+          </div>
+        </Section>
+        <Section label="Events">
+          <div class="zl-set-card">
+            <Row
+              label="Hooks"
+              hint="Let other services send events to your owners."
+              value={hooksValue(eventHooks)}
+              onOpen={() => openEventHooks()}
+              pageLabel="Hooks in Events"
+            />
           </div>
         </Section>
       </>

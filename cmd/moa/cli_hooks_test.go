@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/owner"
 )
 
 func TestHooksAddListRm(t *testing.T) {
@@ -105,5 +106,27 @@ func TestHooksAddAutorunFlag(t *testing.T) {
 	src, ok := cfg.Events.Source("ci")
 	if !ok || !src.AutorunEnabled() {
 		t.Fatalf("autorun not stored: ok=%v src=%+v", ok, src)
+	}
+}
+
+func TestHooksAddStoresTheOwnerByID(t *testing.T) {
+	t.Setenv("MOA_CONFIG_DIR", t.TempDir())
+	store, err := owner.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := store.Create(t.TempDir(), "Shop", "haiku", "low", true, owner.Avatar{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hooksMain([]string{"add", "orders", "--owner", "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := core.LoadGlobalConfig()
+	if src, _ := cfg.Events.Source("orders"); src.Target.Owner != own.ID {
+		t.Fatalf("stored owner = %q, want %q", src.Target.Owner, own.ID)
+	}
+	if err := hooksMain([]string{"add", "other", "--owner", "nobody"}); err == nil {
+		t.Fatal("add accepted an owner that does not exist")
 	}
 }

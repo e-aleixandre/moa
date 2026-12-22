@@ -200,6 +200,10 @@ let state = {
   // can open the inbox without knowing which layout it is talking to.
   events: [],
   inboxOpen: false,
+  // The hooks events come in through (data/event-hooks.js), and where their
+  // page is open inside Events: null, or { page, name }.
+  eventHooks: { loaded: false, error: null, publicUrl: '', hooks: [] },
+  hooksAt: null,
   // A request to open Settings on one provider (data/settings-view.js).
   settingsFocus: null,
   // A phone place is showing a page inside itself (data/places.js setPlaceSub).

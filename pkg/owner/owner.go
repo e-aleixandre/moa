@@ -322,6 +322,33 @@ func (s *Store) FindByID(id string) (Owner, bool, error) {
 	return Owner{}, false, nil
 }
 
+// ErrAmbiguousName reports a name that more than one owner carries.
+var ErrAmbiguousName = errors.New("several owners have that name")
+
+// Match finds the owner a reference names: an exact ID, or else a
+// case-insensitive name only one owner carries. It never guesses between two.
+func Match(owners []Owner, ref string) (Owner, error) {
+	ref = strings.TrimSpace(ref)
+	var found Owner
+	ambiguous := false
+	for _, own := range owners {
+		if own.ID == ref {
+			return own, nil
+		}
+		if strings.EqualFold(strings.TrimSpace(own.Name), ref) {
+			ambiguous = found.ID != ""
+			found = own
+		}
+	}
+	switch {
+	case ambiguous:
+		return Owner{}, ErrAmbiguousName
+	case found.ID == "":
+		return Owner{}, ErrNotFound
+	}
+	return found, nil
+}
+
 // List returns every owner on disk, sorted by name.
 func (s *Store) List() ([]Owner, error) {
 	entries, err := os.ReadDir(filepath.Join(s.configDir, "codebases"))

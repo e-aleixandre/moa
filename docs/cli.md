@@ -122,7 +122,7 @@ moa hooks rm <source>
 |------|---------|-------------|
 | `--project` | | Target a project directory (`{project: DIR}`) |
 | `--session` | | Target a live session id (`{session: ID}`) |
-| `--owner` | | Target a [project owner](./owners.md) by id or name (`{owner: ID_OR_NAME}`): events go to the owner's conversation |
+| `--owner` | | Target a [project owner](./owners.md) by id or name (stored as `{owner: ID}`): events go to the owner's conversation |
 | `--inbox` | false | Leave events in the inbox |
 | `--when-none` | `inbox` | When the project has no live session: `inbox` or `create` |
 | `--when-many` | `inbox` | When the project has several live sessions: `inbox` or `latest` |
@@ -133,6 +133,9 @@ moa hooks rm <source>
 | `--show-secrets` | false | `list` only: print the full `/hooks/<source>/<secret>` path |
 
 `add` needs exactly one of `--project`, `--session`, `--owner` or `--inbox`.
+
+To change a source without changing its URL, use **Events → Hooks** in the web UI:
+`add` on an existing source replaces its secret.
 
 `add` generates a 32-byte url-safe secret, writes it to the global config, and
 prints the hook path on its own line, preceded by `Hook URL path (contains the

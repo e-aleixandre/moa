@@ -1,9 +1,12 @@
 package core
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -31,7 +34,11 @@ const (
 // each with its own secret and routing rule. It lives in
 // ~/.config/moa/config.json (secrets must not be in a repository).
 type EventsConfig struct {
-	Sources map[string]EventSourceConfig `json:"sources,omitempty"`
+	// PublicURL is the origin outside services use to reach /hooks, when it is
+	// not the one the web UI is opened on (a Funnel on another port). Clients
+	// put it in front of the hook path; the server does not listen on it.
+	PublicURL string                       `json:"public_url,omitempty"`
+	Sources   map[string]EventSourceConfig `json:"sources,omitempty"`
 }
 
 // EventSourceConfig is one inbound hook.
@@ -174,6 +181,30 @@ func (s EventSourceConfig) TargetKind() string {
 		return EventTargetInbox
 	}
 	return s.Target.Kind
+}
+
+// NewEventSecret returns a random url-safe secret for a hook URL.
+func NewEventSecret() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// NormalizeEventPublicURL validates and cleans events.public_url. Empty means
+// unset.
+func NormalizeEventPublicURL(raw string) (string, error) {
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != "" ||
+		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("the address must look like https://example.com, with nothing after the domain")
+	}
+	return raw, nil
 }
 
 // Validate reports the first problem with this source. name is the map key.

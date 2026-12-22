@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"flag"
 	"fmt"
 	"os"
@@ -11,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/owner"
 )
 
 func runHooks(args []string) {
@@ -104,7 +103,12 @@ func hooksAdd(args []string) error {
 	case *sessionID != "":
 		src.Target = core.EventTarget{Kind: core.EventTargetSession, Session: *sessionID}
 	case *ownerID != "":
-		src.Target = core.EventTarget{Kind: core.EventTargetOwner, Owner: *ownerID}
+		// Stored by ID: a name stops matching the day the owner is renamed.
+		id, err := resolveHookOwner(*ownerID)
+		if err != nil {
+			return err
+		}
+		src.Target = core.EventTarget{Kind: core.EventTargetOwner, Owner: id}
 	default:
 		abs, err := filepath.Abs(*project)
 		if err != nil {
@@ -113,7 +117,7 @@ func hooksAdd(args []string) error {
 		src.Target = core.EventTarget{Kind: core.EventTargetProject, Project: abs}
 	}
 
-	secret, err := newHookSecret()
+	secret, err := core.NewEventSecret()
 	if err != nil {
 		return err
 	}
@@ -223,10 +227,18 @@ func describeHookTarget(src core.EventSourceConfig) string {
 	}
 }
 
-func newHookSecret() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
+func resolveHookOwner(ref string) (string, error) {
+	store, err := owner.Default()
+	if err != nil {
 		return "", err
 	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	owners, err := store.List()
+	if err != nil {
+		return "", err
+	}
+	own, err := owner.Match(owners, ref)
+	if err != nil {
+		return "", fmt.Errorf("--owner %q: %w", ref, err)
+	}
+	return own.ID, nil
 }

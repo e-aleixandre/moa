@@ -547,23 +547,12 @@ func (m *Manager) resolveEventOwner(ref string) (owner.Owner, bool) {
 	if err != nil {
 		return owner.Owner{}, false
 	}
-	if own, found, err := store.FindByID(ref); err == nil && found {
-		return own, own.SessionID != ""
-	}
 	owners, err := store.List()
 	if err != nil {
 		return owner.Owner{}, false
 	}
-	var found owner.Owner
-	for _, own := range owners {
-		if strings.EqualFold(strings.TrimSpace(own.Name), strings.TrimSpace(ref)) {
-			if found.ID != "" {
-				return owner.Owner{}, false
-			}
-			found = own
-		}
-	}
-	return found, found.ID != "" && found.SessionID != ""
+	own, err := owner.Match(owners, ref)
+	return own, err == nil && own.SessionID != ""
 }
 
 func (m *Manager) createEventSession(ev events.Event, model, thinking string) (*ManagedSession, error) {

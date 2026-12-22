@@ -94,6 +94,9 @@ func serveRouteAccess(r *http.Request) routeAccess {
 	case r.URL.Path == "/api/remote-mcp" || strings.HasPrefix(r.URL.Path, "/api/remote-mcp/"):
 		// Who may act as the user remotely is the user's own decision.
 		return routeOwnerAdmin
+	case r.URL.Path == eventHooksPath || strings.HasPrefix(r.URL.Path, eventHooksPath+"/"):
+		// Hook URLs are credentials to reach the user's agents.
+		return routeOwnerAdmin
 	case isProvidersPath(r.URL.Path):
 		// Classified by path, whatever the method, so an unknown path or
 		// method never falls through to the generic default.

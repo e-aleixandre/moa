@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -1037,7 +1038,8 @@ func UpdatePinnedModels(models []string, id string, pinned bool) []string {
 
 // saveConfigFile is the read-modify-write primitive shared by SaveGlobalConfig
 // and SaveProjectConfig. It re-reads path from disk, applies update, and writes
-// the result back atomically (temp file → rename), creating parent dirs.
+// the result back atomically (temp file → rename), creating parent dirs. Only
+// what update changed is rewritten: fields this version does not know survive.
 func saveConfigFile(path string, update func(*MoaConfig)) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("creating config dir: %w", err)
@@ -1059,12 +1061,29 @@ func saveConfigFile(path string, update func(*MoaConfig)) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	update(&cfg)
-
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	before, err := json.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("encoding config: %w", err)
 	}
+	update(&cfg)
+	after, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("encoding config: %w", err)
+	}
+	if raw != nil {
+		if bytes.Equal(before, after) {
+			return nil
+		}
+		// Keep what this version does not know about.
+		if after, err = applyConfigChange(raw, before, after); err != nil {
+			return fmt.Errorf("encoding config: %w", err)
+		}
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, after, "", "  "); err != nil {
+		return fmt.Errorf("encoding config: %w", err)
+	}
+	data := indented.Bytes()
 
 	// Atomic write: temp file in same dir → rename.
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")

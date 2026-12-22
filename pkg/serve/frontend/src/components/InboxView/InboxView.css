@@ -71,6 +71,47 @@
   text-overflow: ellipsis;
 }
 
+/* The door to the hooks, at the right of the head. */
+.zi-hooks {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: transparent;
+  color: var(--zl-t2);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.zi-hooks:hover { background: var(--zl-hi); color: var(--zl-t1); }
+.zi-inbox.is-phone .zi-hooks { height: 44px; font-size: 15px; }
+.zi-stale.zi-broken { margin-bottom: 12px; padding: 10px 10px 10px 14px; }
+
+/* Choosing an owner for an event can also set where the next ones go. */
+.zi-follow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--zl-r-md);
+  background: var(--zl-raised);
+  box-shadow: var(--zl-rim);
+  color: var(--zl-t1);
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.zi-follow-t { font-weight: 500; line-height: 20px; }
+.zi-follow-d { color: var(--zl-t3); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+
 .zi-pill {
   flex: none;
   min-width: 20px;

@@ -212,6 +212,11 @@ func (m *Manager) CreateOwner(opts CreateOwnerOpts) (OwnerInfo, error) {
 	if m.testOwnerPrechecked != nil {
 		m.testOwnerPrechecked()
 	}
+	// A second owner with the same name would make a hook that names the first
+	// one ambiguous.
+	if err := m.pinEventHookOwners(store); err != nil {
+		return OwnerInfo{}, err
+	}
 	own, err := store.Create(opts.Root, opts.Name, model, thinking, true, opts.Avatar)
 	if err != nil {
 		return OwnerInfo{}, err
@@ -292,6 +297,11 @@ func (m *Manager) UpdateOwner(id string, opts UpdateOwnerOpts) (OwnerInfo, error
 	}
 	if opts.CallLevel != nil {
 		if err := m.setCallLevel(&own, *opts.CallLevel, opts.CostAckProvider); err != nil {
+			return OwnerInfo{}, err
+		}
+	}
+	if own.Name != oldName {
+		if err := m.pinEventHookOwners(store); err != nil {
 			return OwnerInfo{}, err
 		}
 	}

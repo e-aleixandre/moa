@@ -402,3 +402,35 @@ test("ignoring a failed delivery takes precedence over a stale pending reason", 
   expect(text(detail)).toContain("Ignored");
   expect(text(detail)).not.toContain("Failed");
 });
+
+const HOOK = { name: "sentry-tienda", revision: "r1", problem: "owner_missing", target: { kind: "owner", name: "Old" } };
+
+test("an event of a broken hook sends the next ones along, unless switched off", () => {
+  const onSendOwner = mock(() => {});
+  const card = { ...CARD_WITH_OWNER, event: { ...EVENT, pending_reason: "owner_unavailable" } };
+  const props = { cards: [card], onSendOwner, hooks: { loaded: true, hooks: [HOOK] } };
+  let nodes = render(OPEN, props);
+  const [follow] = byClass(nodes, "zi-follow");
+  expect(follow.props["aria-checked"]).toBe(true);
+  byClasses(nodes, "zi-dest", "is-owner")[0].props.onClick();
+  expect(onSendOwner).toHaveBeenLastCalledWith(EVENT.id, "own_1", HOOK);
+
+  // Decide's `follow` state, off.
+  const at = setters.findIndex((_, i) => { nodes = render({ ...OPEN, [i]: false }, props); return byClass(nodes, "zi-follow")[0]?.props["aria-checked"] === false; });
+  expect(at).toBeGreaterThan(-1);
+  byClasses(nodes, "zi-dest", "is-owner")[0].props.onClick();
+  expect(onSendOwner).toHaveBeenLastCalledWith(EVENT.id, "own_1");
+});
+
+test("an event without a hook to change offers no switch", () => {
+  expect(byClass(render(OPEN, { cards: [CARD_WITH_OWNER] }), "zi-follow")).toHaveLength(0);
+});
+
+test("the list names the broken hook and opens where it is fixed", () => {
+  const onHooks = mock(() => {});
+  const nodes = render({}, { hooks: { loaded: true, hooks: [HOOK] }, onHooks });
+  const [notice] = byClass(nodes, "zi-broken");
+  expect(text(notice)).toContain("sentry-tienda has nowhere to deliver");
+  descendants(notice).find((n) => n.type === "button").props.onClick();
+  expect(onHooks).toHaveBeenCalledWith({ page: "target", name: "sentry-tienda" });
+});
