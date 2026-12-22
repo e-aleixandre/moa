@@ -144,6 +144,26 @@ expect(ended).toBe("done");
 expect(patches).toHaveLength(1);
 expect(toasts()).toEqual([]);
 
+// Two presses before the button is drawn disabled are one completion.
+await start("mine");
+act(() => { main().dispatch("click"); main().dispatch("click"); });
+await settle();
+expect(patches).toHaveLength(1);
+expect(ended).toBe("done");
+
+// Handed to an agent under the open form (a task's own page follows it live):
+// it stays a request's form, and nothing is completed on its own.
+await start("mine");
+elsewhere({ place: "agent", assignee_session_id: "s2", requester_session_id: "" });
+Host.task = task;
+act(draw);
+await settle();
+expect(patches).toEqual([]);
+expect(one("tk-note-field").value).toBe("mine");
+await press();
+expect(task.status).toBe("pending");
+expect(toasts()).toEqual(["This is no longer a request | “Photos” · Your note was not sent."]);
+
 // ── In the Tasks list the row changes group, and takes its form with it ──
 let checks;
 function List() {

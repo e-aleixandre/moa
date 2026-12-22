@@ -19,8 +19,11 @@ test("a question scrolls under its foot and its field stops clear of it, whichev
   // The same hosts for both: a pinned foot without the margin covers the field.
   const hosts = (rule) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body]) => rule.test(body))
     .flatMap(([, sel]) => sel.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((x) => x.trim().replace(/ \.ask-(user-prompt-foot|free \.field-input)$/, "")));
-  expect(hosts(/position: sticky;\s*bottom: 0/)).toEqual([".msheet .zl-pin-sheet", ".fy-phone"]);
-  expect(hosts(/scroll-margin-block: 24px 122px/)).toEqual([".msheet .zl-pin-sheet", ".fy-phone"]);
+  expect(hosts(/position: sticky;\s*bottom: var\(--ask-safe\)/)).toEqual([".msheet .zl-pin-sheet", ".fy-phone"]);
+  expect(hosts(/scroll-margin-block: 24px calc\(122px \+ var\(--ask-safe\)\)/)).toEqual([".msheet .zl-pin-sheet", ".fy-phone"]);
+  // At rest it clears the home indicator; the keyboard already does.
+  expect(css).toContain(".msheet .zl-pin-sheet, .fy-phone { --ask-safe: var(--shell-bottom); }");
+  expect(css).toContain("[data-keyboard] .zl-pin-sheet, [data-keyboard] .fy-phone, .fy-phone[data-keyboard] { --ask-safe: 0px; }");
   const forYou = (f) => readFileSync(new URL(`../../components/ForYou/${f}`, import.meta.url), "utf8");
   expect(forYou("SessionForYou.jsx")).toMatch(/<MobileSheet [^>]*aboveKeyboard/);
   expect(forYou("ForYou.jsx")).toContain("useKeyboardBox(page)");

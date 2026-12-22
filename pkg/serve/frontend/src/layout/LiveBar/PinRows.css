@@ -51,8 +51,8 @@
 .zl-pin-sheet { display: flex; flex-direction: column; gap: 8px; padding: 0 2px 8px; }
 /* The phone's sheet ends in the question's foot, which carries its margin. */
 .msheet .msheet-body:has(> .zl-pin-sheet), .msheet-scrim[data-keyboard] .msheet-body:has(> .zl-pin-sheet) { padding-bottom: 0; }
-.msheet .zl-pin-sheet { padding-bottom: 0; }
-.msheet-scrim:not([data-keyboard]) .zl-pin-sheet .ask-user-prompt-foot { padding-bottom: calc(28px + var(--shell-bottom)); }
+.msheet .zl-pin-sheet { padding-bottom: var(--ask-safe); }
+.msheet-scrim:not([data-keyboard]) .zl-pin-sheet .ask-user-prompt-foot { padding-bottom: 28px; }
 
 .zl-pin-row:focus-visible, .zl-pin-act:focus-visible, .zl-pin-later:focus-visible, .zl-pin-link:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }
 @media (hover: hover) {

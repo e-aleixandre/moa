@@ -24,11 +24,14 @@
 /* In the phone's sheets and For you the foot stays in sight and the question
    scrolls under it; the field is brought into view clear of it. Never tied to
    [data-keyboard]: Android's keyboard shrinks the page and does not set it. A
-   host on another surface says which (--ask-foot). */
+   host on another surface says which (--ask-foot). It rests on the safe area,
+   covered in its own colour, and on the keyboard when there is one. */
+.msheet .zl-pin-sheet, .fy-phone { --ask-safe: var(--shell-bottom); }
+[data-keyboard] .zl-pin-sheet, [data-keyboard] .fy-phone, .fy-phone[data-keyboard] { --ask-safe: 0px; }
 .msheet .zl-pin-sheet .ask-user-prompt-foot,
 .fy-phone .ask-user-prompt-foot {
   position: sticky;
-  bottom: 0;
+  bottom: var(--ask-safe);
   z-index: 1;
   margin: 0 -4px;
   padding: 0 6px 12px;
@@ -45,8 +48,17 @@
   mask-image: linear-gradient(to top, #000, transparent);
   pointer-events: none;
 }
+.msheet .zl-pin-sheet .ask-user-prompt-foot::after,
+.fy-phone .ask-user-prompt-foot::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--ask-safe);
+  background: var(--ask-foot, var(--zl-sheet));
+  pointer-events: none;
+}
 .msheet .zl-pin-sheet .ask-free .field-input,
-.fy-phone .ask-free .field-input { scroll-margin-block: 24px 122px; }
+.fy-phone .ask-free .field-input { scroll-margin-block: 24px calc(122px + var(--ask-safe)); }
 [data-keyboard] .ask-user-prompt-async { display: none; }
 
 .ask-user-prompt-async {

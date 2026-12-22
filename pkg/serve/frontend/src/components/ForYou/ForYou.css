@@ -59,6 +59,8 @@
 .fy-phone .fy-scroll:has(.ask-user-prompt), .msheet .msheet-body:has(> .fy-sheet .ask-user-prompt), .msheet-scrim[data-keyboard] .msheet-body:has(> .fy-sheet .ask-user-prompt) { padding-bottom: 0; }
 .fy-phone .fy-scroll:has(.ask-user-prompt)::after, .msheet-body:has(> .fy-sheet .ask-user-prompt)::after { content: ""; display: block; height: calc(20px + var(--shell-bottom)); }
 .fy-phone .fy-body .ask-user-prompt-foot { margin-bottom: -8px; padding-bottom: 8px; }
+/* What follows the question is not covered as it comes up under the foot. */
+.fy-phone .fy-body .ask-user-prompt ~ * { position: relative; z-index: 2; }
 .fy-body .ask-user-prompt { max-width: 560px; }
 
 .fy-cmd + .fy-actions { margin-top: 12px; }
