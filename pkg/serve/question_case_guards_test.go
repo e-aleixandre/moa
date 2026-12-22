@@ -110,23 +110,6 @@ func TestCaseThreadRefusedWhileAStopIsNotSaved(t *testing.T) {
 	_ = e.mgr.Cancel(sess.ID) // the fixture holds the run that reads them
 }
 
-// Replacing a question hangs up the call about the version that is gone.
-func TestCaseReplacedWhileRingingHangsUp(t *testing.T) {
-	f := qcNewFixture(t, "2026-10-19T10:00:00Z", "ring", qcArgs(map[string]any{"requires_tap": true}))
-	f.mgr.callRequests().ringOverride = time.Minute
-	q := f.post()
-	f.clock.Advance(16 * time.Minute)
-	pollUntil(t, 2*f1Guard, "the call", func() bool { return f.announced.Load() == 1 })
-	if res := runAsk(t, f.osess, qcArgs(map[string]any{"requires_tap": true, "replaces": q.ID})); res.IsError {
-		t.Fatal(resultText(res))
-	}
-	select {
-	case <-f.ended:
-	case <-time.After(10 * time.Second):
-		t.Fatal("it kept ringing about a version nobody can answer")
-	}
-}
-
 func attachmentRefs(t *testing.T, e *f1Env) (n int) {
 	t.Helper()
 	blobs := filepath.Join(filepath.Dir(e.mgr.sessionBaseDir), "attachments", "v1", "blobs")

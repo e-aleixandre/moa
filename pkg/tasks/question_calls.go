@@ -39,10 +39,19 @@ const (
 // with the change that ends its question.
 const cancelCallSet = `call_state = CASE WHEN call_state IN ('pending','calling') THEN 'cancelled' ELSE call_state END`
 
-// settledWithoutTalk reports a call that will not be made again: the user
-// said not to, missed it, or a restart cut it.
-func (s CallState) settledWithoutTalk() bool {
-	return s == CallCancelled || s == CallMissed || s == CallInterrupted
+// inheritCall gives q the call of prev, the version it replaces: a decision
+// calls once at most, whatever versions it goes through. A call still
+// scheduled keeps its time. One that rang, or that the user refused, is never
+// made again, and stays on the row so later versions know. Only a decision
+// that never had a call can get one now.
+func (q *Question) inheritCall(prev Question) {
+	switch prev.CallState {
+	case CallNone:
+	case CallPending:
+		q.CallDueAt = prev.CallDueAt
+	default:
+		q.CallState, q.CallDueAt = cancelledCall(prev.CallState), 0
+	}
 }
 
 func cancelledCall(s CallState) CallState {

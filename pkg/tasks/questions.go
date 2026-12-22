@@ -301,8 +301,7 @@ func (r *Repo) InsertQuestion(ctx context.Context, q Question) (Question, bool, 
 // ReplaceQuestion is InsertQuestion for a new version of the session's open
 // question old. In one transaction the old one closes as withdrawn (see
 // ReplacedBy), the new one opens and the thread moves to it, so nobody ever sees
-// both or neither. A user who said not to call about it, or who missed the
-// call, is not called about the new version either. An old question already closed is a *ErrQuestionConflict
+// both or neither. Its call goes with it (inheritCall). An old question already closed is a *ErrQuestionConflict
 // and nothing is posted.
 func (r *Repo) ReplaceQuestion(ctx context.Context, old string, q Question) (Question, bool, error) {
 	if old == "" {
@@ -352,11 +351,7 @@ func (r *Repo) insertQuestion(ctx context.Context, old string, q Question) (Ques
 			case prev[0].State != QuestionOpen:
 				return false, &ErrQuestionConflict{State: prev[0].State}
 			}
-			if prev[0].CallState.settledWithoutTalk() {
-				// Kept on the row even if this version asked for no call, so the
-				// next one knows too.
-				q.CallState, q.CallDueAt = prev[0].CallState, 0
-			}
+			q.inheritCall(prev[0])
 			if _, err := tx.ExecContext(ctx, `UPDATE questions SET state = 'withdrawn', reason = ?, closed_at = ?, updated_at = ?,
 				`+cancelCallSet+` WHERE id = ?`, replacedBy+q.ID, now, now, old); err != nil {
 				return false, err

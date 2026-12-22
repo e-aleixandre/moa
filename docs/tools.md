@@ -129,8 +129,9 @@ error rather than a question without it.
 
 An open question never changes. To correct it, post again with `replaces` set
 to its ID: the old one closes and can no longer be answered, and what was said
-about it moves to the new one. If the user said not to call about it, or missed
-the call, the new version does not call either.
+about it moves to the new one. A decision calls the user once at most: a call
+still scheduled keeps its time, and one that already rang or was refused is
+not made again for the new version.
 
 Before deciding, the user can ask about the question from
 [For you](./serve.md#decisions). It arrives as a `<question_message>` event
