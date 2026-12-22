@@ -27,6 +27,10 @@ const (
 	noticeDetailLimit = 5
 )
 
+// noticeReasonSessionBusy: the session is working, or refused the notice; it
+// is tried again when the session is free.
+const noticeReasonSessionBusy = "session_busy"
+
 // reasonQuestionMissing fails an answer whose question row is gone.
 const reasonQuestionMissing = "question_missing"
 
@@ -231,6 +235,9 @@ func (d *noticeDispatcher) pass(ctx context.Context) {
 			// resume: the next tick tries again, with nobody having to reopen
 			// the session.
 			waiting = waiting || n.Kind == tasks.NoticeQuestionAnswer || n.Kind == tasks.NoticeQuestionMessage
+			// An append waits for the session to be free; the tick is a net under
+			// the events that say so.
+			waiting = waiting || n.Method == tasks.MethodAppend
 			retry := trig.retryAll || trig.retry[to] || (waiting && trig.retryWaiting)
 			if n.Reason != "" && !retry {
 				continue
@@ -442,6 +449,18 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 			return n
 		}
 	}
+	// An append never starts or joins a turn, so it waits for the session to be
+	// free, before anything is written: the database watcher answers every
+	// write with another pass, and an attempt per pass would feed itself for as
+	// long as the session works. Marked before looking, so a session that
+	// becomes free in between still brings the notice back.
+	if !run {
+		d.markWaitingIdle(to)
+		if sess, live := m.Get(to); live && sessionBusy(sess) {
+			d.pendingFor(ctx, &n, noticeReasonSessionBusy)
+			return n
+		}
+	}
 	// A message on a thread the user stopped waits, held, for Let them
 	// continue: also one already admitted once and back to pending. Checked
 	// after the transcript, so one that did land settles as delivered.
@@ -550,8 +569,12 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 	case errors.Is(err, errEventSessionNotIdle):
 		d.markWaitingIdle(to)
 		d.pendingFor(ctx, &n, noticeReasonBusyWait)
+	case errors.Is(err, errEventSessionBusy) && !run:
+		// It started working after the look above, whose mark still stands or
+		// already asked for another attempt.
+		d.pendingFor(ctx, &n, noticeReasonSessionBusy)
 	case errors.Is(err, errEventSessionBusy):
-		// Only an append waits like this: it never starts or joins a turn.
+		// A scheduled run found the session loading or closing (NoWait).
 		d.markWaitingIdle(to)
 		d.pendingFor(ctx, &n, "")
 	case errors.Is(err, ErrNotFound):
@@ -570,7 +593,7 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 	default:
 		slog.Warn("task notices: the session did not accept the notice", "notice", n.ID, "session", to, "error", err)
 		d.markWaitingIdle(to)
-		d.pendingFor(ctx, &n, "session_busy")
+		d.pendingFor(ctx, &n, noticeReasonSessionBusy)
 	}
 	return n
 }
@@ -837,12 +860,17 @@ func (m *Manager) subscribeTaskNotices(sess *ManagedSession) {
 	d := m.notices
 	sess.runtime.Bus.Subscribe(func(e bus.SteersCanceled) {
 		d.steersCanceled(e.SessionID, e.SteerIDs)
+		d.sessionIdle(e.SessionID)
 	})
+	// A session is free once it is not working (a failed run included) and its
+	// queue is empty: a queued command or a recall can empty it with no run to
+	// end.
 	sess.runtime.Bus.Subscribe(func(e bus.StateChanged) {
-		if e.State == string(bus.StateIdle) {
+		if e.State == string(bus.StateIdle) || e.State == string(bus.StateError) {
 			d.sessionIdle(e.SessionID)
 		}
 	})
+	sess.runtime.Bus.Subscribe(func(e bus.CommandDequeued) { d.sessionIdle(e.SessionID) })
 }
 
 // noticeRecipient is who a gesture on the task would notify now.
