@@ -52,6 +52,18 @@ func TestParseCasesWithoutACaseIsAPlainQuestion(t *testing.T) {
 	}
 }
 
+func TestParseCasesTrimsTheOptionsItRecommendsFrom(t *testing.T) {
+	qs, err := ParseCases(caseParams(t, `{"question":"?","options":[" Move ","Stay\n"],"case":{"recommended":"Move"}}`))
+	if err != nil || qs[0].Options[0] != "Move" || qs[0].Options[1] != "Stay" || qs[0].Case.Recommended != "Move" {
+		t.Fatalf("%+v, %v", qs, err)
+	}
+	// Without a case the options are what they always were.
+	qs, err = ParseCases(caseParams(t, `{"question":"?","options":[" Move "," Move "]}`))
+	if err != nil || len(qs[0].Options) != 2 || qs[0].Options[0] != " Move " {
+		t.Fatalf("plain: %+v, %v", qs, err)
+	}
+}
+
 func TestParseCasesRefusals(t *testing.T) {
 	for want, q := range map[string]string{
 		"exact text":        `{"question":"?","options":["a","b"],"case":{"recommended":"c"}}`,
@@ -65,6 +77,8 @@ func TestParseCasesRefusals(t *testing.T) {
 		"must be a list":    `{"question":"?","case":{"facts":"x"}}`,
 		"too long":          `{"question":"?","case":{"if_no_answer":"` + strings.Repeat("x", MaxCaseText+1) + `"}}`,
 		"which option you":  `{"question":"?","options":["a"],"case":{"why":"because"}}`,
+		"must be an object": `{"question":"?","options":["a"],"case":"{\"why\":\"x\"}"}`,
+		"the same text":     `{"question":"?","options":["a"," a "],"case":{"recommended":"a"}}`,
 		"at most 8 options": `{"question":"?","options":["1","2","3","4","5","6","7","8","9"],"case":{"recommended":"1"}}`,
 	} {
 		if _, err := ParseCases(caseParams(t, q)); err == nil || !strings.Contains(err.Error(), want) {

@@ -95,9 +95,12 @@ func ParseCases(params map[string]any) ([]Question, error) {
 		m, _ := raw[i].(map[string]any)
 		c, ok := m["case"].(map[string]any)
 		if !ok {
+			if v := m["case"]; v != nil && v != "" {
+				return nil, fmt.Errorf("case must be an object, not text: send its fields as JSON")
+			}
 			continue
 		}
-		parsed, err := parseCase(c, questions[i])
+		parsed, err := parseCase(c, &questions[i])
 		if err != nil {
 			return nil, fmt.Errorf("case: %w", err)
 		}
@@ -109,7 +112,9 @@ func ParseCases(params map[string]any) ([]Question, error) {
 	return questions, nil
 }
 
-func parseCase(m map[string]any, q Question) (*Case, error) {
+// parseCase reads a question's case. The options of one are shown and
+// recommended by their text, so they lose the space around it and must differ.
+func parseCase(m map[string]any, q *Question) (*Case, error) {
 	p := caseParser{}
 	c := Case{
 		Recommended: p.text(m, "recommended", MaxOptionBytes),
@@ -129,6 +134,10 @@ func parseCase(m map[string]any, q Question) (*Case, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
+	var options []string
+	for _, o := range q.Options {
+		options = append(options, strings.TrimSpace(o))
+	}
 	images, pages := 0, 0
 	for _, mat := range c.Material {
 		images += len(mat.Images)
@@ -141,11 +150,15 @@ func parseCase(m map[string]any, q Question) (*Case, error) {
 		return nil, nil
 	case q.Multiple:
 		return nil, fmt.Errorf("a case asks for one choice: drop multiple, or ask without a case")
-	case len(q.Options) > MaxCaseOptions:
+	case len(options) > MaxCaseOptions:
 		return nil, fmt.Errorf("at most %d options", MaxCaseOptions)
+	case slices.Contains(options, ""):
+		return nil, fmt.Errorf("an option is blank")
+	case hasRepeated(options):
+		return nil, fmt.Errorf("two options have the same text: make each one different")
 	case len(c.Consequences) > 0 && len(c.Consequences) != len(q.Options):
 		return nil, fmt.Errorf("consequences needs one entry per option, in the same order (%d options, %d consequences)", len(q.Options), len(c.Consequences))
-	case c.Recommended != "" && !slices.Contains(q.Options, c.Recommended):
+	case c.Recommended != "" && !slices.Contains(options, c.Recommended):
 		return nil, fmt.Errorf("recommended must be the exact text of one option: %q is none of them", c.Recommended)
 	case c.Why != "" && c.Recommended == "":
 		return nil, fmt.Errorf("why explains recommended: say which option you recommend")
@@ -154,7 +167,17 @@ func parseCase(m map[string]any, q Question) (*Case, error) {
 	case pages > MaxCasePages:
 		return nil, fmt.Errorf("at most %d pages", MaxCasePages)
 	}
+	q.Options = options
 	return &c, nil
+}
+
+func hasRepeated(list []string) bool {
+	for i, s := range list {
+		if slices.Contains(list[:i], s) {
+			return true
+		}
+	}
+	return false
 }
 
 // caseParser reads loosely typed tool arguments and keeps the first error.
