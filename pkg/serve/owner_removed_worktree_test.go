@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/session"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 )
@@ -227,4 +228,35 @@ func patchRequest(url, body string) *http.Request {
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Moa-Request", "1")
 	return r
+}
+
+// A symlink counts as the directory it points to: an owner cannot start a
+// session in another project through a link inside its own, and can start one
+// in its own through a link from outside.
+func TestSessionsNewFollowsSymlinks(t *testing.T) {
+	mgr := newOwnerTestManager(t, context.Background())
+	repo, other := gitRepo(t, "a"), gitRepo(t, "b")
+	for _, dir := range []string{filepath.Join(repo, "sub"), filepath.Join(other, "sub")} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	intoOther := filepath.Join(repo, "link")
+	intoRepo := filepath.Join(t.TempDir(), "outside")
+	for link, target := range map[string]string{intoOther: filepath.Join(other, "sub"), intoRepo: filepath.Join(repo, "sub")} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	_, ownerSess := ownerWithSession(t, mgr, repo, "Winerim")
+	newIn := func(cwd string) core.Result {
+		return runSessionsTool(t, ownerSess, map[string]any{"action": "new", "cwd": cwd, "text": "hi", "task": "none"})
+	}
+
+	if res := newIn(intoOther); !res.IsError || !strings.Contains(toolText(res), "does not belong to this project") {
+		t.Errorf("new through a link into another project: %s", toolText(res))
+	}
+	if res := newIn(intoRepo); res.IsError {
+		t.Fatalf("new through a link into this project: %s", toolText(res))
+	}
 }

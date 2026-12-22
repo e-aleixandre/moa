@@ -34,8 +34,6 @@ func NewScope(repo *Repo, sessionID, cwd string) *Scope {
 	return &Scope{repo: repo, sessionID: sessionID, cwd: cwd}
 }
 
-// WithTZ records the IANA zone of the device that created the session ("" when
-// unknown). Set once at construction, before the scope is shared.
 // WithProjectKey sets the project recorded in the session, which wins over its
 // directory (core.SessionCodebaseKey).
 func (s *Scope) WithProjectKey(key string) *Scope {
@@ -43,6 +41,8 @@ func (s *Scope) WithProjectKey(key string) *Scope {
 	return s
 }
 
+// WithTZ records the IANA zone of the device that created the session ("" when
+// unknown). Set once at construction, before the scope is shared.
 func (s *Scope) WithTZ(tz string) *Scope {
 	s.tz = tz
 	return s

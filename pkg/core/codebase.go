@@ -67,7 +67,14 @@ func SessionCodebaseKey(recorded, dir string) string {
 	if dir == "" {
 		return ""
 	}
-	return CodebaseKey(dir)
+	// Symlinks are resolved first: from a subdirectory git answers relative
+	// to it, which joined onto a link would name the repository holding the
+	// link instead of the one it points into.
+	canonical, err := CanonicalizePath(dir)
+	if err != nil {
+		canonical = dir
+	}
+	return CodebaseKey(canonical)
 }
 
 // RepoCodebaseKey is CodebaseKey restricted to directories git recognizes as

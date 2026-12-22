@@ -430,3 +430,30 @@ func TestCodebaseKey_UnusedByProjectHash(t *testing.T) {
 		t.Fatal("ProjectHash must keep worktrees separate")
 	}
 }
+
+// A link into a subdirectory belongs to the repository it points into, not to
+// the one holding the link.
+func TestSessionCodebaseKey_FollowsSymlinks(t *testing.T) {
+	base := t.TempDir()
+	a, b := filepath.Join(base, "a"), filepath.Join(base, "b")
+	newTestRepo(t, a)
+	newTestRepo(t, b)
+	for _, dir := range []string{filepath.Join(a, "sub"), filepath.Join(b, "sub")} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	intoB := filepath.Join(a, "link")
+	intoA := filepath.Join(base, "outside")
+	for link, target := range map[string]string{intoB: filepath.Join(b, "sub"), intoA: filepath.Join(a, "sub")} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	if got, want := SessionCodebaseKey("", intoB), CodebaseKey(b); got != want {
+		t.Errorf("link in a pointing into b: key %s, want b's %s", got, want)
+	}
+	if got, want := SessionCodebaseKey("", intoA), CodebaseKey(a); got != want {
+		t.Errorf("outside link pointing into a: key %s, want a's %s", got, want)
+	}
+}
