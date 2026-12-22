@@ -39,20 +39,28 @@ export function targetLabel(target) {
   }
 }
 
-// behaviour: what an arrival does, in the list's second line.
-export function behaviour(hook) {
-  if (hook.target.kind === "inbox") return "Waits for you";
-  return hook.autorun ? "Starts on its own" : "Doesn't start on its own";
+// targetLine is the list's: a face already says "owner", a name alone does not
+// say folder or session.
+export function targetLine(target) {
+  const kind = { project: "Folder", session: "Session" }[target?.kind];
+  return kind ? `${kind} · ${targetLabel(target)}` : targetLabel(target);
 }
 
-export function lastEventLine(at, now = Date.now()) {
+// exception: what sets a hook apart in the list. Most start their destination
+// on their own, so only the one that doesn't says so.
+export function exception(hook) {
+  return hook.target.kind !== "inbox" && !hook.autorun ? "doesn't start on its own" : "";
+}
+
+// lastEvent is the age of the newest event moa keeps, "" when it has none.
+export function lastEvent(at, now = Date.now()) {
   const ms = Date.parse(at || "");
-  if (!Number.isFinite(ms)) return "No recent events";
+  if (!Number.isFinite(ms)) return "";
   const min = Math.floor((now - ms) / 60000);
-  if (min < 1) return "Last event just now";
-  if (min < 60) return `Last event ${min}m ago`;
-  if (min < 24 * 60) return `Last event ${Math.floor(min / 60)}h ago`;
-  return `Last event ${Math.floor(min / 1440)}d ago`;
+  if (min < 1) return "now";
+  if (min < 60) return `${min}m`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)}h`;
+  return `${Math.floor(min / 1440)}d`;
 }
 
 export function sortHooks(hooks = []) {
@@ -70,18 +78,29 @@ export function hooksValue(slice) {
   return slice.hooks.length ? String(slice.hooks.length) : "None";
 }
 
+// waitingReason: why an event waits, when its hook as it is now says it better
+// than the reason stored with the event. "" leaves the stored one. `brief` is
+// for the list, whose notice already says what is wrong with the hook.
+export function waitingReason(event, slice, brief = false) {
+  if (!slice?.loaded || !UNPLACED.has(event?.pending_reason)) return "";
+  const hook = slice.hooks.find((h) => h.name === event.source);
+  if (!hook) return "Choose where to send it.";
+  const problem = problemText(hook);
+  if (!problem) return "";
+  return brief ? "Choose where to send it." : `${problem}. Choose where to send it.`;
+}
+
 // The reasons an event waits because its hook had no destination for it. A
 // busy session or a full rate is not one: that destination is right.
 const UNPLACED = new Set(["inbox", "no_session", "many_sessions", "session_unavailable", "owner_unavailable"]);
 
 // followOffer decides whether a waiting event can also set where its hook
-// sends the next ones. A hook that is broken now is offered with the switch
-// on: nothing arrives through it, so there is no working choice to replace.
+// sends the next ones.
 export function followOffer(event, hooks = []) {
   const hook = hooks.find((h) => h.name === event?.source);
   if (!hook || hook.problem === "invalid") return null;
   if (!hook.problem && (hook.target.kind === "owner" || !UNPLACED.has(event.pending_reason))) return null;
-  return { hook, on: Boolean(hook.problem) };
+  return { hook };
 }
 
 // projectChoices: the folders moa already knows, for a project destination.

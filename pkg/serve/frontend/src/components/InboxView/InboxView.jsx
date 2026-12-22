@@ -14,7 +14,7 @@
 // screen with ☰ (variant="sheet") and a decision rises as a sheet over the list.
 import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ArrowRight, Webhook } from "lucide-preact";
+import { ArrowRight, TriangleAlert, Webhook } from "lucide-preact";
 import { registerOverlay } from "../../data/overlays.js";
 import { useSheetDismiss } from "../../hooks/useSheetDismiss.js";
 import { api } from "../../data/api.js";
@@ -23,7 +23,7 @@ import { defaultModelSpec } from "../CommandPalette/command-palette-model.js";
 import { eventCreateSpec, inboxGroups, loadEventDetail, pendingReasonLabel } from "../../data/events.js";
 import { ownerState } from "../../data/owners-model.js";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
-import { brokenHooks, followOffer } from "../EventHooks/event-hooks-model.js";
+import { brokenHooks, followOffer, problemText, waitingReason } from "../EventHooks/event-hooks-model.js";
 import { modelCodename } from "../../data/util/format.js";
 import "./InboxView.css";
 
@@ -136,26 +136,28 @@ function Group({ label, n, attn }) {
   return (
     <div class={`zi-group${attn ? " is-attn" : ""}`}>
       <span>{label}</span>
-      {attn ? <Pill n={n} /> : <span class="zi-group-n zi-data">{n}</span>}
+      {attn ? <Pill n={n} /> : n !== undefined && <span class="zi-group-n zi-data">{n}</span>}
     </div>
   );
 }
 
-function destinationReason(card) {
-  if (card.owner && card.event.pending_reason === "no_session") return "Choose where to send it";
+function destinationReason(card, hooks, brief) {
+  const now = waitingReason(card.event, hooks, brief);
+  if (now) return now;
+  if (card.owner && card.event.pending_reason === "no_session") return "Choose where to send it.";
   return pendingReasonLabel(card.event.pending_reason);
 }
 
-function InboxRow({ card, onOpen }) {
+function InboxRow({ card, hooks, onOpen }) {
   const { event } = card;
   const pending = card.pending;
   const state = event.state || "new";
   const routed = state === "routed";
   const unavailable = routed && !card.routedToAvailable;
   let sub = null;
-  if (pending) sub = <span class="zi-row-sub">{destinationReason(card)}</span>;
+  if (pending) sub = <span class="zi-row-sub">{destinationReason(card, hooks, true)}</span>;
   else if (state === "routing") sub = <span class="zi-row-sub is-live"><span class="zi-dot is-running" aria-hidden="true" />Delivering to {card.routedToTitle || "session"}…</span>;
-  else if (unavailable) sub = <span class="zi-row-sub is-broken"><ArrowRight size={14} aria-hidden="true" /> destination unavailable</span>;
+  else if (unavailable) sub = <span class="zi-row-sub is-broken"><ArrowRight size={14} aria-hidden="true" /> Its destination no longer exists</span>;
   else if (routed) sub = <span class="zi-row-sub is-dest"><ArrowRight size={14} aria-hidden="true" /> {card.routedToTitle}</span>;
   else sub = <span class="zi-row-sub">Ignored</span>;
   const label = pending
@@ -235,10 +237,10 @@ function BrokenHooks({ hooks, onHooks }) {
   const one = hooks.length === 1;
   return (
     <div class="zi-stale zi-broken" role="status">
-      <span class="zi-dot is-error" aria-hidden="true" />
+      <TriangleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
       <span class="zi-stale-t">
-        {one ? `${first.name} has nowhere to deliver` : `${hooks.length} hooks have nowhere to deliver`}
-        <span class="zi-stale-d">Choose where {one ? "its" : "their"} events go.</span>
+        {one ? first.name : `${hooks.length} hooks need a destination`}
+        <span class="zi-stale-d">{one ? problemText(first) : "Their events wait here until you choose one."}</span>
       </span>
       <button type="button" class="zi-btn" onClick={() => onHooks(one ? { page: first.problem === "invalid" ? "hook" : "target", name: first.name } : undefined)}>Fix</button>
     </div>
@@ -279,11 +281,11 @@ function EventList({ items, source, onSource, onOpen, stale, health, onRetry, ho
       )}
       <Group label="Waiting" n={waiting.length} attn />
       {waiting.length === 0 && <p class="zi-quiet">Nothing waiting.</p>}
-      {waiting.map((c) => <InboxRow card={c} onOpen={onOpen} key={c.event.id} />)}
+      {waiting.map((c) => <InboxRow card={c} hooks={hooks} onOpen={onOpen} key={c.event.id} />)}
       {settled.length > 0 && (
         <>
           <Group label="Settled" n={settled.length} />
-          {settled.map((c) => <InboxRow card={c} onOpen={onOpen} key={c.event.id} />)}
+          {settled.map((c) => <InboxRow card={c} hooks={hooks} onOpen={onOpen} key={c.event.id} />)}
         </>
       )}
     </div>
@@ -329,9 +331,9 @@ function EventContent({ event }) {
   );
 }
 
-const EVENT_STATUS = { new: "Pending", routing: "Delivering", routed: "Routed", dismissed: "Ignored", failed: "Failed" };
+const EVENT_STATUS = { new: "Waiting", routing: "Delivering", routed: "Delivered", dismissed: "Ignored", failed: "Failed" };
 
-function EventHead({ card, onOpenSession }) {
+function EventHead({ card, hooks, onOpenSession }) {
   const { event } = card;
   const sessionId = event.session_id || event.routed_to;
   const delivered = event.state === "routed";
@@ -350,14 +352,14 @@ function EventHead({ card, onOpenSession }) {
           : `Arrived ${card.age} ago`}
         {card.projectLabel && event.project && ` · ${card.projectLabel}`}
       </div>
-      {card.pending && destinationReason(card) && <span class="zi-ev-reason">{destinationReason(card)}</span>}
+      {card.pending && destinationReason(card, hooks) && <span class="zi-ev-reason">{destinationReason(card, hooks)}</span>}
       {event.state === "routing" && <span class="zi-ev-reason">Delivery is in progress.</span>}
       {event.state === "dismissed" && <span class="zi-ev-reason">This event was ignored. Nothing was sent.</span>}
       {delivered && (
         <div class="zi-delivery">
           <div>
             <div class="zi-ev-label">{card.routedToOwner ? "Owner" : "Session"}</div>
-            {card.routedToAvailable ? card.routedToTitle : "Destination unavailable"}
+            {card.routedToAvailable ? card.routedToTitle : "It no longer exists"}
           </div>
           {sessionId && card.routedToAvailable && (
             <button type="button" class="zi-btn" disabled={event.queued} onClick={() => onOpenSession(sessionId, event.message_id)}>
@@ -374,7 +376,9 @@ function EventHead({ card, onOpenSession }) {
 function Decide({ card, hooks, sameSource, models, defaultModel, override, onChange, onAct }) {
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(null);
-  const [follow, setFollow] = useState(null); // null: not touched, the offer decides
+  // The owner tapped while its hook could also send it the next events: the
+  // choice between this one and all of them opens under its row.
+  const [picked, setPicked] = useState(null);
   const act = async (...args) => {
     setBusy(true);
     setRetry(null);
@@ -395,9 +399,7 @@ function Decide({ card, hooks, sameSource, models, defaultModel, override, onCha
   const thinking = createEvent.create_thinking || "low";
   // Any owner with a conversation can take the event; the project's own leads.
   const owners = card.owners || (card.owner ? [card.owner] : []);
-  const offer = owners.length > 0 ? followOffer(event, hooks) : null;
-  const following = offer && (follow ?? offer.on) ? offer.hook : null;
-  const toOwner = (id) => (following ? act("owner", id, following) : act("owner", id));
+  const offer = owners.length > 0 ? followOffer(event, hooks?.hooks) : null;
   return (
     <fieldset class="zi-actions" disabled={busy}>
       {retry && (
@@ -406,31 +408,44 @@ function Decide({ card, hooks, sameSource, models, defaultModel, override, onCha
           <button type="button" class="zi-btn" onClick={() => act(...retry)}>Retry</button>
         </div>
       )}
-      <Group label="Send it to" n={card.sessions.length + (hasProject ? 1 : 0) + owners.length} />
-      {offer && (
-        <button type="button" class="zi-follow" role="switch" aria-checked={!!following} onClick={() => setFollow(!following)}>
-          <span class="zi-dest-main">
-            <span class="zi-follow-t">Send the next ones there too</span>
-            <span class="zi-follow-d">{following ? `New events from ${event.source} will go to the owner you choose.` : "Only this event moves."}</span>
-          </span>
-          <span class={`zl-sw${following ? " is-on" : ""}`} aria-hidden="true"><i /></span>
-        </button>
-      )}
+      {owners.length > 0 && (
+      <>
+      <Group label="Send it to an owner" />
       <div class="zi-dests">
-        {owners.map((o) => (
-          <button type="button" class="zi-dest is-owner" key={o.id} onClick={() => toOwner(o.id)}>
-            <OwnerAvatarFor owner={o} state={ownerState(o)} size={28} />
-            <span class="zi-dest-main">
-              <span class="zi-dest-l1">
-                <span class="zi-dest-t">{o.name}</span>
-              </span>
-              <span class="zi-dest-b zi-data">{o.id === card.owner?.id ? "Project owner" : "Owner"}</span>
-            </span>
-          </button>
-        ))}
+        {owners.map((o) => {
+          const open = !!offer && picked === o.id;
+          return (
+            <div class={`zi-dest-group${open ? " is-open" : ""}`} key={o.id}>
+              <button type="button" class="zi-dest is-owner" aria-expanded={offer ? open : undefined}
+                onClick={() => (offer ? setPicked(open ? null : o.id) : act("owner", o.id))}>
+                <OwnerAvatarFor owner={o} state={ownerState(o)} size={28} />
+                <span class="zi-dest-main">
+                  <span class="zi-dest-t">{o.name}</span>
+                  {o.id === card.owner?.id && <span class="zi-dest-b">Project owner</span>}
+                </span>
+              </button>
+              {open && (
+                <div class="zi-scope" role="group" aria-label={`Send to ${o.name}`}>
+                  <span class="zi-scope-q">Send future events from {event.source} to {o.name} too?</span>
+                  <span class="zi-scope-b">
+                    <button type="button" class="zi-btn" onClick={() => act("owner", o.id)}>Only this one</button>
+                    <button type="button" class="zi-btn is-main" onClick={() => act("owner", o.id, offer.hook)}>This and future ones</button>
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      </>
+      )}
+      {(card.sessions.length > 0 || hasProject || owners.length === 0) && (
+      <>
+      <Group label={owners.length ? "Or to a session" : "Send it to a session"} />
+      <div class="zi-dests">
         {card.sessions.map((s) => (
           <button type="button" class="zi-dest" key={s.id} onClick={() => act("send", s.id)}>
-            <span class={`zi-dot is-${s.state}`} aria-hidden="true" />
+            <span class="zi-dest-slot" aria-hidden="true"><span class={`zi-dot is-${s.state}`} /></span>
             <span class="zi-dest-main">
               <span class="zi-dest-l1">
                 <span class="zi-dest-t">{s.title}</span>
@@ -457,6 +472,8 @@ function Decide({ card, hooks, sameSource, models, defaultModel, override, onCha
           </div>
         )}
       </div>
+      </>
+      )}
       <div class="zi-foot">
         <button type="button" class="zi-btn is-quiet is-wide" onClick={() => act("ignore")}>Ignore</button>
         {sameSource > 1 && (
@@ -521,7 +538,7 @@ function DecideBody({ card, hooks, step, items, models, defaultModel, override, 
   const sameSource = items.filter((c) => c.pending && c.event.source === card.event.source).length;
   return (
     <div class="zi-decide">
-      <EventHead card={card} onOpenSession={onOpenSession} />
+      <EventHead card={card} hooks={hooks} onOpenSession={onOpenSession} />
       {card.pending && (
         <Decide
           card={card}
@@ -630,7 +647,7 @@ export function InboxView({
       <div class="zi-body is-sub" key={`${card.event.id}-${step}`}>
         <DecideBody
           card={card}
-          hooks={hooks?.hooks}
+          hooks={hooks}
           step={step}
           items={cards}
           models={models}
@@ -689,7 +706,7 @@ export function InboxView({
             <div class="zi-sheet-body" key={`${card.event.id}-${step}`}>
               <DecideBody
                 card={card}
-                hooks={hooks?.hooks}
+                hooks={hooks}
                 step={step}
                 items={cards}
                 models={models}

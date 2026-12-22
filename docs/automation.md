@@ -229,9 +229,9 @@ on ordinary browser authentication. `model` and `thinking` are optional
 overrides: a session created from an event otherwise uses the source's own
 `create.model` / `create.thinking`, falling back to Moa's defaults.
 
-When the hook of a waiting event has no destination for it, the event also offers
-**Send the next ones there too**: the owner you choose gets this event and
-becomes the hook's destination.
+When the hook of a waiting event has no destination for it, choosing an owner asks
+whether to send **Only this one** or **This and future ones**; the second also
+makes that owner the hook's destination.
 
 Routing by hand **always starts a turn**, whatever the source's `autorun` says:
 choosing a destination for an event is itself the instruction to act on it, and

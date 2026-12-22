@@ -6,7 +6,7 @@
 .minbox > .zl-set-layer .zi-inbox { flex: 1; min-height: 0; }
 
 /* On the desktop it takes the Events column: same bar, same measure. */
-.zl-set.eh.is-wide { background: transparent; --zl-set-gutter: max(24px, calc((100% - 680px) / 2)); }
+.zl-set.eh.is-wide { background: transparent; --zl-set-gutter: max(24px, calc((100% - 688px) / 2)); }
 .zl-set.eh.is-wide .zl-set-head.is-sub { padding: 0 24px 0 16px; }
 .zl-set.eh .zl-set-title { animation: none; }
 
@@ -23,9 +23,16 @@
   color: var(--zl-accent);
   font: inherit;
   font-weight: 550;
+  line-height: 24px;
   cursor: pointer;
 }
 .zl-set.is-phone .eh-add { min-height: 44px; font-size: 15px; }
+
+/* Labels, notes and cards share one left edge. */
+.zl-set.eh .zl-set-sec > .zl-set-k { margin-inline: 0; }
+.zl-set.eh :is(.zl-set-note-under, .zl-set-sum, .eh-name-bad) { margin-inline: 0; }
+.zl-set-card > .eh-target + .zl-set-row { border-top: 1px solid var(--zl-line); }
+.eh .zl-set-card > div.zl-set-row { cursor: default; }
 
 /* ── List ── */
 .eh-list { margin: 12px 0; }
@@ -53,9 +60,8 @@
 .eh-row-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .eh-row-n { font-size: 15px; font-weight: 550; letter-spacing: -0.01em; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .eh-row-d { color: var(--zl-t3); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
-.eh-row-d strong { color: var(--zl-t2); font-weight: 500; }
 .eh-row-d.is-bad { color: var(--zl-red); }
-.eh-row-w { color: var(--zl-t4); font-size: 12px; line-height: 16px; }
+.eh-row-w { flex: none; color: var(--zl-t4); font-size: 13px; font-variant-numeric: tabular-nums; }
 .eh-mark {
   flex: none;
   display: inline-flex;
@@ -63,7 +69,7 @@
   justify-content: center;
   border-radius: var(--zl-r-md);
   background: var(--zl-control);
-  box-shadow: var(--zl-rim);
+  box-shadow: inset 0 0 0 1px var(--zl-line-2);
   color: var(--zl-t2);
 }
 .eh-mark.is-broken { background: var(--red-dim); box-shadow: none; color: var(--zl-red); }
@@ -111,6 +117,7 @@
   color: var(--zl-t2);
   line-height: 1.45;
 }
+.eh-problem-main { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .eh-problem svg { flex: none; margin-top: 1px; color: var(--zl-red); }
 .eh-problem strong { display: block; color: var(--zl-t1); font-weight: 570; }
 .eh-choice { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 14px; }
@@ -131,6 +138,10 @@
 .eh-url.is-fresh { box-shadow: 0 0 0 1px var(--zl-accent-line); }
 .eh-url-t { margin: 0 0 10px; font-size: 15px; font-weight: 550; line-height: 1.4; }
 .eh-url-v { margin: 0 0 12px; color: var(--zl-t3); font-family: var(--mono); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+/* One line whatever the name: the host gives way, never the name. */
+.eh-url-v:not(.is-shown) { display: flex; white-space: nowrap; overflow: hidden; }
+.eh-url-host { flex: 0 1 auto; min-width: 6ch; overflow: hidden; text-overflow: ellipsis; }
+.eh-url-path { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .eh-url-v.is-shown { color: var(--zl-t1); user-select: all; -webkit-user-select: all; }
 .eh-url-h { margin: -6px 0 12px; color: var(--zl-t3); font-size: 13px; }
 .eh-url-b, .eh-ask-b { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -138,8 +149,15 @@
 .eh-ask strong { color: var(--zl-t1); font-weight: 570; }
 .eh-ask-b > .eh-btn { flex: 1; }
 .eh-ask.is-card { padding: 14px; }
-.eh-last { margin: 14px 4px 6px; color: var(--zl-t4); font-size: 13px; }
-.eh-delete { margin-left: -10px; }
+/* The way out, in a card of its own so it shares the page's edges. */
+.eh-delete { margin-top: 22px; }
+.eh-delete button { display: block; width: 100%; min-height: 48px; padding: 0 14px; border: 0; background: transparent; color: var(--zl-red); font: inherit; font-size: 15px; font-weight: 500; text-align: left; cursor: pointer; }
+.eh-ask.is-card { margin-top: 22px; }
+
+.eh-row-n.is-todo { color: var(--zl-accent); }
+/* On the desktop a button is as wide as what it says. */
+.eh.is-wide .eh-btn.is-wide { width: auto; min-width: 120px; min-height: 36px; }
+.eh.is-wide .eh-ask-b > .eh-btn { flex: none; min-width: 104px; }
 
 /* ── Forms ── */
 .eh-name { min-height: 44px; }
@@ -150,3 +168,6 @@
 .eh-path { display: flex; gap: 8px; margin: 0 0 14px; }
 .eh-path .field { flex: 1; min-height: 44px; }
 .eh-path .eh-btn { min-height: 44px; }
+/* The model page is Events' own step: here the page already has its margins. */
+.eh .zi-decide { padding: 0 0 16px; }
+.eh .zi-decide .zi-group { padding-inline: 0; }

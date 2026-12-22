@@ -72,14 +72,14 @@ export function toggleInbox() {
 // PENDING_REASON_COPY is why a row is still waiting. Tokens match
 // events.PendingReason on the server; unknown values are hidden, not shown raw.
 export const PENDING_REASON_COPY = {
-  inbox: 'this source always waits in Events',
-  no_session: 'no session open in this project',
-  many_sessions: 'several sessions are open',
-  session_unavailable: 'the target session is missing or unavailable',
-  owner_unavailable: 'the target owner is unavailable',
-  delivery_failed: 'delivery failed; choose a destination to retry',
-  session_busy: 'the session is busy and autorun is off',
-  rate_limited: 'this source is sending too many events',
+  inbox: 'Its hook keeps events here. Choose where to send it.',
+  no_session: 'No session is open in its folder.',
+  many_sessions: 'Several sessions are open. Choose one.',
+  session_unavailable: 'Its session could not take it. Choose another.',
+  owner_unavailable: 'Its hook could not find the owner. Choose one.',
+  delivery_failed: 'It could not be delivered. Send it again.',
+  session_busy: 'The chat was busy when it arrived. Send it when you want.',
+  rate_limited: 'Too many events arrived this hour. Send it when you want.',
 };
 
 export function pendingReasonLabel(reason) {
@@ -358,7 +358,7 @@ export async function routeEventToOwner(id, ownerId, follow = null) {
       closeInbox();
       openSession(target);
     }
-    if (follow) addToast({ title: 'The next ones will come here too', detail: follow.name, type: 'info' });
+    if (follow) addToast({ title: 'Future events will come here too', detail: follow.name, type: 'info' });
     return event;
   } catch (e) {
     routeFailureToast(e);

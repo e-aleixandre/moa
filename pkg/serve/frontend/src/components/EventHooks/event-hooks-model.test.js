@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { followOffer, hooksValue, lastEventLine, nameProblem, problemText, projectChoices, sortHooks } from "./event-hooks-model.js";
+import { followOffer, hooksValue, exception, lastEvent, nameProblem, problemText, projectChoices, sortHooks, waitingReason } from "./event-hooks-model.js";
 
 const hook = (over = {}) => ({ name: "orders", target: { kind: "owner", id: "own_1", name: "Bakery" }, ...over });
 
@@ -22,21 +22,27 @@ describe("what a hook says", () => {
 
   test("the last event is an age, and its absence is not a claim about ever", () => {
     const now = Date.parse("2026-01-02T12:00:00Z");
-    expect(lastEventLine("2026-01-02T09:00:00Z", now)).toBe("Last event 3h ago");
-    expect(lastEventLine(undefined, now)).toBe("No recent events");
+    expect(lastEvent("2026-01-02T09:00:00Z", now)).toBe("3h");
+    expect(lastEvent(undefined, now)).toBe("");
   });
+});
+
+test("the list only says what sets a hook apart", () => {
+  expect(exception(hook({ autorun: true }))).toBe("");
+  expect(exception(hook({ autorun: false }))).not.toBe("");
+  expect(exception(hook({ autorun: false, target: { kind: "inbox" } }))).toBe("");
 });
 
 describe("sending the next events there too", () => {
   const waiting = (reason) => ({ source: "orders", pending_reason: reason });
 
-  test("a broken hook offers it switched on", () => {
-    expect(followOffer(waiting("owner_unavailable"), [hook({ problem: "owner_missing" })])).toMatchObject({ on: true });
+  test("a broken hook offers it", () => {
+    expect(followOffer(waiting("owner_unavailable"), [hook({ problem: "owner_missing" })])).toMatchObject({ hook: { name: "orders" } });
   });
 
-  test("a hook that waits by choice offers it switched off", () => {
-    expect(followOffer(waiting("inbox"), [hook({ target: { kind: "inbox" } })])).toMatchObject({ on: false });
-    expect(followOffer(waiting("many_sessions"), [hook({ target: { kind: "project" } })])).toMatchObject({ on: false });
+  test("a hook that waits by choice offers it", () => {
+    expect(followOffer(waiting("inbox"), [hook({ target: { kind: "inbox" } })])).not.toBeNull();
+    expect(followOffer(waiting("many_sessions"), [hook({ target: { kind: "project" } })])).not.toBeNull();
   });
 
   test("it is not offered when the destination is right or there is no hook", () => {
@@ -57,4 +63,16 @@ test("a name that can't be part of a URL says how to write it", () => {
 
 test("known folders come once, by name", () => {
   expect(projectChoices([{ root: "/w/zeta" }, {}], [{ cwd: "/x/alpha" }, { cwd: "/w/zeta" }])).toEqual(["/x/alpha", "/w/zeta"]);
+});
+
+test("a waiting event tells what its hook needs now, in the hook's own words", () => {
+  const event = { source: "orders", pending_reason: "owner_unavailable" };
+  const slice = (...hooks) => ({ loaded: true, hooks });
+  expect(waitingReason(event, slice(hook({ problem: "owner_missing", target: { kind: "owner", name: "Old Shop" } })))).toBe("There is no owner called Old Shop. Choose where to send it.");
+  expect(waitingReason(event, slice(hook({ problem: "owner_missing" })), true)).toBe("Choose where to send it.");
+  // Its hook is gone, or was fixed since; a busy chat is not the hook's fault.
+  expect(waitingReason(event, slice())).toBe("Choose where to send it.");
+  expect(waitingReason(event, slice(hook()))).toBe("");
+  expect(waitingReason({ ...event, pending_reason: "session_busy" }, slice())).toBe("");
+  expect(waitingReason(event, { loaded: false, hooks: [] })).toBe("");
 });

@@ -86,7 +86,7 @@ const last = (method) => requests.filter((r) => r.method === method).at(-1);
 
 // ── Empty, then add ──
 await show();
-expect(root.textContent).toContain("Get told when something happens");
+expect(root.textContent).toContain("Let other services send events to moa");
 await click("Add a hook");
 await type("Name", "orders");
 expect(root.textContent).not.toContain("When an event arrives"); // nothing to say before a destination
@@ -109,10 +109,10 @@ expect(JSON.stringify(store.get().eventHooks)).not.toContain("s3cr3t");
 await click("Bakery");
 await click("Folder");
 await click("bakery");
-expect(root.textContent).toContain("If none is open");
+expect(root.textContent).toContain("If no session is open");
 expect(root.textContent).toContain("Limit per hour");
 expect(root.textContent).not.toContain("Skip permissions");
-await click("Start one");
+await click("Open a new one");
 expect(last("PATCH").data).toMatchObject({ when_none: "create" });
 expect(root.textContent).toContain("Skip permissions");
 const rate = await type("Limit per hour", "0");
@@ -125,10 +125,12 @@ await settle();
 expect(server.hooks[0].rate).toBe(25);
 
 // ── A new URL asks first ──
+await click("Back");
+await click("orders");
 let posts = requests.length;
 await click("Replace URL…");
 expect(requests.length).toBe(posts);
-expect(root.textContent).toContain("stops working now");
+expect(root.textContent).toContain("Replace this URL?");
 await click("Replace URL");
 expect(root.textContent).toContain("The old URL no longer works");
 // A browser that refuses the clipboard gets the URL to copy by hand.
@@ -171,7 +173,7 @@ expect(server.hooks).toHaveLength(1);
 expect(root.textContent).toContain("The events you already have are kept");
 await click("Delete");
 expect(server.hooks).toHaveLength(0);
-expect(root.textContent).toContain("Get told when something happens");
+expect(root.textContent).toContain("Let other services send events to moa");
 
 closeEventHooks();
 act(() => render(null, root));

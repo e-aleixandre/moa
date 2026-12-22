@@ -85,32 +85,33 @@
   color: var(--zl-t2);
   font: inherit;
   font-weight: 500;
+  line-height: 24px; /* the title's, so both sit on one line */
   cursor: pointer;
 }
 .zi-hooks:hover { background: var(--zl-hi); color: var(--zl-t1); }
 .zi-inbox.is-phone .zi-hooks { height: 44px; font-size: 15px; }
-.zi-stale.zi-broken { margin-bottom: 12px; padding: 10px 10px 10px 14px; }
+.zi-stale.zi-broken { gap: 12px; margin: 0 12px 20px; padding: 10px 10px 10px 14px; }
+.zi-broken > svg { flex: none; color: var(--zl-red); }
+.zi-broken .zi-stale-d { color: var(--zl-red); font-size: 13px; }
 
-/* Choosing an owner for an event can also set where the next ones go. */
-.zi-follow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  margin: 0 0 10px;
-  padding: 10px 14px;
-  border: 0;
-  border-radius: var(--zl-r-md);
-  background: var(--zl-raised);
-  box-shadow: var(--zl-rim);
-  color: var(--zl-t1);
-  font: inherit;
-  letter-spacing: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.zi-follow-t { font-weight: 500; line-height: 20px; }
-.zi-follow-d { color: var(--zl-t3); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+/* The event, its content and its destinations share one pair of edges. */
+.zi-actions .zi-dests { margin-inline: 12px; }
+.zi-actions .zi-group { padding-bottom: 10px; }
+.zi-sheet .zi-head.is-sheet .zi-title { padding-left: 16px; }
+.zi-sheet .zi-head.is-sheet .zi-back + .zi-title { padding-left: 0; }
+/* Under the owner just tapped: this event, or its hook's next ones too. */
+.zi-dest-group + .zi-dest-group, .zi-dest-group + .zi-dest, .zi-dest-group + .zi-dest-pair { box-shadow: inset 0 1px 0 var(--zl-line); }
+.zi-dest-group.is-open { background: var(--zl-hi); }
+.zi-dest-group.is-open > .zi-dest:hover { background: transparent; }
+.zi-scope { display: flex; flex-direction: column; gap: 12px; padding: 4px 12px 14px 50px; animation: zi-fade var(--motion-fast) var(--motion-ease); }
+.zi-scope-q { color: var(--zl-t2); line-height: 20px; overflow-wrap: anywhere; }
+.zi-scope-b { display: flex; flex-wrap: wrap; gap: 8px; }
+.zi-inbox.is-phone .zi-scope { padding-left: 12px; }
+.zi-inbox.is-phone .zi-scope-b > .zi-btn { flex: 1 1 auto; }
+.zi-inbox.is-phone .zi-stale.zi-broken { margin-inline: 8px; }
+.zi-scope .zi-btn:not(.is-main) { box-shadow: inset 0 0 0 1px var(--zl-line-2); }
+.zi-btn.is-main { background: var(--zl-accent); box-shadow: none; color: var(--zl-accent-ink); font-weight: 600; }
+.zi-btn.is-main:hover { background: color-mix(in srgb, var(--zl-accent) 88%, white); }
 
 .zi-pill {
   flex: none;
@@ -390,8 +391,10 @@
 .zi-dest-b.is-running { color: var(--zl-t3); }
 .zi-dest-b.is-permission { color: var(--zl-yellow); }
 .zi-dest > svg { flex: none; width: 16px; height: 16px; color: var(--zl-t3); }
-.zi-dest.is-new { padding-left: 10px; }
-.zi-dest.is-new > svg { margin: 0 -3px 0 -1px; }
+/* Every destination starts its text at the same place: face, dot or plus. */
+.zi-dest-slot { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; }
+.zi-dest:not(.is-pick, .is-change) { padding-left: 10px; }
+.zi-dest.is-new > svg { margin: 0 6px; }
 .zi-dest.is-owner { padding-left: 10px; }
 .zi-dest-pair { display: flex; align-items: stretch; }
 .zi-dest-pair .zi-dest.is-new { flex: 1; min-width: 0; }

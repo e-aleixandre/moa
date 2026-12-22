@@ -288,8 +288,8 @@ test("bulk dismissal uses the server source endpoint and settles local pending r
 });
 
 test("pending reason tokens map to a short muted phrase, unknowns stay hidden", () => {
-  expect(pendingReasonLabel("many_sessions")).toBe("several sessions are open");
-  expect(pendingReasonLabel("inbox")).toBe("this source always waits in Events");
+  expect(pendingReasonLabel("many_sessions")).toBe("Several sessions are open. Choose one.");
+  expect(pendingReasonLabel("inbox")).toBe("Its hook keeps events here. Choose where to send it.");
   expect(pendingReasonLabel("nope")).toBe("");
 });
 

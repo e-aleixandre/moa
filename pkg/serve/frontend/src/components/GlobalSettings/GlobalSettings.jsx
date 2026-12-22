@@ -37,7 +37,7 @@ import {
 } from "./settings-rows.js";
 import { savedSecretsBridge, listSaved } from "../../data/saved-secrets.js";
 import { savedLine, savedValue, sortSaved, withoutAlias } from "./saved-secrets-model.js";
-import { hooksValue } from "../EventHooks/event-hooks-model.js";
+import { brokenHooks, hooksValue } from "../EventHooks/event-hooks-model.js";
 import { hooksSlice, loadEventHooks, openEventHooks } from "../../data/event-hooks.js";
 import { useStore } from "../../hooks/useStore.js";
 import { OwnerCallsSettings } from "./OwnerCallsSettings.jsx";
@@ -1891,8 +1891,9 @@ export function GlobalSettings({
           <div class="zl-set-card">
             <Row
               label="Hooks"
-              hint="Let other services send events to your owners."
+              hint="Let other services send events to moa."
               value={hooksValue(eventHooks)}
+              attention={brokenHooks(eventHooks.hooks).length}
               onOpen={() => openEventHooks()}
               pageLabel="Hooks in Events"
             />

@@ -19,7 +19,7 @@ import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
 import { Row, Section, Switch } from "../GlobalSettings/GlobalSettings.jsx";
 import { ModelStep, modelNameOf, useEventCreateModels } from "../InboxView/InboxView.jsx";
 import {
-  baseName, behaviour, lastEventLine, nameProblem, problemEffect, problemText, projectChoices, sortHooks, targetLabel,
+  baseName, exception, lastEvent, nameProblem, problemEffect, problemText, projectChoices, sortHooks, targetLabel, targetLine,
 } from "./event-hooks-model.js";
 import "./EventHooks.css";
 
@@ -35,7 +35,7 @@ const NEW_HOOK = {
   name: "", target: null, autorun: false, when_none: "inbox", when_many: "inbox", create: {}, rate: 10,
 };
 
-const TITLES = { list: "Hooks", new: "Add a hook", target: "Send events to", model: "New session uses", address: "Public address" };
+const TITLES = { list: "Hooks", new: "Add a hook", target: "Choose a destination", model: "New session uses", address: "Public address" };
 
 function BackIcon() {
   return (
@@ -64,6 +64,7 @@ function TargetMark({ target, broken, owners, size = 32 }) {
 
 function HookRow({ hook, owners, onOpen, onFix }) {
   const problem = problemText(hook);
+  const age = lastEvent(hook.last_event_at);
   return (
     <div class={`eh-row${problem ? " is-broken" : ""}`}>
       <button type="button" class="eh-row-open" onClick={onOpen}>
@@ -72,12 +73,12 @@ function HookRow({ hook, owners, onOpen, onFix }) {
           <span class="eh-row-n">{hook.name}</span>
           {problem
             ? <span class="eh-row-d is-bad">{problem}</span>
-            : <span class="eh-row-d"><strong>{targetLabel(hook.target)}</strong> · {behaviour(hook)}</span>}
-          <span class="eh-row-w">{lastEventLine(hook.last_event_at)}</span>
+            : <span class="eh-row-d">{targetLine(hook.target)}{exception(hook) && ` · ${exception(hook)}`}</span>}
         </span>
+        {!problem && age && <span class="eh-row-w" aria-label={`Last event ${age}`}>{age}</span>}
         {!problem && <span class="zl-set-caret" aria-hidden="true">›</span>}
       </button>
-      {problem && <button type="button" class="eh-btn is-primary" aria-label={`Fix ${hook.name}`} onClick={onFix}>Fix</button>}
+      {problem && <button type="button" class="eh-btn" aria-label={`Fix ${hook.name}`} onClick={onFix}>Fix</button>}
     </div>
   );
 }
@@ -97,8 +98,8 @@ function ListPage({ slice, owners, push }) {
   if (!slice.hooks.length) {
     return (
       <div class="eh-empty">
-        <p class="eh-empty-t">Get told when something happens</p>
-        <p class="eh-empty-d">Add a hook, choose which owner gets its events, and paste its URL in the service that sends them: your mail, Sentry, CI…</p>
+        <p class="eh-empty-t">Let other services send events to moa</p>
+        <p class="eh-empty-d">Add a hook, choose which owner gets its events, and paste its URL in your mail, Sentry, CI or any other service.</p>
         <button type="button" class="eh-btn is-primary" onClick={() => push({ page: "new" })}>Add a hook</button>
       </div>
     );
@@ -181,8 +182,8 @@ function TextRow({ label, hint, value, narrow, onCommit, ...field }) {
 }
 
 const AUTORUN_HINT = {
-  owner: ["The owner starts working when an event arrives.", "The event is added to the owner's chat. If the owner is busy, it waits in Events."],
-  other: ["The session starts working when an event arrives.", "The event is added to the chat. If the session is busy, it waits in Events."],
+  owner: ["The owner starts working as soon as an event arrives.", "The owner won't start. It reads new events the next time you write; if it's busy, they wait in Events."],
+  other: ["The session starts working as soon as an event arrives.", "The session won't start. It reads new events the next time you write; if it's busy, they wait in Events."],
 };
 
 // Behaviour shows only what the destination uses: an event kept in Events
@@ -205,10 +206,10 @@ function Behaviour({ hook, onChange, onModel }) {
         </div>
       </Section>
       {kind === "project" && (
-        <Section label="Which session gets it">
+        <Section label="Which session gets the event">
           <div class="zl-set-card">
-            <Choice label="If none is open" value={hook.when_none} options={[["inbox", "Keep in Events"], ["create", "Start one"]]} onChange={(v) => onChange({ when_none: v })} />
-            <Choice label="If several are open" value={hook.when_many} options={[["inbox", "Keep in Events"], ["latest", "The latest"]]} onChange={(v) => onChange({ when_many: v })} />
+            <Choice label="If no session is open" value={hook.when_none} options={[["inbox", "Keep in Events"], ["create", "Open a new one"]]} onChange={(v) => onChange({ when_none: v })} />
+            <Choice label="If several are open" value={hook.when_many} options={[["inbox", "Keep in Events"], ["latest", "The most recent"]]} onChange={(v) => onChange({ when_many: v })} />
           </div>
         </Section>
       )}
@@ -216,7 +217,7 @@ function Behaviour({ hook, onChange, onModel }) {
         <Section label="New sessions">
           <div class="zl-set-card">
             <Row label="Model" value={[model, create.thinking].filter(Boolean).join(" · ") || "Default"} onOpen={onModel} />
-            <Row label="Skip permissions" hint="It runs every tool without asking you.">
+            <Row label="Skip permissions" hint="New sessions run every tool without asking you.">
               <Switch on={!!create.yolo} label="Skip permissions" onChange={(yolo) => onChange({ create: { ...create, yolo } })} />
             </Row>
             <TextRow label="Name" hint="{title} is the event's title." value={create.title || ""} placeholder="{title}" onCommit={(title) => onChange({ create: { ...create, title } })} />
@@ -249,14 +250,14 @@ function Behaviour({ hook, onChange, onModel }) {
   );
 }
 
-function TargetRow({ target, broken, owners, onOpen }) {
+function TargetRow({ target, owners, onOpen }) {
   const kind = { owner: "Owner", project: target?.path && projectLabel(target.path), session: "Session", inbox: "You decide each one" }[target?.kind];
   return (
     <button type="button" class="eh-target" onClick={onOpen}>
-      {target && <TargetMark target={target} broken={broken} owners={owners} size={36} />}
+      {target && <TargetMark target={target} owners={owners} />}
       <span class="eh-row-txt">
-        <span class="eh-row-n">{!target || broken ? "Choose a destination" : targetLabel(target)}</span>
-        {target && !broken && <span class="eh-row-d">{kind}</span>}
+        <span class={`eh-row-n${target ? "" : " is-todo"}`}>{!target ? "Choose a destination" : targetLabel(target)}</span>
+        {target && <span class="eh-row-d">{kind}</span>}
       </span>
       <span class="zl-set-caret" aria-hidden="true">›</span>
     </button>
@@ -319,12 +320,12 @@ function UrlCard({ hook, fresh, onFresh, push }) {
           </p>
         )}
         <p class={`eh-url-v zl-data${byHand ? " is-shown" : ""}`}>
-          {byHand || <>{address}/hooks/{hook.name}/<span aria-label="hidden secret">••••••••</span></>}
+          {byHand || <><span class="eh-url-host">{address.replace(/^https?:\/\//, "")}</span><span class="eh-url-path">/hooks/{hook.name}/</span><span aria-label="hidden secret">••••</span></>}
         </p>
         {byHand && <p class="eh-url-h">Select the URL and copy it.</p>}
         {asking ? (
           <div class="eh-ask" role="group" aria-label="Confirm the new URL">
-            <p>The current URL stops working now. {hook.name} gets no events until you paste the new one in the service.</p>
+            <p><strong>Replace this URL?</strong> The current one will stop working. Paste the new one in the service to keep getting events.</p>
             <span class="eh-ask-b">
               <button type="button" class="eh-btn" onClick={() => setAsking(false)}>Cancel</button>
               <button type="button" class="eh-btn is-danger" disabled={busy} onClick={renew}>Replace URL</button>
@@ -335,7 +336,7 @@ function UrlCard({ hook, fresh, onFresh, push }) {
             <button type="button" class={`eh-btn${fresh ? " is-primary" : ""}`} disabled={busy} onClick={copy}>
               <Copy size={15} strokeWidth={1.8} aria-hidden="true" />{copied ? "Copied" : "Copy URL"}
             </button>
-            <button type="button" class="eh-btn is-quiet" onClick={() => setAsking(true)}>Replace URL…</button>
+            {!fresh && <button type="button" class="eh-btn is-quiet" onClick={() => setAsking(true)}>Replace URL…</button>}
           </span>
         )}
       </div>
@@ -360,7 +361,13 @@ function DeleteHook({ hook, onGone }) {
       setBusy(false);
     }
   };
-  if (!asking) return <button type="button" class="eh-btn is-danger is-quiet eh-delete" onClick={() => setAsking(true)}>Delete hook</button>;
+  if (!asking) {
+    return (
+      <div class="zl-set-card eh-delete">
+        <button type="button" onClick={() => setAsking(true)}>Delete hook</button>
+      </div>
+    );
+  }
   const goes = hook.problem || hook.target.kind === "inbox" ? "Events" : targetLabel(hook.target);
   return (
     <div class="zl-set-card eh-ask is-card" role="group" aria-label={`Delete ${hook.name}`}>
@@ -375,6 +382,11 @@ function DeleteHook({ hook, onGone }) {
 
 function HookPage({ hook, owners, push, fresh, onFresh, onGone }) {
   const problem = problemText(hook);
+  const lost = !!problem && hook.problem !== "invalid";
+  // A closed session is still the destination; any other lost one is nothing
+  // to show or to set up until another is chosen.
+  const usable = !lost || hook.problem === "session_closed";
+  const age = lastEvent(hook.last_event_at);
   const save = (patch) => saveEventHook(hook, patch);
   const quietly = (patch) => save(patch).catch(() => {});
   return (
@@ -383,17 +395,20 @@ function HookPage({ hook, owners, push, fresh, onFresh, onGone }) {
       {problem && (
         <div class="eh-problem" role="alert">
           <TriangleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
-          <span><strong>{problem}.</strong> {problemEffect(hook)}</span>
+          <div class="eh-problem-main">
+            <span><strong>{problem}.</strong> {problemEffect(hook)}</span>
+            {lost && <button type="button" class="eh-btn is-primary" onClick={() => push({ page: "target", name: hook.name })}>Choose a destination</button>}
+          </div>
         </div>
       )}
-      <Section label="Send events to">
+      {usable && <Section label="Send events to">
         <div class="zl-set-card">
-          <TargetRow target={hook.target} broken={!!problem && hook.problem !== "invalid"} owners={owners} onOpen={() => push({ page: "target", name: hook.name })} />
+          <TargetRow target={hook.target} owners={owners} onOpen={() => push({ page: "target", name: hook.name })} />
+          {!fresh && <Row label="Last event" value={age ? (age === "now" ? "Just now" : `${age} ago`) : "None recently"} />}
         </div>
-      </Section>
-      <Behaviour hook={hook} onChange={(patch) => ("create" in patch || "rate" in patch ? save(patch) : quietly(patch))} onModel={() => push({ page: "model", name: hook.name })} />
+      </Section>}
+      {usable && <Behaviour hook={hook} onChange={(patch) => ("create" in patch || "rate" in patch ? save(patch) : quietly(patch))} onModel={() => push({ page: "model", name: hook.name })} />}
       {!fresh && <UrlCard hook={hook} onFresh={onFresh} push={push} />}
-      <p class="eh-last">{lastEventLine(hook.last_event_at)}</p>
       <DeleteHook hook={hook} onGone={onGone} />
     </>
   );
@@ -481,7 +496,7 @@ function TargetPage({ target, broken, owners, onPick }) {
     try { await onPick(next); } catch { setBusy(false); }
   };
   const is = (k, field, value) => !broken && target?.kind === k && target[field] === value;
-  const mark = (t) => <TargetMark target={t} owners={owners} size={28} />;
+  const mark = (t) => <TargetMark target={t} owners={owners} />;
   const reachable = owners.filter((o) => o.session_id);
   return (
     <>
@@ -494,7 +509,7 @@ function TargetPage({ target, broken, owners, onPick }) {
         reachable.length ? (
           <div role="radiogroup" aria-label="Owner">
             {reachable.map((o) => (
-              <Pick key={o.id} on={is("owner", "id", o.id)} disabled={busy} mark={mark({ kind: "owner", id: o.id })} label={o.name} desc={baseName(o.root)}
+              <Pick key={o.id} on={is("owner", "id", o.id)} disabled={busy} mark={mark({ kind: "owner", id: o.id })} label={o.name} desc={baseName(o.root).toLowerCase() === o.name.toLowerCase() ? "" : baseName(o.root)}
                 onPick={() => pick({ kind: "owner", id: o.id, name: o.name })} />
             ))}
           </div>
@@ -549,8 +564,9 @@ function AddressPage({ onDone }) {
   };
   return (
     <form onSubmit={submit} aria-label="Public address">
-      <p class="zl-set-sum">Write the address where the internet reaches this server's /hooks, for example a Tailscale Funnel. Leave it empty to use the one you are on now. URLs you already pasted don't change.</p>
+      <Section label="Address" note="Write the address other services use to reach this server. Leave it empty to use the address you have open now. URLs you already pasted don't change.">
       <Field class="eh-name" size="lg" value={text} placeholder={location.origin} aria-label="Public address" inputMode="url" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellcheck={false} onInput={(e) => setText(e.currentTarget.value)} />
+      </Section>
       <button type="submit" class="eh-btn is-primary is-wide" disabled={busy || text.trim() === saved}>Save</button>
     </form>
   );
