@@ -14,7 +14,7 @@ function autosize(el) {
 
 // GrowingField — the one text field of a case: 16px, one line until it needs
 // more, with the composer's mic beside it where the server can transcribe.
-export function GrowingField({ value, onChange, placeholder, label, disabled, fieldRef, onFocus, onKeyDown, onVoiceError, children }) {
+export function GrowingField({ value, onChange, placeholder, label, disabled, maxLength, fieldRef, onFocus, onKeyDown, onVoiceError, children }) {
   const own = useRef(null);
   const latest = useRef(value);
   latest.current = value;
@@ -35,6 +35,7 @@ export function GrowingField({ value, onChange, placeholder, label, disabled, fi
         placeholder={placeholder}
         aria-label={label || placeholder}
         disabled={disabled}
+        maxLength={maxLength}
         value={value}
         onFocus={onFocus}
         onKeyDown={onKeyDown}

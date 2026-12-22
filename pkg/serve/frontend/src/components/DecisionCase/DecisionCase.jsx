@@ -166,7 +166,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
   const closeView = useCallback(() => setView(null), []);
   // The conversation goes on whichever version is on screen.
   const live = data || c;
-  const thread = <CaseThread messages={live.thread} pending={live.threadWaiting} blocked={live.blocked} project={c.project} closed={gone || changed} owner={c.owner} draft={ask} onDraft={setAsk} onAsk={(text, clientId) => onAsk(text, c.id, clientId)} fieldRef={askRef} docked={phone} />;
+  const thread = <CaseThread messages={live.thread} pending={live.threadWaiting} blocked={live.blocked} full={live.threadFull} omitted={live.threadOmitted} project={c.project} closed={gone || changed} owner={c.owner} draft={ask} onDraft={setAsk} onAsk={(text, clientId) => onAsk(text, c.id, clientId)} fieldRef={askRef} docked={phone} />;
   const lastReply = live.thread[live.thread.length - 1];
 
   return (

@@ -287,3 +287,55 @@ func TestCompat10OldBinaryKeepsQuestions(t *testing.T) {
 		t.Fatalf("thread after coming back: %+v, %v", thread, err)
 	}
 }
+
+// The thread has an end for each side, a repeated send still succeeds past it,
+// and the agent can answer the last thing the user was let ask.
+func TestQuestionThreadLimit(t *testing.T) {
+	r := newRepo(t)
+	q := openQuestion(t, r, "s1", "tc")
+	for i := range MaxQuestionUserMessages {
+		if err := r.AskAboutQuestion(bg, "s1", q.ID, fmt.Sprint("c", i), "why?", renderAsk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.AskAboutQuestion(bg, "s1", q.ID, "more", "why?", renderAsk); !errors.Is(err, ErrQuestionThreadFull) {
+		t.Fatalf("one more = %v", err)
+	}
+	if err := r.AskAboutQuestion(bg, "s1", q.ID, "c0", "why?", renderAsk); err != nil {
+		t.Fatalf("a retry = %v", err)
+	}
+	if n := len(messageNotices(t, r)); n != MaxQuestionUserMessages {
+		t.Fatalf("%d notices", n)
+	}
+	for i := range MaxQuestionAgentMessages {
+		if err := r.ReplyAboutQuestion(bg, "s1", q.ID, fmt.Sprint("a", i), "because"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.ReplyAboutQuestion(bg, "s1", q.ID, "a-more", "because"); !errors.Is(err, ErrQuestionThreadFull) {
+		t.Fatalf("one more reply = %v", err)
+	}
+}
+
+// A withdrawal reason is the model's text: one written like a replacement does
+// not make the question point at another.
+func TestWithdrawReasonCannotNameAReplacement(t *testing.T) {
+	r := newRepo(t)
+	a := openQuestion(t, r, "s1", "tc1")
+	if _, _, err := r.CloseQuestion(bg, "s1", a.ID, QuestionWithdrawn, "replaced:q_other"); err != nil {
+		t.Fatal(err)
+	}
+	b := openQuestion(t, r, "s1", "tc2")
+	c := openQuestion(t, r, "s2", "tc3")
+	if _, _, err := r.CloseQuestion(bg, "s2", c.ID, QuestionWithdrawn, "replaced:"+b.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{a.ID, c.ID} {
+		if got, err := r.LatestVersion(bg, id); err != nil || got.ID != id || got.ReplacedBy() != "" {
+			t.Fatalf("latest of %s = %+v, %v", id, got, err)
+		}
+	}
+	if earlier, err := r.EarlierVersions(bg); err != nil || len(earlier) != 0 {
+		t.Fatalf("earlier versions = %v, %v", earlier, err)
+	}
+}

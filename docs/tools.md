@@ -124,20 +124,29 @@ rules as `read`: up to 12 images (PNG, JPEG, WebP or GIF, 8 MB each) and 4
 pages (2 MB each), 32 MB in all. Changing or deleting the file later changes
 nothing. If one cannot be read, nothing is posted.
 
+Options must differ from each other, and a `case` that is not an object is an
+error rather than a question without it.
+
 An open question never changes. To correct it, post again with `replaces` set
 to its ID: the old one closes and can no longer be answered, and what was said
-about it moves to the new one.
+about it moves to the new one. If the user said not to call about it, or missed
+the call, the new version does not call either.
 
 Before deciding, the user can ask about the question from
 [For you](./serve.md#decisions). It arrives as a `<question_message>` event
 with the `question_id`; `action: "reply"` with `question_id` and `text` answers
-beside the question. Neither message answers it or authorizes anything.
+beside the question. Neither message answers it or authorizes anything. A
+question takes up to 20 messages from the user and 40 replies of 4 KiB. If it
+closes unanswered, a message still queued is withdrawn; one the model is
+already reading is not.
 
 The result is a durable `question_id`, not an answer. The later
 `<question_answer>` event includes the original question, both timestamps and
 the responder. The agent gets a bounded current inventory on each request;
-`action: "list"` reads the full open questions and what was said about them, and `action: "withdraw"` with
-`question_id` and `reason` retires an obsolete one without granting approval.
+`action: "list"` reads the open questions in full, with their case and the
+latest of what was said about them (cut past 24 and 12 KiB), and
+`action: "withdraw"` with `question_id` and `reason` retires an obsolete one
+without granting approval.
 Open questions survive Stop, compaction, Start fresh and restarts; rewind
 invalidates questions whose origin left the active branch. **Dismiss** closes
 without answering or calling the model; Stop alone leaves the question open.

@@ -16,8 +16,38 @@ import (
 	"github.com/e-aleixandre/moa/pkg/tasks"
 )
 
-// maxThreadMessageBytes bounds one message of a question's thread.
-const maxThreadMessageBytes = 8 << 10
+// Bounds of a question's thread: one message of the user's and one of the
+// agent's, and how much of the thread is shown (For you) or read back (list).
+// The newest messages win; the rest stay in the conversation.
+const (
+	maxThreadMessageBytes = 8 << 10
+	maxThreadReplyBytes   = 4 << 10
+	maxThreadShownBytes   = 32 << 10
+	maxThreadListedBytes  = 12 << 10
+)
+
+// threadTail is the newest part of a thread that fits in max bytes, at least
+// its last message, and how many earlier ones it leaves out.
+func threadTail(thread []tasks.QuestionMessage, max int) (tail []tasks.QuestionMessage, omitted int) {
+	size := 0
+	for i := len(thread) - 1; i >= 0; i-- {
+		if size += len(thread[i].Body); size > max && i < len(thread)-1 {
+			return thread[i+1:], i + 1
+		}
+	}
+	return thread, 0
+}
+
+// threadFull reports whether the user can ask nothing more about a question.
+func threadFull(thread []tasks.QuestionMessage) bool {
+	n := 0
+	for _, msg := range thread {
+		if msg.Role == tasks.QuestionRoleUser {
+			n++
+		}
+	}
+	return n >= tasks.MaxQuestionUserMessages
+}
 
 // Ask takes what the user asks about an open question to the session that
 // posted it. The question stays open: only an answer closes it. It passes the
@@ -117,8 +147,8 @@ func (q *questionService) reply(ctx context.Context, sess *ManagedSession, param
 	switch {
 	case id == "" || text == "":
 		return core.ErrorResult("reply needs question_id and text")
-	case len(text) > maxThreadMessageBytes:
-		return core.ErrorResult(fmt.Sprintf("reply is too long, max %d bytes: the user reads it on a phone", maxThreadMessageBytes))
+	case len(text) > maxThreadReplyBytes:
+		return core.ErrorResult(fmt.Sprintf("reply is too long, max %d bytes: the user reads it on a phone", maxThreadReplyBytes))
 	}
 	callID := core.ToolCallIDFromContext(ctx)
 	if callID == "" {
@@ -131,6 +161,8 @@ func (q *questionService) reply(ctx context.Context, sess *ManagedSession, param
 		return core.TextResult(fmt.Sprintf("Replied on question %s. It is still open: your reply answers nothing and authorizes nothing.", id))
 	case errors.Is(err, tasks.ErrQuestionNotFound):
 		return core.ErrorResult(fmt.Sprintf("This session has no question %s.", id))
+	case errors.Is(err, tasks.ErrQuestionThreadFull):
+		return core.ErrorResult(fmt.Sprintf("The conversation about question %s is full, so the reply was not posted. Leave the decision to the user.", id))
 	case errors.As(err, &conflict):
 		if latest, lerr := q.repo.LatestVersion(ctx, id); lerr == nil && latest.ID != id && latest.State == tasks.QuestionOpen {
 			return core.ErrorResult(fmt.Sprintf("You replaced question %s with %s: reply on that one.", id, latest.ID))
@@ -153,7 +185,8 @@ type ForYouMessage struct {
 // to the session or the session is working; false with a message of the user
 // last means nobody is on it (Stop, or a turn that ended without replying).
 func (m *Manager) questionThreadView(sessionID string, thread []tasks.QuestionMessage) (out []ForYouMessage, waiting bool) {
-	for _, msg := range thread {
+	shown, _ := threadTail(thread, maxThreadShownBytes)
+	for _, msg := range shown {
 		out = append(out, ForYouMessage{ID: msg.ID, Role: msg.Role, Text: msg.Body, At: time.UnixMilli(msg.CreatedAt)})
 	}
 	if len(thread) == 0 {

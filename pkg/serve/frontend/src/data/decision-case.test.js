@@ -40,6 +40,11 @@ test("the material is drawn from the server's copies, and a comparison knows its
   expect(c.options[1].consequence).toBe("480");
 });
 
+test("a repeated option is recommended once", () => {
+  const c = caseFromRow(row("a", "Norte", true, {}, { questions: [{ question: "?", options: ["Yes", "Yes", "No"], case: { recommended: "Yes" } }] }));
+  expect(c.options.map((o) => o.recommended)).toEqual([true, false, false]);
+});
+
 test("a new version is found by the id of the one it replaced, and always reads as changed", () => {
   const old = caseFromRow(row("a", "Norte", true));
   const next = caseFromRow(row("b", "Norte", true, {}, { replaces: ["z", "a"], questions: [{ ...row("a", "Norte", true).item.questions[0] }] }));

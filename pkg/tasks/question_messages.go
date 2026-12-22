@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 )
 
@@ -30,6 +31,16 @@ const (
 	QuestionRoleUser  = "user"
 	QuestionRoleAgent = "agent"
 )
+
+// Limits of a thread: a decision that needs more is no longer one question.
+// The agent's is larger, so it can always answer what the user was let ask.
+const (
+	MaxQuestionUserMessages  = 20
+	MaxQuestionAgentMessages = 40
+)
+
+// ErrQuestionThreadFull refuses one message more.
+var ErrQuestionThreadFull = errors.New("the conversation about this question is full")
 
 // QuestionMessage is one message of a question's thread. NoticeState and
 // NoticeMethod are the delivery of a user's message, "" for an agent's.
@@ -71,7 +82,8 @@ func queryQuestionMessages(ctx context.Context, q querier, where string, args ..
 // queues it for the session that asked, waking it. clientID identifies the
 // send: repeating it is a no-op that succeeds, even once the question closed.
 // render makes the notice's title and text. Any other message to a question
-// that is no longer open is a *ErrQuestionConflict.
+// that is no longer open is a *ErrQuestionConflict, and one past the limit
+// ErrQuestionThreadFull.
 func (r *Repo) AskAboutQuestion(ctx context.Context, sessionID, questionID, clientID, body string, render func(q Question, body string) (title, text string)) error {
 	return r.addQuestionMessage(ctx, sessionID, questionID, QuestionRoleUser, clientID, body, render)
 }
@@ -101,6 +113,17 @@ func (r *Repo) addQuestionMessage(ctx context.Context, sessionID, questionID, ro
 			return false, ErrQuestionNotFound
 		case qs[0].State != QuestionOpen:
 			return false, &ErrQuestionConflict{State: qs[0].State}
+		}
+		limit := MaxQuestionUserMessages
+		if role == QuestionRoleAgent {
+			limit = MaxQuestionAgentMessages
+		}
+		var said int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM question_messages WHERE question_id = ? AND role = ?`, questionID, role).Scan(&said); err != nil {
+			return false, err
+		}
+		if said >= limit {
+			return false, ErrQuestionThreadFull
 		}
 		noticeID := ""
 		if role == QuestionRoleUser {

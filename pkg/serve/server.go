@@ -925,7 +925,7 @@ func writeQuestionResult(w http.ResponseWriter, err error) {
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, tasks.ErrQuestionNotFound):
 		http.Error(w, "not found", http.StatusNotFound)
-	case errors.As(err, &conflict):
+	case errors.As(err, &conflict), errors.Is(err, tasks.ErrQuestionThreadFull):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, askuser.ErrRequiresTap), errors.Is(err, tasks.ErrAnswerCount):
 		http.Error(w, err.Error(), http.StatusBadRequest)

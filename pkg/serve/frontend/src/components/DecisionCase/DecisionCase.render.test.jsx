@@ -70,6 +70,14 @@ test("the thread promises a reply only while one can come", async () => {
   expect(root.textContent).toContain("Norte stopped without answering here");
 });
 
+test("a full conversation takes no more questions and says what to do", async () => {
+  draw({ data: { ...data, thread: [{ id: 1, role: "agent", text: "Hecho" }], threadFull: true, threadOmitted: 3 } }); await flush();
+  expect(root.textContent).toContain("Choose an option, or write your own");
+  expect(root.textContent).toContain("Earlier messages are in the conversation that asked");
+  expect(root.byClass("dc-send").length).toBe(0);
+  expect(options().length).toBe(2);
+});
+
 test("a closed question says how it ended, drops the amber and the choice, and only leads out", async () => {
   let how = null;
   draw({ data: null, initial: data, onOutcome: (id) => Promise.resolve({ id, state: "withdrawn", reason: "Mapbox bajó el precio." }), onDone: (x) => { how = x; } }); await flush(150);

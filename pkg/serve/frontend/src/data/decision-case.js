@@ -57,8 +57,9 @@ export function caseFromRow(row) {
     onlyYou: !!item.requires_tap,
     question: q.question || "",
     summary: q.context || "",
-    options: list(q.options).map((label, i) => {
-      const recommended = !!brief.recommended && label === brief.recommended;
+    options: list(q.options).map((label, i, all) => {
+      // By place, not only by text: a repeated option is still one recommendation.
+      const recommended = !!brief.recommended && i === all.indexOf(brief.recommended);
       return { label, consequence: consequences[i] || "", recommended, why: recommended ? brief.why || "" : "" };
     }),
     ifNoAnswer: brief.if_no_answer || "",
@@ -66,6 +67,8 @@ export function caseFromRow(row) {
     attachments: list(brief.material).map(attachment).filter(Boolean),
     thread: list(item.thread),
     threadWaiting: !!item.thread_waiting,
+    threadFull: !!item.thread_full,
+    threadOmitted: item.thread_omitted || 0,
     // The session cannot reply until the user settles something else.
     blocked: !!row.blocked,
     call: item.call_state ? item : null,

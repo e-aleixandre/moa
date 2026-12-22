@@ -6,13 +6,17 @@ import { keepUnits } from "../../data/decision-case.js";
 
 const newMessageId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 
+// Always within the 8 KiB the server takes, whatever the script.
+const MAX_QUESTION = 2700;
+
 // CaseThread — the case's own conversation: what the user asked before
 // deciding and what the agent answered. Asking never answers the question.
 // `onAsk(text, clientId)` resolves once the server has it; the reply arrives
 // later with the case itself, so the thread only draws `messages` and what is
 // on its way. `pending`: a reply to the last message can still come;
-// `blocked`: not before the user settles something else the session waits for.
-export function CaseThread({ messages, pending = false, blocked = false, project = "", closed = false, owner, draft, onDraft, onAsk, fieldRef, docked = false }) {
+// `blocked`: not before the user settles something else the session waits for;
+// `full`: nothing more can be asked; `omitted`: earlier messages not listed.
+export function CaseThread({ messages, pending = false, blocked = false, full = false, omitted = 0, project = "", closed = false, owner, draft, onDraft, onAsk, fieldRef, docked = false }) {
   const [sending, setSending] = useState(null);
   const [failed, setFailed] = useState("");
   const end = useRef(null);
@@ -53,6 +57,7 @@ export function CaseThread({ messages, pending = false, blocked = false, project
         {count === 0 && !sending && (
           <p class="dc-thread-empty">Ask anything you need to decide. The question stays open meanwhile.</p>
         )}
+        {omitted > 0 && <p class="dc-thread-empty">Earlier messages are in the conversation that asked.</p>}
         {messages.map((m) => (
           m.role === "user"
             ? <div key={m.id} class="dc-msg is-you"><p>{keepUnits(m.text)}</p></div>
@@ -73,13 +78,14 @@ export function CaseThread({ messages, pending = false, blocked = false, project
           </div>
         )}
         {unanswered && !pending && !closed && (
-          <p class="dc-thread-empty" role="status">{project || "The session"} stopped without answering here. Ask again, or decide without it.</p>
+          <p class="dc-thread-empty" role="status">{project || "The session"} stopped without answering here. {full ? "Decide without it." : "Ask again, or decide without it."}</p>
         )}
         <div ref={end} />
       </div>
       <div class="dc-composer-wrap">
-        {failed && <p class="dc-error" role="alert">{failed}</p>}
-        <div class="dc-composer" onClick={(e) => { if (!e.target.closest("button")) field.current?.focus(); }}>
+        {failed && !full && <p class="dc-error" role="alert">{failed}</p>}
+        {full && <p class="dc-thread-full" role="status">You've asked all this case can hold. Choose an option, or write your own under “Something else”.</p>}
+        {!full && <div class="dc-composer" onClick={(e) => { if (!e.target.closest("button")) field.current?.focus(); }}>
           <GrowingField
             fieldRef={field}
             value={draft}
@@ -87,13 +93,14 @@ export function CaseThread({ messages, pending = false, blocked = false, project
             onKeyDown={onKeyDown}
             placeholder="Write a question…"
             label="Ask about this case"
+            maxLength={MAX_QUESTION}
             onVoiceError={setFailed}
           >
             <button type="button" class="dc-send" aria-label="Send question" disabled={!draft.trim() || !!sending || closed} onClick={send}>
               <ArrowUp size={18} aria-hidden="true" />
             </button>
           </GrowingField>
-        </div>
+        </div>}
       </div>
     </div>
   );

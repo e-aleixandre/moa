@@ -58,6 +58,10 @@ type ForYouItem struct {
 	Replaces      []string        `json:"replaces,omitempty"`
 	Thread        []ForYouMessage `json:"thread,omitempty"`
 	ThreadWaiting bool            `json:"thread_waiting,omitempty"`
+	// ThreadFull: nothing more can be asked about it. ThreadOmitted is how
+	// many earlier messages Thread leaves out.
+	ThreadFull    bool `json:"thread_full,omitempty"`
+	ThreadOmitted int  `json:"thread_omitted,omitempty"`
 }
 
 // openQuestionIDsBySession maps each session to its open asynchronous
@@ -102,6 +106,8 @@ func (m *Manager) ForYou(ctx context.Context) []ForYouItem {
 					RequiresTap: q.RequiresTap, Questions: q.Questions, Replaces: earlier[q.ID],
 				}
 				item.Thread, item.ThreadWaiting = m.questionThreadView(q.SessionID, threads[q.ID])
+				item.ThreadFull = threadFull(threads[q.ID])
+				_, item.ThreadOmitted = threadTail(threads[q.ID], maxThreadShownBytes)
 				at, state := questionCallView(q)
 				if !at.IsZero() {
 					item.CallAt = &at

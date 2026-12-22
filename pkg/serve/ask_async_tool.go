@@ -271,14 +271,18 @@ func (q *questionService) list(ctx context.Context, sess *ManagedSession) core.R
 		fmt.Fprintf(&b, "\n- %s (asked %s%s)", question.ID, asked, tap)
 		texts := make([]any, len(question.Questions))
 		for i, item := range question.Questions {
-			fmt.Fprintf(&b, "\n  Q: %s", oneLineTitle(item.Text))
 			texts[i] = item.Text
 		}
 		thread, err := q.repo.QuestionThread(ctx, question.ID)
 		if err != nil {
 			return core.ErrorResult("could not read what was said about a question: " + err.Error())
 		}
-		for _, msg := range thread {
+		b.WriteString(cutText(questionDetail(question), maxListedQuestionBytes))
+		tail, omitted := threadTail(thread, maxThreadListedBytes)
+		if omitted > 0 {
+			fmt.Fprintf(&b, "\n  (%d earlier messages about it are in this conversation)", omitted)
+		}
+		for _, msg := range tail {
 			who := "You replied"
 			if msg.Role == tasks.QuestionRoleUser {
 				who = "The user asked"
@@ -290,6 +294,39 @@ func (q *questionService) list(ctx context.Context, sess *ManagedSession) core.R
 	res := core.TextResult(b.String())
 	res.Custom = map[string]any{"questions": items}
 	return res
+}
+
+// maxListedQuestionBytes bounds what list says of one invocation's questions.
+const maxListedQuestionBytes = 24 << 10
+
+// questionDetail is a question as list gives it back: all the user sees, so
+// the agent can talk about it after its own call was compacted away.
+func questionDetail(question tasks.Question) string {
+	var b strings.Builder
+	for _, item := range question.Questions {
+		fmt.Fprintf(&b, "\n  Q: %s", oneLineTitle(item.Text))
+		if item.Context != "" {
+			fmt.Fprintf(&b, "\n  Context: %s", oneLineTitle(item.Context))
+		}
+		for _, option := range item.Options {
+			fmt.Fprintf(&b, "\n  Option: %s", oneLineTitle(option))
+		}
+		if item.Case != nil {
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(false)
+			b.WriteString("\n  Case: ")
+			_ = enc.Encode(item.Case) // a strings.Builder does not fail
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// cutText is s, or as much of it as fits in max bytes and a note.
+func cutText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "") + " …(cut: too long to list)"
 }
 
 func (q *questionService) withdraw(ctx context.Context, sess *ManagedSession, params map[string]any) core.Result {

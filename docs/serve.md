@@ -1134,7 +1134,8 @@ asked.
 
 **Ask** opens a conversation about that decision. Your message goes to the
 session that asked and its reply appears there, so you can leave and come
-back. Asking never answers the question or authorizes anything, including
+back. A question takes up to 20 messages; after that, choose an option or
+write your own. Asking never answers the question or authorizes anything, including
 questions only you can answer. If the session stops without replying, the case
 says so.
 
