@@ -6,7 +6,9 @@ import { keepUnits } from "../../data/decision-case.js";
 
 const newMessageId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 
-// Always within the 8 KiB the server takes, whatever the script.
+// What the server takes. Typing stops at a length that always fits, whatever
+// the script; dictation can go past it.
+const MAX_QUESTION_BYTES = 8192;
 const MAX_QUESTION = 2700;
 
 // CaseThread — the case's own conversation: what the user asked before
@@ -38,6 +40,10 @@ export function CaseThread({ messages, pending = false, blocked = false, full = 
   const send = () => {
     const text = draft.trim();
     if (!text || sending || closed) return;
+    if (new TextEncoder().encode(text).length > MAX_QUESTION_BYTES) {
+      setFailed("This question is too long to send. Shorten it and send it again.");
+      return;
+    }
     if (attempt.current?.text !== text) attempt.current = { text, id: newMessageId() };
     setFailed("");
     setSending(text);

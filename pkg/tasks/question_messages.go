@@ -33,11 +33,18 @@ const (
 )
 
 // Limits of a thread: a decision that needs more is no longer one question.
-// The agent's is larger, so it can always answer what the user was let ask.
+// The agent's is larger, so it can answer what the user was let ask; if it
+// spends them all, the user cannot ask what nobody could answer.
 const (
 	MaxQuestionUserMessages  = 20
 	MaxQuestionAgentMessages = 40
 )
+
+// QuestionThreadFull reports whether the user can ask nothing more, given how
+// many messages each side has written.
+func QuestionThreadFull(user, agent int) bool {
+	return user >= MaxQuestionUserMessages || agent >= MaxQuestionAgentMessages
+}
 
 // ErrQuestionThreadFull refuses one message more.
 var ErrQuestionThreadFull = errors.New("the conversation about this question is full")
@@ -114,15 +121,12 @@ func (r *Repo) addQuestionMessage(ctx context.Context, sessionID, questionID, ro
 		case qs[0].State != QuestionOpen:
 			return false, &ErrQuestionConflict{State: qs[0].State}
 		}
-		limit := MaxQuestionUserMessages
-		if role == QuestionRoleAgent {
-			limit = MaxQuestionAgentMessages
-		}
-		var said int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM question_messages WHERE question_id = ? AND role = ?`, questionID, role).Scan(&said); err != nil {
+		var user, agent int
+		if err := tx.QueryRowContext(ctx, `SELECT count(CASE WHEN role = 'user' THEN 1 END), count(CASE WHEN role = 'agent' THEN 1 END)
+			FROM question_messages WHERE question_id = ?`, questionID).Scan(&user, &agent); err != nil {
 			return false, err
 		}
-		if said >= limit {
+		if (role == QuestionRoleUser && QuestionThreadFull(user, agent)) || (role == QuestionRoleAgent && agent >= MaxQuestionAgentMessages) {
 			return false, ErrQuestionThreadFull
 		}
 		noticeID := ""

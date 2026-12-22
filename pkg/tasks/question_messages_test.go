@@ -339,3 +339,20 @@ func TestWithdrawReasonCannotNameAReplacement(t *testing.T) {
 		t.Fatalf("earlier versions = %v, %v", earlier, err)
 	}
 }
+
+// Once the agent has no replies left, the user is not let ask into the void.
+func TestQuestionThreadEndsWithTheAgentsReplies(t *testing.T) {
+	r := newRepo(t)
+	q := openQuestion(t, r, "s1", "tc")
+	for i := range MaxQuestionAgentMessages {
+		if err := r.AskAboutQuestion(bg, "s1", q.ID, "first", "why?", renderAsk); err != nil {
+			t.Fatalf("with %d replies: %v", i, err)
+		}
+		if err := r.ReplyAboutQuestion(bg, "s1", q.ID, fmt.Sprint("a", i), "because"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.AskAboutQuestion(bg, "s1", q.ID, "second", "and?", renderAsk); !errors.Is(err, ErrQuestionThreadFull) {
+		t.Fatalf("asking with no replies left = %v", err)
+	}
+}

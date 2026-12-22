@@ -40,13 +40,13 @@ func threadTail(thread []tasks.QuestionMessage, max int) (tail []tasks.QuestionM
 
 // threadFull reports whether the user can ask nothing more about a question.
 func threadFull(thread []tasks.QuestionMessage) bool {
-	n := 0
+	user := 0
 	for _, msg := range thread {
 		if msg.Role == tasks.QuestionRoleUser {
-			n++
+			user++
 		}
 	}
-	return n >= tasks.MaxQuestionUserMessages
+	return tasks.QuestionThreadFull(user, len(thread)-user)
 }
 
 // Ask takes what the user asks about an open question to the session that

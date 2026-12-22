@@ -124,8 +124,9 @@ rules as `read`: up to 12 images (PNG, JPEG, WebP or GIF, 8 MB each) and 4
 pages (2 MB each), 32 MB in all. Changing or deleting the file later changes
 nothing. If one cannot be read, nothing is posted.
 
-Options must differ from each other, and a `case` that is not an object is an
-error rather than a question without it.
+Options must differ from each other. A `case` that is not an object, a field
+it does not have or a fact without `text` is an error that names the valid
+fields, never a question without them.
 
 An open question never changes. To correct it, post again with `replaces` set
 to its ID: the old one closes and can no longer be answered, and what was said
@@ -137,7 +138,8 @@ Before deciding, the user can ask about the question from
 [For you](./serve.md#decisions). It arrives as a `<question_message>` event
 with the `question_id`; `action: "reply"` with `question_id` and `text` answers
 beside the question. Neither message answers it or authorizes anything. A
-question takes up to 20 messages from the user and 40 replies of 4 KiB. If it
+question takes up to 20 messages from the user and 40 replies of 4 KiB; with
+either spent, the user can only decide. If it
 closes unanswered, a message still queued is withdrawn; one the model is
 already reading is not.
 

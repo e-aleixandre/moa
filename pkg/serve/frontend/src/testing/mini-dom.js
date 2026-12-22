@@ -74,6 +74,9 @@ class Node {
     walk(this);
     return out;
   }
+  // Nothing is laid out here.
+  focus() {}
+  scrollIntoView() {}
   byClass(name) { return this.all((n) => n.className.split(/\s+/).includes(name)); }
 }
 

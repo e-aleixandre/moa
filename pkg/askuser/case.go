@@ -116,16 +116,19 @@ func ParseCases(params map[string]any) ([]Question, error) {
 // recommended by their text, so they lose the space around it and must differ.
 func parseCase(m map[string]any, q *Question) (*Case, error) {
 	p := caseParser{}
+	p.fields("case", m, "facts", "consequences", "recommended", "why", "if_no_answer", "material")
 	c := Case{
 		Recommended: p.text(m, "recommended", MaxOptionBytes),
 		Why:         p.text(m, "why", MaxCaseText),
 		IfNoAnswer:  p.text(m, "if_no_answer", MaxCaseText),
 	}
 	for _, f := range p.objects(m, "facts", MaxCaseFacts) {
+		p.fields("a fact", f, "text", "source")
 		fact := Fact{Text: p.text(f, "text", MaxCaseText), Source: p.text(f, "source", MaxCaseLabel)}
-		if fact.Text != "" {
-			c.Facts = append(c.Facts, fact)
+		if fact.Text == "" {
+			p.fail("each fact needs text: what you checked")
 		}
+		c.Facts = append(c.Facts, fact)
 	}
 	c.Consequences = p.strings(m, "consequences", MaxOptions, MaxCaseText)
 	for _, item := range p.objects(m, "material", MaxCaseMaterial) {
@@ -189,6 +192,21 @@ func (p *caseParser) fail(format string, args ...any) {
 	}
 }
 
+// fields refuses a name it does not know: dropped in silence, the user would
+// decide without what it said and the agent would not find out.
+func (p *caseParser) fields(what string, m map[string]any, known ...string) {
+	var unknown []string
+	for key := range m {
+		if !slices.Contains(known, key) {
+			unknown = append(unknown, key)
+		}
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		p.fail("%s has no field %q: its fields are %s", what, unknown[0], strings.Join(known, ", "))
+	}
+}
+
 func (p *caseParser) clean(key string, v any, limit int) string {
 	if v == nil {
 		return ""
@@ -248,6 +266,7 @@ func (p *caseParser) strings(m map[string]any, key string, limit, bytes int) []s
 }
 
 func (p *caseParser) material(m map[string]any) Material {
+	p.fields("a material", m, "kind", "title", "note", "images", "path", "columns", "rows")
 	out := Material{Kind: p.text(m, "kind", MaxCaseLabel), Title: p.text(m, "title", MaxCaseLabel), Note: p.text(m, "note", MaxCaseText)}
 	if out.Title == "" {
 		p.fail("each material needs a title that says what it is")
@@ -255,6 +274,7 @@ func (p *caseParser) material(m map[string]any) Material {
 	switch out.Kind {
 	case MaterialImages:
 		for _, i := range p.objects(m, "images", MaxCaseImages) {
+			p.fields("an image", i, "path", "name", "caption")
 			img := Image{Path: p.text(i, "path", 4096), Name: p.text(i, "name", MaxCaseLabel), Caption: p.text(i, "caption", MaxCaseText)}
 			if img.Path == "" {
 				p.fail("each image needs a path")
@@ -274,6 +294,7 @@ func (p *caseParser) material(m map[string]any) Material {
 			p.fail("comparison %q needs 2 or %d columns", out.Title, MaxCaseColumns)
 		}
 		for _, r := range p.objects(m, "rows", MaxCaseRows) {
+			p.fields("a row", r, "label", "values", "better")
 			row := Row{Label: p.text(r, "label", MaxCaseLabel), Values: p.strings(r, "values", MaxCaseColumns, MaxCaseLabel), Better: p.text(r, "better", MaxCaseLabel)}
 			if row.Label == "" || len(row.Values) != len(out.Columns) {
 				p.fail("each row of %q needs a label and one value per column", out.Title)

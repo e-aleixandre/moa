@@ -13,6 +13,8 @@ const data = {
   options: [{ label: "Migrar", consequence: "", recommended: true, why: "" }, { label: "Negociar", consequence: "", recommended: false, why: "" }],
 };
 const flush = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+// Effects run after paint, later the busier the machine.
+const until = async (done) => { for (let i = 0; i < 300 && !done(); i++) await flush(10); };
 let restore; let root; let sent;
 const draw = (props = {}) => render(h(DecisionCase, {
   data, onAnswer: (t, id) => { sent.push([id, t]); return Promise.resolve(); }, onDismiss: () => Promise.resolve(), onAsk: () => Promise.resolve(), onDone() {}, ...props,
@@ -70,6 +72,22 @@ test("the thread promises a reply only while one can come", async () => {
   expect(root.textContent).toContain("Norte stopped without answering here");
 });
 
+test("a question too long to send says so and keeps its text", async () => {
+  const asked = [];
+  draw({ onAsk: (t) => { asked.push(t); return Promise.resolve(); } }); await flush();
+  const field = root.byClass("dc-thread")[0].byClass("dc-field")[0];
+  const type = async (text) => { field.value = text; field.dispatch("input"); await flush(); root.byClass("dc-send")[0].dispatch("click"); await flush(5); };
+  const long = "ñ".repeat(4097);
+  await type(long);
+  expect(asked).toEqual([]);
+  expect(root.textContent).toContain("too long to send. Shorten it");
+  expect(root.textContent).not.toContain("Try again");
+  expect(field.value).toBe(long);
+  await type("ñ".repeat(4096));
+  expect(asked.length).toBe(1);
+  expect(root.textContent).not.toContain("too long to send");
+});
+
 test("a full conversation takes no more questions and says what to do", async () => {
   draw({ data: { ...data, thread: [{ id: 1, role: "agent", text: "Hecho" }], threadFull: true, threadOmitted: 3 } }); await flush();
   expect(root.textContent).toContain("Choose an option, or write your own");
@@ -80,7 +98,8 @@ test("a full conversation takes no more questions and says what to do", async ()
 
 test("a closed question says how it ended, drops the amber and the choice, and only leads out", async () => {
   let how = null;
-  draw({ data: null, initial: data, onOutcome: (id) => Promise.resolve({ id, state: "withdrawn", reason: "Mapbox bajó el precio." }), onDone: (x) => { how = x; } }); await flush(150);
+  draw({ data: null, initial: data, onOutcome: (id) => Promise.resolve({ id, state: "withdrawn", reason: "Mapbox bajó el precio." }), onDone: (x) => { how = x; } });
+  await until(() => root.textContent.includes("withdrew"));
   expect(root.textContent.replace(/\u00a0/g, " ")).toContain("Norte withdrew this question: Mapbox bajó el precio.");
   expect(root.byClass("dc-stopped").length).toBe(0);
   root.byClass("is-primary")[0].dispatch("click");
