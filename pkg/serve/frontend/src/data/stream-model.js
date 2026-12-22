@@ -676,6 +676,20 @@ export function projectStream(session) {
         closeDelegation();
         continue;
       }
+      // What the user asked about an open question, from For you: their words,
+      // under the question they are about.
+      if (msg.custom?.source === 'event' && msg.custom.kind === 'question_message') {
+        blocks.push({
+          kind: 'event',
+          id: blockID('asked', msg, i),
+          source: 'asked',
+          title: `You asked: ${String(msg.custom.message || '').replace(/\s+/g, ' ').trim()}`,
+          body: `${msg.custom.question || ''}\n→ ${msg.custom.message || ''}`,
+          time: msg.timestamp,
+          autorun: msg.custom.autorun !== false,
+        });
+        continue;
+      }
       if (msg.custom?.source === 'event') {
         // A scheduled task's run arrives as its assignment notice. The server
         // wrote its title in the schedule's own zone ("Scheduled task · … ·
@@ -1451,6 +1465,10 @@ function toLedgerRow(msg) {
     if (hasQuestions && acked && status !== 'err') {
       row.askUser.posted = true;
       row.echo = 'asked';
+      row.out = '';
+    }
+    if (args?.action === 'reply' && msg.status === 'done') {
+      row.echo = 'replied';
       row.out = '';
     }
   }

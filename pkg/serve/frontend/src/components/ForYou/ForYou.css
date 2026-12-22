@@ -15,27 +15,28 @@
   list-style: none; margin: 0; padding: 0; border-radius: var(--zl-r-lg);
   background: var(--zl-sheet); box-shadow: var(--zl-rim); overflow: clip;
 }
-.fy-phone .fy-list { margin-inline: 14px; background: var(--zl-raised); }
+.fy-phone .fy-list { margin-inline: 16px; background: var(--zl-raised); }
 .fy-row + .fy-row { border-top: 1px solid var(--zl-line); }
 .fy-row.is-open { background: var(--zl-hi); }
 .fy-row-head {
-  display: flex; align-items: flex-start; gap: 10px; width: 100%;
+  display: flex; align-items: flex-start; gap: 12px; width: 100%;
   min-height: 56px; padding: 16px; border: 0; background: none;
   color: inherit; font-family: inherit; text-align: left; cursor: pointer;
 }
-.fy-phone .fy-row-head { padding: 15px 10px 15px 12px; gap: 8px; }
+.fy-phone .fy-row-head { padding: 14px 10px 14px 14px; gap: 12px; }
 @media (hover: hover) { .fy-row:not(.is-open) .fy-row-head:hover { background: var(--zl-hi); } }
 .fy-row-head:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }
 
 .fy-ico {
-  flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; margin-top: 1px;
+  flex: none; display: inline-grid; place-items: center; width: 28px; height: 22px;
   color: var(--zl-t3);
 }
-.fy-row.is-blocking .fy-ico,
-.fy-ico.is-secret { color: var(--zl-yellow); }
+.fy-row.is-blocking .fy-ico { color: var(--zl-yellow); }
+/* A face is taller than the title's line: it hangs from it. */
+.fy-row[data-item]:not(.fy-req) .fy-ico { height: 28px; margin: 6px 0 0; }
 
 .fy-main { min-width: 0; }
-.fy-row-head .fy-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.fy-row-head .fy-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .fy-title { color: var(--zl-t1); font-size: 15px; font-weight: 570; line-height: 1.38; overflow-wrap: anywhere; letter-spacing: -0.012em; }
 .fy-phone .fy-title { font-size: 16px; }
 .fy-row:not(.is-open) .fy-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -43,20 +44,15 @@
 .fy-who { color: var(--zl-t2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .fy-sep { color: var(--zl-t4); }
 .fy-block { color: var(--zl-yellow); }
-.fy-keeps { color: var(--zl-t3); }
 
-.fy-chip {
-  flex: none; align-self: center; display: inline-flex; align-items: center; gap: 4px;
-  white-space: nowrap;
-  color: var(--zl-yellow); font-size: var(--zl-fs-meta);
-}
 .fy-chev { flex: none; align-self: center; color: var(--zl-t4); transition: transform var(--motion-fast) var(--motion-ease); }
 .fy-row.is-open .fy-chev { transform: rotate(90deg); }
 
-.fy-body { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 16px 46px; }
+.fy-body { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 16px 56px; animation: dc-reveal var(--motion-fast) var(--motion-ease); }
 .fy-phone .fy-body { padding: 0 12px 16px; }
 .fy-body .ask-user-prompt { max-width: 560px; }
 
+.fy-cmd + .fy-actions { margin-top: 12px; }
 .fy-cmd {
   margin: 0; padding: 10px 12px; border-radius: var(--zl-r-sm);
   background: var(--zl-sheet); box-shadow: var(--zl-rim);
@@ -134,15 +130,14 @@
 
 .fy-door-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--zl-unseen); }
 
-/* The phone has no room for the chip: the tap requirement reads in the meta. */
-.fy-tap { display: inline-flex; align-items: center; gap: 4px; color: var(--zl-yellow); white-space: nowrap; }
-
 /* Meta items carry their own leading "·". The meta is pulled left by one
    separator's width and clipped there, so whichever item starts a line —
    the first, or one the wrap moved down — shows no dangling dot. */
 .fy-row-head .fy-meta { column-gap: 0; margin-left: -14px; clip-path: inset(0 0 0 14px); }
-.fy-mi { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.fy-mi { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .fy-mi::before { content: "·"; flex: none; width: 14px; text-align: center; color: var(--zl-t4); }
+.fy-mi-who { gap: 6px; }
+.fy-mi-who::before { margin-right: -6px; }
 .fy-mi-who { overflow: hidden; }
 
 /* For you of one conversation: the head's button and its sheet. */
@@ -200,7 +195,7 @@
 /* Keyboard cursor (desktop) and the hint in the header. */
 .fy-row[data-cursor] { background: var(--zl-control); box-shadow: inset 0 0 0 1px var(--zl-line-2); }
 .fy-row[data-cursor] .fy-title { color: var(--zl-t1); }
-.fy-keys { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--zl-t4); font-size: var(--zl-fs-micro); }
+.fy-keys { margin-left: auto; display: inline-flex; align-items: center; gap: 16px; color: var(--zl-t3); font-size: var(--zl-fs-micro); }
 .fy-keys kbd { min-width: 18px; padding: 1px 5px; border-radius: 4px; background: var(--zl-control); box-shadow: var(--zl-rim); color: var(--zl-t3); font: inherit; text-align: center; }
 .fy-keys kbd + kbd { margin-left: 0; }
 
@@ -217,5 +212,76 @@
 /* No activity: a run that went quiet. */
 .fy-ico.is-quiet { color: var(--zl-yellow); }
 .fy-quiet-head { cursor: default; }
-.fy-quiet-acts { display: flex; gap: 8px; padding: 0 16px 14px 46px; }
+.fy-quiet-acts { display: flex; gap: 8px; padding: 0 16px 14px 56px; }
 .fy-quiet-acts.is-phone { padding: 0 12px 14px; }
+
+/* The number beside "Waiting on you" is the amber of the door. */
+.fy-sec-n { margin-left: 4px; color: var(--zl-yellow); font-variant-numeric: tabular-nums; }
+/* Amber is a session stopped, or the count; a call on its way is not one. */
+.fy-row .qc-call.is-amber { color: var(--zl-t3); }
+.fy-title.is-line { overflow-wrap: anywhere; }
+.fy-code { font-family: var(--mono); font-size: 0.875em; font-weight: 500; letter-spacing: 0; }
+.fy-sec-act:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; border-radius: 4px; }
+.fy-flow .is-flip-enter { animation: dc-arrive var(--motion-fast) var(--motion-ease); }
+
+/* First read. */
+.fy-skel { margin: 40px 0 0; border-radius: var(--zl-r-lg); background: var(--zl-sheet); }
+.fy-phone .fy-skel { margin: 48px 16px 0; background: var(--zl-raised); }
+.fy-skel-row { display: flex; gap: 12px; padding: 16px; }
+.fy-skel-row + .fy-skel-row { border-top: 1px solid var(--zl-line); }
+.fy-skel-row span { flex: 1; display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
+.fy-skel i { height: 12px; border-radius: 4px; background: var(--zl-line); animation: fy-skel var(--shimmer) ease-in-out infinite alternate; }
+.fy-skel i.is-face { flex: none; width: 28px; height: 28px; border-radius: 50%; }
+.fy-skel i.is-meta { width: 34%; height: 9px; }
+@keyframes fy-skel { to { opacity: 0.45; } }
+
+/* ── The phone's pages: the list, and a case over it. The resting pose of
+   the list must match useEdgeSwipeBack's PARENT_SHIFT and PARENT_DIM. ──── */
+.minbox > .fy-layer { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; background: var(--zl-sheet); transition: transform var(--motion-exit-base) var(--motion-ease), filter var(--motion-exit-base) var(--motion-ease); }
+.fy-layer.is-under { transform: translateX(-30%); filter: brightness(0.72); pointer-events: none; }
+.fy-layer.is-over { z-index: 1; animation: fy-push var(--motion-base) var(--motion-ease); }
+.minbox > .fy-layer.is-under { transition-duration: var(--motion-base); }
+.fy-layer.is-swiping { will-change: transform; box-shadow: -1px 0 0 var(--zl-line), -12px 0 32px rgb(0 0 0 / 0.4); }
+@keyframes fy-push { from { transform: translateX(100%); } }
+.minbox > .fy-layer.dc-surface[data-keyboard] { top: var(--kb-top); bottom: auto; height: var(--kb-height); }
+
+/* ── The desktop's two columns ───────────────────────────────────────── */
+.fy-cols { flex: 1; min-height: 0; display: flex; }
+.fy-cols > .fy-scroll { flex: 1; min-width: 0; }
+.fy-back { margin-left: -8px; }
+.fy-main.is-split .fy-cols > .fy-scroll { flex: 0 0 clamp(360px, 34%, 420px); border-right: 1px solid var(--zl-line); scrollbar-width: thin; scrollbar-color: var(--zl-line-2) transparent; }
+.is-split .fy-col { padding: 12px 12px 40px; }
+.is-split .fy-chips { padding-inline: 0; }
+.is-split .fy-list { background: none; box-shadow: none; border-radius: 0; overflow: visible; }
+.is-split .fy-row { position: relative; border-radius: var(--zl-r-md); }
+.is-split .fy-row + .fy-row { border-top: 0; }
+.is-split .fy-row + .fy-row::before { content: ""; position: absolute; inset: 0 12px auto 52px; height: 1px; background: var(--zl-line); pointer-events: none; }
+.is-split .fy-row-head { padding: 12px; border-radius: inherit; }
+.is-split .fy-body { padding: 0 12px 14px 52px; }
+.is-split .fy-sec-head { padding-inline: 12px; }
+.is-split .fy-earlier { margin-inline: 12px; }
+.is-split .fy-row[data-item]:not(.fy-req) .fy-chev { display: none; }
+.is-split .fy-row.is-current { background: var(--zl-raised); }
+.is-split .fy-row.is-current::before, .is-split .fy-row.is-current + .fy-row::before { opacity: 0; }
+.is-split .fy-skel { background: none; margin-top: 32px; }
+.fy-pane { flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--zl-sheet); }
+.fy-pane.is-empty { align-items: center; justify-content: center; color: var(--zl-t3); font-size: var(--zl-fs-body); }
+.fy-pane.is-empty p { margin: 0 0 8vh; }
+.fy-pane-case { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; animation: dcv-in var(--motion-fast) var(--motion-ease); }
+.fy-pane-case > .dc-head { box-sizing: border-box; width: 100%; max-width: 704px; margin: 0 auto; padding: 16px 32px 0; min-height: 56px; }
+.fy-pane-case .dc-col { padding-top: 12px; }
+
+.fy-rest > .fy-sec { margin-top: 22px; }
+.fy-row .fy-age { font-family: inherit; font-size: inherit; letter-spacing: inherit; }
+.fy-row.is-case:not(.is-open) .fy-title { -webkit-line-clamp: 3; }
+/* The closed dossier waits past the right edge; its shadow must not reach in. */
+.desktop-shell:has(.fy-main) .desktop-dossier:not(.is-open) .zl-side-right { box-shadow: none; }
+.fy-keys > span { display: inline-flex; align-items: center; gap: 4px; }
+.fy-review { position: relative; align-self: center; margin: -2px 0 2px auto; height: 32px; padding: 0 12px; border: 0; border-radius: var(--zl-r-md); background: var(--zl-control); color: var(--zl-t1); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; transition: background var(--motion-hover) var(--motion-ease); }
+.fy-review::after { content: ""; position: absolute; inset: -6px; }
+.fy-review:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
+@media (hover: hover) { .fy-review:hover { background: color-mix(in srgb, var(--zl-control) 70%, var(--zl-t4)); } }
+/* A touch answers with the row's own pressed tone, not the browser's flash. */
+.fy-phone, .fy-layer, .dcv { -webkit-tap-highlight-color: transparent; }
+.fy-phone .fy-row:not(.is-open) .fy-row-head:active { background: var(--zl-hi); }
+.fy-phone .fy-review:active { background: color-mix(in srgb, var(--zl-control) 70%, var(--zl-t4)); }

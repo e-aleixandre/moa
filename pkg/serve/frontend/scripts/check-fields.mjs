@@ -35,6 +35,7 @@ const ALLOWED_RAW = new Map([
   ["components/Tasks/parts.jsx", "the completion note and Move's search well (tk-field, 16px), the same in-place surface as the task editor"],
   ["components/Tasks/Thread.jsx", "the thread's comment field: the completion note's in-place tk-field surface (16px), growing with its text"],
   ["components/Tasks/Scheduled.jsx", "the scheduled task editor: the same in-place tk-field surface as TaskDetail (16px), and When's native date/time pickers (sch-pick-in, 16px)"],
+  ["components/DecisionCase/CaseOptions.jsx", "a case's own-words answer and its questions: one borderless 16px field that grows with its text inside a row that is already its chrome"],
   ["primitives/Field/Field.jsx", "the primitive itself"],
 ]);
 

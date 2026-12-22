@@ -50,7 +50,7 @@ test("folded means eight lines on the card, one line in a For you row (two on th
   expect(fy).toMatch(/\.fy-ctx \{[^}]*-webkit-line-clamp: 1/);
   expect(fy).toMatch(/\.fy-phone \.fy-ctx \{[^}]*-webkit-line-clamp: 2/);
   const row = readFileSync(new URL("../ForYou/ForYou.jsx", import.meta.url), "utf8");
-  expect(row).toContain('item.questions?.[0]?.context && <span class="fy-ctx">');
+  expect(row).toContain('!isCase && !open && item.questions?.[0]?.context && <span class="fy-ctx">');
 });
 
 test("answering from For you drops the row at once", () => {

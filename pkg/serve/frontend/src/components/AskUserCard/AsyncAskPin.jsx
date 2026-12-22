@@ -4,7 +4,7 @@ import { AskUserPrompt } from "./AskUserPrompt.jsx";
 import { MobileSheet } from "../../layout/mobile/MobileSheet/MobileSheet.jsx";
 import { QuestionCall, StopQuestionCall } from "../ForYou/QuestionCall.jsx";
 import { useStore } from "../../hooks/useStore.js";
-import { forYouSlice } from "../../data/for-you.js";
+import { forYouSlice, openForYouCase } from "../../data/for-you.js";
 import "./AsyncAskPin.css";
 
 // AsyncAskPin — an open asynchronous question, pinned over the composer the
@@ -25,6 +25,8 @@ export function AsyncAskPin({ session, phone = false }) {
   const first = ask.questions[0];
   const more = ask.questions.length - 1;
   const tap = !!ask.requires_tap;
+  // A decision case is read and answered on its own page.
+  const answer = () => (first.case ? openForYouCase(ask.id) : setOpen(true));
   const inPin = open && !phone;
   return (
     <div class="tk-pin-host">
@@ -51,7 +53,7 @@ export function AsyncAskPin({ session, phone = false }) {
             </div>
           </>
         ) : (
-          <div class="tk-pin-bar" onClick={() => setOpen(true)}>
+          <div class="tk-pin-bar" onClick={answer}>
             <span class="aq-pin-ico"><MessageCircleQuestionMark size={15} aria-hidden="true" /></span>
             {phone ? (
               // The phone has one column: the question takes two lines at
@@ -59,7 +61,7 @@ export function AsyncAskPin({ session, phone = false }) {
               // row below it. The clamp is on the span: WebKit ignores
               // -webkit-line-clamp on a <button>.
               <span class="aq-pin-main">
-                <button type="button" class="tk-pin-t" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
+                <button type="button" class="tk-pin-t" onClick={(e) => { e.stopPropagation(); answer(); }}>
                   <span class="aq-pin-q">{first.question}</span>
                 </button>
                 {(more > 0 || tap || call?.call_state) && (
@@ -72,7 +74,7 @@ export function AsyncAskPin({ session, phone = false }) {
               </span>
             ) : (
               <>
-                <button type="button" class="tk-pin-t" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
+                <button type="button" class="tk-pin-t" onClick={(e) => { e.stopPropagation(); answer(); }}>
                   {first.question}
                 </button>
                 {more > 0 && <span class="tk-pin-more tk-data" aria-label={`${more} more`}>+{more}</span>}
@@ -81,7 +83,7 @@ export function AsyncAskPin({ session, phone = false }) {
                 <StopQuestionCall item={call} />
               </>
             )}
-            <button type="button" class="tk-pin-done aq-pin-answer" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
+            <button type="button" class="tk-pin-done aq-pin-answer" onClick={(e) => { e.stopPropagation(); answer(); }}>
               Answer
             </button>
           </div>

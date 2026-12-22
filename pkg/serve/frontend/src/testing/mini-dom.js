@@ -34,6 +34,20 @@ class Node {
     node.parentNode = null;
     return node;
   }
+  // closest — by one class only, which is all the components ask of it here.
+  closest(selector) {
+    const name = /^\.([\w-]+)$/.exec(selector)?.[1];
+    for (let n = this; name && n; n = n.parentNode) if (String(n.className || "").split(" ").includes(name)) return n;
+    return null;
+  }
+  // Queries understand a class and nothing else: any other selector matches
+  // no element, and layout is always zero.
+  querySelectorAll(selector) {
+    const name = /^\.([\w-]+)$/.exec(selector)?.[1];
+    return name ? this.byClass(name) : [];
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   remove() { this.parentNode?.removeChild(this); }
   setAttribute(k, v) { this.attributes[k] = String(v); }
   getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; }

@@ -8,6 +8,7 @@
 import { api } from './api.js';
 import { setState, store } from './store.js';
 import { navigate } from './router.js';
+import { hasBackgroundJobs } from './util/format.js';
 
 const EMPTY = { items: [], news: [], loaded: false };
 
@@ -106,6 +107,19 @@ export function isWaitingItem(it) {
   return it?.kind !== 'task_request';
 }
 
+// isStopped — whether a session has nothing to do but wait for the user. What
+// blocks it always does; an open question only once nobody is working: the
+// session, its background jobs or, for an owner, the sessions it directs.
+export function isStopped(item, sessions, owner = null) {
+  if (item?.blocking) return true;
+  if (!item?.async) return false;
+  const works = (s) => s.state === 'running' || hasBackgroundJobs(s);
+  const sess = sessions?.[item.session_id];
+  if (!sess || works(sess)) return false;
+  return !(owner && owner.session_id === item.session_id
+    && Object.values(sessions).some((s) => s.ownerId === owner.id && works(s)));
+}
+
 export function forYouCount(state) {
   return forYouSlice(state).items.filter(isWaitingItem).length;
 }
@@ -134,6 +148,17 @@ export function closeTaskRequest(item, how) {
       reloadAfterChange();
       return outcome;
     });
+}
+
+// The decision case open over the list, by id. It lives in the store so a
+// conversation's own For you can open one in the place.
+export const forYouCaseId = (state) => state?.forYouCase || null;
+export function setForYouCase(id) {
+  if (forYouCaseId(store.get()) !== (id || null)) setState({ forYouCase: id || null });
+}
+export function openForYouCase(id) {
+  openForYouView();
+  setForYouCase(id);
 }
 
 let from = null;

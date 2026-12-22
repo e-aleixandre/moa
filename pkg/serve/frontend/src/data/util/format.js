@@ -83,6 +83,7 @@ export function toolPath(name, args) {
       const text = qs[0].question || '';
       return text.length > 80 ? text.substring(0, 77) + '…' : text;
     }
+    if (a.action === 'reply' && a.text) return truncateText(String(a.text).replace(/\s+/g, ' '), 80);
     return '';
   }
   if (n === 'subagent') {

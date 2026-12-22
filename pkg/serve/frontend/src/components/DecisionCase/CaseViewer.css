@@ -1,0 +1,50 @@
+/* CaseViewer — the material at full size. Images float over the case, which
+   shows again as the picture is dragged away; a page keeps a surface. */
+.sheet-overlay:has(.dcv.is-images) { background: none; padding: 0; animation: none; }
+.sheet.dcv.is-images { width: 100%; max-width: none; height: 100%; max-height: none; overflow: hidden; border: 0; border-radius: 0; background: none; box-shadow: none; animation: none; }
+.sheet.dcv.is-images.is-leaving { animation: sheet-veil-out var(--motion-exit-fast) var(--motion-ease-exit) forwards; }
+.sheet.dcv .sheet-body { position: relative; display: flex; flex-direction: column; height: 100%; padding: 0; }
+.dcv { color: var(--zl-t2); font-size: var(--zl-fs-body); line-height: 1.5; letter-spacing: -0.006em; }
+.dcv button { font: inherit; }
+.dcv button:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
+
+.dcv-head { position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: center; min-height: 52px; padding: var(--shell-top) 60px 0; }
+.dcv-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--zl-t1); font-weight: 550; font-variant-numeric: tabular-nums; }
+.dcv-x { position: absolute; right: 8px; bottom: 4px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--zl-r-md); background: none; color: var(--zl-t1); cursor: pointer; }
+@media (min-width: 769px) {
+  .is-images .dcv-head { min-height: 72px; }
+  .is-images .dcv-x { right: 24px; bottom: 14px; }
+}
+.dcv-images > *, .dcv-head { animation: dcv-in var(--motion-base) var(--motion-ease); }
+.dcv-images > .dcv-track { animation: none; }
+@keyframes dcv-in { from { opacity: 0; } }
+
+.dcv-images { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dcv-bg { position: absolute; inset: 0; background: var(--zl-canvas); }
+.dcv-track { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior: contain; }
+.dcv-track::-webkit-scrollbar { display: none; }
+.dcv-track.is-zoomed { overflow: hidden; }
+.dcv-slide { flex: none; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 4px 20px; scroll-snap-align: center; scroll-snap-stop: always; touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+.dcv-slide.is-zoomed { touch-action: none; padding: 0; }
+.dcv-slide img { max-width: 100%; max-height: 100%; border-radius: var(--zl-r-md); object-fit: contain; -webkit-touch-callout: none; will-change: transform; }
+.dcv-failed { margin: 0; }
+.dcv-caption { position: relative; z-index: 1; flex: none; box-sizing: border-box; width: 100%; max-width: 600px; min-height: 92px; margin: 0 auto; padding: 12px 20px calc(16px + var(--shell-bottom)); text-align: center; text-wrap: balance; }
+.dcv-caption strong { display: block; color: var(--zl-t1); font-weight: 550; }
+.dcv-images.is-dragging .dcv-caption, .dcv-images.is-closing .dcv-caption { opacity: 0; transition: opacity var(--motion-hover) var(--motion-ease); }
+.dcv-images.is-closing .dcv-bg { opacity: 0; transition: opacity var(--motion-exit-base) var(--motion-ease); }
+.sheet-body:has(.is-closing, .is-dragging) .dcv-head { opacity: 0; transition: opacity var(--motion-hover) var(--motion-ease); }
+.dcv-step { position: absolute; z-index: 2; top: 50%; display: grid; place-items: center; width: 44px; height: 44px; margin-top: -44px; padding: 0; border: 0; border-radius: 50%; background: var(--zl-control); color: var(--zl-t1); cursor: pointer; transition: opacity var(--motion-hover) var(--motion-ease); }
+.dcv-step:disabled { opacity: 0; }
+.dcv-step.is-prev { left: 24px; }
+.dcv-step.is-next { right: 24px; }
+@media (hover: none) and (pointer: coarse) { .dcv-step { display: none; } }
+
+.sheet.dcv.is-page { width: min(1040px, 100%); max-width: none; height: min(860px, 100%); max-height: none; overflow: hidden; display: flex; flex-direction: column; }
+.dcv-page { position: relative; flex: 1; min-height: 0; background: var(--zl-raised); }
+.dcv-page iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
+.dcv-page.is-ready iframe { opacity: 1; }
+.dcv-page.is-failed { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+@media (max-width: 768px) {
+  .sheet-overlay:has(.dcv.is-page) { padding: 0; }
+  .sheet.dcv.is-page { width: 100%; height: 100%; border: 0; border-radius: 0; }
+}

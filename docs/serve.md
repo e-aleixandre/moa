@@ -1122,6 +1122,34 @@ The `GET /api/sessions` roster includes `unseen`, `unseen_seq`, and
 `attention_namespace` scopes that occurrence and any read cursor to its runtime
 incarnation.
 
+## Decisions
+
+When a question is more than a formality, the agent can post it as a **case**:
+what is happening, what it checked, what follows from each option, the one it
+recommends, what happens if you don't answer, and images, pages or a
+comparison to look at. Open it from **[For you](#for-you)**; it takes the whole
+screen on a phone and the side pane on a wide one. Choose an option or write
+your own, then **Confirm**. The material is a copy made when the question was
+asked.
+
+**Ask** opens a conversation about that decision. Your message goes to the
+session that asked and its reply appears there, so you can leave and come
+back. Asking never answers the question or authorizes anything, including
+questions only you can answer. If the session stops without replying, the case
+says so.
+
+**One by one** takes you through every case, a project at a time. **Later**
+leaves one for the end; what arrives meanwhile waits in For you.
+
+If the agent posts a new version while you read, your answer to the old one is
+refused and the case offers the new one with the changes marked. If the
+question closes, the case says whether it was answered, and with what,
+withdrawn or dismissed.
+
+Stop, compaction, Start fresh and restarts keep the question, its material and
+its conversation. Rewinding to before the question closes it. Deleting the
+session deletes all three.
+
 ## For you
 
 Open **For you** at the top of the sidebar or phone drawer to see what needs

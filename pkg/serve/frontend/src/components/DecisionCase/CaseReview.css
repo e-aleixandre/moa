@@ -1,0 +1,34 @@
+/* The head shared by a case and by One by one, and the review's own chrome. */
+.dc-head { flex: none; display: flex; align-items: center; gap: 4px; box-sizing: border-box; min-height: 52px; padding: 0 16px; color: var(--zl-t1); font-size: var(--zl-fs-body); }
+.dc-head-t { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: var(--zl-fs-title); font-weight: 600; letter-spacing: -0.014em; animation: dcv-in var(--motion-base) var(--motion-ease); }
+.dc-head-t > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-head-t > :first-child:not(:last-child) { flex: none; }
+.dc-head .zi-back { margin-left: -8px; }
+.dc-count { flex: none; color: var(--zl-t3); font-variant-numeric: tabular-nums; }
+.dc-later { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 36px; margin-right: -6px; padding: 0 8px 0 12px; border: 0; border-radius: var(--zl-r-md); background: none; color: var(--zl-t1); font: inherit; font-weight: 550; cursor: pointer; }
+@media (hover: hover) { .dc-later:hover { background: var(--zl-hi); } }
+:is(.dc-head, .dc-over) button:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
+
+.dc-review { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--zl-sheet); }
+.dc-progress { flex: none; display: flex; gap: 4px; padding: 0 24px; }
+.dc-progress i { flex: 1; height: 2px; border-radius: 1px; background: var(--zl-line-2); transition: background var(--motion-base) var(--motion-ease); }
+.dc-progress i.is-done { background: var(--zl-t4); }
+.dc-progress i.is-now { background: var(--zl-t1); }
+.dc-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: dc-next var(--motion-base) var(--motion-ease); }
+.dc-stage.is-leaving { animation: dc-away var(--motion-exit-fast) var(--motion-ease-exit) forwards; pointer-events: none; }
+@keyframes dc-next { from { opacity: 0; transform: translateX(calc(2 * var(--motion-push))); } }
+@keyframes dc-away { to { opacity: 0; transform: translateX(calc(-1 * var(--motion-push))); } }
+
+.dc-over { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 16px 12vh; color: var(--zl-t2); font-size: var(--zl-fs-body); line-height: 1.5; text-align: center; text-wrap: balance; animation: dc-arrive var(--motion-base) var(--motion-ease); }
+.dc-over-ico { margin-bottom: 16px;  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--zl-raised); color: var(--zl-t1); }
+.dc-over h1 { margin: 0 0 4px; color: var(--zl-t1); font-size: var(--zl-fs-display); font-weight: 600; line-height: 1.3; letter-spacing: -0.018em; }
+.dc-over p { margin: 0; }
+.dc-over-acts { display: flex; flex-direction: row-reverse; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 24px; }
+
+.dc-review.is-phone .dc-progress { padding: 0 16px; }
+.is-phone > .dc-head, .dc-surface .dc-head { min-height: calc(52px + var(--shell-top)); padding: var(--shell-top) 12px 0 8px; }
+.is-phone > .dc-head .zi-back, .dc-surface .dc-head .zi-back { width: 44px; height: 44px; margin: 0; }
+.is-phone > .dc-head .dc-later { height: 44px; margin-right: 0; padding: 0 8px 0 12px; font-size: var(--zl-fs-title); }
+.dc-review.is-phone .dc-over .dc-btn { height: 48px; padding: 0 20px; border-radius: 14px; font-size: var(--zl-fs-title); }
+.dc-review.is-phone .dc-over-acts { align-self: stretch; flex-direction: column; }
+.dc-review .dc.is-phone .dc-col { padding-top: 20px; }

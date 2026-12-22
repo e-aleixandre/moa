@@ -59,7 +59,11 @@ export function handleBack({
       if (!escape()?.defaultPrevented) act.closeSettingsView();
       return true;
     }
-    if (s.view === 'foryou') { act.closeForYouView(); return true; }
+    if (s.view === 'foryou') {
+      // An open decision case is a page of For you: it goes back first.
+      if (!escape()?.defaultPrevented) act.closeForYouView();
+      return true;
+    }
     const id = focusedSessionId(s);
     const session = id ? s.sessions?.[id] : null;
     if (session?.viewingSubagent) { act.updateSession(id, { viewingSubagent: null }); return true; }

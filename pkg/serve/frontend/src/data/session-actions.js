@@ -1463,12 +1463,13 @@ export async function resolveAskUser(sessionId, askId, answers) {
 
 // dismissAskUser discards an open asynchronous question without answering it.
 // 409 means it was already closed (answered elsewhere): the card goes either
-// way, because there is nothing left to answer.
-export async function dismissAskUser(sessionId, askId) {
+// way, because there is nothing left to answer. strict reports it instead, for
+// a caller that shows how it was closed.
+export async function dismissAskUser(sessionId, askId, { strict = false } = {}) {
   try {
     await api('POST', `/api/sessions/${sessionId}/questions/${encodeURIComponent(askId)}/dismiss`, {});
   } catch (e) {
-    if (e?.status !== 409) throw e;
+    if (strict || e?.status !== 409) throw e;
   }
   const ask = store.get().sessions[sessionId]?.pendingAsk;
   if (ask && ask.id === askId) updateSession(sessionId, { pendingAsk: null });
