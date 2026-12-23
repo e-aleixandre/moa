@@ -350,7 +350,9 @@ func TestIsolatedScriptForwardsSignalsToTheCommand(t *testing.T) {
 			ready := filepath.Join(t.TempDir(), "ready")
 			cmd := exec.Command(filepath.Join(moduleRoot(t), "scripts", "test-isolated.sh"),
 				"sh", "-c", `printf "%s\n%s\n" "$$" "$HOME" > "$1"; exec sleep 60`, "sh", ready)
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GOPATH=/x", "GOCACHE=/x"}
+			// All three Go locations are set so the script never runs go: its
+			// telemetry child would still be writing into HOME at cleanup.
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GOPATH=/x", "GOCACHE=/x", "GOMODCACHE=/x"}
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -445,7 +447,9 @@ func TestIsolatedScriptSignalsTheWholeCommandGroup(t *testing.T) {
 			// The trailing ":" keeps sh from exec'ing the sleep.
 			cmd := exec.Command(filepath.Join(moduleRoot(t), "scripts", "test-isolated.sh"),
 				"sh", "-c", `echo $$ > "$1"; sleep 30; :`, "sh", pidFile)
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GOPATH=/x", "GOCACHE=/x"}
+			// All three Go locations are set so the script never runs go: its
+			// telemetry child would still be writing into HOME at cleanup.
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GOPATH=/x", "GOCACHE=/x", "GOMODCACHE=/x"}
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -510,11 +514,16 @@ func TestIsolatedScriptSignalsTheWholeCommandGroup(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatalf("wrapper still running 5s after %v", tc.sig)
 			}
+			// The wrapper waits for the shell only; a signalled sleep can take
+			// an instant longer to die.
+			deadline = time.Now().Add(5 * time.Second)
 			for name, pid := range map[string]int{"shell": shell, "sleep": sleeper} {
-				if st, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); len(st) > 0 {
-					if i := strings.LastIndex(string(st), ") "); i >= 0 && string(st)[i+2] != 'Z' {
+				for running(pid) {
+					if !time.Now().Before(deadline) {
 						t.Errorf("%s %d still running after %v", name, pid, tc.sig)
+						break
 					}
+					time.Sleep(10 * time.Millisecond)
 				}
 			}
 			if sandbox != "" {
@@ -524,6 +533,14 @@ func TestIsolatedScriptSignalsTheWholeCommandGroup(t *testing.T) {
 			}
 		})
 	}
+}
+
+// running reports whether pid is a process that has not exited: neither gone nor
+// a zombie.
+func running(pid int) bool {
+	st, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	i := strings.LastIndex(string(st), ") ")
+	return i >= 0 && st[i+2] != 'Z'
 }
 
 const cleanupEnv = "MOA_TESTENV_CLEANUP"
