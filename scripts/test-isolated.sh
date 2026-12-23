@@ -43,6 +43,14 @@ forward() {
 		pending="$1 $2"
 		return
 	fi
+	# Until the child has exec'd it still runs bash's signal handlers, which can
+	# swallow the signal. Wait for the mark (about 5s at most) rather than signal
+	# twice: many programs take a second signal as "quit now".
+	for ((i = 0; i < 500; i++)); do
+		[ -e "$root/launched" ] && break
+		kill -0 "$child" 2>/dev/null || break
+		sleep 0.01 || true
+	done
 	kill -"$1" -- "-$child" 2>/dev/null || true
 	wait "$child" 2>/dev/null || true
 	exit "$2"
@@ -50,7 +58,8 @@ forward() {
 trap 'forward TERM 143' TERM
 trap 'forward INT 130' INT
 set -m
-(trap - TERM INT; exec "$@") <&0 &
+# The mark is written by a fresh sh: exec has reset the signals by then.
+(trap - TERM INT; exec sh -c ': >"$0"; exec "$@"' "$root/launched" "$@") <&0 &
 child=$!
 set +m
 # Unquoted on purpose: signal name and exit status.

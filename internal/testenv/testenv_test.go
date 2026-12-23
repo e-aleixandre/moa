@@ -1,6 +1,7 @@
 package testenv
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -541,6 +542,37 @@ func running(pid int) bool {
 	st, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	i := strings.LastIndex(string(st), ") ")
 	return i >= 0 && st[i+2] != 'Z'
+}
+
+// A signal that reaches the wrapper before it knows the command's PID must still
+// be forwarded. No outside sender can hit that instant reliably, so a copy of
+// the script signals itself there.
+func TestIsolatedScriptForwardsASignalReceivedBeforeThePIDIsKnown(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join(moduleRoot(t), "scripts", "test-isolated.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const launched = "\nchild=$!\n"
+	if n := strings.Count(string(script), launched); n != 1 {
+		t.Fatalf("injection point found %d times", n)
+	}
+	for name, code := range map[string]int{"TERM": 143, "INT": 130} {
+		t.Run(name, func(t *testing.T) {
+			injected := filepath.Join(t.TempDir(), "test-isolated.sh")
+			body := strings.Replace(string(script), launched, "\nkill -"+name+" $$"+launched, 1)
+			if err := os.WriteFile(injected, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Forwarded, the signal ends the sleep and the wrapper reports it;
+			// dropped, the wrapper sits out the sleep and exits 0.
+			cmd := exec.Command("bash", injected, "sleep", "10")
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GOPATH=/x", "GOCACHE=/x", "GOMODCACHE=/x"}
+			var ee *exec.ExitError
+			if err := cmd.Run(); !errors.As(err, &ee) || ee.ExitCode() != code {
+				t.Errorf("wrapper exit = %v, want %d", err, code)
+			}
+		})
+	}
 }
 
 const cleanupEnv = "MOA_TESTENV_CLEANUP"
