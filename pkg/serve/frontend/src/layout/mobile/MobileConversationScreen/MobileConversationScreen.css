@@ -43,14 +43,15 @@
   overflow: hidden;
 }
 
-/* What gives way, in order, when a permission leaves no room to read its
-   command (hooks/usePermissionFit.js; the card's own part is in
-   PermissionCard.css). The live bar first: Deny already answers its Stop. */
-.mconv[data-fit~="2"] .mcomposer > .zl-live { display: none; }
-.mconv[data-fit~="3"] .mcomposer > .zl-status { display: none; }
-.mconv[data-fit~="3"] .mcomposer .zl-ta { max-height: 44px; }
+/* What gives way when a permission leaves no room to read its command
+   (hooks/usePermissionFit.js; the card's own part is in PermissionCard.css):
+   the MCP banner, which stops nothing, and the live bar, whose Stop Deny
+   already answers. They are back with the answer. */
+.mconv[data-fit] .mcp-banner,
+.mconv[data-fit] .mcomposer > .zl-live { display: none; }
+.mconv[data-fit="waiting"] .mcomposer > .zl-status { display: none; }
 /* Pushed under the keyboard, not hidden: it keeps its size and its draft. */
-.mconv[data-fit~="5"] .mcomposer { position: absolute; top: 100%; left: 0; right: 0; }
+.mconv[data-fit][data-card-typing] .mcomposer { position: absolute; top: 100%; left: 0; right: 0; }
 /* The band the stream keeps is the header's: there is no room for its pill. */
 .mconv[data-fit] .zl-transcript-new { display: none; }
 .mconv[data-over-keyboard] { top: var(--kb-top); height: var(--kb-height); }

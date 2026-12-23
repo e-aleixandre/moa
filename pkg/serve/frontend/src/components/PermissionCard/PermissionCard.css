@@ -395,46 +395,66 @@
   pointer-events: none;
 }
 
-/* Short of room (hooks/usePermissionFit.js), so that the command is always
-   above the buttons and never under them. 1: the toggles go up beside the
-   title, and the decision takes two rows. */
-.mconv[data-fit~="1"] .mconv-blocking .zl-ask { max-height: none; }
-.mconv[data-fit~="1"] .mconv-blocking .zl-ask-t { flex: 1; min-width: 0; }
+/* The larger the text, the more rows of buttons: a label is never cut short or
+   run over the next. */
+.mconv-blocking .zl-ask-acts .zl-ask-btn { white-space: nowrap; }
+.mconv-blocking .zl-ask-acts .zl-ask-btn:not(.is-always) { min-width: max-content; }
+
+/* Short of room (hooks/usePermissionFit.js). Compact: the toggles go up beside
+   the title and the decision fits in a row. The whole rule is still in the
+   command block, and comes first with the first tap on Always. */
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask { max-height: none; padding: 8px 12px 0; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-head { flex-wrap: wrap; row-gap: 0; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-t { flex: 1 1 7em; min-width: 0; }
 @media (max-width: 359px) {
-  .mconv[data-fit~="1"] .mconv-blocking .zl-ask-glyph { display: none; }
-  .mconv[data-fit~="1"] .mconv-blocking .zl-ask-aux.is-head { gap: 0; }
-  .mconv[data-fit~="1"] .mconv-blocking .zl-ask-aux.is-head .zl-ask-btn { padding: 0 8px; }
+  .mconv[data-fit="compact"] .mconv-blocking .zl-ask-glyph { display: none; }
+  .mconv[data-fit="compact"] .mconv-blocking .zl-ask-aux.is-head { gap: 0; }
+  .mconv[data-fit="compact"] .mconv-blocking .zl-ask-aux.is-head .zl-ask-btn { padding: 0 8px; }
 }
-.mconv[data-fit~="1"] .mconv-blocking .zl-ask-acts .zl-ask-aux { display: none; }
-.mconv[data-fit~="1"] .mconv-blocking .zl-ask-aux.is-head {
-  display: flex;
-  flex: none;
-  margin: -8px -8px -8px 0;
-}
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-acts .zl-ask-aux { display: none; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-aux.is-head { display: flex; flex: none; margin: -8px; }
 .mconv-blocking .zl-ask-aux.is-head .zl-ask-btn[aria-pressed="true"] { background: none; box-shadow: none; }
-.mconv[data-fit~="1"] .mconv-blocking .zl-ask-acts .zl-ask-btn { justify-content: center; }
-.mconv[data-fit~="1"] .mconv-blocking .zl-ask-btn.is-always { order: 1; flex-basis: 100%; }
-/* 2: one row, and tighter. The whole rule is still in the command block. */
-.mconv[data-fit~="2"] .mconv-blocking .zl-ask { padding: 8px 12px 0; }
-.mconv[data-fit~="2"] .mconv-blocking .zl-ask-cmd { margin-top: 6px; }
-.mconv[data-fit~="2"] .mconv-blocking .zl-ask-acts { padding: 8px 0 10px; flex-wrap: nowrap; }
-.mconv[data-fit~="2"] .mconv-blocking .zl-ask-acts .zl-ask-btn { min-width: 0; padding: 0 10px; }
-.mconv[data-fit~="2"] .mconv-blocking .zl-ask-btn.is-always { order: 0; flex-basis: auto; }
-.mconv[data-fit~="2"] .mconv-blocking .zl-ask-btn.is-always :is(b, .zl-ask-always-for > span) {
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-cmd { margin-top: 6px; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-acts { padding: 8px 0 10px; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-acts .zl-ask-btn { min-width: max-content; padding: 0 10px; justify-content: center; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-btn.is-always :is(b, .zl-ask-always-for > span) {
   position: absolute;
   clip-path: inset(50%);
   width: 1px;
   height: 1px;
   overflow: hidden;
 }
-/* What the rule is comes with the first tap. */
-.mconv[data-fit~="2"] .mconv-blocking .zl-ask-btn.is-always:not(.is-asked) .zl-ask-always-for::after { content: "\2026" / ""; }
-/* 4: only the command and its decision; where it runs goes after it. */
-.mconv[data-fit~="4"] .mconv-blocking .zl-ask-head { display: none; }
-.mconv[data-fit~="4"] .mconv-blocking .zl-ask-cmd { display: flex; flex-direction: column; margin-top: 0; padding-block: 6px; }
-.mconv[data-fit~="4"] .mconv-blocking .zl-ask-cmd > * { flex: none; }
-.mconv[data-fit~="4"] .mconv-blocking .zl-ask-cwd { order: 1; margin: 4px 0 0; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-btn.is-always:not(.is-asked) .zl-ask-always-for::after { content: "\2026" / ""; }
 .mconv-blocking .perm-inline-editor:last-child { margin-bottom: 12px; }
+
+/* Waiting: no room to read the command, so nothing to answer here. One row
+   says what waits and opens it; an editor in use keeps its field. */
+.zl-ask-review { display: none; }
+.mconv[data-fit="waiting"] .mconv-blocking { flex: none; }
+.mconv[data-fit="waiting"] .mconv-blocking .zl-ask { max-height: none; padding: 0 12px; overflow: hidden; }
+.mconv[data-fit="waiting"] .mconv-blocking .zl-ask > * { display: none; }
+.mconv[data-fit="waiting"][data-card-typing] .mconv-blocking .zl-ask > .perm-inline-editor { display: flex; margin-top: 0; }
+.mconv[data-fit="waiting"] .mconv-blocking .zl-ask > .zl-ask-review {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin: 0 -12px;
+  padding: 0 8px 0 12px;
+  text-align: left;
+  color: var(--zl-t1);
+}
+.zl-ask-review-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--zl-fs-title);
+  font-weight: 500;
+}
+.zl-ask-review-go { display: inline-flex; align-items: center; gap: 2px; flex: none; color: var(--zl-accent); font-size: var(--zl-fs-body); font-weight: 600; }
+.zl-ask-review:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; border-radius: var(--zl-r-lg); }
 
 /* Always, asked for: its whole rule first, then the command it came from. */
 .zl-ask-rule.is-asked { margin: 0 0 10px; padding: 0 0 10px; border-top: 0; border-bottom: 1px solid var(--zl-hi); }

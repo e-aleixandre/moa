@@ -1,4 +1,4 @@
-import { Terminal } from "lucide-preact";
+import { ChevronRight, Terminal } from "lucide-preact";
 import { permissionParts } from "./permissionText.js";
 import "./PermissionCard.css";
 
@@ -93,6 +93,8 @@ const isTextEntryTarget = (el) => {
 //
 // Production behaviour on top of the shape: Always, Add rule, + feedback,
 // the error line, a destructive variant, danger tokens inside the command,
+// onReview (the row a phone shows instead of the card when its command would
+// not fit), fresh and guard (which presses count: hooks/useFreshPress.js),
 // showingRule (the step where Always shows its whole rule before it is given),
 // and the optional scope/timer.
 export function PermissionCard({
@@ -112,6 +114,9 @@ export function PermissionCard({
   onDeny,
   showingRule = false,
   onRuleBack,
+  onReview,
+  fresh = () => true,
+  guard,
   onFeedbackToggle,
   feedbackActive = false,
   onRuleToggle,
@@ -129,7 +134,7 @@ export function PermissionCard({
     // A focused button already answers Enter natively; a text field owns it.
     if (isTextEntryTarget(el) || el?.tagName === "BUTTON") return;
     event.preventDefault();
-    if (!showingRule) onAllow?.();
+    if (!showingRule && !event.repeat && fresh()) onAllow?.();
   };
 
   const aux = (head = false) => (
@@ -175,8 +180,16 @@ export function PermissionCard({
       aria-label="Permission requested"
       tabIndex={-1}
       onKeyDown={onKeyDown}
+      {...guard}
       {...rest}
     >
+      {onReview && (
+        <button type="button" class="zl-ask-review" onClick={onReview}>
+          <span class="zl-ask-glyph" aria-hidden="true"><Terminal size={15} /></span>
+          <span class="zl-ask-review-t">{permissionText(title || "Run this command?")}</span>
+          <span class="zl-ask-review-go">Review<ChevronRight size={16} aria-hidden="true" /></span>
+        </button>
+      )}
       <div class="zl-ask-head">
         <span class="zl-ask-glyph" aria-hidden="true">
           <Terminal size={15} />

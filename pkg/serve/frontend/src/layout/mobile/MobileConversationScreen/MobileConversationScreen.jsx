@@ -19,6 +19,7 @@ import { addToast } from "../../../data/notifications.js";
 import { dismissEvent, dismissSource, inboxPendingCount, openEventSession, openInbox, retryEvents, routeEvent, routeEventToNewSession, routeEventToOwner } from "../../../data/events.js";
 import { pendingPromptsTail } from "../../Stream/pending-prompts.jsx";
 import { PermissionPrompt, McpBanner, GlobalSettings } from "../../../components/index.js";
+import { permissionKey } from "../../../components/PermissionCard/PermissionPrompt.jsx";
 import { MobileEmptyState } from "./MobileEmptyState.jsx";
 import { LivePreview } from "../../../components/LivePreview/LivePreview.jsx";
 import { MobileComposer } from "../MobileComposer/MobileComposer.jsx";
@@ -33,12 +34,12 @@ import { panelAccessibleName, sessionPanelBack, sessionPanelView, closeSessionPa
 import { tasksSlice } from "../../../data/tasks.js";
 import { attentionCount } from "../../../data/schedule-model.js";
 import { openTasksView, closeTasksView } from "../../../data/tasks-view.js";
-import { openForYouView } from "../../../data/for-you.js";
+import { openForYouView, reloadAfterChange } from "../../../data/for-you.js";
 import { openQuickShell } from "../../../data/quick-shell.js";
 import { openSettingsView, closeSettingsView } from "../../../data/settings-view.js";
 import { MobileForYouView } from "../../../components/ForYou/ForYou.jsx";
 import { SessionForYouSheet, useSessionForYou } from "../../../components/ForYou/SessionForYou.jsx";
-import { sessionForYouSheetFor, setSessionForYouSheet } from "../../../data/for-you-session.js";
+import { closeSessionForYouItem, sessionForYouSheetFor, setSessionForYouSheet } from "../../../data/for-you-session.js";
 import { MobileTasksView } from "../../../components/Tasks/MobileTasksView.jsx";
 import { cacheAlertLabel } from "../../../data/cache-usage.js";
 import { consumeProviderSettings, subscribeProviderSettings } from "../../../data/providers.js";
@@ -153,10 +154,19 @@ export function MobileConversationScreen({ version = null, forceMobile = false }
 function BlockingStrip({ session }) {
   const ref = useRef(null);
   const permId = session.pendingPerm?.id;
+  const permKey = permissionKey(session.pendingPerm);
   // The permission whose Always rule is being shown, never the next one's.
   const [ruleOf, setRuleOf] = useState(null);
-  const showingRule = !!permId && ruleOf === permId;
-  usePermissionFit(ref, permId, showingRule);
+  const showingRule = !!permKey && ruleOf === permKey;
+  const moved = usePermissionFit(ref, permKey, showingRule);
+  // No room for the card: For you shows it whole, on a sheet of its own that
+  // goes with the permission.
+  const review = () => {
+    document.activeElement?.blur?.();
+    reloadAfterChange();
+    setSessionForYouSheet(session.id, permId);
+  };
+  useEffect(() => () => closeSessionForYouItem(permId), [permKey]);
   return (
     <div class="mconv-blocking" ref={ref}>
       {session.untrustedMcp && <McpBanner sessionId={session.id} />}
@@ -165,7 +175,9 @@ function BlockingStrip({ session }) {
           session={session}
           phone
           showingRule={showingRule}
-          onShowRule={(shown) => setRuleOf(shown ? permId : null)}
+          onShowRule={(shown) => setRuleOf(shown ? permKey : null)}
+          onReview={review}
+          moved={moved}
         />
       )}
     </div>

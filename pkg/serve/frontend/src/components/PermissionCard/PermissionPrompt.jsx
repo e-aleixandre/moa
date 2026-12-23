@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useRef } from "preact/hooks";
 import { PermissionCard } from "./PermissionCard.jsx";
 import { resolvePermission, addPermissionRule } from "../../data/session-actions.js";
+import { useFreshPress } from "../../hooks/useFreshPress.js";
 import { formatArgs, shortPath } from "../../data/util/format.js";
 import { permissionParts } from "./permissionText.js";
 import { Field } from "../../primitives/index.js";
@@ -45,7 +46,11 @@ function permissionScope(perm) {
   return chips;
 }
 
-const DOUBLE_TAP = 400;
+// permissionKey — what is being asked. Not the id alone: a restarted server
+// counts from the start, and its perm_1 is another request.
+export function permissionKey(perm) {
+  return perm ? JSON.stringify([perm.id, perm.tool_name, perm.args, perm.allow_pattern]) : "";
+}
 
 // ruleCut — whether the Always button shows less than the rule it gives: cut,
 // left out, or with line breaks and spaces that a single line folds.
@@ -66,13 +71,18 @@ function ruleCut(button, rule) {
 //     resolvePermission's `feedback` option (not sent with add-rule, matching
 //     the old bar).
 // permBusy disables every action while a request is in flight; permError
-// shows inline on failure. State resets whenever the pending permission's id
-// changes (new prompt) or it disappears (resolved elsewhere/reconnect).
+// shows inline on failure. Another request is another card (permissionKey):
+// nothing of this state, nor a press meant for it, reaches the next one.
 //
 // On a phone (`phone`), Always is given at once only when its button shows the
 // whole rule. Otherwise the first tap shows it (`showingRule`, kept by the host
 // because its layout depends on it) and the second one gives it.
-export function PermissionPrompt({ session, phone = false, showingRule = false, onShowRule }) {
+export function PermissionPrompt(props) {
+  const key = permissionKey(props.session.pendingPerm);
+  return key ? <Prompt key={key} {...props} /> : null;
+}
+
+function Prompt({ session, phone = false, showingRule = false, onShowRule, onReview, moved }) {
   const perm = session.pendingPerm;
   const permissionMode = session.permissionMode || "yolo";
 
@@ -84,21 +94,9 @@ export function PermissionPrompt({ session, phone = false, showingRule = false, 
   const [rule, setRule] = useState("");
   // Synchronous in-flight guard: `busy` is reactive state, so two clicks before
   // the next render could both fire a resolve. This ref latches immediately and
-  // is only released on error / new perm.id, guaranteeing a single resolution.
+  // is only released on error, guaranteeing a single resolution.
   const resolvingRef = useRef(false);
-  const turnedRef = useRef(-Infinity);
-
-  useEffect(() => {
-    setBusy(false);
-    setError("");
-    setFeedbackOpen(false);
-    setFeedback("");
-    setRuleOpen(false);
-    setRule("");
-    resolvingRef.current = false;
-  }, [perm?.id]);
-
-  if (!perm) return null;
+  const { fresh, guard } = useFreshPress(showingRule, moved);
 
   const resolve = async (approved, alwaysAllow = false) => {
     if (resolvingRef.current) return;
@@ -122,16 +120,9 @@ export function PermissionPrompt({ session, phone = false, showingRule = false, 
     }
   };
 
-  // The buttons change under the finger: the second tap of a double one is not
-  // an answer to what has just come up.
-  const turn = (shown) => {
-    turnedRef.current = performance.now();
-    onShowRule(shown);
-  };
-  const settled = () => performance.now() - turnedRef.current > DOUBLE_TAP;
   const always = (event) => {
-    if (phone && !showingRule && ruleCut(event.currentTarget, perm.allow_pattern)) turn(true);
-    else if (settled()) resolve(true, true);
+    if (phone && !showingRule && ruleCut(event.currentTarget, perm.allow_pattern)) onShowRule(true);
+    else resolve(true, true);
   };
 
   const saveRule = async () => {
@@ -173,11 +164,14 @@ export function PermissionPrompt({ session, phone = false, showingRule = false, 
       alwaysLabel={permissionMode === "ask" ? perm.allow_pattern || undefined : undefined}
       disabled={busy}
       error={error}
-      onAllow={() => settled() && resolve(true)}
+      onAllow={() => resolve(true)}
       onAlways={always}
-      onDeny={() => settled() && resolve(false)}
+      onDeny={() => resolve(false)}
       showingRule={showingRule}
-      onRuleBack={() => settled() && turn(false)}
+      onRuleBack={() => onShowRule(false)}
+      onReview={onReview}
+      fresh={fresh}
+      guard={guard}
       onFeedbackToggle={() => setFeedbackOpen((v) => !v)}
       feedbackActive={feedbackOpen}
       onRuleToggle={permissionMode === "auto" ? () => setRuleOpen((v) => !v) : undefined}

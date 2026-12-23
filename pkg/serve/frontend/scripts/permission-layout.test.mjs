@@ -51,10 +51,11 @@ if (!skip) before(async () => {
         import { setState, updateSession } from "./src/data/store.js";
         import { MobileConversationScreen } from "./src/layout/index.js";
         import { Row } from "./src/components/ForYou/ForYou.jsx";
+        import { PermissionPrompt } from "./src/components/index.js";
         import { VoiceCallScreen } from "./src/components/VoiceCall/VoiceCall.jsx";
         window.sent = [];
         window.fetch = async (url, init) => /permission/.test(url) && window.sent.push(JSON.parse(init?.body || "{}"))
-          ? new Response('{"error":"The decision could not be saved"}', { status: 500 }) : Response.json({});
+          ? new Response('{"error":"The decision could not be saved"}', { status: 500 }) : Response.json(/for-you$/.test(url) ? { items: window.forYou || [], news: [] } : {});
         window.openPhone = (session) => {
           setState({ isMobile: true, sessionsLoaded: true, activeSession: "s1", view: null, sessions: { s1: {
             id: "s1", title: "Bookings", cwd: "/srv/bookings", state: "permission", permissionMode: "ask", historyHydrated: true, subagents: {},
@@ -67,6 +68,7 @@ if (!skip) before(async () => {
           item: { id: perm.id, kind: "permission", session_id: "s1", tool: perm.tool_name, args: perm.args } } })), document.getElementById("root"));
         window.openCall = () => { setState({ voiceCall: { screen: true, active: true, phase: "listening", sessionId: "s1", passed: [], asks: 0, maxAsks: 5 } });
           render(h(VoiceCallScreen), document.body.appendChild(document.createElement("div"))); };
+        window.openCard = (pendingPerm) => render(h(PermissionPrompt, { session: { id: "s1", cwd: "/srv/bookings", permissionMode: "ask", pendingPerm } }), document.getElementById("root"));
         window.updatePhone = (patch) => updateSession("s1", patch);`,
       resolveDir: frontend,
     },
@@ -94,10 +96,10 @@ const iosKeyboard = (height) => {
   const real = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height").get;
   let up = false;
   Object.defineProperty(visualViewport, "height", { configurable: true, get: () => real.call(visualViewport) - (up ? height : 0) });
-  window.keyboard = (on) => { up = on; visualViewport.dispatchEvent(new Event("resize")); };
+  window.keyboard = (on, by = height) => { up = on; height = by; visualViewport.dispatchEvent(new Event("resize")); };
 };
 
-async function phone(size, session, { safe = false } = {}) {
+async function phone(size, session, { safe = false, text = 100 } = {}) {
   const [width, height] = size.split("x").map(Number);
   const context = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true, colorScheme: "dark" });
   const page = await context.newPage();
@@ -105,9 +107,10 @@ async function phone(size, session, { safe = false } = {}) {
   await page.addInitScript(iosKeyboard, height < 600 ? 253 : 336);
   await page.goto(url);
   if (safe) await page.addStyleTag({ content: ":root { --shell-top: 47px !important; --shell-bottom: 34px !important; }" });
+  if (text !== 100) await page.addStyleTag({ content: `html { -webkit-text-size-adjust: ${text}% !important; text-size-adjust: ${text}% !important; }` });
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate((s) => window.openPhone(s), session);
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(500); // past the pause before a press counts
   return page;
 }
 
@@ -140,6 +143,32 @@ const look = (page) => page.evaluate(() => {
   };
 });
 
+// What can be seen and touched, in px of each element.
+const sight = (page) => page.evaluate(() => {
+  const px = (el) => {
+    if (!el) return 0;
+    const r = el.getBoundingClientRect();
+    let n = 0;
+    for (let y = Math.max(0, r.top); y < Math.min(r.bottom, visualViewport.height); y += 1) if (el.contains(document.elementFromPoint(r.left + 6, y))) n += 1;
+    return n;
+  };
+  const card = document.querySelector(".mconv-blocking .zl-ask");
+  return {
+    fit: document.querySelector(".mconv").getAttribute("data-fit"),
+    command: px(card.querySelector(".zl-ask-cmd-text")),
+    answers: Math.max(...[...card.querySelectorAll(".zl-ask-acts .zl-ask-btn")].map(px)),
+    title: px(card.querySelector(".zl-ask-t")) >= 14,
+    review: px(card.querySelector(".zl-ask-review")) >= 24,
+  };
+});
+
+// One row that says a permission waits, and nothing to answer it with.
+async function waiting(page, name) {
+  if (process.env.MOA_SHOTS) await page.screenshot({ path: join(process.env.MOA_SHOTS, `${name.replaceAll(" ", "-")}.png`) });
+  const s = await sight(page);
+  assert.ok(s.review && !s.answers, `${name}: ${JSON.stringify(s)}`);
+}
+
 async function check(page, name, least = 2) {
   if (process.env.MOA_SHOTS) await page.screenshot({ path: join(process.env.MOA_SHOTS, `${name.replaceAll(" ", "-")}.png`) });
   const s = await look(page);
@@ -155,7 +184,7 @@ async function check(page, name, least = 2) {
 const perm = (name) => ({ pendingPerm: { id: `perm-${name}`, ...PERMS[name] } });
 
 run("the command is above Allow on every phone, whatever the tool", async () => {
-  for (const size of ["320x480", "320x568", "360x640", "390x420", "390x664", "390x844"]) {
+  for (const size of ["320x568", "360x640", "390x664", "390x844"]) {
     for (const safe of [false, true]) {
       const page = await phone(size, perm("short"), { safe });
       for (const name of Object.keys(PERMS)) {
@@ -223,12 +252,19 @@ run("over the keyboard, the decision and its command stay in sight and one tap d
         await page.locator(field === "feedback" ? ".perm-inline-field input" : "textarea.zl-ta").tap();
         await keyboard(true);
         await page.keyboard.type("Wait");
-        await check(page, `${size} ${kind} keyboard ${field}`, 1);
+        const name = `${size} ${kind} keyboard ${field}`;
+        if (size === "320x568") {
+          await waiting(page, name);
+          await page.context().close();
+          continue;
+        }
+        await check(page, name, 1);
         const typed = await page.evaluate(() => {
           const r = document.activeElement.getBoundingClientRect();
           return document.activeElement.value === "Wait" && r.top > 0 && r.bottom <= visualViewport.height;
         });
         assert.ok(typed, "the field typed in is in sight");
+        await page.waitForTimeout(300);
         const asked = page.waitForFunction(() => document.querySelector(".zl-ask-error"), null, { timeout: 3000 });
         await page.locator(".zl-ask .is-primary").tap();
         await asked;
@@ -295,17 +331,16 @@ run("a call's card shows the command above Allow too", async () => {
 // Always is for good: its button says the whole rule, or shows it first.
 run("Always is never given without its whole rule in sight", async () => {
   const shot = async (page, name) => process.env.MOA_SHOTS && page.screenshot({ path: join(process.env.MOA_SHOTS, `${name}.png`) });
-  for (const size of ["320x568", "390x420", "390x664", "390x844"]) {
+  for (const size of ["320x568", "390x664", "390x844"]) {
     for (const name of ["line", "script", "folded"]) {
-      // With a keyboard too, 390x420 has no room for a card at all (see below).
-      for (const keyboard of size === "390x420" ? [false] : [false, true]) {
+      for (const keyboard of size === "390x844" ? [false, true] : [false]) {
         const base = name === "folded" ? PERMS.short : PERMS[name];
         const rule = { line: "Bash(rsync:*)", script: `Bash(${SCRIPT})`, folded: "Bash(a\nb)" }[name];
         const page = await phone(size, { pendingPerm: { id: "p1", ...base, allow_pattern: rule } });
         if (keyboard) {
           await page.locator("textarea.zl-ta").tap();
           await page.evaluate(() => window.keyboard(true));
-          await page.waitForTimeout(300);
+          await page.waitForTimeout(700);
         }
         const why = `${size} ${name}${keyboard ? " keyboard" : ""}`;
         const button = page.locator(".zl-ask-btn.is-always");
@@ -391,24 +426,186 @@ run("Stop is back as soon as the permission is answered, the main agent's or a s
   }
 });
 
-run("on its side with the keyboard up there is no room: then no answer is offered either", async () => {
-  for (const size of ["667x375", "390x420"]) {
-    const page = await phone(size, perm("script"));
-    await page.locator("textarea.zl-ta").tap();
-    await page.evaluate(() => window.keyboard(true));
-    await page.waitForTimeout(300);
-    const s = await page.evaluate(() => {
-      const hit = (el, x, y) => y < visualViewport.height && el.contains(document.elementFromPoint(x, y));
-      const text = document.querySelector(".zl-ask-cmd-text");
-      const t = text.getBoundingClientRect();
-      const offered = [...document.querySelectorAll(".zl-ask-btn.is-primary, .zl-ask-btn.is-always")].some((b) => {
-        const r = b.getBoundingClientRect();
-        for (let y = r.top + 1; y < r.bottom; y += 2) if (hit(b, r.left + r.width / 2, y)) return true;
-        return false;
-      });
-      return { offered, command: hit(text, t.left + 4, t.top + 10) };
-    });
-    assert.ok(s.command || !s.offered, `${size}: ${JSON.stringify(s)}`);
+run("at any height, no answer without its command, and it is always seen that something waits", async () => {
+  const cases = [];
+  for (const width of [320, 360, 375, 390]) for (const untrustedMcp of [false, true]) for (const safe of [false, true]) {
+    for (const keyboard of ["none", "ios", "android"]) cases.push({ width, untrustedMcp, safe, keyboard });
+  }
+  const sweep = async ({ width, untrustedMcp, safe, keyboard }) => {
+    const page = await phone(`${width}x844`, { ...perm("script"), untrustedMcp }, { safe });
+    if (keyboard !== "none") await page.locator("textarea.zl-ta").tap();
+    const bad = [];
+    for (let h = 620; h >= 150; h -= 10) {
+      if (keyboard === "ios") await page.evaluate((by) => window.keyboard(true, by), 844 - h);
+      else await page.setViewportSize({ width, height: h });
+      await page.waitForTimeout(50);
+      const s = await sight(page);
+      if ((s.answers && s.command < 21) || !(s.title || s.review)) bad.push([h, s]);
+    }
+    assert.deepEqual(bad, [], JSON.stringify({ width, untrustedMcp, safe, keyboard }));
     await page.context().close();
+  };
+  while (cases.length) await Promise.all(cases.splice(0, 6).map(sweep));
+});
+
+run("a double tap on the row that waits answers nothing", async () => {
+  const page = await phone("390x420", perm("script"));
+  const spot = await middle(page.locator(".zl-ask-review"));
+  await page.touchscreen.tap(...spot);
+  await page.touchscreen.tap(...spot);
+  await page.waitForTimeout(500);
+  assert.equal(await sentBy(page), 0);
+  await page.context().close();
+});
+
+run("the row that waits opens the permission, with a keyboard to put away and without", async () => {
+  for (const [size, keyboard] of [["320x568", 253], ["390x420", 0], ["390x420", 200]]) {
+    const page = await phone(size, perm("script"));
+    await page.evaluate((p) => {
+      window.forYou = [{ id: p.id, kind: "permission", session_id: "s1", tool: p.tool_name, args: p.args, blocking: true }];
+    }, perm("script").pendingPerm);
+    if (keyboard) {
+      await page.locator("textarea.zl-ta").tap();
+      await page.keyboard.type("Draft");
+      await page.evaluate((by) => window.keyboard(true, by), keyboard);
+      await page.waitForTimeout(700);
+    }
+    const name = `waiting ${size}${keyboard ? " keyboard" : ""}`;
+    await waiting(page, name);
+    const spot = await middle(page.getByRole("button", { name: /Run this command\? ?Review/ }));
+    await page.touchscreen.tap(...spot);
+    await page.evaluate(() => window.keyboard(false));
+    await page.waitForTimeout(700);
+    if (process.env.MOA_SHOTS) await page.screenshot({ path: join(process.env.MOA_SHOTS, `${name.replaceAll(" ", "-")}-open.png`) });
+    const s = await page.evaluate(() => {
+      const command = document.querySelector(".msheet .fy-cmd");
+      const r = command.getBoundingClientRect();
+      return { text: command.textContent, seen: command.contains(document.elementFromPoint(r.left + 14, r.top + 18)),
+        typing: document.activeElement.localName === "textarea", sent: window.sent };
+    });
+    assert.deepEqual(s, { text: SCRIPT, seen: true, typing: false, sent: [] }, name);
+    if (keyboard) assert.equal(await page.locator("textarea.zl-ta").inputValue(), "Draft");
+    await page.evaluate(() => window.updatePhone({ pendingPerm: null, state: "running" }));
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(".msheet.is-open").count(), 0, `${name}: the sheet goes with the permission`);
+    await page.context().close();
+  }
+});
+
+// Whatever is on screen can be replaced under the finger.
+const NEXT = { id: "perm_2", tool_name: "bash", args: { command: "rm -rf /srv/bookings" }, allow_pattern: "Bash(rm:*)" };
+const middle = (locator) => locator.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+const sentBy = (page) => page.evaluate(() => window.sent.length);
+
+run("a press meant for one permission never answers the next: Always, Allow, and Allow in For you", async () => {
+  const show = {
+    phone: (page, p) => page.evaluate((p) => window.updatePhone({ pendingPerm: p }), p),
+    desktop: (page, p) => page.evaluate((p) => window.openCard(p), p),
+    row: (page, p) => page.evaluate((p) => window.openRow(p), p),
+  };
+  for (const [where, next] of Object.entries(show)) {
+    for (const button of where === "row" ? [".is-primary"] : [".is-always", ".is-primary"]) {
+      for (const id of ["perm_1", "perm_2"]) { // a restarted server repeats its ids
+        const why = `${where} ${button} ${id}`;
+        const page = await phone("360x640", {});
+        const first = { id: "perm_1", ...bash(SCRIPT) };
+        const at = page.locator(`${where === "phone" ? ".mconv-blocking" : "#root"} ${button}`).first();
+        await next(page, { ...NEXT, id });
+        const there = await middle(at);
+        await next(page, first);
+        await page.waitForTimeout(600);
+        // A tap that comes right after the change.
+        const spot = await middle(at);
+        await next(page, { ...NEXT, id });
+        await page.waitForTimeout(50);
+        await page.touchscreen.tap(...spot);
+        await page.touchscreen.tap(...there);
+        await page.waitForTimeout(50);
+        assert.equal(await sentBy(page), 0, `${why}: right after`);
+        // A press that began before it, however long it lasts.
+        await next(page, first);
+        await page.waitForTimeout(600);
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+        await touch("touchStart", [{ x: there[0], y: there[1] }]);
+        await next(page, { ...NEXT, id });
+        await page.waitForTimeout(450);
+        await touch("touchEnd", []);
+        await page.waitForTimeout(100);
+        assert.equal(await sentBy(page), 0, `${why}: held`);
+        // Its own press does answer it.
+        await page.waitForTimeout(600);
+        await page.touchscreen.tap(...there);
+        await page.waitForTimeout(100);
+        assert.equal(await sentBy(page), 1, `${why}: its own`);
+        await page.context().close();
+      }
+    }
+  }
+});
+
+run("Enter answers once, and held down it answers nothing else", async () => {
+  for (const target of [".zl-ask", ".is-primary", ".is-always"]) {
+    const page = await phone("390x844", {});
+    const show = (p) => page.evaluate((p) => window.openCard(p), p);
+    await show({ id: "perm_1", ...bash("ls") });
+    await page.waitForTimeout(600);
+    await page.locator(`#root ${target}`).focus();
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(50);
+    assert.equal(await sentBy(page), 1, target);
+    await show(NEXT);
+    await page.waitForTimeout(600);
+    await page.locator(`#root ${target}`).focus();
+    for (let i = 0; i < 5; i += 1) await page.keyboard.down("Enter"); // repeats
+    await page.waitForTimeout(50);
+    assert.equal(await sentBy(page), 1, `${target}: held`);
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(50);
+    assert.equal(await sentBy(page), 2, `${target}: pressed again`);
+    await page.context().close();
+  }
+});
+
+run("another request with the same id starts the card again", async () => {
+  const page = await phone("390x844", { pendingPerm: { id: "perm_1", ...bash(SCRIPT) } });
+  await page.locator(".zl-ask-acts button", { hasText: "feedback" }).tap();
+  await page.locator(".perm-inline-field input").fill("Only the terrace");
+  await page.evaluate((p) => window.updatePhone({ pendingPerm: p }), { ...NEXT, id: "perm_1" });
+  await page.waitForTimeout(700);
+  assert.equal(await page.locator(".perm-inline-field").count(), 0);
+  await page.locator(".zl-ask .is-primary").tap();
+  await page.waitForTimeout(50);
+  assert.deepEqual((await page.evaluate(() => window.sent)).map((d) => d.feedback), [""]);
+  await page.context().close();
+});
+
+run("with large text no button is cut short or runs over another", async () => {
+  for (const size of ["320x568", "320x844", "390x844"]) {
+    for (const text of [130, 200]) {
+      for (const name of ["line", "script", "mcp"]) {
+        const page = await phone(size, perm(name), { text });
+        const why = `text ${text} ${size} ${name}`;
+        if (process.env.MOA_SHOTS) await page.screenshot({ path: join(process.env.MOA_SHOTS, `${why.replaceAll(" ", "-")}.png`) });
+        const s = await page.evaluate(() => {
+          const shown = [...document.querySelectorAll(".mconv-blocking button, .mconv-blocking .zl-ask-t")].filter((el) => el.offsetParent);
+          const words = (el) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect(); };
+          const boxes = shown.map((el) => el.getBoundingClientRect());
+          return {
+            font: parseFloat(getComputedStyle(document.querySelector(".zl-ask-btn")).fontSize),
+            cut: shown.filter((el) => el.matches(".zl-ask-btn:not(.is-always)")).filter((el) => {
+              const [t, b] = [words(el), el.getBoundingClientRect()];
+              return t.left < b.left || t.right > b.right + 0.5 || t.height > b.height || b.right > innerWidth;
+            }).map((el) => el.textContent),
+            over: boxes.some((a, i) => boxes.some((b, j) => j > i && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 9 && b.top < a.bottom - 9)),
+          };
+        });
+        assert.deepEqual([s.cut, s.over], [[], false], `${why}: ${JSON.stringify(s)}`);
+        const seen = await sight(page);
+        assert.ok(seen.title || seen.review, why);
+        await page.context().close();
+      }
+    }
   }
 });

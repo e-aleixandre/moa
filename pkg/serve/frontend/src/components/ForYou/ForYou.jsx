@@ -3,7 +3,7 @@ import { RememberedBlock } from "../RememberedSecrets/RememberedSecrets.jsx";
 import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, UserCheck, Hourglass } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { forYouSlice, forgetForYouItem, forYouCaseId, isStopped, isWorking, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, openForYouCase, orderWaiting } from "../../data/for-you.js";
-import { forYouScopeIds } from "../../data/for-you-session.js";
+import { forYouScopeIds, sessionForYouItem } from "../../data/for-you-session.js";
 import { ownersSlice } from "../../data/owners.js";
 import { ownerRows, ownerState } from "../../data/owners-model.js";
 import { rosterSessions } from "../../data/roster.js";
@@ -17,7 +17,7 @@ import { openTaskSession } from "../Tasks/parts.jsx";
 import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
 import { permissionText } from "../PermissionCard/PermissionCard.jsx";
-import { permissionCommand } from "../PermissionCard/PermissionPrompt.jsx";
+import { permissionCommand, permissionKey } from "../PermissionCard/PermissionPrompt.jsx";
 import { AskUserPrompt } from "../AskUserCard/AskUserPrompt.jsx";
 import "./ForYou.css";
 import { isTypingTarget, nextCursor, keysBlocked } from "./triage.js";
@@ -32,6 +32,7 @@ import { CasePane, CaseStack, useCases } from "./ForYouCases.jsx";
 import { CaseReview } from "../DecisionCase/CaseReview.jsx";
 import { BackIcon } from "../Tasks/parts.jsx";
 import { usePageEscape } from "../../hooks/usePageEscape.js";
+import { useFreshPress } from "../../hooks/useFreshPress.js";
 import { useMoreBelow } from "../../hooks/useMoreBelow.js";
 import { useKeyboardBox } from "../../hooks/useKeyboardBox.js";
 
@@ -129,9 +130,31 @@ function PhoneCommand({ item }) {
   return <pre class="fy-cmd is-phone zl-data" ref={ref}>{permissionText(command || item.tool, commandIsJSON)}</pre>;
 }
 
+function PermissionAnswer({ item, phone, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const { guard } = useFreshPress();
+  const decide = (approved) => {
+    setBusy(true);
+    resolvePermission(item.session_id, item.id, approved)
+      .then(() => onDone(approved ? "allowed" : "denied"))
+      .catch(() => {
+        setBusy(false);
+        addToast({ title: "Could not answer the permission", detail: "Open the conversation and answer it there.", type: "error" });
+      });
+  };
+  return (
+    <div class="fy-perm" {...guard}>
+      {phone ? <PhoneCommand item={item} /> : <pre class="fy-cmd zl-data">{permissionLine(item)}</pre>}
+      <div class="fy-actions">
+        <button type="button" class="fy-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
+        <button type="button" class="fy-btn is-primary" disabled={busy} onClick={() => decide(true)}>Allow once</button>
+      </div>
+    </div>
+  );
+}
+
 function Answer({ row, phone, onDone, onLeave }) {
   const { item } = row;
-  const [busy, setBusy] = useState(false);
   if (item.kind === "question") {
     const ask = { id: item.id, questions: item.questions || [], async: !!item.async, requires_tap: !!item.requires_tap };
     return (
@@ -145,24 +168,7 @@ function Answer({ row, phone, onDone, onLeave }) {
     );
   }
   if (item.kind === "permission") {
-    const decide = (approved) => {
-      setBusy(true);
-      resolvePermission(item.session_id, item.id, approved)
-        .then(() => onDone(approved ? "allowed" : "denied"))
-        .catch(() => {
-          setBusy(false);
-          addToast({ title: "Could not answer the permission", detail: "Open the conversation and answer it there.", type: "error" });
-        });
-    };
-    return (
-      <div class="fy-perm">
-        {phone ? <PhoneCommand item={item} /> : <pre class="fy-cmd zl-data">{permissionLine(item)}</pre>}
-        <div class="fy-actions">
-          <button type="button" class="fy-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
-          <button type="button" class="fy-btn is-primary" disabled={busy} onClick={() => decide(true)}>Allow once</button>
-        </div>
-      </div>
-    );
+    return <PermissionAnswer key={permissionKey({ ...item, tool_name: item.tool })} item={item} phone={phone} onDone={onDone} />;
   }
   return (
     <div class="fy-secret">
@@ -525,13 +531,13 @@ function useTriageKeys(enabled, news, onCursor, shown) {
 // folded under one line. Nothing opens by itself: it is read at a glance.
 // `onReturn` reopens the host (the header's sheet) when the user comes back
 // from Tasks.
-function List({ phone, scope, keys, cases, onOpenAll, onLeave, onReturn }) {
+function List({ phone, scope, openItem = null, keys, cases, onOpenAll, onLeave, onReturn }) {
   const { rows: scopedRows, loaded } = useRows(scope);
   const allNews = useStore((s) => forYouSlice(s).news);
   const sessions = useStore((s) => rosterSessions(s.sessions));
   const owners = useStore((s) => ownersSlice(s).list);
   const [filter, setFilter] = useState(null);
-  const [openId, setOpenId] = useState(null);
+  const [openId, setOpenId] = useState(openItem);
   const caseId = useStore(forYouCaseId);
   useEffect(() => { loadForYou(); }, []);
   const scopedNews = useMemo(() => (scope ? allNews.filter((n) => scope.has(n.session_id)) : allNews), [allNews, scope]);
@@ -718,5 +724,6 @@ export function SessionForYouList({ sessionId, phone, onOpenAll, onLeave, onRetu
   const sessions = useStore((s) => rosterSessions(s.sessions));
   const owners = useStore((s) => ownersSlice(s).list);
   const scope = useMemo(() => forYouScopeIds(sessionId, sessions, owners), [sessionId, sessions, owners]);
-  return <List phone={phone} scope={scope} onOpenAll={onOpenAll} onLeave={onLeave} onReturn={onReturn} />;
+  const openItem = useStore(sessionForYouItem);
+  return <List phone={phone} scope={scope} openItem={openItem} onOpenAll={onOpenAll} onLeave={onLeave} onReturn={onReturn} />;
 }

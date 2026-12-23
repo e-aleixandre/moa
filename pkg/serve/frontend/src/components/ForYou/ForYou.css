@@ -80,7 +80,8 @@
 }
 .fy-btn.is-primary { background: var(--zl-accent); color: var(--zl-on-accent, #1b1b25); box-shadow: none; }
 .fy-btn:disabled { opacity: 0.5; cursor: default; }
-.fy-phone .fy-btn { height: 44px; flex: 1; }
+.fy-phone .fy-actions { flex-wrap: wrap; }
+.fy-phone .fy-btn { height: 44px; flex: 1; white-space: nowrap; }
 .fy-open {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 2px;
   border: 0; background: none; color: var(--zl-t3); font-family: inherit; font-size: var(--zl-fs-meta); cursor: pointer;

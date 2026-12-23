@@ -48,6 +48,16 @@ export function sessionForYouSheetFor(state) {
   return state?.forYouSheetFor || null;
 }
 
-export function setSessionForYouSheet(sessionId) {
-  setState({ forYouSheetFor: sessionId || null });
+// `itemId` opens it with that row unfolded, for one that was just tapped.
+export function setSessionForYouSheet(sessionId, itemId = null) {
+  setState({ forYouSheetFor: sessionId || null, forYouSheetItem: sessionId ? itemId : null });
+}
+
+export function sessionForYouItem(state) {
+  return state?.forYouSheetItem || null;
+}
+
+// closeSessionForYouItem — the sheet was opened for that item, now answered.
+export function closeSessionForYouItem(itemId) {
+  setState((s) => (itemId && s.forYouSheetItem === itemId ? { forYouSheetFor: null, forYouSheetItem: null } : null));
 }
