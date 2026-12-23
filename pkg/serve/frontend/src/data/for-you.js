@@ -175,24 +175,6 @@ export function closeQuestion() {
   if (openQuestionOf(store.get())) setState({ openQuestion: null });
 }
 
-// The question to go on to after the one just answered, offered for a few
-// seconds in that conversation's live bar: { from, key, question, who }, with
-// no key when what waits is not a question. It is taken once: one that arrives
-// meanwhile does not take its place under the finger.
-export const nextQuestionOf = (state, sessionId) => (state?.nextQuestion?.from === sessionId ? state.nextQuestion : null);
-export function offerNextQuestion(from, rows) {
-  const next = rows.find((r) => r.item.kind === 'question');
-  setState({
-    nextQuestion: rows.some((r) => isWaitingItem(r.item))
-      ? { from, key: next ? questionKey(next.item) : null, question: next?.item.questions[0].question, who: next?.owner?.name || next?.session }
-      : null,
-  });
-}
-// Only this one: a newer offer is not the old one's to take away.
-export function dropNextQuestion(offer) {
-  if (offer && store.get().nextQuestion === offer) setState({ nextQuestion: null });
-}
-
 // findOpenQuestion — a question of For you by its key, or the version that
 // took its place.
 export function findOpenQuestion(state, key) {

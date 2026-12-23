@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef } from "preact/hooks";
 import { X } from "lucide-preact";
 import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
-import { closeQuestion, findOpenQuestion, forYouSlice, offerNextQuestion, openQuestionOf } from "../../data/for-you.js";
+import { closeQuestion, findOpenQuestion, forYouSlice, openQuestionOf } from "../../data/for-you.js";
+import { offerNextQuestion } from "../../data/next-question.js";
 import { caseFromRow } from "../../data/decision-case.js";
 import { focusedSessionId } from "../../data/selectors.js";
 import { ownersSlice } from "../../data/owners.js";
@@ -30,6 +31,15 @@ export function findQuestion(state, { key, from }) {
 function offerNext(from) {
   const s = store.get();
   offerNextQuestion(from, joinItems(forYouSlice(s).items, rosterSessions(s.sessions), ownersSlice(s).list));
+}
+
+// What opened it is often gone by the time it closes: the row and the line go
+// with the answer. Then the conversation's composer takes the focus, except on
+// the phone, where that would bring the keyboard up.
+function composerOf(from) {
+  const s = store.get();
+  if (s.isMobile || focusedSessionId(s) !== from) return null;
+  return document.querySelector(`textarea[data-composer="${CSS.escape(from)}"]`);
 }
 
 const LAYER = "question";
@@ -76,7 +86,7 @@ export function QuestionSheet() {
   useEffect(() => { over.current = place; }, [open]);
   useEffect(() => { if (over.current !== place) closeQuestion(); }, [place]);
   return (
-    <Sheet open={!!open} onClose={closeQuestion} layerId={LAYER} class="dc-sheet" ariaLabel="Question">
+    <Sheet open={!!open} onClose={closeQuestion} layerId={LAYER} class="dc-sheet" ariaLabel="Question" fallbackFocus={() => composerOf(last.current.from)}>
       {last.current && <OpenQuestion key={last.current.key} open={last.current} />}
     </Sheet>
   );

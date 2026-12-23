@@ -101,7 +101,7 @@ await tap(one("is-confirm"));
 items = [item("q6", "s1")];
 await settle(500);
 expect(store.get().openQuestion).toBeNull();
-expect(store.get().nextQuestion).toMatchObject({ from: "s2", key: "q6", question: "Ship q6?", who: "Web" });
+expect(store.get().nextQuestion).toMatchObject({ from: "s2", key: "q6", who: "Web" });
 // The next one is answered the same way, back in the same conversation, and
 // with nothing else waiting nothing is offered.
 await settle(400);

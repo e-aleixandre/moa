@@ -49,8 +49,9 @@ const FOCUSABLE_SELECTOR =
 // actually wins.
 //
 // `layerId` names its place in the key order, for content that has to know
-// whether something is over it (isTopLayer).
-export function Sheet({ open, onClose, layerId, title, ariaLabel, "aria-label": ariaLabelAttr, children, class: className, page = false, viewer = false, ...rest }) {
+// whether something is over it (isTopLayer). `fallbackFocus` returns where the
+// focus goes on close when what had it before is no longer there.
+export function Sheet({ open, onClose, layerId, title, ariaLabel, "aria-label": ariaLabelAttr, children, class: className, page = false, viewer = false, fallbackFocus, ...rest }) {
   const panelRef = useRef(null);
   const previousFocusRef = useRef(null);
   const label = ariaLabel ?? ariaLabelAttr ?? title;
@@ -148,8 +149,10 @@ export function Sheet({ open, onClose, layerId, title, ariaLabel, "aria-label": 
   useLayoutEffect(() => {
     if (!open || !focusReady) return;
     return () => {
-      const toRestore = previousFocusRef.current;
+      const before = previousFocusRef.current;
       previousFocusRef.current = null;
+      const lost = !before || before === document.body || before.isConnected === false;
+      const toRestore = (lost && fallbackFocus?.()) || before;
       if (toRestore && typeof toRestore.focus === "function") {
         // What is under the sheet stays where it was being read.
         toRestore.focus({ preventScroll: true });

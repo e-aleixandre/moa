@@ -21,3 +21,9 @@ test("nothing is pinned over the composer at any density: each host mounts the o
     expect(src).toContain("onOpenTask=");
   }
 });
+
+test("the next question's session is cut by the bar's width, not by its own", () => {
+  const css = readFileSync(new URL("./LiveBar.css", import.meta.url), "utf8");
+  // A percentage here is of a box as wide as its words: it cuts any name.
+  expect(css).toMatch(/\n\.zl-live-next-who \{ flex: 1 0 30cqi; max-width: max-content;/);
+});

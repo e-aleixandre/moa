@@ -1,30 +1,18 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect } from "preact/hooks";
 import { useStore } from "../../hooks/useStore.js";
-import { dropNextQuestion, findOpenQuestion, forYouCount, nextQuestionOf } from "../../data/for-you.js";
-import { AFTER_HOLD_MS, NOTICE_MS } from "./useQuestionNotice.js";
+import { questionKey } from "../../data/decision-case.js";
+import { findOpenQuestion, forYouCount } from "../../data/for-you.js";
+import { dropNextQuestion, nextQuestionOf } from "../../data/next-question.js";
 
-// useNextQuestion — what this conversation is offering after an answer. It
-// goes by itself, stays while the pointer or the focus is on it, and does not
-// outlive its question, or the conversation being on screen. `n` is For you's
-// own number, now.
+// useNextQuestion — the line this conversation says after an answer, or null
+// with nothing waiting: { n, key, question, who }. `n` is For you's own number
+// and the rest is the question `key` opens, both as they are now. The offer
+// does not outlive the conversation being on screen.
 export function useNextQuestion(sessionId) {
   const offer = useStore((s) => nextQuestionOf(s, sessionId));
   const n = useStore(forYouCount);
-  const open = useStore((s) => (offer?.key ? !!findOpenQuestion(s, offer.key) : forYouCount(s) > 0));
-  const [held, hold] = useState(false);
-  const wait = useRef(NOTICE_MS);
-  useEffect(() => {
-    if (!offer) return undefined;
-    wait.current = NOTICE_MS;
-    hold(false);
-    return () => dropNextQuestion(offer);
-  }, [offer]);
-  useEffect(() => {
-    if (!offer) return undefined;
-    if (!open) { dropNextQuestion(offer); return undefined; }
-    if (held) return undefined;
-    const t = setTimeout(() => dropNextQuestion(offer), wait.current);
-    return () => clearTimeout(t);
-  }, [offer, held, open]);
-  return { offer, n, end: () => dropNextQuestion(offer), hold: (on) => { if (on) wait.current = AFTER_HOLD_MS; hold(on); } };
+  const item = useStore((s) => (offer?.key ? findOpenQuestion(s, offer.key) : null));
+  useEffect(() => (offer ? () => dropNextQuestion(offer) : undefined), [offer]);
+  if (!offer || !(offer.key ? item : n)) return null;
+  return { n, key: item && questionKey(item), question: item?.questions[0].question, who: offer.who };
 }

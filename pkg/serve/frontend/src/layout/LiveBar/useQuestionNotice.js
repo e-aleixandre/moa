@@ -2,10 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { store } from "../../data/store.js";
 import { isPresent } from "../../data/presence.js";
 import { isPlaceView } from "../../data/places.js";
-import { markQuestionNoticed, questionNoticed } from "../../data/question-notice.js";
-
-export const NOTICE_MS = 7000;
-export const AFTER_HOLD_MS = 2500;
+import { AFTER_HOLD_MS, NOTICE_MS, markQuestionNoticed, questionNoticed } from "../../data/question-notice.js";
 
 // On screen for real: the page is visible, this conversation is the one shown
 // and no place or drawer covers it. Announcing to nobody would spend the one

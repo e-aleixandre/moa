@@ -11,11 +11,10 @@ globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v)
 globalThis.fetch = async () => new Response(JSON.stringify({ requests: [], checklist: [], scheduled: [] }), { status: 200 });
 
 const { store, setState, updateSession, TASKS_INITIAL } = await import("../../data/store.js");
-const { offerNextQuestion } = await import("../../data/for-you.js");
+const { offerNextQuestion } = await import("../../data/next-question.js");
 const { SessionLiveBar } = await import("./SessionLiveBar.jsx");
-const { NOTICE_MS } = await import("./useQuestionNotice.js");
 const { getToasts } = await import("../../data/notifications.js");
-const { __resetQuestionNoticesForTests } = await import("../../data/question-notice.js");
+const { AFTER_HOLD_MS, NOTICE_MS, __resetQuestionNoticesForTests } = await import("../../data/question-notice.js");
 
 let now = 1_000_000;
 const timers = new Map();
@@ -378,6 +377,50 @@ offer([waitingItem("n1")], { phone: true });
 tap(one("zl-live-next-all"), { phone: true });
 expect(store.get().view).toBe("foryou");
 act(() => setState({ view: null }));
+
+// Replaced by the agent, the line says the question it opens now, never the
+// one it was; and it still goes on its own time.
+offer([waitingItem("n1"), waitingItem("n2")], { phone: true });
+advance(NOTICE_MS - 1000);
+act(() => setState((s) => ({ forYou: { ...s.forYou, items: [waitingItem("n3", "s2", { replaces: ["n1"] }), waitingItem("n2")] } })));
+paint({ phone: true });
+expect([one("zl-live-next-go").textContent, one("zl-live-next-go").getAttribute("aria-label")]).toEqual(["NextShip n3?Menu", "Next: Ship n3? Menu"]);
+tap(one("zl-live-next-go"), { phone: true });
+expect(openedQuestion()).toEqual({ key: "n3", from: "s1" });
+offer([waitingItem("n1")], { phone: true });
+advance(NOTICE_MS - 1000);
+act(() => setState((s) => ({ forYou: { ...s.forYou, items: [waitingItem("n3", "s2", { replaces: ["n1"] })] } })));
+advance(1001);
+expect(store.get().nextQuestion).toBeNull();
+
+// It stays while the pointer is on it, and a little after.
+offer([waitingItem("n1")], { phone: true });
+act(() => one("zl-live-next").dispatch("pointerenter"));
+advance(NOTICE_MS * 3);
+expect(store.get().nextQuestion).toBeTruthy();
+act(() => one("zl-live-next").dispatch("pointerleave"));
+advance(AFTER_HOLD_MS - 1);
+expect(store.get().nextQuestion).toBeTruthy();
+advance(1);
+expect(store.get().nextQuestion).toBeNull();
+
+// Gone at rest, its row stays: what is read over it does not move. The next
+// run takes it, and it goes with that run; so it does with the conversation.
+act(() => setState((s) => ({ sessions: { ...s.sessions, s2: { id: "s2", state: "idle", messages: [], historyHydrated: true } } })));
+paint({ phone: true }); advance(1000); paint({ phone: true });
+expect(one("zl-live-next")).toBeNull();
+expect(one("zl-live-bar").textContent).toBe("");
+set({ state: "running" }, { phone: true });
+expect(one("zl-live-bar").textContent).not.toBe("");
+set({ state: "idle" }, { phone: true });
+expect(one("zl-live")).toBeNull();
+offer([waitingItem("n1")], { phone: true });
+advance(NOTICE_MS); paint({ phone: true }); advance(1000); paint({ phone: true });
+expect(one("zl-live-bar")).toBeTruthy();
+act(() => render(<SessionLiveBar session={store.get().sessions.s2} agents={[]} phone />, root));
+expect(one("zl-live")).toBeNull();
+paint({ phone: true });
+expect(one("zl-live")).toBeNull();
 
 // It does not outlive its question. A permission waits too, but only For you
 // can show it. With nothing left there is no line.

@@ -424,7 +424,9 @@
 .zl-live-next-n { font-weight: 500; font-variant-numeric: tabular-nums; }
 .zl-live-next-verb { flex: none; color: var(--zl-accent); font-weight: 500; }
 .zl-live-next-t { min-width: 0; overflow: hidden; color: var(--zl-t1); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.zl-live-next-who { flex: none; max-width: 30%; overflow: hidden; color: var(--zl-t3); text-overflow: ellipsis; white-space: nowrap; }
+/* A name keeps up to 30% of the bar, and has its whole length when the
+   question leaves room. */
+.zl-live-next-who { flex: 1 0 30cqi; max-width: max-content; overflow: hidden; color: var(--zl-t3); text-overflow: ellipsis; white-space: nowrap; }
 .zl-live-next-who::before { content: "·"; margin-right: 6px; }
 @media (hover: hover) { .zl-live-next button:hover { background: var(--zl-hi); } }
 .is-dense .zl-live-next:not(.is-alone) .zl-live-next-word { display: none; }
