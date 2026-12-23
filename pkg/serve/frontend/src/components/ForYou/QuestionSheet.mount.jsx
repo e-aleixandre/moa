@@ -21,7 +21,10 @@ const { QuestionSheet } = await import("./QuestionSheet.jsx");
 const item = (id, session, extra = {}) => ({ kind: "question", id, session_id: session, async: true, since: "2026-12-23T10:00:00Z", questions: [{ question: `Ship ${id}?`, options: ["Yes", "No"] }], ...extra });
 const ask = (id) => ({ id, async: true, questions: [{ question: `Ship ${id}?`, options: ["Yes", "No"] }] });
 const root = document.createElement("div");
-const settle = async (ms = 5) => { await act(async () => { await Bun.sleep(ms); }); };
+// The motion runs ten times faster: these are its real timers, not its pace.
+const later = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms = 0, ...args) => later(fn, ms / 10, ...args);
+const settle = async (ms = 50) => { await act(async () => { await Bun.sleep(Math.max(5, ms / 10)); }); };
 const one = (name) => root.byClass(name)[0] || null;
 const tap = async (node) => { await act(async () => { node.dispatch("click"); }); await settle(); };
 const known = (list) => { items = list; act(() => setState({ forYou: { items: list, news: [], loaded: true } })); };
