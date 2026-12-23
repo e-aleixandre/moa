@@ -43,7 +43,7 @@ Full steps are in [Quick start](#quick-start).
 <p align="center">
   <img
     src="docs/assets/readme-desktop-live-preview.png"
-    alt="Moa desktop web UI: project owners in the sidebar, a coding-agent conversation, and Live Preview of a local dev server with Inspect"
+    alt="Moa desktop web UI: project owners in the sidebar, a coding-agent conversation, and a trail page from a local dev server in Live Preview with Inspect"
     width="1050"
   />
   <br/>
@@ -84,17 +84,17 @@ real work has to continue while you are not at it:
 <p align="center">
   <img
     src="docs/assets/readme-for-you.png"
-    alt="Moa For you inbox on desktop: three questions from different project owners waiting for an answer"
+    alt="Moa For you inbox on desktop: questions from different project owners, one of them open with what each option means and the one the agent recommends"
     width="1050"
   />
   <br/>
-  <em>For you: everything that is waiting on you, from every owner, in one place.</em>
+  <em>For you: everything that is waiting on you, from every owner, with what each option means.</em>
 </p>
 
 <p align="center">
   <img
     src="docs/assets/readme-owners-talking.png"
-    alt="Two Moa project owners, Acme and Billing, coordinating an API change between themselves in the web UI"
+    alt="Two Moa project owners, Ridgeline and Forecast API, agreeing on a time zone between themselves in the web UI"
     width="1050"
   />
   <br/>
@@ -138,16 +138,16 @@ machine.
 <p align="center">
   <img
     src="docs/assets/readme-mobile-for-you.png"
-    alt="Moa mobile app on iPhone: a For you inbox with a question and a command waiting for approval"
+    alt="Moa on a phone: a question open over its conversation, with two options and the one the agent recommends"
     width="260"
   />
   <img
     src="docs/assets/readme-mobile-owner-thread.png"
-    alt="Moa mobile app on iPhone showing a conversation between two project owners"
+    alt="Moa on a phone showing a conversation between two project owners"
     width="260"
   />
   <br/>
-  <em>The same server-side sessions on an iPhone — answer a question or approve a command without reopening the laptop.</em>
+  <em>The same server-side sessions on your phone — answer a question over its conversation without reopening the laptop.</em>
 </p>
 
 ## See the work, not just a chat transcript
@@ -184,7 +184,7 @@ handle on the element you meant, page and selector included.
 <p align="center">
   <img
     src="docs/assets/readme-mobile-live-preview.png"
-    alt="Moa Live Preview on a phone: a local dev server's invoice page opened in the app, with the Inspect toolbar"
+    alt="Moa Live Preview on a phone: a local dev server's trail page opened in the app, with the Inspect toolbar"
     width="260"
   />
   <br/>
