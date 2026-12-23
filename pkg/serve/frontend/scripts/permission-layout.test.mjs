@@ -52,7 +52,8 @@ if (!skip) before(async () => {
         import { MobileConversationScreen } from "./src/layout/index.js";
         import { Row } from "./src/components/ForYou/ForYou.jsx";
         import { VoiceCallScreen } from "./src/components/VoiceCall/VoiceCall.jsx";
-        window.fetch = async (url) => /permission/.test(url)
+        window.sent = [];
+        window.fetch = async (url, init) => /permission/.test(url) && window.sent.push(JSON.parse(init?.body || "{}"))
           ? new Response('{"error":"The decision could not be saved"}', { status: 500 }) : Response.json({});
         window.openPhone = (session) => {
           setState({ isMobile: true, sessionsLoaded: true, activeSession: "s1", view: null, sessions: { s1: {
@@ -287,6 +288,127 @@ run("a call's card shows the command above Allow too", async () => {
       return { command: box(".zl-ask-cmd").height, over: box(".zl-ask-acts").top - box(".zl-ask-cmd").bottom, inside: box(".zl-ask-cmd").top >= box(".zl-ask").top };
     });
     assert.ok(r.command >= 60 && r.over >= 0 && r.inside, `${size}: ${JSON.stringify(r)}`);
+    await page.context().close();
+  }
+});
+
+// Always is for good: its button says the whole rule, or shows it first.
+run("Always is never given without its whole rule in sight", async () => {
+  const shot = async (page, name) => process.env.MOA_SHOTS && page.screenshot({ path: join(process.env.MOA_SHOTS, `${name}.png`) });
+  for (const size of ["320x568", "390x420", "390x664", "390x844"]) {
+    for (const name of ["line", "script", "folded"]) {
+      // With a keyboard too, 390x420 has no room for a card at all (see below).
+      for (const keyboard of size === "390x420" ? [false] : [false, true]) {
+        const base = name === "folded" ? PERMS.short : PERMS[name];
+        const rule = { line: "Bash(rsync:*)", script: `Bash(${SCRIPT})`, folded: "Bash(a\nb)" }[name];
+        const page = await phone(size, { pendingPerm: { id: "p1", ...base, allow_pattern: rule } });
+        if (keyboard) {
+          await page.locator("textarea.zl-ta").tap();
+          await page.evaluate(() => window.keyboard(true));
+          await page.waitForTimeout(300);
+        }
+        const why = `${size} ${name}${keyboard ? " keyboard" : ""}`;
+        const button = page.locator(".zl-ask-btn.is-always");
+        const label = await button.evaluate((el) => {
+          const b = el.querySelector("b");
+          const r = b.getBoundingClientRect();
+          const whole = b.scrollWidth <= b.clientWidth && b.contains(document.elementFromPoint(r.right - 4, r.top + r.height / 2));
+          return { whole, text: b.textContent };
+        });
+        assert.equal(label.text, rule, why);
+        assert.ok(await page.getByRole("button", { name: /^Always for Bash\(/ }).count(), `${why}: the name says the rule`);
+        const sent = () => page.evaluate(() => window.sent);
+        const spot = await button.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+        await shot(page, `always-${why.replaceAll(" ", "-")}-1`);
+        await page.touchscreen.tap(...spot);
+        await page.waitForTimeout(30);
+        if (label.whole && name !== "folded") {
+          assert.deepEqual((await sent()).map((d) => d.allow), [rule], why);
+          await page.context().close();
+          continue;
+        }
+        await page.touchscreen.tap(...spot); // a double tap
+        await page.waitForTimeout(500);
+        assert.deepEqual(await sent(), [], `${why}: nothing is given yet`);
+        await shot(page, `always-${why.replaceAll(" ", "-")}-2`);
+        const seen = await page.evaluate(() => {
+          const box = document.querySelector(".zl-ask-cmd");
+          const el = box.querySelector(".zl-ask-rule-v");
+          const line = parseFloat(getComputedStyle(el).lineHeight);
+          const r = el.getBoundingClientRect();
+          const first = el.contains(document.elementFromPoint(r.left + 4, r.top + line / 2));
+          box.scrollTop = r.bottom - box.getBoundingClientRect().bottom + 30;
+          const e = el.getBoundingClientRect();
+          return { first, last: el.contains(document.elementFromPoint(e.left + 4, e.bottom - line / 2)), text: el.textContent,
+            buttons: [...document.querySelectorAll(".zl-ask-acts > .zl-ask-btn")].map((b) => {
+              const q = b.getBoundingClientRect();
+              return b.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2)) && q.bottom <= visualViewport.height;
+            }) };
+        });
+        assert.deepEqual(seen, { first: true, last: true, text: rule, buttons: [true, true] }, why);
+        assert.ok(await page.getByRole("button", { name: /^Always allow Bash\(/ }).count(), `${why}: the name says the rule`);
+        await page.getByRole("button", { name: "Back", exact: true }).tap();
+        await page.waitForTimeout(500);
+        await page.touchscreen.tap(...spot);
+        await page.waitForTimeout(500);
+        await button.tap();
+        await page.waitForTimeout(50);
+        assert.deepEqual((await sent()).map((d) => d.allow), [rule], `${why}: the second tap gives it`);
+        await page.context().close();
+      }
+    }
+  }
+});
+
+run("the rule being shown does not pass to the next permission", async () => {
+  const page = await phone("320x568", perm("script"));
+  await page.locator(".is-always").tap();
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator(".is-asked").count(), 2);
+  await page.evaluate((p) => window.updatePhone(p), perm("line"));
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator(".is-asked").count(), 0);
+  await check(page, "320x568 after a rule");
+  await page.context().close();
+});
+
+run("Stop is back as soon as the permission is answered, the main agent's or a subagent's", async () => {
+  const stop = (page) => page.getByRole("button", { name: "Stop the run" }).count();
+  for (const size of ["320x568", "390x420"]) {
+    for (const subagents of [{}, { job1: { jobId: "job1", task: "Upload", status: "running", async: true } }]) {
+      const page = await phone(size, { ...perm("script"), subagents });
+      assert.equal(await stop(page), 0, `${size}: it gave way`);
+      await page.evaluate(() => window.updatePhone({ pendingPerm: null, state: "running" }));
+      await page.waitForTimeout(100);
+      assert.equal(await stop(page), 1, `${size}: it is back`);
+      const seen = await page.evaluate(() => {
+        const r = document.querySelector('[aria-label="Stop the run"]').getBoundingClientRect();
+        return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('[aria-label="Stop the run"]');
+      });
+      assert.ok(seen);
+      await page.context().close();
+    }
+  }
+});
+
+run("on its side with the keyboard up there is no room: then no answer is offered either", async () => {
+  for (const size of ["667x375", "390x420"]) {
+    const page = await phone(size, perm("script"));
+    await page.locator("textarea.zl-ta").tap();
+    await page.evaluate(() => window.keyboard(true));
+    await page.waitForTimeout(300);
+    const s = await page.evaluate(() => {
+      const hit = (el, x, y) => y < visualViewport.height && el.contains(document.elementFromPoint(x, y));
+      const text = document.querySelector(".zl-ask-cmd-text");
+      const t = text.getBoundingClientRect();
+      const offered = [...document.querySelectorAll(".zl-ask-btn.is-primary, .zl-ask-btn.is-always")].some((b) => {
+        const r = b.getBoundingClientRect();
+        for (let y = r.top + 1; y < r.bottom; y += 2) if (hit(b, r.left + r.width / 2, y)) return true;
+        return false;
+      });
+      return { offered, command: hit(text, t.left + 4, t.top + 10) };
+    });
+    assert.ok(s.command || !s.offered, `${size}: ${JSON.stringify(s)}`);
     await page.context().close();
   }
 });

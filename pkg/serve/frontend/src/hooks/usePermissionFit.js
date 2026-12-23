@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "preact/hooks";
+import { useLayoutEffect, useRef } from "preact/hooks";
 import { markMore } from "./useMoreBelow.js";
 import { onViewportSettled } from "./settled-viewport.js";
 
@@ -25,7 +25,8 @@ const KEYBOARD_MIN = 150;
 // not move under the finger meanwhile.
 const PRESS = 180;
 
-export function usePermissionFit(ref, permId) {
+export function usePermissionFit(ref, permId, showingRule) {
+  const reopen = useRef(null);
   useLayoutEffect(() => {
     const strip = ref.current;
     const screen = strip?.closest(".mconv");
@@ -41,10 +42,12 @@ export function usePermissionFit(ref, permId) {
       field = /^(input|textarea)$/i.test(active?.localName) ? active : null;
     };
 
+    let least = 0; // the first step tried
+
     const more = () => markMore(command);
     const readable = () => {
       const box = command.getBoundingClientRect();
-      const end = text.getBoundingClientRect().bottom - box.top + command.scrollTop;
+      const end = (command.querySelector(".is-asked") || text).getBoundingClientRect().bottom - box.top + command.scrollTop;
       return box.height >= Math.min(end + FADE, READABLE)
         && card.scrollHeight <= card.clientHeight + 1
         && strip.getBoundingClientRect().bottom <= dock.getBoundingClientRect().top + 1;
@@ -73,7 +76,8 @@ export function usePermissionFit(ref, permId) {
       }
       stand();
       const { scrollTop } = command;
-      for (const step of field && card.contains(field) ? [...STEPS.slice(0, 4), TYPING] : STEPS) {
+      const steps = field && card.contains(field) ? [...STEPS.slice(0, 4), TYPING] : STEPS;
+      for (const step of steps.slice(least)) {
         if (step) screen.setAttribute("data-fit", step);
         else screen.removeAttribute("data-fit");
         if (readable()) break;
@@ -82,10 +86,16 @@ export function usePermissionFit(ref, permId) {
       more();
     };
 
-    // The card is the same one for the next permission: it opens at its start.
-    command.scrollTop = 0;
+    // The card is the same one for the next permission, and for the rule its
+    // Always shows: each opens at its start. The rule may need less room, but
+    // what had given way does not come back for it under the finger.
+    reopen.current = (rule) => {
+      least = rule && screen.getAttribute("data-fit")?.includes("2") ? 2 : 0;
+      command.scrollTop = 0;
+      fit();
+    };
     typed();
-    fit();
+    reopen.current();
     const stop = window.visualViewport ? onViewportSettled(fit) : null;
     const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
     for (const el of [screen, dock, strip, card, command, text]) sizes?.observe(el);
@@ -112,7 +122,9 @@ export function usePermissionFit(ref, permId) {
       command.removeEventListener("scroll", more);
       screen.removeEventListener("focusin", focused);
       screen.removeEventListener("focusout", blurred);
+      reopen.current = null;
       clear();
     };
   }, [permId]);
+  useLayoutEffect(() => { reopen.current?.(showingRule); }, [showingRule]);
 }

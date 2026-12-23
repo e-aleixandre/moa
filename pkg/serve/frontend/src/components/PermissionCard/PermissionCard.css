@@ -427,9 +427,18 @@
   height: 1px;
   overflow: hidden;
 }
+/* What the rule is comes with the first tap. */
+.mconv[data-fit~="2"] .mconv-blocking .zl-ask-btn.is-always:not(.is-asked) .zl-ask-always-for::after { content: "\2026" / ""; }
 /* 4: only the command and its decision; where it runs goes after it. */
 .mconv[data-fit~="4"] .mconv-blocking .zl-ask-head { display: none; }
 .mconv[data-fit~="4"] .mconv-blocking .zl-ask-cmd { display: flex; flex-direction: column; margin-top: 0; padding-block: 6px; }
 .mconv[data-fit~="4"] .mconv-blocking .zl-ask-cmd > * { flex: none; }
 .mconv[data-fit~="4"] .mconv-blocking .zl-ask-cwd { order: 1; margin: 4px 0 0; }
 .mconv-blocking .perm-inline-editor:last-child { margin-bottom: 12px; }
+
+/* Always, asked for: its whole rule first, then the command it came from. */
+.zl-ask-rule.is-asked { margin: 0 0 10px; padding: 0 0 10px; border-top: 0; border-bottom: 1px solid var(--zl-hi); }
+.zl-ask-rule.is-asked .zl-ask-rule-v { color: var(--zl-t1); font-size: var(--zl-fs-body); }
+.mconv .mconv-blocking .zl-ask-btn.is-always.is-asked { order: 0; flex: 1 1 auto; justify-content: center; }
+.mconv .mconv-blocking .zl-ask-btn.is-asked + .zl-ask-btn { justify-content: center; }
+.zl-ask-btn.is-asked b { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }

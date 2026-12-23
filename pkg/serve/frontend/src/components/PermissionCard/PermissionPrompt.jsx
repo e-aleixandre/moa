@@ -45,6 +45,15 @@ function permissionScope(perm) {
   return chips;
 }
 
+const DOUBLE_TAP = 400;
+
+// ruleCut — whether the Always button shows less than the rule it gives: cut,
+// left out, or with line breaks and spaces that a single line folds.
+function ruleCut(button, rule) {
+  const shown = button.querySelector("b");
+  return shown.scrollWidth > shown.clientWidth || /[^\S ]| {2}/.test(rule);
+}
+
 // PermissionPrompt — stateful container around the presentational PermissionCard
 // mock. Ports the semantics of the old SPA's permission-prompt-bar
 // (pkg/serve/frontend/src/components/InputBar.jsx: permissionActive /
@@ -59,7 +68,11 @@ function permissionScope(perm) {
 // permBusy disables every action while a request is in flight; permError
 // shows inline on failure. State resets whenever the pending permission's id
 // changes (new prompt) or it disappears (resolved elsewhere/reconnect).
-export function PermissionPrompt({ session, phone = false }) {
+//
+// On a phone (`phone`), Always is given at once only when its button shows the
+// whole rule. Otherwise the first tap shows it (`showingRule`, kept by the host
+// because its layout depends on it) and the second one gives it.
+export function PermissionPrompt({ session, phone = false, showingRule = false, onShowRule }) {
   const perm = session.pendingPerm;
   const permissionMode = session.permissionMode || "yolo";
 
@@ -73,6 +86,7 @@ export function PermissionPrompt({ session, phone = false }) {
   // the next render could both fire a resolve. This ref latches immediately and
   // is only released on error / new perm.id, guaranteeing a single resolution.
   const resolvingRef = useRef(false);
+  const turnedRef = useRef(-Infinity);
 
   useEffect(() => {
     setBusy(false);
@@ -106,6 +120,18 @@ export function PermissionPrompt({ session, phone = false }) {
       resolvingRef.current = false;
       setBusy(false);
     }
+  };
+
+  // The buttons change under the finger: the second tap of a double one is not
+  // an answer to what has just come up.
+  const turn = (shown) => {
+    turnedRef.current = performance.now();
+    onShowRule(shown);
+  };
+  const settled = () => performance.now() - turnedRef.current > DOUBLE_TAP;
+  const always = (event) => {
+    if (phone && !showingRule && ruleCut(event.currentTarget, perm.allow_pattern)) turn(true);
+    else if (settled()) resolve(true, true);
   };
 
   const saveRule = async () => {
@@ -147,9 +173,11 @@ export function PermissionPrompt({ session, phone = false }) {
       alwaysLabel={permissionMode === "ask" ? perm.allow_pattern || undefined : undefined}
       disabled={busy}
       error={error}
-      onAllow={() => resolve(true)}
-      onAlways={() => resolve(true, true)}
-      onDeny={() => resolve(false)}
+      onAllow={() => settled() && resolve(true)}
+      onAlways={always}
+      onDeny={() => settled() && resolve(false)}
+      showingRule={showingRule}
+      onRuleBack={() => settled() && turn(false)}
       onFeedbackToggle={() => setFeedbackOpen((v) => !v)}
       feedbackActive={feedbackOpen}
       onRuleToggle={permissionMode === "auto" ? () => setRuleOpen((v) => !v) : undefined}

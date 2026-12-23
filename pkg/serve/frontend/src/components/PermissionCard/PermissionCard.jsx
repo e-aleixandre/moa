@@ -93,6 +93,7 @@ const isTextEntryTarget = (el) => {
 //
 // Production behaviour on top of the shape: Always, Add rule, + feedback,
 // the error line, a destructive variant, danger tokens inside the command,
+// showingRule (the step where Always shows its whole rule before it is given),
 // and the optional scope/timer.
 export function PermissionCard({
   title,
@@ -109,6 +110,8 @@ export function PermissionCard({
   onAllow,
   onAlways,
   onDeny,
+  showingRule = false,
+  onRuleBack,
   onFeedbackToggle,
   feedbackActive = false,
   onRuleToggle,
@@ -118,7 +121,7 @@ export function PermissionCard({
 }) {
   const destructive = variant === "destructive";
   const allowLabel = destructive ? "Allow anyway" : alwaysLabel ? "Allow once" : "Allow";
-  const heading = title || (destructive ? "This command deletes things" : "Run this command?");
+  const heading = showingRule ? "Always allow this?" : title || (destructive ? "This command deletes things" : "Run this command?");
 
   const onKeyDown = (event) => {
     if (event.key !== "Enter" || disabled) return;
@@ -126,7 +129,7 @@ export function PermissionCard({
     // A focused button already answers Enter natively; a text field owns it.
     if (isTextEntryTarget(el) || el?.tagName === "BUTTON") return;
     event.preventDefault();
-    onAllow?.();
+    if (!showingRule) onAllow?.();
   };
 
   const aux = (head = false) => (
@@ -158,6 +161,13 @@ export function PermissionCard({
         )
   );
 
+  const wholeRule = (
+    <div class={`zl-ask-rule${showingRule ? " is-asked" : ""}`}>
+      {!showingRule && <span class="zl-ask-rule-k">Always allows:</span>}
+      <code class="zl-ask-rule-v zl-data">{permissionText(alwaysLabel)}</code>
+    </div>
+  );
+
   return (
     <div
       class={`zl-ask${destructive ? " is-danger" : ""}`}
@@ -176,14 +186,10 @@ export function PermissionCard({
         {aux(true)}
       </div>
       <div class="zl-ask-cmd">
+        {showingRule && wholeRule}
         {cwd && <div class="zl-ask-cwd zl-data">{permissionText(cwd)}</div>}
         <code class="zl-ask-cmd-text zl-data"><CommandLine command={command} dangerTokens={dangerTokens} json={commandIsJSON} /></code>
-        {!destructive && alwaysLabel && (
-          <div class="zl-ask-rule">
-            <span class="zl-ask-rule-k">Always allows:</span>
-            <code class="zl-ask-rule-v zl-data">{permissionText(alwaysLabel)}</code>
-          </div>
-        )}
+        {!destructive && alwaysLabel && !showingRule && wholeRule}
       </div>
       {scope.length > 0 && (
         <div class="zl-ask-scope">
@@ -204,27 +210,29 @@ export function PermissionCard({
             the one a keyboard reaches first. The reference puts the solid
             button last; the product keeps its own order and only moves the
             group to the right. */}
-        <button
-          type="button"
-          class={`zl-ask-btn is-primary${destructive ? " is-danger" : ""}`}
-          disabled={disabled}
-          onClick={onAllow}
-        >
-          {allowLabel}
-          <kbd class="zl-ask-key" aria-hidden="true">⏎</kbd>
-        </button>
+        {!showingRule && (
+          <button
+            type="button"
+            class={`zl-ask-btn is-primary${destructive ? " is-danger" : ""}`}
+            disabled={disabled}
+            onClick={onAllow}
+          >
+            {allowLabel}
+            <kbd class="zl-ask-key" aria-hidden="true">⏎</kbd>
+          </button>
+        )}
         {!destructive && alwaysLabel && (
           <button
             type="button"
-            class="zl-ask-btn is-always"
+            class={`zl-ask-btn is-always${showingRule ? " is-primary is-asked" : ""}`}
             disabled={disabled}
             onClick={onAlways}
           >
-            <span class="zl-ask-always-for">Always <span>for</span></span> <b>{permissionText(alwaysLabel)}</b>
+            <span class="zl-ask-always-for">{showingRule ? "Always allow" : <>Always<span> for</span></>}</span> <b>{permissionText(alwaysLabel)}</b>
           </button>
         )}
-        <button type="button" class="zl-ask-btn" disabled={disabled} onClick={onDeny}>
-          Deny
+        <button type="button" class="zl-ask-btn" disabled={disabled} onClick={showingRule ? onRuleBack : onDeny}>
+          {showingRule ? "Back" : "Deny"}
         </button>
       </div>
       {children}

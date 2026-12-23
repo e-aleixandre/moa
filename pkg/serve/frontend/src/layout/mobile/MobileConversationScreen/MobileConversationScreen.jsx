@@ -152,11 +152,22 @@ export function MobileConversationScreen({ version = null, forceMobile = false }
 
 function BlockingStrip({ session }) {
   const ref = useRef(null);
-  usePermissionFit(ref, session.pendingPerm?.id);
+  const permId = session.pendingPerm?.id;
+  // The permission whose Always rule is being shown, never the next one's.
+  const [ruleOf, setRuleOf] = useState(null);
+  const showingRule = !!permId && ruleOf === permId;
+  usePermissionFit(ref, permId, showingRule);
   return (
     <div class="mconv-blocking" ref={ref}>
       {session.untrustedMcp && <McpBanner sessionId={session.id} />}
-      {session.pendingPerm && <PermissionPrompt session={session} phone />}
+      {session.pendingPerm && (
+        <PermissionPrompt
+          session={session}
+          phone
+          showingRule={showingRule}
+          onShowRule={(shown) => setRuleOf(shown ? permId : null)}
+        />
+      )}
     </div>
   );
 }

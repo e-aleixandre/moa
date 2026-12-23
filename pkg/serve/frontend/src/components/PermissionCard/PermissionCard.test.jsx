@@ -22,11 +22,11 @@ test("allow and deny are distinct actions, allow first", () => {
   // The primary button fires onAllow; Deny fires onDeny; they are not the
   // same call, and Allow is the one you hit first.
   const allowAt = source.indexOf("onClick={onAllow}");
-  const denyAt = source.indexOf("onClick={onDeny}");
+  const denyAt = source.indexOf("onClick={showingRule ? onRuleBack : onDeny}");
   expect(allowAt).toBeGreaterThan(-1);
   expect(denyAt).toBeGreaterThan(allowAt);
   expect(source).toMatch(/class=\{`zl-ask-btn is-primary/);
-  expect(source).toMatch(/>\s*Deny\s*</);
+  expect(source).toMatch(/\{showingRule \? "Back" : "Deny"\}/);
 });
 
 test("always is a third action, not a relabel of allow, and destructive ops do not get it", () => {
@@ -34,7 +34,7 @@ test("always is a third action, not a relabel of allow, and destructive ops do n
   expect(source).toMatch(/!destructive && alwaysLabel/);
   const alwaysAt = source.indexOf("onClick={onAlways}");
   const allowAt = source.indexOf("onClick={onAllow}");
-  const denyAt = source.indexOf("onClick={onDeny}");
+  const denyAt = source.indexOf("onClick={showingRule ? onRuleBack : onDeny}");
   expect(alwaysAt).toBeGreaterThan(allowAt);
   expect(denyAt).toBeGreaterThan(alwaysAt);
 });
