@@ -139,7 +139,7 @@ func (m *Manager) ForYou(ctx context.Context) []ForYouItem {
 					Blocking: true, RequiresTap: a.RequiresTap, Questions: qs,
 				})
 			}
-			if p := pending.Permission; p != nil {
+			for _, p := range pending.Permissions {
 				items = append(items, ForYouItem{
 					Kind: "permission", ID: p.ID, SessionID: s.ID, Since: p.RequestedAt,
 					Blocking: true, Tool: p.ToolName, Args: p.Args,

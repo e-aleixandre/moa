@@ -30,10 +30,8 @@ type sessionSnapshot struct {
 	progress     string
 	briefUpdated time.Time
 
-	// Pending requests, keyed by moa's real ref id (perm_%d / ask_%d). Maps,
-	// not single values: ApprovalManager can hold more than one (verified in
-	// pkg/bus/approvals.go — PendingInfo only returns the first, but the manager
-	// stores many). Each maps to the attention item id created for it, so a
+	// Pending requests, keyed by moa's real ref id. Maps, not single values:
+	// ApprovalManager can hold more than one. Each maps to the attention item id created for it, so a
 	// resolution event can find and resolve the right item.
 	pendingPerm map[string]string // refID -> attentionItemID
 	pendingAsk  map[string]string // refID -> attentionItemID

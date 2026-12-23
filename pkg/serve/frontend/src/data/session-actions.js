@@ -23,6 +23,7 @@ import { deviceZone } from './schedule-model.js';
 import { normalizeErrorDetail, sameErrorDetail } from './provider-error.js';
 import { claimProviderToast, loadProviderStatus } from './providers.js';
 import { newerProviderExecution } from './provider-wait.js';
+import { withoutPermission } from './permission-queue.js';
 import { secretIdsOf, withoutSecret } from './secret-action.js';
 import { closeHistoryWindow } from './history-window.js';
 
@@ -210,6 +211,7 @@ function normalizeSessionInfo(info, existing, visible) {
     compactAtMin: wsOwns ? existing.compactAtMin : (info.compact_at_min || (existing ? existing.compactAtMin : 0)),
     permissionMode: wsOwns ? existing.permissionMode : (info.permission_mode || (existing ? existing.permissionMode : 'yolo')),
     pendingPerm: existing ? existing.pendingPerm : null,
+    pendingPerms: existing?.pendingPerms || [],
     pendingAsk: existing ? existing.pendingAsk : null,
     pendingSecrets: existing ? existing.pendingSecrets : null,
     // A resolution leaves a client-only transcript-tail notice. The roster
@@ -1418,22 +1420,35 @@ export async function openPersistedSubagent(id, jobId, opts = {}) {
   updateSession(id, { subagents: subs, viewingSubagent: jobId, viewingBashJob: null, ...returnPatch });
 }
 
+function forgetPermission(sessionId, permId) {
+  updateSession(sessionId, withoutPermission(store.get().sessions[sessionId], permId));
+}
+
+// postPermission sends a decision about one permission. 409 means nobody waits
+// on it any more (answered elsewhere, or its run ended): it leaves the screen
+// like an answered one, and the user is told this answer did not count.
+async function postPermission(sessionId, body) {
+  try {
+    await api('POST', `/api/sessions/${sessionId}/permission`, body);
+  } catch (e) {
+    if (e?.status !== 409) throw e;
+    forgetPermission(sessionId, body.id);
+    addToast({ title: 'Permission no longer waiting', detail: 'It was answered elsewhere or its run ended.', type: 'info' });
+  }
+}
+
 export async function resolvePermission(sessionId, permId, approved, opts = {}) {
-  await api('POST', `/api/sessions/${sessionId}/permission`, {
+  await postPermission(sessionId, {
     id: permId,
     approved,
     feedback: opts.feedback || '',
     allow: opts.allow || '',
   });
-  updateSession(sessionId, { pendingPerm: null });
+  forgetPermission(sessionId, permId);
 }
 
 export async function addPermissionRule(sessionId, permId, rule) {
-  await api('POST', `/api/sessions/${sessionId}/permission`, {
-    id: permId,
-    action: 'add_rule',
-    rule,
-  });
+  await postPermission(sessionId, { id: permId, action: 'add_rule', rule });
 }
 
 // resolveSecretAction answers a secret request: `body` is the exact contract

@@ -16,6 +16,7 @@ import { parseCacheUsage } from '../cache-usage.js';
 import { toolImageRefs } from '../util/tool-images.js';
 import { normalizeErrorDetail, sameErrorDetail } from '../provider-error.js';
 import { normalizeSecretRequests, secretIdsOf } from '../secret-action.js';
+import { snapshotPermissions } from '../permission-queue.js';
 
 function initErrorDetail(raw, previous) {
   const detail = normalizeErrorDetail(raw);
@@ -146,7 +147,7 @@ export function handleWsInit(id, data) {
     fastNote: data.fast_note || '',
     daybreak: !!data.daybreak,
     daybreakSupported: !!data.daybreak_supported,
-    pendingPerm: data.pending_permission || null,
+    ...snapshotPermissions(data),
     pendingAsk: data.pending_ask || null,
     // Authoritative, including its absence: a request answered while this
     // client had no socket must not linger as a card.

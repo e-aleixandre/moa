@@ -1,12 +1,15 @@
 package bus
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,6 +27,10 @@ var (
 	ErrPermissionDecisionSnapshotMismatch    = errors.New("permission decision snapshot no longer matches")
 	ErrPermissionDecisionSnapshotUnavailable = errors.New("permission decision snapshot unavailable")
 )
+
+// ErrPermissionNotPending refuses a decision about a permission nobody waits on
+// any more. Nothing was applied, not even its rule.
+var ErrPermissionNotPending = errors.New("this permission is no longer waiting: it was already answered or its run ended")
 
 // ApprovalManager manages pending permission and ask_user requests.
 // Lives in SessionContext. Handlers delegate to it for resolve/lifecycle.
@@ -78,8 +85,16 @@ type PendingPermission struct {
 	// something was last sent TO it, which an old session asking a new question
 	// would report as hours of blockage.
 	RequestedAt time.Time
-	response    chan<- permission.Response
-	resolved    bool
+	// seq is the order it was asked in: the oldest is shown and answered first.
+	seq      uint64
+	ctx      context.Context
+	response chan<- permission.Response
+	resolved bool
+}
+
+// waiting reports whether an answer would still reach the call that asked.
+func (p *PendingPermission) waiting() bool {
+	return !p.resolved && (p.ctx == nil || p.ctx.Err() == nil)
 }
 
 // PermissionDecisionSnapshot is the non-sensitive, exact identity of one
@@ -143,7 +158,9 @@ func (am *ApprovalManager) StartPermissionBridge(sessionCtx context.Context, gat
 				if !ok {
 					return
 				}
-				id := fmt.Sprintf("perm_%d", am.idCounter.Add(1))
+				// Random, like an asynchronous question's: an answer names this
+				// request and never one of another session or of a later process.
+				id := "perm_" + rand.Text()
 				allowPattern := permission.GenerateAllowPattern(req.ToolName, req.Args)
 
 				// Deep-copy args to avoid sharing mutable map across boundaries.
@@ -157,6 +174,8 @@ func (am *ApprovalManager) StartPermissionBridge(sessionCtx context.Context, gat
 					AllowPattern: allowPattern,
 					RunGen:       am.currentGen(),
 					RequestedAt:  time.Now(),
+					seq:          am.idCounter.Add(1),
+					ctx:          req.Ctx,
 					response:     req.Response,
 				}
 				am.mu.Unlock()
@@ -170,6 +189,14 @@ func (am *ApprovalManager) StartPermissionBridge(sessionCtx context.Context, gat
 					Args:         argsCopy,
 					AllowPattern: allowPattern,
 				})
+				if !am.PermissionPending(id) {
+					// It ended before it was announced, and so was its end.
+					am.leavePermission()
+					am.bus.Publish(PermissionResolved{SessionID: am.sid, ID: id})
+				}
+				if req.Ctx != nil {
+					context.AfterFunc(req.Ctx, func() { am.withdrawPermission(id) })
+				}
 			case <-ctx.Done():
 				return
 			}
@@ -209,23 +236,39 @@ func (am *ApprovalManager) StopPermissionBridge() {
 		am.bus.Publish(PermissionResolved{SessionID: am.sid, ID: id})
 	}
 
-	// Transition back from permission if we were there.
-	if am.state != nil && am.state.Current() == StatePermission {
-		_ = am.state.Transition(StateRunning)
+	am.leavePermission()
+}
+
+// leavePermission hands control back to the run once nothing here blocks it: with
+// several requests waiting, answering one leaves the session waiting on the rest.
+func (am *ApprovalManager) leavePermission() {
+	if am.state != nil {
+		am.state.LeavePermission(am.hasBlockingPending)
 	}
 }
 
-// ResolvePermission resolves a pending permission request.
+// withdrawPermission drops a request whose call was cancelled or timed out. Left
+// in place it would stay first in line, and answering it would do nothing.
+func (am *ApprovalManager) withdrawPermission(id string) {
+	am.mu.Lock()
+	_, ok := am.perms[id]
+	delete(am.perms, id)
+	am.mu.Unlock()
+	if !ok {
+		return
+	}
+	am.leavePermission()
+	am.bus.Publish(PermissionResolved{SessionID: am.sid, ID: id})
+}
+
+// ResolvePermission answers one pending request. Only the first answer counts:
+// any other, from another device or too late, gets ErrPermissionNotPending.
 func (am *ApprovalManager) ResolvePermission(id string, approved bool, feedback, allow string) error {
 	am.mu.Lock()
 	p, ok := am.perms[id]
-	if !ok {
+	if !ok || !p.waiting() {
 		am.mu.Unlock()
-		return fmt.Errorf("unknown permission request %q", id)
-	}
-	if p.resolved {
-		am.mu.Unlock()
-		return nil // idempotent
+		return ErrPermissionNotPending
 	}
 	p.resolved = true
 	resp := p.response
@@ -243,9 +286,7 @@ func (am *ApprovalManager) ResolvePermission(id string, approved bool, feedback,
 	}
 
 	// State transition + publish outside lock.
-	if am.state.Current() == StatePermission {
-		_ = am.state.Transition(StateRunning)
-	}
+	am.leavePermission()
 	am.bus.Publish(PermissionResolved{SessionID: am.sid, ID: id})
 	return nil
 }
@@ -260,7 +301,7 @@ func (am *ApprovalManager) PendingPermissionDecisionSnapshot() (PermissionDecisi
 
 	var pending *PendingPermission
 	for _, p := range am.perms {
-		if p.resolved {
+		if !p.waiting() {
 			continue
 		}
 		if pending != nil {
@@ -282,7 +323,7 @@ func (am *ApprovalManager) PendingPermissionDecisionSnapshot() (PermissionDecisi
 func (am *ApprovalManager) ResolvePermissionExact(snapshot PermissionDecisionSnapshot, approved bool) error {
 	am.mu.Lock()
 	p, ok := am.perms[snapshot.PermissionID]
-	if !ok || p.resolved {
+	if !ok || !p.waiting() {
 		am.mu.Unlock()
 		return ErrPermissionDecisionSnapshotMismatch
 	}
@@ -301,9 +342,7 @@ func (am *ApprovalManager) ResolvePermissionExact(snapshot PermissionDecisionSna
 	default:
 	}
 
-	if am.state.Current() == StatePermission {
-		_ = am.state.Transition(StateRunning)
-	}
+	am.leavePermission()
 	am.bus.Publish(PermissionResolved{SessionID: am.sid, ID: p.ID})
 	return nil
 }
@@ -345,19 +384,14 @@ func canonicalPermissionDigest(value any) (string, error) {
 func (am *ApprovalManager) ValidatePending(id string) error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
-	p, ok := am.perms[id]
-	if !ok {
-		return fmt.Errorf("unknown permission request %q", id)
-	}
-	if p.resolved {
-		return fmt.Errorf("permission request %q already resolved", id)
+	if p, ok := am.perms[id]; !ok || !p.waiting() {
+		return ErrPermissionNotPending
 	}
 	return nil
 }
 
 // PermissionPending reports whether this exact permission request is still
-// waiting for a decision. PendingInfo is a UI projection that returns one
-// arbitrary request of each kind, so it cannot answer for a specific ID.
+// waiting for a decision.
 func (am *ApprovalManager) PermissionPending(id string) bool {
 	return am.ValidatePending(id) == nil
 }
@@ -559,9 +593,7 @@ func (am *ApprovalManager) ResolveAskUser(id string, answers []string, responder
 
 	// Mirror permission resolution: the ask blocked the run in StatePermission,
 	// so hand control back to StateRunning now that it's answered.
-	if am.state != nil && am.state.Current() == StatePermission {
-		_ = am.state.Transition(StateRunning)
-	}
+	am.leavePermission()
 	am.bus.Publish(AskUserResolved{SessionID: am.sid, ID: id})
 	return nil
 }
@@ -631,8 +663,11 @@ func (am *ApprovalManager) ClearPending(gen uint64) {
 
 // PendingApprovalInfo is returned by GetPendingApproval for WS init data.
 type PendingApprovalInfo struct {
-	Permission *PendingPermissionInfo `json:"permission,omitempty"`
-	Ask        *PendingAskInfo        `json:"ask,omitempty"`
+	// Permission is the oldest one waiting, the one a client shows; Permissions
+	// are all of them, oldest first.
+	Permission  *PendingPermissionInfo  `json:"permission,omitempty"`
+	Permissions []PendingPermissionInfo `json:"permissions,omitempty"`
+	Ask         *PendingAskInfo         `json:"ask,omitempty"`
 }
 
 // PendingPermissionInfo describes a pending permission request.
@@ -667,7 +702,7 @@ func (am *ApprovalManager) hasBlockingPending() bool {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 	for _, p := range am.perms {
-		if !p.resolved {
+		if p.waiting() {
 			return true
 		}
 	}
@@ -684,17 +719,25 @@ func (am *ApprovalManager) PendingInfo() PendingApprovalInfo {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 	var info PendingApprovalInfo
+	waiting := make([]*PendingPermission, 0, len(am.perms))
 	for _, p := range am.perms {
-		if !p.resolved {
-			info.Permission = &PendingPermissionInfo{
-				ID:           p.ID,
-				ToolName:     p.ToolName,
-				Args:         p.Args,
-				AllowPattern: p.AllowPattern,
-				RequestedAt:  p.RequestedAt,
-			}
-			break
+		if p.waiting() {
+			waiting = append(waiting, p)
 		}
+	}
+	slices.SortFunc(waiting, func(a, b *PendingPermission) int { return cmp.Compare(a.seq, b.seq) })
+	for _, p := range waiting {
+		info.Permissions = append(info.Permissions, PendingPermissionInfo{
+			ID:           p.ID,
+			ToolName:     p.ToolName,
+			Args:         p.Args,
+			AllowPattern: p.AllowPattern,
+			RequestedAt:  p.RequestedAt,
+		})
+	}
+	if len(info.Permissions) > 0 {
+		first := info.Permissions[0]
+		info.Permission = &first
 	}
 	// Deterministic with several: the oldest, so a snapshot does not flicker.
 	var oldest *PendingAsk

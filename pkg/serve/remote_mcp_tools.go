@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/e-aleixandre/moa/pkg/book"
+	"github.com/e-aleixandre/moa/pkg/bus"
 )
 
 // remoteMaxResult bounds one tool result: it lands in the remote agent's
@@ -1036,11 +1038,15 @@ func decidePermission(c *remoteCall, a remoteArgs, approved, always bool) (any, 
 		if !ok {
 			return nil, errors.New("session not found")
 		}
-		info := sess.runtime.Context().Approvals.PendingInfo().Permission
-		if info == nil || info.ID != pid || info.AllowPattern == "" {
+		waiting := sess.runtime.Context().Approvals.PendingInfo().Permissions
+		i := slices.IndexFunc(waiting, func(p bus.PendingPermissionInfo) bool { return p.ID == pid })
+		if i < 0 {
+			return nil, bus.ErrPermissionNotPending
+		}
+		if waiting[i].AllowPattern == "" {
 			return nil, errors.New("this permission offers no rule to remember; use allow")
 		}
-		body["allow"] = info.AllowPattern
+		body["allow"] = waiting[i].AllowPattern
 	}
 	return c.post(p, body)
 }

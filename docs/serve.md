@@ -1060,6 +1060,10 @@ does not define an approval or echo-confirmation protocol. For a permission
 item, an owner-authorized client uses its `session_id` and `ref_id` with the
 existing generic `POST /api/sessions/{id}/permission` action to decide it.
 
+Several permissions of one session can wait at once. They are listed oldest
+first, and each is answered by its own ID, once: a decision about one that was
+already answered, or whose run ended, gets `409` and changes nothing.
+
 Permission items retain `risk_level`, `risk_flags`, and `verbatim` so a client
 can present or read the assessed risk and exact command before making that
 generic decision. They are information for the client and owner, not a

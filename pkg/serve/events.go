@@ -62,6 +62,9 @@ type InitData struct {
 	GoalStalled       int                       `json:"goal_stalled,omitempty"`
 	GoalVerifying     bool                      `json:"goal_verifying,omitempty"`
 	Compacting        bool                      `json:"compacting,omitempty"`
+	// PendingPermissions are all the permissions waiting, oldest first:
+	// PendingPermission is the first of them. Additive.
+	PendingPermissions []PermissionData `json:"pending_permissions,omitempty"`
 	// BackgroundCompaction is the session's background compaction state; its
 	// live updates are background_compaction_state events with the same shape.
 	BackgroundCompaction core.BackgroundCompactionState `json:"background_compaction"`

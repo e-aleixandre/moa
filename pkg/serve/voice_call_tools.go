@@ -929,8 +929,10 @@ func voicePendingTaps(sess *ManagedSession) []string {
 		}
 		out = append(out, "Waiting for your tap: question \""+strings.Join(qs, "; ")+"\"")
 	}
-	if p := info.Permission; p != nil && !voiceSecretTool(p.ToolName) {
-		out = append(out, "Waiting for your tap: permission for "+p.ToolName)
+	for _, p := range info.Permissions {
+		if !voiceSecretTool(p.ToolName) {
+			out = append(out, "Waiting for your tap: permission for "+p.ToolName)
+		}
 	}
 	if b := sess.runtime.Context().SecretBroker; b != nil && len(b.Pending()) > 0 {
 		out = append(out, "A secret is waiting — answer it later on the secure sheet.")

@@ -771,15 +771,13 @@ func wireSecretBroker(broker *secretaction.Broker, b EventBus, sm *StateMachine,
 			b.Publish(SecretRequested{SessionID: sid, Request: req})
 		},
 		func(id string, answered bool) {
-			if sm.Current() == StatePermission {
-				if answered {
-					_ = sm.Transition(StateRunning)
-				} else if sctx != nil && sctx.ActiveRunStillRunning() && len(broker.Pending()) == 0 &&
-					(sctx.Approvals == nil || !sctx.Approvals.hasBlockingPending()) {
-					// A tool-level cancellation (such as ACP's 3-minute MCP timeout)
-					// cancelled the secret card while the run itself is still active.
-					_ = sm.Transition(StateRunning)
-				}
+			// Unanswered, it only moves on when a tool-level cancellation (such as
+			// ACP's 3-minute MCP timeout) cancelled the secret card while the run
+			// itself is still active.
+			if answered || (sctx != nil && sctx.ActiveRunStillRunning() && len(broker.Pending()) == 0) {
+				sm.LeavePermission(func() bool {
+					return sctx != nil && sctx.Approvals != nil && sctx.Approvals.hasBlockingPending()
+				})
 			}
 			b.Publish(SecretResolved{SessionID: sid, ID: id})
 		},

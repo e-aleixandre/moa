@@ -818,7 +818,7 @@ func handlePermissionDecision(mgr *Manager) http.HandlerFunc {
 			if err := sess.runtime.Bus.Execute(bus.AddPermissionRule{
 				PermissionID: body.ID, Rule: body.Rule,
 			}); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
+				writePermissionError(w, err)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -830,11 +830,21 @@ func handlePermissionDecision(mgr *Manager) http.HandlerFunc {
 			Feedback:     body.Feedback,
 			AllowPattern: body.Allow,
 		}); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writePermissionError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// writePermissionError answers a refused decision. 409 is a permission nobody
+// waits on any more: the client drops it and shows the next one.
+func writePermissionError(w http.ResponseWriter, err error) {
+	status := http.StatusBadRequest
+	if errors.Is(err, bus.ErrPermissionNotPending) {
+		status = http.StatusConflict
+	}
+	http.Error(w, err.Error(), status)
 }
 
 func handleAskUserResponse(mgr *Manager) http.HandlerFunc {

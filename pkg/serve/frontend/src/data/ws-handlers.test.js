@@ -173,7 +173,7 @@ test('a hidden live attention event never acknowledges its event sequence', asyn
   const originalDocument = globalThis.document;
   const reads = [];
   globalThis.fetch = (path) => {
-    reads.push(path);
+    if (String(path).includes('/read?')) reads.push(path);
     return Promise.resolve(new Response('', { status: 204 }));
   };
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { hidden: true } });
