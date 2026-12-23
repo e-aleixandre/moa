@@ -26,6 +26,7 @@ import { TasksScreen } from "./components/Tasks/TasksScreen.jsx";
 import { isMessageSearchShortcut, openMessageSearch } from "./data/message-search.js";
 import { focusedSessionId } from "./data/selectors.js";
 import { ForYouScreen } from "./components/ForYou/ForYou.jsx";
+import { QuestionSheet } from "./components/ForYou/QuestionSheet.jsx";
 import { loadForYou } from "./data/for-you.js";
 import { IncomingCall } from "./components/IncomingCall/IncomingCall.jsx";
 import { startCallRequestsSync, resumeCallRequestsSync, openCallRequestLink } from "./data/call-requests.js";
@@ -469,6 +470,7 @@ function App() {
         <GlobalPairingPanel />
         <GlobalQuickShell />
         <ArtifactsDrawer />
+        <QuestionSheet />
         {/* The phone's call screen, over everything while a call is shown. */}
         <VoiceCallScreen />
         <IncomingCall />
@@ -488,6 +490,7 @@ function App() {
       {/* Artifacts — ONE shared drawer for conversation and grid, mounted
           globally so switching screens never duplicates or loses a reader. */}
       <ArtifactsDrawer />
+      <QuestionSheet />
       <IncomingCall />
       <ToastContainer />
     </>

@@ -135,7 +135,7 @@ still scheduled keeps its time, and one that already rang or was refused is
 not made again for the new version.
 
 Before deciding, the user can ask about the question from
-[For you](./serve.md#decisions). It arrives as a `<question_message>` event
+[For you](./serve.md#questions-and-decisions). It arrives as a `<question_message>` event
 with the `question_id`; `action: "reply"` with `question_id` and `text` answers
 beside the question. Neither message answers it or authorizes anything. A
 question takes up to 20 messages from the user and 40 replies of 4 KiB; with

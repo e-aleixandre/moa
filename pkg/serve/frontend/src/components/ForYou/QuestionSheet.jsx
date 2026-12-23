@@ -1,0 +1,73 @@
+import { useEffect, useMemo, useRef } from "preact/hooks";
+import { X } from "lucide-preact";
+import { useStore } from "../../hooks/useStore.js";
+import { closeQuestion, forYouSlice, openQuestionOf } from "../../data/for-you.js";
+import { caseFromRow, questionKey } from "../../data/decision-case.js";
+import { focusedSessionId } from "../../data/selectors.js";
+import { ownersSlice } from "../../data/owners.js";
+import { rosterSessions } from "../../data/roster.js";
+import { hasBlockingOverlay } from "../../data/overlays.js";
+import { openLayers } from "../../data/overlay-layers.js";
+import { Sheet } from "../Sheet/Sheet.jsx";
+import { CaseHead } from "../DecisionCase/CaseReview.jsx";
+import { DecisionCase } from "../DecisionCase/DecisionCase.jsx";
+import { caseActions, forgetCase, useKnownCase } from "./ForYouCases.jsx";
+import { agoOf, joinItems, openConversation } from "./ForYou.jsx";
+
+// findQuestion — the item an opened question is now: For you's, or the version
+// that took its place there; a question so new that For you has not read it yet
+// is the conversation's own.
+export function findQuestion(state, { key, from }) {
+  const item = forYouSlice(state).items.find((it) => it.kind === "question" && (questionKey(it) === key || it.replaces?.includes(key)));
+  if (item) return item;
+  const ask = state.sessions[from]?.pendingAsk;
+  return ask?.async && ask.id === key ? ask : null;
+}
+
+const underLayer = () => hasBlockingOverlay() || openLayers() > 1; // its own is one
+
+function OpenQuestion({ open }) {
+  const phone = useStore((s) => s.isMobile);
+  const found = useStore((s) => findQuestion(s, open));
+  const sessions = useStore((s) => rosterSessions(s.sessions));
+  const owners = useStore((s) => ownersSlice(s).list);
+  const live = useMemo(() => {
+    const item = found && (found.kind ? found : { ...found, kind: "question", session_id: open.from });
+    return item ? caseFromRow(joinItems([item], sessions, owners)[0]) : null;
+  }, [found, sessions, owners]);
+  const known = useKnownCase(open.key, live);
+  if (!known) return null;
+  const actions = caseActions(known, { age: agoOf, openConversation: (id) => { closeQuestion(); openConversation(id); } });
+  return (
+    <>
+      <CaseHead owner={known.owner} closed={!live} project={known.project}>
+        <button type="button" class="zl-x" onClick={closeQuestion} aria-label="Close"><X size={16} aria-hidden="true" /></button>
+      </CaseHead>
+      <DecisionCase
+        data={live} initial={known} phone={phone} shortcuts={!phone} covered={underLayer} {...actions}
+        onOpenSession={known.sessionId === open.from ? undefined : actions.onOpenSession}
+        onDone={() => { closeQuestion(); forgetCase(known); }}
+      />
+    </>
+  );
+}
+
+// QuestionSheet — a question answered over the conversation it was read in.
+// The conversation stays as it is underneath, so every way out (an answer, ✕,
+// Escape, Back, a drag) is already back at the same line with the same draft.
+export function QuestionSheet() {
+  const open = useStore(openQuestionOf);
+  const last = useRef(null);
+  if (open) last.current = open;
+  // Going anywhere else leaves it. The place is read again on opening, first:
+  // the tap that opens it can also give its pane the focus.
+  const place = useStore((s) => [s.view || "", !!s.inboxOpen, focusedSessionId(s) || ""].join());
+  const over = useRef(place);
+  useEffect(() => { over.current = place; }, [open]);
+  useEffect(() => { if (over.current !== place) closeQuestion(); }, [place]);
+  return (
+    <Sheet open={!!open} onClose={closeQuestion} class="dc-sheet" ariaLabel="Question">
+      {last.current && <OpenQuestion key={last.current.key} open={last.current} />}
+    </Sheet>
+  );
+}

@@ -46,7 +46,13 @@ export function isTopLayer(id) {
 // hasOpenLayer — is any overlay on screen and not already leaving? Read by the
 // native Back button to decide whether it has something to close.
 export function hasOpenLayer() {
-  return stack.some((entry) => !entry.closing);
+  return openLayers() > 0;
+}
+
+// openLayers — how many. Content drawn inside a layer asks for more than its
+// own before it leaves the keys to the one over it.
+export function openLayers() {
+  return stack.filter((entry) => !entry.closing).length;
 }
 
 // takeKey — is this key event `id`'s to act on? Only the top layer's, and

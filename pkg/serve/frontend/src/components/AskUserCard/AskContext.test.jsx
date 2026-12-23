@@ -43,19 +43,9 @@ test("the card shows the context under the question, and nothing without one", (
   expect(without.some((n) => n.type === AskContext)).toBe(false);
 });
 
-test("folded means eight lines on the card, one line in a For you row (two on the phone)", () => {
+test("folded means eight lines on the card", () => {
   const card = readFileSync(new URL("./AskUserCard.css", import.meta.url), "utf8");
   expect(card).toMatch(/\.ask-ctx\.is-folded \.ask-ctx-t \{[^}]*-webkit-line-clamp: 8/);
-  const fy = readFileSync(new URL("../ForYou/ForYou.css", import.meta.url), "utf8");
-  expect(fy).toMatch(/\.fy-ctx \{[^}]*-webkit-line-clamp: 1/);
-  expect(fy).toMatch(/\.fy-phone \.fy-ctx \{[^}]*-webkit-line-clamp: 2/);
-  const row = readFileSync(new URL("../ForYou/ForYou.jsx", import.meta.url), "utf8");
-  expect(row).toContain('!isCase && !open && item.questions?.[0]?.context && <span class="fy-ctx">');
-});
-
-test("answering from For you drops the row at once", () => {
-  const src = readFileSync(new URL("../ForYou/ForYou.jsx", import.meta.url), "utf8");
-  expect(src).toMatch(/forgetForYouItem\(item\.id\)/);
 });
 
 test("the live panel and the For you row say the question's call; the settings field is at least 16px", async () => {

@@ -8,9 +8,9 @@ mock.module("preact/hooks", () => realHooks);
 const { DecisionCase } = await import("./DecisionCase.jsx?real-hooks");
 
 const data = {
-  id: "c1", sessionId: "s1", session: "Flota", owner: null, project: "Norte", stopped: true, onlyYou: false,
-  question: "¿Qué mapas?", summary: "", ifNoAnswer: "", facts: [], attachments: [], thread: [], call: null, replaces: [], threadWaiting: false,
-  options: [{ label: "Migrar", consequence: "", recommended: true, why: "" }, { label: "Negociar", consequence: "", recommended: false, why: "" }],
+  id: "c1", askId: "c1", async: true, detailed: true, sessionId: "s1", session: "Flota", owner: null, project: "Norte", stopped: true, onlyYou: false,
+  ifNoAnswer: "", facts: [], attachments: [], thread: [], call: null, replaces: [], threadWaiting: false,
+  questions: [{ question: "¿Qué mapas?", summary: "", multiple: false, options: [{ label: "Migrar", consequence: "", recommended: true, why: "" }, { label: "Negociar", consequence: "", recommended: false, why: "" }] }],
 };
 const flush = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 // Effects run after paint, later the busier the machine.
@@ -19,6 +19,10 @@ let restore; let root; let sent;
 const draw = (props = {}) => render(h(DecisionCase, {
   data, onAnswer: (t, id) => { sent.push([id, t]); return Promise.resolve(); }, onDismiss: () => Promise.resolve(), onAsk: () => Promise.resolve(), onDone() {}, ...props,
 }), root);
+const ask = (question, labels, extra = {}) => ({ question, summary: "", multiple: false, options: labels.map((label) => ({ label, consequence: "", recommended: false, why: "" })), ...extra });
+const plain = (questions, extra = {}) => ({ ...data, id: "p1", askId: "p1", detailed: false, questions, ...extra });
+const tick = () => root.byClass("dc-option").filter((n) => n.getAttribute("role") === "checkbox");
+const press = async (node) => { node.dispatch("click"); await flush(); };
 const options = () => root.byClass("dc-option").filter((n) => n.getAttribute("role") === "radio");
 const confirm = () => root.byClass("is-confirm")[0];
 
@@ -38,7 +42,7 @@ test("Confirm names the choice and sends its label", async () => {
   options()[1].dispatch("click"); await flush();
   expect(confirm().textContent).toContain("Confirm B");
   confirm().dispatch("click"); await flush();
-  expect(sent).toEqual([["c1", "Negociar"]]);
+  expect(sent).toEqual([["c1", ["Negociar"]]]);
 });
 
 test("a failed send keeps the choice and offers to try again", async () => {
@@ -52,7 +56,7 @@ test("a failed send keeps the choice and offers to try again", async () => {
 test("a question that changes under the user cannot be answered until the new version is shown", async () => {
   draw(); await flush();
   options()[0].dispatch("click"); await flush();
-  draw({ data: { ...data, id: "c2", replaces: ["c1"], options: [data.options[0], { ...data.options[1], consequence: "310 €/mes" }] } }); await flush();
+  draw({ data: { ...data, id: "c2", askId: "c2", replaces: ["c1"], questions: [{ ...data.questions[0], options: [data.questions[0].options[0], { ...data.questions[0].options[1], consequence: "310 €/mes" }] }] } }); await flush();
   expect(confirm()).toBeUndefined();
   root.byClass("is-primary")[0].dispatch("click"); await flush();
   expect(root.textContent).toContain("Updated just now");
@@ -60,7 +64,7 @@ test("a question that changes under the user cannot be answered until the new ve
   // The answer names the version that was read.
   options()[0].dispatch("click"); await flush();
   confirm().dispatch("click"); await flush();
-  expect(sent).toEqual([["c2", "Migrar"]]);
+  expect(sent).toEqual([["c2", ["Migrar"]]]);
 });
 
 test("the thread promises a reply only while one can come", async () => {
@@ -109,4 +113,77 @@ test("a closed question says how it ended, drops the amber and the choice, and o
   expect(root.byClass("dc-stopped").length).toBe(0);
   root.byClass("is-primary")[0].dispatch("click");
   expect(how).toBe("gone");
+});
+
+test("a plain question is the question, its options and the foot: no empty section", async () => {
+  draw({ data: plain([ask("¿Publico hoy?", ["Sí", "No"])]) }); await flush();
+  for (const part of ["dc-summary", "dc-otherwise", "dc-evidence", "dc-ask-inline", "dc-hint", "dc-session"]) expect(root.byClass(part).length).toBe(0);
+  await press(options()[0]);
+  await press(confirm());
+  expect(sent).toEqual([["p1", ["Sí"]]]);
+});
+
+test("asking about a plain question brings its thread in", async () => {
+  draw({ data: plain([ask("¿Publico hoy?", ["Sí", "No"])]) }); await flush();
+  await press(root.byClass("is-ask")[0]);
+  expect(root.byClass("dc-thread").length).toBe(1);
+});
+
+test("without options there is only the field, and what is written is the answer", async () => {
+  draw({ data: plain([ask("¿Qué teléfono?", [])], { id: "p2", askId: "p2" }) }); await flush();
+  expect(root.byClass("dc-key").length).toBe(0);
+  expect(confirm().textContent).toContain("Write your answer");
+  const field = root.byClass("dc-field")[0];
+  field.value = "612 000 000"; field.dispatch("input"); await flush();
+  await press(confirm());
+  expect(sent).toEqual([["p2", ["612 000 000"]]]);
+});
+
+test("where several options fit each tap ticks or unticks, and nothing is sent until confirmed", async () => {
+  draw({ data: plain([ask("¿Qué días?", ["Jueves", "Viernes", "Sábado"], { multiple: true })]) }); await flush();
+  expect(root.textContent).toContain("Choose one or more.");
+  for (const i of [2, 0, 1, 1]) await press(tick()[i]);
+  expect(tick().map((o) => o.getAttribute("aria-checked"))).toEqual(["true", "false", "true"]);
+  expect(confirm().textContent).toContain("Confirm 2 choices");
+  expect(sent).toEqual([]);
+  await press(confirm());
+  expect(sent).toEqual([["p1", ["Jueves; Sábado"]]]);
+});
+
+test("several questions are on one page and go in one send, only once each has its answer", async () => {
+  draw({ data: plain([ask("¿Idioma?", ["ES", "EN"]), ask("¿Platos?", ["Arroz", "Tarta"], { multiple: true }), ask("¿Quién?", ["Marta"])]) }); await flush();
+  expect(root.byClass("dc-part").length).toBe(3);
+  expect(confirm().textContent).toContain("3 left");
+  await press(options()[1]);
+  await press(confirm());
+  expect(sent).toEqual([]);
+  await press(tick()[0]); await press(tick()[1]);
+  expect(confirm().textContent).toContain("1 left");
+  await press(options()[2]);
+  expect(confirm().textContent).toContain("Send 3 answers");
+  await press(confirm());
+  expect(sent).toEqual([["p1", ["EN", "Arroz; Tarta", "Marta"]]]);
+});
+
+test("a question that blocks its session is skipped, not dismissed, and has no thread", async () => {
+  let dismissed = 0;
+  draw({ data: plain([ask("¿A?", ["x"]), ask("¿B?", ["y"])], { id: "s1/ask_1/", askId: "ask_1", async: false }), onDismiss: () => { dismissed++; return Promise.resolve(); } }); await flush();
+  expect(root.byClass("is-ask").length).toBe(0);
+  await press(options()[0]);
+  const skip = root.byClass("is-quiet")[0];
+  expect(skip.textContent).toBe("Skip");
+  await press(skip);
+  expect(dismissed).toBe(0);
+  expect(sent).toEqual([["ask_1", ["x", "(skipped)"]]]);
+});
+
+test("a tap that began outside the foot presses nothing in it", async () => {
+  draw({ data: plain([ask("¿Publico hoy?", ["Sí", "No"])]) }); await flush();
+  const foot = root.byClass("dc-foot")[0];
+  let stopped = 0;
+  const tapOn = () => foot.dispatch("click", { detail: 1, stopPropagation() { stopped++; }, preventDefault() {} });
+  tapOn();
+  expect(stopped).toBe(1);
+  foot.dispatch("pointerdown"); tapOn();
+  expect(stopped).toBe(1);
 });

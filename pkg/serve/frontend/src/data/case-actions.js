@@ -1,4 +1,4 @@
-// case-actions.js — what the user does with a decision case, always about the
+// case-actions.js — what the user does with a question, always about the
 // version of the question on screen. A 409 means it is no longer that one:
 // For you is read again, and the case shows what became of it.
 
@@ -15,8 +15,8 @@ function refreshOnConflict(request) {
   });
 }
 
-export function answerCase(sessionId, id, text) {
-  return refreshOnConflict(resolveAskUser(sessionId, id, [text]));
+export function answerCase(sessionId, id, answers) {
+  return refreshOnConflict(resolveAskUser(sessionId, id, answers));
 }
 
 export function dismissCase(sessionId, id) {

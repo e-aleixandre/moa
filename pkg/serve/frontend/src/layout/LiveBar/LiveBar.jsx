@@ -7,16 +7,14 @@ import { LiveSentence } from "./LiveSentence.jsx";
 import { waitsOnYou } from "../../data/owners-model.js";
 import { ProviderWaitInfo } from './ProviderWaitInfo.jsx';
 import { MobileSheet } from "../mobile/MobileSheet/MobileSheet.jsx";
-import { Sheet } from "../../components/Sheet/Sheet.jsx";
-import { AskUserPrompt } from "../../components/AskUserCard/AskUserPrompt.jsx";
 import { TasksGlyph } from "../../components/Tasks/TasksGlyph.jsx";
-import { openForYouCase } from "../../data/for-you.js";
+import { openQuestion } from "../../data/for-you.js";
 import { pinsSpoken, pinsTally, questionLine } from "../../data/session-pins.js";
 import { useStore } from "../../hooks/useStore.js";
 import { tasksSlice } from "../../data/tasks.js";
 import { usePresence } from "../../hooks/usePresence.js";
 import { MOTION } from "../../hooks/motion.js";
-import { FoldedRows, PinGroup, QuestionNeeds, QuestionRow, RequestNote, RequestRow, ScheduledRow } from "./PinRows.jsx";
+import { FoldedRows, PinGroup, QuestionRow, RequestNote, RequestRow, ScheduledRow } from "./PinRows.jsx";
 import { useQuestionNotice } from "./useQuestionNotice.js";
 import "./LiveBar.css";
 
@@ -199,9 +197,7 @@ export function LiveBar({
   const [forceCompactOverride, setForceCompactOverride] = useState(false);
   const panelRef = useRef(null);
   const panelId = `live-panel-${session?.id || "0"}`;
-  const tallyRef = useRef(null);
   const [panelOverflows, setPanelOverflows] = useState(false);
-  const [answering, setAnswering] = useState(false);
   // The request whose note is open in the phone's sheet.
   const [completing, setCompleting] = useState(null);
   const completingRef = useRef(null);
@@ -217,7 +213,7 @@ export function LiveBar({
   // on iOS. A deliberate tap on this primary navigation control wins over that
   // heuristic, rather than leaving live work inaccessible until a reload.
   // The keyboard of a sheet the panel opened is not a reason to fold it either.
-  const inSheet = phone && (answering || !!completing);
+  const inSheet = phone && !!completing;
   const openPanel = expanded && listed > 0 && (!forceCompact || forceCompactOverride || inSheet);
   const keyboardUp = useRef(false);
   keyboardUp.current = forceCompact;
@@ -238,7 +234,7 @@ export function LiveBar({
     const observer = new ResizeObserver(measure);
     for (const group of panel.children) observer.observe(group);
     return () => observer.disconnect();
-  }, [openPanel, panelRows, dense, answering]);
+  }, [openPanel, panelRows, dense]);
 
   useEffect(() => {
     if (!forceCompact) setForceCompactOverride(false);
@@ -248,30 +244,9 @@ export function LiveBar({
   const noteTask = useRef(null);
   if (completing) noteTask.current = completing;
   const heldTitle = useStore((s) => tasksSlice(s).details[noteTask.current?.id]?.title);
-  const answerSheet = useRef(null);
 
   const model = liveBarModel(session, list, nowMs, pins);
 
-  // The desktop conversation answers inside the panel. The phone has its
-  // bottom sheet, and a grid pane a sheet too: half a pane shows a question
-  // or its options, never both.
-  const inPlace = !phone && !dense;
-  // Answering is of ONE question, and in place of an open panel.
-  const foldAfter = useRef(false);
-  useEffect(() => { setAnswering(false); foldAfter.current = false; }, [ask?.id]);
-  useEffect(() => { if (!openPanel && inPlace) setAnswering(false); }, [openPanel]);
-  // The card and the row that opened it replace each other, which drops the
-  // focus: hand it on, but never take it from anywhere else (the composer).
-  const wasAnswering = useRef(false);
-  useEffect(() => {
-    const before = wasAnswering.current;
-    wasAnswering.current = answering;
-    if (!inPlace || before === answering || document.activeElement !== document.body) return;
-    const next = answering
-      ? panelRef.current?.querySelector(".ask-user-prompt")
-      : panelRef.current?.querySelector(".zl-pin-act") || tallyRef.current;
-    next?.focus({ preventScroll: true });
-  }, [answering]);
   // Unfolding stays as the user left it, with one exception: once the last
   // thing held for him is gone there is no panel to see, and the next question
   // must not arrive unfolded over the conversation.
@@ -315,44 +290,22 @@ export function LiveBar({
     setExpanded((v) => !v);
   };
 
-  // A decision case is read and answered on its own page.
+  // A question is read and answered over the conversation, which stays put.
   const answer = () => {
     notice.end();
-    if (ask.questions[0].case) { openForYouCase(ask.id); return; }
-    if (inPlace && !openPanel) {
-      foldAfter.current = true;
-      if (forceCompact) setForceCompactOverride(true);
-      setExpanded(true);
-    }
-    setAnswering(true);
-  };
-  const later = () => {
-    setAnswering(false);
-    if (foldAfter.current) setExpanded(false);
-    foldAfter.current = false;
+    openQuestion(ask.id, session.id);
   };
 
   // The keyboard leaves after a sheet; the panel must not blink meanwhile.
   // Read now: Done closes once the server answers, with the keyboard perhaps
   // already gone, and an override left behind would outlive it.
   const keepPanel = () => { if (keyboardUp.current) setForceCompactOverride(true); };
-  const closeAnswer = () => {
-    keepPanel();
-    setAnswering(false);
-  };
   // Of ONE request: a slow answer finds another one's note open, or none.
   const closeNote = (task) => {
     if (!task || completingRef.current?.id !== task.id) return;
     keepPanel();
     setCompleting(null);
   };
-  // The next question is read from its start.
-  const toTop = () => {
-    const body = answerSheet.current?.parentNode;
-    if (body) body.scrollTop = 0;
-  };
-
-  const AnswerSheet = phone ? MobileSheet : Sheet;
   const note = noteTask.current;
   const { sentence, tally, secondary } = model;
   const sessions = list.filter((a) => a.kind === "session");
@@ -361,7 +314,6 @@ export function LiveBar({
   const waiting = sentence.waiting;
   const summary = backgroundSummary(list);
   const held = tally?.pins;
-  // An open card names itself, so its group's heading would say it twice.
   const asked = (ask?.questions.length || 0) + (pins ? pins.late.length + pins.requests.length : 0);
   // The phone says the chip in words while they fit: at rest, with two things
   // or fewer in it. With three, a running sentence needs Stop's word too.
@@ -376,13 +328,13 @@ export function LiveBar({
         <div
           ref={panelRef}
           id={panelId}
-          class={`zl-live-panel${panelOverflows ? " has-overflow" : ""}${answering && inPlace ? " is-answering" : ""}`}
+          class={`zl-live-panel${panelOverflows ? " has-overflow" : ""}`}
           role="region"
           aria-label={pins ? "Asked of you, scheduled and in the background" : "Live in the background"}
         >
           {asked > 0 && (
-            <PinGroup title={answering && inPlace ? null : "Asked of you"} n={asked}>
-              {ask && <QuestionRow session={session} ask={ask} open={answering && inPlace} onAnswer={answer} onLater={later} />}
+            <PinGroup title="Asked of you" n={asked}>
+              {ask && <QuestionRow session={session} ask={ask} onAnswer={answer} />}
               {pins.late.map((t) => <ScheduledRow key={t.id} t={t} now={nowMs} late onOpenTask={onOpenTask} />)}
               <FoldedRows rows={pins.requests} row={(t) => <RequestRow key={t.id} task={t} onDone={phone ? setCompleting : undefined} onOpenTask={onOpenTask} />} />
             </PinGroup>
@@ -453,7 +405,6 @@ export function LiveBar({
 
         {tally && (
           <button
-            ref={tallyRef}
             type="button"
             class={`zl-live-tally${tally.waiting || held?.waiting ? " is-waiting" : ""}`}
             onClick={toggle}
@@ -507,14 +458,6 @@ export function LiveBar({
         )}
       </div>
 
-      {!inPlace && ask && (
-        <AnswerSheet open={answering} onClose={closeAnswer} title={ask.questions.length > 1 ? `${ask.questions.length} questions` : "Question"} {...(phone ? { aboveKeyboard: true } : {})}>
-          <div class="zl-pin-sheet" ref={answerSheet}>
-            <span class="zl-pin-needs"><QuestionNeeds session={session} ask={ask} /></span>
-            <AskUserPrompt key={ask.id} session={session} onStep={toTop} />
-          </div>
-        </AnswerSheet>
-      )}
       {phone && (
         <MobileSheet open={!!completing} onClose={() => closeNote(completing)} title={heldTitle || note?.title} aboveKeyboard>
           <RequestNote key={note?.id} task={note} phone onClose={() => closeNote(note)} />

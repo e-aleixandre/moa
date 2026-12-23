@@ -59,10 +59,11 @@ export function __resetForYouForTests() {
 
 // forgetForYouItem drops an item the user just answered, so the row leaves at
 // once instead of at the next poll; the refresh that follows confirms it.
-export function forgetForYouItem(id) {
+// `sessionId` narrows it for the ids that only name something in their session.
+export function forgetForYouItem(id, sessionId = null) {
   setState((s) => {
     const prev = forYouSlice(s);
-    const items = prev.items.filter((it) => it.id !== id);
+    const items = prev.items.filter((it) => it.id !== id || (sessionId && it.session_id !== sessionId));
     return items.length === prev.items.length ? null : { forYou: { ...prev, items } };
   });
   reloadAfterChange();
@@ -156,15 +157,21 @@ export function closeTaskRequest(item, how) {
     });
 }
 
-// The decision case open over the list, by id. It lives in the store so a
-// conversation's own For you can open one in the place.
+// The question open in For you, by its key (decision-case.js questionKey).
 export const forYouCaseId = (state) => state?.forYouCase || null;
 export function setForYouCase(id) {
   if (forYouCaseId(store.get()) !== (id || null)) setState({ forYouCase: id || null });
 }
-export function openForYouCase(id) {
-  openForYouView();
-  setForYouCase(id);
+
+// The question open over the conversation it was read from: { key, from }, with
+// the conversation's session id (components/ForYou/QuestionSheet.jsx). Nothing
+// under it changes, so closing it is being back.
+export const openQuestionOf = (state) => state?.openQuestion || null;
+export function openQuestion(key, from) {
+  setState({ openQuestion: { key, from } });
+}
+export function closeQuestion() {
+  if (openQuestionOf(store.get())) setState({ openQuestion: null });
 }
 
 let from = null;

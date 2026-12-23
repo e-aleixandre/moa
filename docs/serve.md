@@ -601,14 +601,14 @@ bar shows its text once for a few seconds, without moving the conversation or
 the message box; tap the text to answer. After that the bar's button keeps an
 amber count, such as *1 question*. Tap the button to unfold **Asked of you**
 (questions, late runs and requests), **Scheduled**, and then the sessions,
-subagents and commands in the background. **Answer** expands the question in
-place on desktop, and opens a sheet on a phone or in a grid pane. The agent can include
+subagents and commands in the background. **Answer** opens the question
+[over the conversation](#questions-and-decisions). The agent can include
 `context` explaining what is happening, why it asks and what each option
-changes; use **More** to read a long explanation. Questions can offer a single
-choice or multiple choices, with optional free text. Multiple picks arrive
-joined by `; `, followed by your free text.
+changes. Questions can offer a single choice or multiple choices, with
+optional free text. Multiple picks arrive joined by `; `, followed by your
+free text.
 
-**Submit** saves the answer and delivers a `<question_answer>` event tied to
+Confirming saves the answer and delivers a `<question_answer>` event tied to
 the question, with its original text, when it was asked and answered, and who
 answered. It reaches a working agent at a safe point; an idle or saved session
 is started to receive it. Answers and open questions survive a server restart.
@@ -637,8 +637,9 @@ requests still block the action they protect.
 - Only **one open `ask_user` invocation per session** is allowed; that
   invocation can contain up to 32 questions. The agent must wait or withdraw
   it before posting another.
-- **Later** just folds the answer UI. **Dismiss** closes the question without
-  answering or calling the model; there is no Skip on the asynchronous card.
+- Closing the question leaves it open, with what you wrote. **Dismiss** closes
+  it without answering or calling the model. A question that blocks its session
+  has **Skip** instead: the session goes on without your answer.
 - **Stop** stops work and cancels a pending question call, but leaves the
   question open. Dismiss it too if you no longer want to answer it. A later
   answer can start work again.
@@ -1130,29 +1131,37 @@ The `GET /api/sessions` roster includes `unseen`, `unseen_seq`, and
 `attention_namespace` scopes that occurrence and any read cursor to its runtime
 incarnation.
 
-## Decisions
+## Questions and decisions
+
+Every question opens the same way: what is asked, what the agent says about it
+and the options. Choose one, or write your own, then **Confirm**; nothing is
+chosen for you. On a computer the letters choose and `⌘↩` (`Alt+↩` off Mac)
+confirms. Several questions asked together are on one page and go in one send;
+the button says how many are left and takes you to the next.
+
+From a conversation the question opens over it. Answer, dismiss or close it
+and you are back at the same line, with your draft as it was. From **[For
+you](#for-you)** it takes the whole screen on a phone and the side pane on a
+wide one, and you go back to the list.
 
 When a question is more than a formality, the agent can post it as a **case**:
-what is happening, what it checked, what follows from each option, the one it
-recommends, what happens if you don't answer, and images, pages or a
-comparison to look at. Open it from **[For you](#for-you)**; it takes the whole
-screen on a phone and the side pane on a wide one. Choose an option or write
-your own, then **Confirm**. The material is a copy made when the question was
-asked.
+what it checked, what follows from each option, the one it recommends, what
+happens if you don't answer, and images, pages or a comparison to look at. The
+material is a copy made when the question was asked.
 
-**Ask** opens a conversation about that decision. Your message goes to the
+**Ask** opens a conversation about the question. Your message goes to the
 session that asked and its reply appears there, so you can leave and come
 back. A question takes up to 20 messages; after that, choose an option or
 write your own. Asking never answers the question or authorizes anything, including
-questions only you can answer. If the session stops without replying, the case
-says so.
+questions only you can answer. If the session stops without replying, the question
+says so. A question that blocks its session cannot be asked about.
 
-**One by one** takes you through every case, a project at a time. **Later**
+**One by one** takes you through every question, a project at a time. **Later**
 leaves one for the end; what arrives meanwhile waits in For you.
 
 If the agent posts a new version while you read, your answer to the old one is
-refused and the case offers the new one with the changes marked. If the
-question closes, the case says whether it was answered, and with what,
+refused and the page offers the new one with the changes marked. If the
+question closes, the page says whether it was answered, and with what,
 withdrawn or dismissed.
 
 Stop, compaction, Start fresh and restarts keep the question, its material and

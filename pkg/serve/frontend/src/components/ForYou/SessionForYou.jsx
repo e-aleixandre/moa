@@ -59,7 +59,7 @@ export function SessionForYouSheet({ open, onClose, onReopen, sessionId, phone =
   };
   if (phone) {
     return (
-      <MobileSheet open={open} onClose={onClose} title="For you" scope={scope} aboveKeyboard>
+      <MobileSheet open={open} onClose={onClose} title="For you" scope={scope}>
         {open && <div class="fy-phone fy-sheet"><SessionForYouList sessionId={sessionId} phone onOpenAll={openAll} onLeave={onClose} onReturn={onReopen} /></div>}
       </MobileSheet>
     );

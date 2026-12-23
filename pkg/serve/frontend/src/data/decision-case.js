@@ -1,7 +1,10 @@
-// decision-case.js — a decision case: a question that carries what the user
-// needs to answer it (what is happening, each option's consequence, what was
-// checked, the material). Pure model, no DOM and no requests: the views in
-// components/DecisionCase only read the shape caseFromRow returns.
+// decision-case.js — a question as the user reads and answers it: one or
+// several, each with its options, and whatever else the agent attached (each
+// option's consequence, what was checked, the material). Pure model, no DOM
+// and no requests: the views in components/DecisionCase only read the shape
+// caseFromRow returns, and what the agent did not say is simply empty.
+
+import { MULTI_SEPARATOR } from './ask-user-machine.js';
 
 // keepUnits glues a figure to its unit so a line never ends in "640" or in
 // "€/". Display only: what is sent back is always the original text.
@@ -32,21 +35,39 @@ function attachment(m, i) {
   return null;
 }
 
-// caseOf — what makes a question a decision case, or null for a plain one.
-export function caseOf(item) {
-  return (item?.kind === "question" && item.questions?.[0]?.case) || null;
+// questionKey names a question in this client. An asynchronous one has its own
+// id; a blocking one's id is only its place in its session's run.
+export function questionKey(item) {
+  return item.async ? item.id : [item.session_id, item.id, item.since || ""].join("/");
+}
+
+function questionOf(q) {
+  const brief = q.case || {};
+  const consequences = list(brief.consequences);
+  return {
+    question: q.question || "Question",
+    summary: q.context || "",
+    multiple: !!q.multiple,
+    options: list(q.options).map((label, i, all) => {
+      // By place, not only by text: a repeated option is still one recommendation.
+      const recommended = !!brief.recommended && i === all.indexOf(brief.recommended);
+      return { label, consequence: consequences[i] || "", recommended, why: recommended ? brief.why || "" : "" };
+    }),
+  };
 }
 
 // caseFromRow — a For you row ({ item, owner, session, stopped }) as a case,
-// or null when the item is a plain question.
+// or null when the item is not a question.
 export function caseFromRow(row) {
   const item = row?.item;
-  const brief = caseOf(item);
-  if (!brief) return null;
-  const q = item.questions[0];
-  const consequences = list(brief.consequences);
+  if (item?.kind !== "question" || !item.questions?.length) return null;
+  // Only a question asked on its own carries a brief.
+  const brief = item.questions[0].case || {};
   return {
-    id: item.id,
+    id: questionKey(item),
+    askId: item.id,
+    async: !!item.async,
+    detailed: !!item.questions[0].case,
     replaces: list(item.replaces),
     sessionId: item.session_id,
     session: row.session || "",
@@ -55,13 +76,7 @@ export function caseFromRow(row) {
     since: item.since || "",
     stopped: !!row.stopped,
     onlyYou: !!item.requires_tap,
-    question: q.question || "",
-    summary: q.context || "",
-    options: list(q.options).map((label, i, all) => {
-      // By place, not only by text: a repeated option is still one recommendation.
-      const recommended = !!brief.recommended && i === all.indexOf(brief.recommended);
-      return { label, consequence: consequences[i] || "", recommended, why: recommended ? brief.why || "" : "" };
-    }),
+    questions: item.questions.map(questionOf),
     ifNoAnswer: brief.if_no_answer || "",
     facts: list(brief.facts).map((f) => ({ text: f.text || "", source: f.source || "" })),
     attachments: list(brief.material).map(attachment).filter(Boolean),
@@ -107,15 +122,45 @@ export function closedText(outcome, project = "") {
 // screen the question changed under them: a new version is a new question with
 // its own id. The thread, the clock and the call are not part of it.
 export function caseSignature(c) {
-  return c ? JSON.stringify([c.id, c.question, c.summary, c.options, c.ifNoAnswer]) : "";
+  return c ? JSON.stringify([c.id, c.questions, c.ifNoAnswer]) : "";
 }
 
-// A choice is null, { option: i } or { own: true } with its text apart, so
-// picking an option never throws away what was typed.
-export function answerOf(choice, options, own) {
-  if (!choice) return "";
-  if (choice.own) return String(own || "").trim();
-  return options[choice.option]?.label || "";
+// A choice is the options picked and, where only one answer fits, whether it
+// is the user's own words instead. The words are kept apart, so picking an
+// option never throws away what was typed.
+export const NO_CHOICE = { picks: [], own: false };
+
+// pick is a tap on an option: it takes the answer's place or, where several
+// fit, joins or leaves the others.
+export function pick(q, choice, i) {
+  if (!q.multiple) return { picks: [i], own: false };
+  return { picks: choice.picks.includes(i) ? choice.picks.filter((p) => p !== i) : [...choice.picks, i], own: false };
+}
+
+// writeOwn is the user's own words becoming the answer; where several fit
+// they are one more, and count while there is something written.
+export function writeOwn(q, choice) {
+  return q.multiple ? choice : { picks: [], own: true };
+}
+
+export function ownCounts(q, choice, own) {
+  return q.multiple ? !!own.trim() : choice.own;
+}
+
+// answerOf is what a question sends back, "" while it has no answer.
+export function answerOf(q, choice, own) {
+  const picked = q.options.filter((_, i) => choice.picks.includes(i)).map((o) => o.label);
+  return [...picked, ...(ownCounts(q, choice, own) ? [own.trim()] : [])].join(MULTI_SEPARATOR);
+}
+
+// nextBlank — the question to go on to after `from`: the first one without an
+// answer, from there on and then from the top; -1 when there is none.
+export function nextBlank(answers, from) {
+  for (let step = 1; step < answers.length; step++) {
+    const i = (from + step) % answers.length;
+    if (!answers[i]) return i;
+  }
+  return -1;
 }
 
 // reviewOrder — the queue of One by one: projects together, those with

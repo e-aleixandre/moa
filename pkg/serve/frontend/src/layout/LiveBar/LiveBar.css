@@ -656,8 +656,6 @@ div.zl-live-row { cursor: default; }
 .zl-live.has-pins .zl-live-panel { max-height: min(42vh, 320px); }
 .mconv .zl-live.has-pins .zl-live-panel { max-height: min(46dvh, 380px); }
 .zl-live.is-dense.has-pins .zl-live-panel { max-height: min(30vh, 240px); }
-/* Answering in place (desktop): the card gets the room, and scrolls past it. */
-.zl-live.has-pins .zl-live-panel.is-answering { max-height: min(56vh, 520px); }
 
 /* A pane is short: an open panel gives way (it scrolls) before the composer
    and the status line leave the pane. */

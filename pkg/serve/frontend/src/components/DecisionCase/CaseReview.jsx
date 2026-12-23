@@ -12,7 +12,7 @@ import "./CaseReview.css";
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-// CaseHead — the head of a case and of the review: whose it is, and the way
+// CaseHead — the head of a question and of the review: whose it is, and the way
 // back. The project is the title, so nothing under it needs to repeat it.
 export function CaseHead({ owner, closed = false, project, onBack, backLabel = "Back", children }) {
   return (
@@ -38,7 +38,7 @@ function Progress({ review }) {
   );
 }
 
-// CaseReview — One by one: the cases there were when it opened, project by
+// CaseReview — One by one: the questions there were when it opened, project by
 // project. Answering brings the next one; Later leaves it for the end; back
 // leaves at any moment. What arrives meanwhile waits in the inbox.
 //   cases      the cases to go through, taken once
@@ -67,8 +67,7 @@ export function CaseReview({ cases, live, actions, waiting, phone, onSettled, on
   };
   const later = () => { if (current) advance((r) => settleReview(r, "later")); };
   const settled = (how) => {
-    const id = c.id;
-    advance((r) => settleReview(r, how === "gone" ? "gone" : "done"), () => onSettled(id));
+    advance((r) => settleReview(r, how === "gone" ? "gone" : "done"), () => onSettled(c));
   };
 
   const keys = useRef({});
@@ -106,13 +105,13 @@ export function CaseReview({ cases, live, actions, waiting, phone, onSettled, on
       ) : (
         <div class="dc-over">
           {left === 0 && <span class="dc-over-ico"><Check size={22} aria-hidden="true" /></span>}
-          <h1>{left > 0 ? `${plural(left, "decision")} left for later` : "That's all of them"}</h1>
-          {done > 0 && <p>You closed {plural(done, "decision")}.</p>}
+          <h1>{left > 0 ? `${plural(left, "question")} left for later` : "That's all of them"}</h1>
+          {done > 0 && <p>You closed {plural(done, "question")}.</p>}
           <p>
             {others > 0 ? `${others} more ${others === 1 ? "is" : "are"} waiting in For you.` : "Nothing else is waiting on you."}
           </p>
           <div class="dc-over-acts">
-            {left > 0 && <button type="button" class="dc-btn is-primary" onClick={() => setReview(resumeReview)}>Decide {left === 1 ? "it" : "them"} now</button>}
+            {left > 0 && <button type="button" class="dc-btn is-primary" onClick={() => setReview(resumeReview)}>Answer {left === 1 ? "it" : "them"} now</button>}
             <button type="button" class={`dc-btn${left > 0 ? "" : " is-primary"}`} onClick={onExit}>Back to For you</button>
           </div>
         </div>

@@ -89,13 +89,16 @@ paint({ phone: true });
 expect(one("zl-live-notice")).toBeNull();
 expect(one("is-wait")).toBeTruthy();
 
-// The phone: unfold, tap the question, and it is answered in a sheet.
+// Unfold, tap the question, and it opens over the conversation: the bar and
+// its panel stay as they were.
+const openedQuestion = () => { const q = store.get().openQuestion; act(() => setState({ openQuestion: null })); return q; };
 tap(one("zl-live-tally"), { phone: true });
 expect(titles()).toEqual(["Asked of you"]);
 expect(one("zl-live-panel").textContent).toContain("Only you can answer");
 tap(one("is-ask"), { phone: true });
-expect(one("zl-pin-sheet")).toBeTruthy();
-expect(one("zl-pin-card")).toBeNull();
+expect(openedQuestion()).toEqual({ key: "q1", from: "s1" });
+expect(store.get().view).toBeNull();
+expect(one("zl-live-panel")).toBeTruthy();
 
 // Answered with nothing else held: the panel goes and the next question
 // arrives folded, not over the conversation.
@@ -108,9 +111,9 @@ expect(one("zl-live-panel")).toBeNull();
 expect(one("zl-live-notice").textContent).toBe("Ship q2?");
 // Tapping the notice is the direct way in.
 tap(one("zl-live-notice"), { phone: true });
-expect(one("zl-pin-sheet")).toBeTruthy();
+expect(openedQuestion()).toEqual({ key: "q2", from: "s1" });
 expect(one("zl-live-panel")).toBeNull();
-// It has been read: closing the sheet at once does not find it still there.
+// It has been read: closing it at once does not find it still there.
 advance(1000);
 paint({ phone: true });
 expect(one("zl-live-notice")).toBeNull();
@@ -270,65 +273,8 @@ act(() => render(null, root));
     advance(1000);
   }
   expect(getToasts().map((t) => t.title)).toEqual(["Could not complete “Send the photos”"]);
-  // Nor does it close a question being answered.
-  const sent = patches.length;
-  await openNote(0);
-  await press();
-  act(() => one("msheet-x").dispatch("click"));
-  paint(phone);
-  advance(1000);
-  set({ pendingAsk: ask("q2d") }, phone);
-  tap(one("is-ask"), phone);
-  expect(one("zl-pin-sheet")).toBeTruthy();
-  patches[sent].answer(200);
-  await settle();
-  advance(1000);
-  paint(phone);
-  expect(one("zl-pin-sheet")).toBeTruthy();
   globalThis.fetch = fetched;
   act(() => { setState({ tasks: { ...TASKS_INITIAL } }); updateSession("s1", { dockOpen: false, pendingAsk: null }); });
-  act(() => render(null, root));
-}
-
-// Typing an answer: the sheet stands on the keyboard, the field is brought
-// back into view as it is typed in, and the next question starts at its top.
-{
-  const phone = { phone: true };
-  const seen = {};
-  const viewport = { height: 800, offsetTop: 0, scale: 1, addEventListener: (t, fn) => { seen[t] = fn; }, removeEventListener() {} };
-  globalThis.visualViewport = viewport;
-  globalThis.window = { innerHeight: 800, addEventListener() {}, removeEventListener() {} };
-  const two = { questions: [{ question: "First?", options: ["Yes", "No"] }, { question: "Second?", options: ["Yes", "No"] }] };
-  set({ pendingAsk: ask("q2e", two) }, phone);
-  tap(one("zl-live-notice"), phone);
-  advance(16);
-  paint(phone);
-  // Android's keyboard shrinks the page: no attribute, the field is found too.
-  let revealed = 0;
-  const field = one("ask-free").all((n) => n.localName === "input")[0];
-  field.scrollIntoView = () => { revealed += 1; };
-  field.value = "Nei";
-  act(() => field.dispatch("input"));
-  advance(16);
-  expect(one("msheet-scrim").hasAttribute("data-keyboard")).toBe(false);
-  expect(revealed).toBe(1);
-  viewport.height = 460;
-  act(() => seen.resize());
-  const scrim = one("msheet-scrim");
-  expect(scrim.hasAttribute("data-keyboard")).toBe(true);
-  expect(scrim.style["--kb-height"]).toBe("460px");
-  field.value = "Neither";
-  act(() => field.dispatch("input"));
-  advance(16);
-  expect(revealed).toBe(2);
-  const body = one("msheet-body");
-  body.scrollTop = 120;
-  tap(one("ask-user-prompt-submit"), phone);
-  expect(one("ask-q").textContent).toBe("Second?");
-  expect(body.scrollTop).toBe(0);
-  delete globalThis.visualViewport;
-  delete globalThis.window;
-  set({ pendingAsk: null }, phone);
   act(() => render(null, root));
 }
 
@@ -350,13 +296,11 @@ act(() => render(null, root));
   act(() => render(null, root));
 }
 
-// The desktop answers in the panel, and Later from the notice leaves it as it
-// was: folded.
+// The desktop and a pane open it the same way, folded or not.
 act(() => setState({ isMobile: false, view: "grid", tileTree: { type: "tile", id: 1, sessionId: "s1" } }));
 set({ pendingAsk: ask("q3") });
 tap(one("zl-live-notice"));
-expect(one("zl-pin-card").textContent).toContain("Ship q3?");
-tap(one("zl-pin-later"));
+expect(openedQuestion()).toEqual({ key: "q3", from: "s1" });
 expect(one("zl-live-panel")).toBeNull();
 expect(one("is-wait")).toBeTruthy();
 
@@ -381,10 +325,10 @@ set({ pendingAsk: null }, { agents });
 expect(store.get().sessions.s1.dockOpen).toBe(true);
 expect(one("zl-live-tally").getAttribute("aria-label")).toMatch(/^1 request, next scheduled run in .*, 1 in the background, collapse$/);
 
-// A decision case is answered on its page, never in the panel.
+// With a brief or without one, it is the same way in.
 set({ pendingAsk: ask("q4", { questions: [{ question: "Which?", case: { facts: [] } }] }) }, { agents });
 tap(one("is-ask"), { agents });
-expect(one("zl-pin-card")).toBeNull();
-expect(store.get().forYouCase).toBe("q4");
+expect(openedQuestion()).toEqual({ key: "q4", from: "s1" });
+expect(store.get().view).toBe("grid");
 act(() => render(null, root));
 process.exit(0);

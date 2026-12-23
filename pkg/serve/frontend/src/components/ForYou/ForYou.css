@@ -1,5 +1,5 @@
 /* For you — what every session is waiting on you for. One list, the
-   question as the row, the answer opening in place. Amber is "waiting on
+   question as the row; it opens on its own, the rest in place. Amber is "waiting on
    you" here as everywhere (decisions/lenguaje-de-estado.md). */
 .fy-main { display: flex; flex-direction: column; min-height: 0; }
 .fy-head { gap: 8px; }
@@ -52,17 +52,6 @@
 
 .fy-body { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 16px 56px; animation: dc-reveal var(--motion-fast) var(--motion-ease); }
 .fy-phone .fy-body { padding: 0 12px 16px; }
-.fy-phone { --ask-foot: linear-gradient(var(--zl-hi), var(--zl-hi)), var(--zl-raised); }
-.zi-inbox.fy-phone[data-keyboard] { flex: none; top: var(--kb-top); height: var(--kb-height); }
-/* Nothing may show under a question's pinned foot: the end of the scroller is
-   content, not padding. */
-.fy-phone .fy-scroll:has(.ask-user-prompt), .msheet .msheet-body:has(> .fy-sheet .ask-user-prompt), .msheet-scrim[data-keyboard] .msheet-body:has(> .fy-sheet .ask-user-prompt) { padding-bottom: 0; }
-.fy-phone .fy-scroll:has(.ask-user-prompt)::after, .msheet-body:has(> .fy-sheet .ask-user-prompt)::after { content: ""; display: block; height: calc(20px + var(--shell-bottom)); }
-.fy-phone .fy-body .ask-user-prompt-foot { margin-bottom: -8px; padding-bottom: 8px; }
-/* What follows the question is not covered as it comes up under the foot. */
-.fy-phone .fy-body .ask-user-prompt ~ * { position: relative; z-index: 2; }
-.fy-body .ask-user-prompt { max-width: 560px; }
-
 .fy-cmd + .fy-actions { margin-top: 12px; }
 .fy-cmd {
   margin: 0; padding: 10px 12px; border-radius: var(--zl-r-sm);
@@ -107,9 +96,6 @@
 .fy-door-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fy-door-n { color: #1b1b25; }
 
-/* One question: the row's title already is the question. */
-.fy-body.is-single .ask .ask-q { display: none; }
-
 /* Sections: what waits on you, then what you were told. */
 .fy-sec + .fy-sec { margin-top: 22px; }
 .fy-sec-head { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; padding: 8px 4px 10px; }
@@ -123,7 +109,7 @@
 .fy-sec-act { position: relative; }
 .fy-sec-act::before { content: ""; position: absolute; inset: -9px -8px; }
 
-/* One line of the context (or a news body) under the title. */
+/* One line of a news body under the title. */
 .fy-ctx { color: var(--zl-t2); overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .fy-phone .fy-ctx { -webkit-line-clamp: 2; font-size: 13px; }
 
@@ -284,7 +270,7 @@
 
 .fy-rest > .fy-sec { margin-top: 22px; }
 .fy-row .fy-age { font-family: inherit; font-size: inherit; letter-spacing: inherit; }
-.fy-row.is-case:not(.is-open) .fy-title { -webkit-line-clamp: 3; }
+.fy-row.is-question:not(.is-open) .fy-title { -webkit-line-clamp: 3; }
 /* The closed dossier waits past the right edge; its shadow must not reach in. */
 .desktop-shell:has(.fy-main) .desktop-dossier:not(.is-open) .zl-side-right { box-shadow: none; }
 .fy-keys > span { display: inline-flex; align-items: center; gap: 4px; }

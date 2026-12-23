@@ -32,13 +32,16 @@ const tapItem = {
   questions: [{ question: "¿Despliego fix/webhook-retries @ 4be1c09 a producción?" }],
 };
 
-test("a For you row says Only you can answer in words on both platforms, not only with an icon", () => {
-  const row = { item: tapItem, owner: null, ownConversation: false, session: "Tienda" };
+test("a For you row is the question and whose it is, the same with a brief or without; what else it needs is said where it is answered", () => {
+  const item = { ...tapItem, call_state: "pending", call_at: new Date(Date.now() + 8 * 60000).toISOString(), questions: [{ ...tapItem.questions[0], context: "CI is green." }] };
+  const withBrief = { ...item, questions: [{ ...item.questions[0], case: { recommended: "Yes" } }] };
   for (const phone of [true, false]) {
-    const shown = text(Row({ row, phone, open: false }));
-    expect(shown).toContain("Only you can answer");
-    expect(shown).not.toContain("Needs your tap");
-    expect(text(Row({ row, phone, open: true })).match(/Only you can answer/g)).toHaveLength(1);
+    const rows = [item, withBrief].map((it) => Row({ row: { item: it, owner: null, session: "Tienda" }, phone, open: false }));
+    expect(text(rows[0])).toBe(text(rows[1]));
+    expect(text(rows[0])).not.toContain("CI is green.");
+    let opened = 0;
+    press(Row({ row: { item, owner: null, session: "Tienda" }, phone, onOpenCase: () => { opened++; } }), () => true);
+    expect(opened).toBe(1);
   }
 });
 
@@ -61,7 +64,7 @@ test("the live panel's question is clamped on a span (WebKit ignores the clamp o
 
 test("the meta has no separator elements of its own: each item carries its dot, clipped at a line start", async () => {
   const { readFileSync } = await import("node:fs");
-  const item = { ...tapItem, call_state: "pending", call_at: new Date(Date.now() + 8 * 60000).toISOString(), questions: [...tapItem.questions, { question: "Second?" }] };
+  const item = { ...tapItem, call_state: "missed", questions: [...tapItem.questions, { question: "Second?" }] };
   const tree = Row({ row: { item, owner: null, ownConversation: false, session: "Tienda" }, phone: true, open: false });
   const meta = descendants(tree).find((n) => n.props?.class === "fy-meta");
   const kids = [meta.props.children].flat(Infinity).filter(Boolean);
@@ -72,13 +75,10 @@ test("the meta has no separator elements of its own: each item carries its dot, 
   expect(css).toMatch(/\.fy-row-head \.fy-meta \{[^}]*margin-left: -14px;[^}]*clip-path: inset\(0 0 0 14px\)/);
 });
 
-test("an idle owner's question call can be stopped from the live panel and the For you row; the question stays", async () => {
+test("an idle owner's question call can be stopped from the live panel; the question stays", async () => {
   const { StopQuestionCall } = await import("./QuestionCall.jsx");
   const { setState } = await import("../../data/store.js");
   const calling = { ...tapItem, call_state: "pending", call_at: new Date(Date.now() + 8 * 60000).toISOString() };
-  const row = { item: calling, owner: null, ownConversation: true, session: "Infra" };
-  const inRow = descendants(Row({ row, phone: true, open: true })).find((n) => n.type === StopQuestionCall);
-  expect(inRow?.props.item).toMatchObject({ id: "q1", session_id: "s1" });
   const session = { id: "s1", pendingAsk: { id: "q1", async: true, call_state: "pending", call_at: calling.call_at, questions: tapItem.questions } };
   const inPin = descendants(QuestionNeeds({ session, ask: session.pendingAsk })).find((n) => n.type === StopQuestionCall);
   expect(inPin?.props.item).toMatchObject({ id: "q1", session_id: "s1", call_state: "pending" });

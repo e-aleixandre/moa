@@ -165,12 +165,10 @@ test('the tally chip draws the number and no mark per item', () => {
 test('only a tap unfolds the panel', () => {
   const src = readFileSync(new URL('./LiveBar.jsx', import.meta.url), 'utf8');
   let outside = src;
-  for (const name of ['toggle', 'answer']) {
-    const start = outside.indexOf(`const ${name} = () => {`);
-    const body = outside.slice(start, outside.indexOf('\n  };', start));
-    expect(body).toContain('setExpanded(true)');
-    outside = outside.replace(body, '');
-  }
+  const start = outside.indexOf('const toggle = () => {');
+  const body = outside.slice(start, outside.indexOf('\n  };', start));
+  expect(body).toContain('setExpanded(true)');
+  outside = outside.replace(body, '');
   expect(outside).not.toMatch(/setExpanded\((true|!)/);
 });
 

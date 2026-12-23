@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  answerOf, caseFromRow, caseSignature, closedText, findCase, countReview, keepUnits, resumeReview, reviewOrder, settleReview, startReview,
+  answerOf, caseFromRow, caseSignature, closedText, findCase, countReview, keepUnits, nextBlank, NO_CHOICE, pick, questionKey, resumeReview, reviewOrder, settleReview, startReview, writeOwn,
 } from "./decision-case.js";
 
 test("a figure never loses its unit at the end of a line", () => {
@@ -14,17 +14,33 @@ test("a figure never loses its unit at the end of a line", () => {
 
 const row = (id, project, stopped, extra = {}, item = {}) => ({
   session: `Session ${id}`, owner: { name: project }, stopped,
-  item: { kind: "question", id, session_id: `s-${id}`, questions: [{ question: `${id}?`, context: "Why.", options: ["Yes", "No"], case: { recommended: "Yes", why: "Cheaper", ...extra } }], ...item },
+  item: { kind: "question", async: true, id, session_id: `s-${id}`, questions: [{ question: `${id}?`, context: "Why.", options: ["Yes", "No"], case: { recommended: "Yes", why: "Cheaper", ...extra } }], ...item },
 });
 
-test("a plain question is not a case; a case reads whole even with everything optional missing", () => {
-  expect(caseFromRow({ item: { kind: "question", id: "q", questions: [{ question: "?" }] } })).toBeNull();
+test("every question reads whole, with or without a brief, and nothing the agent left out is made up", () => {
+  const plain = caseFromRow({ session: "Web", item: { kind: "question", id: "q", session_id: "s", async: true, questions: [{ question: "Ship?" }] } });
+  expect(plain).toMatchObject({ id: "q", askId: "q", async: true, detailed: false, project: "Web", facts: [], attachments: [], thread: [], ifNoAnswer: "" });
+  expect(plain.questions).toEqual([{ question: "Ship?", summary: "", multiple: false, options: [] }]);
+  expect(caseFromRow({ item: { kind: "permission", id: "p" } })).toBeNull();
   const c = caseFromRow(row("a", "Norte", true));
-  expect(c).toMatchObject({ id: "a", project: "Norte", stopped: true, summary: "Why.", facts: [], attachments: [], thread: [], threadWaiting: false, ifNoAnswer: "" });
-  expect(c.options).toEqual([
+  expect(c).toMatchObject({ askId: "a", detailed: true, project: "Norte", stopped: true, facts: [], attachments: [], thread: [], threadWaiting: false, ifNoAnswer: "" });
+  expect(c.questions[0].summary).toBe("Why.");
+  expect(c.questions[0].options).toEqual([
     { label: "Yes", consequence: "", recommended: true, why: "Cheaper" },
     { label: "No", consequence: "", recommended: false, why: "" },
   ]);
+});
+
+test("several questions asked together are one case, each with its own options", () => {
+  const c = caseFromRow({ item: { kind: "question", id: "q", async: true, questions: [{ question: "A?", options: ["1"] }, { question: "B?", context: "Because.", options: ["2", "3"], multiple: true }] } });
+  expect(c.questions.map((q) => [q.question, q.summary, q.multiple, q.options.map((o) => o.label)])).toEqual([["A?", "", false, ["1"]], ["B?", "Because.", true, ["2", "3"]]]);
+});
+
+test("blocking questions of two sessions share an id and are still told apart; each is answered by its own", () => {
+  const ask = (session) => ({ kind: "question", id: "ask_1", session_id: session, since: "2026-12-23T10:00:00Z", questions: [{ question: `${session}?` }] });
+  const cases = [ask("s1"), ask("s2")].map((item) => caseFromRow({ item }));
+  expect(findCase(cases, questionKey(ask("s2"))).questions[0].question).toBe("s2?");
+  expect(cases.map((c) => c.askId)).toEqual(["ask_1", "ask_1"]);
 });
 
 test("the material is drawn from the server's copies, and a comparison knows its better column", () => {
@@ -37,12 +53,12 @@ test("the material is drawn from the server's copies, and a comparison knows its
   expect(c.attachments.map((a) => a.kind)).toEqual(["images", "page", "comparison"]);
   expect(c.attachments[1].url).toBe("/p");
   expect(c.attachments[2].rows.map((r) => r.best)).toEqual([1, -1]);
-  expect(c.options[1].consequence).toBe("480");
+  expect(c.questions[0].options[1].consequence).toBe("480");
 });
 
 test("a repeated option is recommended once", () => {
   const c = caseFromRow(row("a", "Norte", true, {}, { questions: [{ question: "?", options: ["Yes", "Yes", "No"], case: { recommended: "Yes" } }] }));
-  expect(c.options.map((o) => o.recommended)).toEqual([true, false, false]);
+  expect(c.questions[0].options.map((o) => o.recommended)).toEqual([true, false, false]);
 });
 
 test("a new version is found by the id of the one it replaced, and always reads as changed", () => {
@@ -62,18 +78,36 @@ test("a question that closed says how", () => {
   expect(closedText(null)).toBe("This question is closed.");
 });
 
+const q = (labels, multiple = false) => ({ multiple, options: labels.map((label) => ({ label })) });
+
 test("the answer is the original label, or the user's own words; nothing without a choice", () => {
-  const options = [{ label: "Pasar a 45 €/mes" }];
-  expect(answerOf(null, options, "typed")).toBe("");
-  expect(answerOf({ option: 0 }, options, "typed")).toBe("Pasar a 45 €/mes");
-  expect(answerOf({ own: true }, options, "  typed ")).toBe("typed");
-  expect(answerOf({ own: true }, options, "   ")).toBe("");
+  const one = q(["Pasar a 45 €/mes", "No"]);
+  expect(answerOf(one, NO_CHOICE, "typed")).toBe("");
+  expect(answerOf(one, pick(one, NO_CHOICE, 0), "typed")).toBe("Pasar a 45 €/mes");
+  expect(answerOf(one, pick(one, pick(one, NO_CHOICE, 0), 1), "")).toBe("No");
+  expect(answerOf(one, writeOwn(one, pick(one, NO_CHOICE, 0)), "  typed ")).toBe("typed");
+  expect(answerOf(one, writeOwn(one, NO_CHOICE), "   ")).toBe("");
+});
+
+test("where several fit, taps join and leave, and the answer goes in the options' order with the words last", () => {
+  const many = q(["a", "b", "c"], true);
+  const choice = [2, 0, 1, 1].reduce((c, i) => pick(many, c, i), NO_CHOICE);
+  expect(answerOf(many, choice, "")).toBe("a; c");
+  expect(answerOf(many, writeOwn(many, choice), " and d ")).toBe("a; c; and d");
+  expect(answerOf(many, NO_CHOICE, "only d")).toBe("only d");
+});
+
+test("the next question is the first one without an answer from here, then from the top", () => {
+  expect(nextBlank(["x", "", ""], 0)).toBe(1);
+  expect(nextBlank(["", "x", "x"], 2)).toBe(0);
+  expect(nextBlank(["", "x"], 0)).toBe(-1);
+  expect(nextBlank([""], 0)).toBe(-1);
 });
 
 test("the signature follows what is decided on, not the thread or the clock", () => {
   const base = caseFromRow(row("a", "Norte", true));
   expect(caseSignature({ ...base, thread: [{ id: "m" }], since: "x" })).toBe(caseSignature(base));
-  expect(caseSignature({ ...base, options: [{ ...base.options[0], consequence: "other" }] })).not.toBe(caseSignature(base));
+  expect(caseSignature({ ...base, questions: [{ ...base.questions[0], summary: "other" }] })).not.toBe(caseSignature(base));
 });
 
 const cases = [row("a", "Alba", false), row("n1", "Norte", false), row("t", "Talaia", false), row("n2", "Norte", true), row("a2", "Alba", false)].map(caseFromRow);

@@ -6,7 +6,8 @@ import { Keycap, MOD_ENTER } from "../Tasks/parts.jsx";
 import { tap } from "../../data/haptics.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
 import { hasOpenLayer } from "../../data/overlay-layers.js";
-import { answerOf, caseSignature, closedText, keepUnits } from "../../data/decision-case.js";
+import { skipAnswers } from "../../data/ask-user-machine.js";
+import { NO_CHOICE, answerOf, caseSignature, closedText, keepUnits, nextBlank, pick, writeOwn } from "../../data/decision-case.js";
 import { useKeyboardBox } from "../../hooks/useKeyboardBox.js";
 import { CaseOptions, LETTERS } from "./CaseOptions.jsx";
 import { CaseEvidence } from "./CaseEvidence.jsx";
@@ -14,46 +15,75 @@ import { CaseThread } from "./CaseThread.jsx";
 import { CaseViewer } from "./CaseViewer.jsx";
 import "./DecisionCase.css";
 
-// How long "Sent" stays before the case gives way: enough to be read.
+// How long "Sent" stays before the question gives way: enough to be read.
 const SENT_MS = 420;
+// A question past this many characters is a paragraph, and is set as one.
+const LONG = 160;
 
 // What the user typed and did not send, by case: leaving a case, or going on
 // to the next one, never loses words. Choices are not kept.
 const drafts = new Map();
-const draftOf = (id) => drafts.get(id) || { own: "", ask: "" };
+const draftOf = (id) => drafts.get(id) || { own: [], ask: "" };
 function keepDraft(id, patch) {
   const next = { ...draftOf(id), ...patch };
-  if (next.own || next.ask) drafts.set(id, next); else drafts.delete(id);
+  if (next.own.some(Boolean) || next.ask) drafts.set(id, next); else drafts.delete(id);
 }
+const ownWords = (c) => c.questions.map((_, i) => draftOf(c.id).own[i] || "");
+// Words left in a question are its answer until an option takes their place.
+const firstChoices = (c) => ownWords(c).map((text, i) => (text ? writeOwn(c.questions[i], NO_CHOICE) : NO_CHOICE));
 
 const typing = (el) => !!el?.closest?.("input, textarea, select, [contenteditable='true']");
+const underLayer = () => hasBlockingOverlay() || hasOpenLayer();
 
-// DecisionCase — one case, read and decided on one page: the question, what
-// is happening, the options, what happens without an answer, and under them
-// the evidence and the thread. Three actions stay at its foot.
+// confirmText — the button names what it is about to send.
+function confirmText(questions, choices, owns) {
+  if (questions.length > 1) return `Send ${questions.length} answers`;
+  const [q] = questions;
+  const { picks, own } = choices[0];
+  if (own || !picks.length) return "Send answer";
+  if (!q.multiple) return `Confirm ${LETTERS[picks[0]] || ""}`.trim();
+  const n = picks.length + (owns[0].trim() ? 1 : 0);
+  return `Confirm ${n} ${n === 1 ? "choice" : "choices"}`;
+}
+// And, while there is nothing to send, what to do first.
+function missingText([q], choice) {
+  if (choice.own || !q.options.length) return "Write your answer";
+  return q.multiple ? "Choose options" : "Choose an option";
+}
+
+// DecisionCase — what an agent asks, read and answered on one page, whatever
+// it brings: the question, what is happening and the options; with a brief,
+// also what happens without an answer, the evidence and the thread. Several
+// questions asked together go one under the other and are sent at once. The
+// actions stay at its foot.
 //
-// It knows nothing about where the case comes from:
+// It knows nothing about where the question comes from:
 //   data        the case as it is now (data/decision-case.js), or null once
 //               the question is no longer open; `initial` is the last known
 //               one, for a view that opens on a closed question
-//   onAnswer    (text, id) => Promise    onDismiss  (id) => Promise
-//   onAsk       (text, id, clientId) => Promise    onOpenSession  () => void
+//   onAnswer    (answers, id) => Promise, one answer per question
+//   onDismiss   (id) => Promise
+//   onAsk       (text, id, clientId) => Promise
+//   onOpenSession  () => void, or nothing where the conversation is under it
 //   onOutcome   (id) => Promise of how a closed question ended
 //               (id is the version on screen, which may have been replaced)
 //   onDone      ("answered" | "dismissed" | "gone") when it is finished with
 //   doneLabel   what the button says when there is nothing left to answer
 //   shortcuts   the letters choose and ⌘↵ confirms (desktop)
-export function DecisionCase({ data, initial = data, phone = false, shortcuts = false, age, doneLabel = "Close", onAnswer, onDismiss, onAsk, onOutcome, onOpenSession, onDone }) {
+//   covered     () => whether something over it takes the keys
+export function DecisionCase({ data, initial = data, phone = false, shortcuts = false, covered = underLayer, age, doneLabel = "Close", onAnswer, onDismiss, onAsk, onOutcome, onOpenSession, onDone }) {
   // What is on screen. It only follows the live case in what the user is not
   // deciding on; a changed question waits for them to ask for it.
   const [shown, setShown] = useState(initial);
   const changed = !!data && caseSignature(data) !== caseSignature(shown);
   const c = data && !changed ? data : shown;
 
-  const [choice, setChoice] = useState(() => (draftOf(c.id).own ? { own: true } : null));
-  const [own, setOwnText] = useState(() => draftOf(c.id).own);
+  const several = c.questions.length > 1;
+
+  const [choices, setChoices] = useState(() => firstChoices(c));
+  const [owns, setOwns] = useState(() => ownWords(c));
+  const [at, setAt] = useState(0); // the question the letters answer
   const [ask, setAskText] = useState(() => draftOf(c.id).ask);
-  const setOwn = (text) => { setOwnText(text); keepDraft(c.id, { own: text }); };
   const setAsk = (text) => { setAskText(text); keepDraft(c.id, { ask: text }); };
   const [status, setStatus] = useState("open"); // open | sending | sent | dismissing | dismissed
   const [error, setError] = useState(null); // { text, retry }
@@ -61,34 +91,60 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
   const [view, setView] = useState(null);
 
   const root = useRef(null);
-  const ownRef = useRef(null);
+  const ownRefs = useRef([]);
+  const ownRef = (i) => (ownRefs.current[i] ||= { current: null });
   const askRef = useRef(null);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   const surface = useRef(null);
-  useEffect(() => { surface.current = root.current.closest(".dc-surface"); }, []);
+  useEffect(() => { surface.current = root.current.closest(".dc-surface, .sheet-overlay"); }, []);
   useKeyboardBox(surface, phone && !asking);
 
   const settled = status === "sent" || status === "dismissed";
   const busy = status !== "open";
   const gone = !data && !busy;
   const locked = busy || gone || changed;
-  const answer = answerOf(choice, c.options, own);
+  const answers = c.questions.map((q, i) => answerOf(q, choices[i], owns[i]));
+  const left = answers.filter((a) => !a).length;
 
   // How it ended, asked for when it leaves under the user.
   const [outcome, setOutcome] = useState(undefined);
   useEffect(() => {
     if (!gone) { setOutcome(undefined); return undefined; }
     let on = true;
-    Promise.resolve(onOutcome?.(c.id)).then((o) => on && setOutcome(o || null), () => on && setOutcome(null));
+    Promise.resolve(onOutcome?.(c.askId)).then((o) => on && setOutcome(o || null), () => on && setOutcome(null));
     return () => { on = false; };
   }, [gone, c.id]);
 
-  const choose = (next) => {
-    if (locked) return;
-    if (!next.own && next.option !== choice?.option) tap("select");
-    setChoice(next);
+  // The next question comes into sight; one already in sight does not move.
+  const goTo = (i) => {
+    setAt(i);
+    root.current?.querySelector(`[data-question="${i}"]`)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  };
+  const setChoice = (i, change) => {
+    setChoices((all) => all.map((was, n) => (n === i ? change(c.questions[i], was) : was)));
     setError(null);
+  };
+  const choose = (i, option) => {
+    if (locked) return;
+    const q = c.questions[i];
+    if (q.multiple || !choices[i].picks.includes(option)) tap("select");
+    setChoice(i, (_, was) => pick(q, was, option));
+    // One choice answers it; where several fit, only the user knows when.
+    const next = q.multiple ? -1 : nextBlank(answers, i);
+    if (next < 0) setAt(i); else goTo(next);
+  };
+  const chooseOwn = (i) => {
+    if (locked) return;
+    setChoice(i, writeOwn);
+    setAt(i);
+  };
+  const setOwn = (i, text) => {
+    const next = [...draftOf(c.id).own];
+    next[i] = text;
+    keepDraft(c.id, { own: next });
+    setOwns(ownWords(c));
+    chooseOwn(i);
   };
 
   const run = (during, after, request, failure) => {
@@ -106,57 +162,80 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     });
   };
   const confirm = () => {
-    if (locked || !answer) return;
-    run("sending", "sent", () => onAnswer(answer, c.id), { text: "Couldn't send your decision. Your choice is still here.", retry: "confirm" });
+    if (locked) return;
+    if (left) {
+      if (several) goTo(answers[at] ? nextBlank(answers, at) : at);
+      return;
+    }
+    run("sending", "sent", () => onAnswer(answers, c.askId), { text: "Couldn't send your answer. It is still here.", retry: "confirm" });
   };
+  // A session stopped on its question cannot just lose it: it goes on with
+  // what there is.
   const dismiss = () => {
     if (locked) return;
-    run("dismissing", "dismissed", () => onDismiss(c.id), { text: "Couldn't dismiss this question. Try again.", retry: "dismiss" });
+    if (c.async) run("dismissing", "dismissed", () => onDismiss(c.askId), { text: "Couldn't dismiss this question. Try again.", retry: "dismiss" });
+    else run("dismissing", "dismissed", () => onAnswer(skipAnswers(c.questions, answers), c.askId), { text: "Couldn't skip this question. Try again.", retry: "dismiss" });
   };
-  const [updated, setUpdated] = useState([]); // the options that are not what they were
+  const quiet = c.async ? ["Dismiss", "Dismissing…", "Dismissed"] : ["Skip", "Skipping…", "Skipped"];
+
+  const [updated, setUpdated] = useState([]); // by question, the options that are not what they were
   const showNew = () => {
-    const before = shown.options.map((o) => JSON.stringify(o));
-    setUpdated(data.options.map((o, i) => i).filter((i) => !before.includes(JSON.stringify(data.options[i]))));
+    setUpdated(data.questions.map((q, n) => {
+      const before = (shown.questions[n]?.options || []).map((o) => JSON.stringify(o));
+      return q.options.map((_, i) => i).filter((i) => !before.includes(JSON.stringify(q.options[i])));
+    }));
     // What was typed belongs to the decision, not to one version of it.
     const typed = draftOf(c.id);
     drafts.delete(c.id);
     keepDraft(data.id, typed);
     setShown(data);
-    setChoice(own ? { own: true } : null);
+    setChoices(firstChoices(data));
+    setOwns(ownWords(data));
+    setAt(0);
     setError(null);
     const page = root.current?.querySelector(".dc-scroll");
     if (page) page.scrollTop = 0;
   };
-  const openAsk = () => {
-    if (phone) { setAsking(true); return; }
+  const showThread = () => {
     askRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
     askRef.current?.focus({ preventScroll: true });
   };
+  const openAsk = () => {
+    if (phone || !threadHere) setAsking(true);
+    else showThread();
+  };
+  // The conversation goes on whichever version is on screen.
+  const live = data || c;
+  // On the desktop the thread is part of a case; under a plain question it
+  // only appears once there is something in it, or the user asks.
+  const threadHere = !phone && c.async && (c.detailed || asking || !!ask || live.thread.length > 0);
+  useEffect(() => { if (asking && !phone) showThread(); }, [asking]);
 
-  // On the desktop the thread is on the page: Ask is the way to it only while
-  // its field, or the notice in its place, is out of sight.
+  // Ask is the way to it only while its field, or the notice in its place, is
+  // out of sight.
   const [askInView, setAskInView] = useState(false);
   useEffect(() => {
-    if (phone || !askRef.current || !globalThis.IntersectionObserver) return undefined;
+    setAskInView(false);
+    if (!threadHere || !askRef.current || !globalThis.IntersectionObserver) return undefined;
     const seen = new IntersectionObserver(([entry]) => setAskInView(entry.isIntersecting), { root: root.current.querySelector(".dc-scroll") });
     seen.observe(askRef.current);
     return () => seen.disconnect();
-  }, [phone, data?.threadFull]);
+  }, [threadHere, data?.threadFull]);
 
   const keys = useRef({});
-  keys.current = { confirm, choose, options: c.options.length };
+  keys.current = { confirm, choose, covered, at, options: c.questions[at]?.options.length || 0 };
   useEffect(() => {
     if (!shortcuts) return undefined;
     const onKey = (e) => {
-      if (e.defaultPrevented || e.isComposing || hasBlockingOverlay() || hasOpenLayer()) return;
       const k = keys.current;
+      if (e.defaultPrevented || e.isComposing || k.covered()) return;
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey || e.altKey)) { e.preventDefault(); k.confirm(); return; }
       if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
       const i = LETTERS.indexOf(e.key.toUpperCase());
       if (i < 0 || i > k.options) return;
       e.preventDefault();
-      if (i === k.options) ownRef.current?.focus();
-      else k.choose({ option: i });
+      if (i === k.options) ownRef(k.at).current?.focus();
+      else k.choose(k.at, i);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -164,30 +243,51 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
 
   const origin = useCallback((i) => root.current?.querySelector(`[data-shot="${i}"] img`), []);
   const closeView = useCallback(() => setView(null), []);
-  // The conversation goes on whichever version is on screen.
-  const live = data || c;
-  const thread = <CaseThread messages={live.thread} pending={live.threadWaiting} blocked={live.blocked} full={live.threadFull} omitted={live.threadOmitted} project={c.project} closed={gone || changed} owner={c.owner} draft={ask} onDraft={setAsk} onAsk={(text, clientId) => onAsk(text, c.id, clientId)} fieldRef={askRef} docked={phone} />;
+  const thread = <CaseThread messages={live.thread} pending={live.threadWaiting} blocked={live.blocked} full={live.threadFull} omitted={live.threadOmitted} project={c.project} closed={gone || changed} owner={c.owner} draft={ask} onDraft={setAsk} onAsk={(text, clientId) => onAsk(text, c.askId, clientId)} fieldRef={askRef} docked={phone} />;
   const lastReply = live.thread[live.thread.length - 1];
+
+  // A tap that began on a field can end on the foot, lifted there meanwhile by
+  // the keyboard: only one that began here presses a button. The keyboard and
+  // assistive technology click with no pointer (detail 0).
+  const pressed = useRef(false);
+  const ownPress = (e) => {
+    const own = pressed.current;
+    pressed.current = false;
+    if (e.detail && !own) { e.preventDefault(); e.stopPropagation(); }
+  };
+
+  const answerPart = (q, i) => (
+    <>
+      {q.summary && <p class="dc-summary">{keepUnits(q.summary)}</p>}
+      <CaseOptions
+        q={q} updated={updated[i]} choice={gone || changed ? NO_CHOICE : choices[i]} own={owns[i]} ownRef={ownRef(i)} disabled={locked}
+        onPick={(option) => choose(i, option)} onOwnFocus={() => chooseOwn(i)} onOwn={(text) => setOwn(i, text)} onVoiceError={(text) => setError({ text })}
+      />
+    </>
+  );
 
   return (
     <article class={`dc${phone ? " is-phone" : ""}`} ref={root} data-case={c.id} aria-busy={busy}>
       <div class="dc-scroll">
         <div class={`dc-col${gone || (changed && !busy) ? " is-stale" : ""}`}>
-          <h1 class="dc-question">{keepUnits(c.question)}</h1>
+          <h1 class={`dc-question${!several && c.questions[0].question.length > LONG ? " is-long" : ""}`}>{several ? `${c.questions.length} questions` : keepUnits(c.questions[0].question)}</h1>
           <div class="dc-meta">
             {c.stopped && !gone && <span class="dc-stopped">Stopped until you answer</span>}
-            {c.session && c.session !== c.project && (
+            {onOpenSession && (
               <button type="button" class="dc-session" onClick={onOpenSession} aria-label={`Open the conversation ${c.session}`}>
-                <span>{c.session}</span><ArrowUpRight size={14} aria-hidden="true" />
+                <span>{c.session === c.project ? "Open conversation" : c.session}</span><ArrowUpRight size={14} aria-hidden="true" />
               </button>
             )}
             {age && <span>{age}</span>}
             {c.onlyYou && <span>Only you can answer</span>}
           </div>
           {c.call && <div class="dc-call"><QuestionCall item={c.call} /><StopQuestionCall item={c.call} /></div>}
-          {c.summary && <p class="dc-summary">{keepUnits(c.summary)}</p>}
-
-          <CaseOptions options={c.options} updated={updated} choice={gone || changed ? null : choice} onChoose={choose} own={own} onOwn={setOwn} ownRef={ownRef} disabled={locked} onVoiceError={(text) => setError({ text })} />
+          {several ? c.questions.map((q, i) => (
+            <section key={i} class={`dc-part${shortcuts && i !== at ? " is-aside" : ""}`} data-question={i}>
+              <h2>{keepUnits(q.question)}</h2>
+              {answerPart(q, i)}
+            </section>
+          )) : answerPart(c.questions[0], 0)}
 
           {c.ifNoAnswer && (
             <div class="dc-otherwise">
@@ -203,7 +303,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
               <span class="dc-asked-h">{lastReply.role === "user" ? "You asked" : `${c.project} answered`}<ChevronRight size={16} aria-hidden="true" /></span>
               <span class="dc-asked-t">{keepUnits(lastReply.text)}</span>
             </button>
-          )) : (
+          )) : threadHere && (
             <section class="dc-ask-inline" aria-label="Ask about this">
               <h2>Ask about this</h2>
               {thread}
@@ -212,7 +312,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
         </div>
       </div>
 
-      <footer class="dc-foot">
+      <footer class="dc-foot" onPointerDown={() => { pressed.current = true; }} onPointerCancel={() => { pressed.current = false; }} onClickCapture={ownPress}>
         <div class="dc-foot-in">
           {gone && (
             <>
@@ -230,17 +330,17 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
             <>
               {error && <p class="dc-error" role="alert">{error.text}</p>}
               <button type="button" class="dc-btn is-quiet" disabled={busy} onClick={dismiss}>
-                {status === "dismissing" ? "Dismissing…" : status === "dismissed" ? "Dismissed" : "Dismiss"}
+                {quiet[status === "dismissing" ? 1 : status === "dismissed" ? 2 : 0]}
               </button>
-              {!askInView && <button type="button" class="dc-btn is-ask" disabled={busy} onClick={openAsk} aria-label="Ask about this" title={phone ? undefined : "Ask about this"}>
-                <MessageCircle size={phone ? 18 : 16} aria-hidden="true" />Ask
+              {c.async && !askInView && <button type="button" class="dc-btn is-ask" disabled={busy} onClick={openAsk} aria-label="Ask about this" title={phone ? undefined : "Ask about this"}>
+                <MessageCircle size={phone ? 18 : 16} aria-hidden="true" /><span class="dc-ask-word">Ask</span>
               </button>}
-              <button type="button" class={`dc-btn is-primary is-confirm${settled ? " is-settled" : ""}`} disabled={(!answer && !busy) || status === "dismissing" || status === "dismissed"} aria-disabled={busy} onClick={confirm}>
+              <button type="button" class={`dc-btn is-confirm${left && several ? "" : " is-primary"}${settled ? " is-settled" : ""}`} disabled={(!!left && !several && !busy) || status === "dismissing" || status === "dismissed"} aria-disabled={busy} aria-label={left && several && !busy ? `${left} left to answer, go to the next one` : undefined} onClick={confirm}>
                 {status === "sending" && <><Loader2 size={16} class="spin" aria-hidden="true" />Sending…</>}
                 {status === "sent" && <><Check size={18} class="dc-sent-ico" aria-hidden="true" />Sent</>}
                 {status !== "sending" && status !== "sent" && (
-                  answer ? <>{error?.retry === "confirm" ? "Try again" : choice.own ? "Send answer" : `Confirm ${LETTERS[choice.option]}`}{!phone && <Keycap>{MOD_ENTER}</Keycap>}</>
-                    : choice?.own ? "Write your answer" : "Choose an option"
+                  left ? (several ? `${left} left` : missingText(c.questions, choices[0]))
+                    : <>{error?.retry === "confirm" ? "Try again" : confirmText(c.questions, choices, owns)}{!phone && <Keycap>{MOD_ENTER}</Keycap>}</>
                 )}
               </button>
             </>
@@ -248,7 +348,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
         </div>
       </footer>
 
-      {phone && (
+      {phone && c.async && (
         <Sheet open={asking} onClose={() => setAsking(false)} title="Ask about this" class="dc-ask-sheet">
           <AskSheetBody>{thread}</AskSheetBody>
         </Sheet>

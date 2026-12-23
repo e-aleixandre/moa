@@ -1,7 +1,6 @@
 import { useState } from "preact/hooks";
 import { AlertTriangle, Check, ChevronDown, Clock3, MessageCircleQuestionMark, Repeat, UserCheck } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
-import { AskUserPrompt } from "../../components/AskUserCard/AskUserPrompt.jsx";
 import { QuestionCall, StopQuestionCall } from "../../components/ForYou/QuestionCall.jsx";
 import { CompletionFlow, TasksGlyph } from "../../components/Tasks/parts.jsx";
 import { callInfoFor } from "../../data/for-you.js";
@@ -14,8 +13,6 @@ import "./PinRows.css";
 // PinRows — the live panel's first two groups: what asks something of you
 // ("Asked of you": the open question, runs that need your OK, requests) and what
 // is scheduled into this conversation (data/session-pins.js).
-
-const questionsTitle = (n) => (n > 1 ? `${n} questions` : "Question");
 
 function TapOnly() {
   return <span class="zl-pin-tap"><UserCheck size={12} aria-hidden="true" />Only you can answer</span>;
@@ -34,27 +31,9 @@ export function QuestionNeeds({ session, ask }) {
   );
 }
 
-// QuestionRow — the question, folded; the whole row answers. `open` is the
-// desktop conversation's: the card unfolds in the row's own place. The phone
-// and a grid pane answer in a sheet, and a decision case on its page, so there
-// the row never opens.
-export function QuestionRow({ session, ask, open, onAnswer, onLater }) {
+// QuestionRow — the question in short; the whole row opens it.
+export function QuestionRow({ session, ask, onAnswer }) {
   const n = ask.questions.length;
-  if (open) {
-    return (
-      <div class="zl-pin-card" role="group" aria-label={questionsTitle(n)}>
-        <div class="zl-pin-card-head">
-          <span class="zl-pin-ico is-amber"><MessageCircleQuestionMark size={14} aria-hidden="true" /></span>
-          <span class="zl-pin-card-t">{questionsTitle(n)}</span>
-          <span class="zl-pin-needs"><QuestionNeeds session={session} ask={ask} /></span>
-          <button type="button" class="zl-pin-later" onClick={onLater} aria-label="Answer later">
-            Later<ChevronDown size={14} aria-hidden="true" />
-          </button>
-        </div>
-        <AskUserPrompt key={ask.id} session={session} compact />
-      </div>
-    );
-  }
   return (
     <div class="zl-pin-row is-ask" onClick={onAnswer}>
       <span class="zl-pin-ico is-amber"><MessageCircleQuestionMark size={14} aria-hidden="true" /></span>
@@ -140,7 +119,7 @@ export function RequestRow({ task, onDone, onOpenTask }) {
 export function PinGroup({ title, n, children }) {
   return (
     <div class="zl-live-grp">
-      {title && <div class="zl-group"><span>{title}</span><span class="zl-group-n zl-data">{n}</span></div>}
+      <div class="zl-group"><span>{title}</span><span class="zl-group-n zl-data">{n}</span></div>
       {children}
     </div>
   );

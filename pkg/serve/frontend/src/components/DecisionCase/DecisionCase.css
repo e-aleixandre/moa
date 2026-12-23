@@ -1,4 +1,4 @@
-/* DecisionCase — one decision, read and taken on one page.
+/* DecisionCase — what an agent asks, read and answered on one page.
 
    The system, so a new piece does not need a new value:
      type    20 the question · 16 what is read to decide · 14 everything that
@@ -30,6 +30,9 @@
 
 /* ── What is asked ─────────────────────────────────────────────────────── */
 .dc-question { color: var(--zl-t1); font-size: var(--zl-fs-display); font-weight: 600; line-height: 1.3; letter-spacing: -0.018em; text-wrap: balance; }
+.dc-question.is-long { font-size: var(--zl-fs-title); line-height: 1.5; letter-spacing: -0.012em; text-wrap: pretty; }
+.dc :is(.dc-question, .dc-summary, .dc-part h2) { white-space: pre-line; }
+.dc-meta:empty { display: none; }
 .dc-meta { display: flex; flex-wrap: wrap; align-items: center; margin: 8px 0 0 -14px; color: var(--zl-t3); clip-path: inset(-8px 0 -8px 14px); }
 .dc-meta > * { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .dc-meta > *::before { content: "·"; flex: none; width: 14px; text-align: center; color: var(--zl-t4); }
@@ -44,6 +47,16 @@
 .dc-call .qc-call.is-amber { color: inherit; }
 .dc-call .qc-stop { font-size: inherit; color: var(--zl-t2); }
 .dc-summary { margin-top: 16px !important; font-size: var(--zl-fs-title); line-height: 1.5; text-wrap: pretty; }
+
+/* Several asked together: one under the other, each with its answer. */
+.dc-part { margin-top: 32px; scroll-margin-block: 20px 36px; }
+.dc-part h2 { color: var(--zl-t1); font-size: var(--zl-fs-title); font-weight: 600; line-height: 1.4; letter-spacing: -0.012em; text-wrap: pretty; }
+.dc-part .dc-summary { margin-top: 4px !important; font-size: inherit; }
+.dc-part :is(.dc-options, .dc-hint) { margin-top: 12px !important; }
+.dc-part .dc-key { transition: opacity var(--motion-hover) var(--motion-ease); }
+.dc-part.is-aside .dc-option:not(.is-on) .dc-key { opacity: 0.5; }
+.dc-hint { margin-top: 24px !important; color: var(--zl-t3); }
+.dc-hint + .dc-options { margin-top: 8px !important; }
 
 /* ── The options ───────────────────────────────────────────────────────── */
 .dc-options { margin-top: 24px; border-radius: var(--zl-r-lg); background: var(--zl-raised); overflow: clip; }
@@ -76,6 +89,9 @@
 
 .dc-option.is-own { align-items: center; padding-block: 6px; padding-right: 6px; cursor: text; }
 .dc-option.is-own .dc-key { align-self: flex-start; margin-top: 10px; }
+.dc-option.is-own.is-alone { padding-left: 16px; }
+.dc-option.is-alone .dc-field { min-height: 92px; }
+.dc-options:has(.is-alone):focus-within { box-shadow: 0 0 0 1.5px var(--zl-accent-line); }
 .dc-field {
   flex: 1; min-width: 0; min-height: 44px; max-height: 200px; box-sizing: border-box; margin: 0; padding: 10px 0; border: 0; outline: 0; resize: none;
   background: transparent; color: var(--zl-t1); font-family: inherit; font-size: 16px; line-height: 24px; letter-spacing: -0.008em; scrollbar-width: none;
@@ -168,7 +184,7 @@
 .dc-send:disabled svg { background: transparent; color: var(--zl-t4); }
 
 .sheet.dc-ask-sheet.is-bottom { height: min(72dvh, 640px); }
-.sheet-overlay[data-keyboard]:has(.dc-ask-sheet) { top: var(--kb-top); bottom: auto; height: var(--kb-height); }
+.sheet-overlay[data-keyboard]:has(.dc-ask-sheet, .dc-sheet) { top: var(--kb-top); bottom: auto; height: var(--kb-height); }
 .sheet-overlay[data-keyboard] .dc-ask-sheet.is-bottom { height: calc(100% - 12px); }
 .sheet-overlay[data-keyboard] .dc-ask-sheet.is-bottom .sheet-body { padding-bottom: 8px; }
 .dc-ask-sheet .sheet-body { display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
@@ -187,7 +203,7 @@
 .dc-foot::before { content: ""; position: absolute; inset: auto 0 100%; height: 24px; background: linear-gradient(to top, var(--dc-page, var(--zl-sheet)), transparent); pointer-events: none; }
 .dc-foot-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-width: 640px; margin: 0 auto; padding: 8px 0 20px; }
 .dc.is-phone .dc-foot-in { padding-bottom: calc(12px + var(--shell-bottom)); }
-.dc-surface[data-keyboard] .dc-foot-in { padding-bottom: 8px; }
+:is(.dc-surface, .sheet-overlay)[data-keyboard] .dc-foot-in { padding-bottom: 8px; }
 .dc-btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 14px; border: 0; border-radius: var(--zl-r-md);
   background: var(--zl-control); color: var(--zl-t1); font-size: var(--zl-fs-body); font-weight: 550; white-space: nowrap; cursor: pointer;
@@ -208,10 +224,25 @@
 .dc.is-phone .dc-btn { height: 48px; border-radius: 14px; font-size: var(--zl-fs-title); }
 .dc.is-phone .dc-btn.is-quiet { margin-right: 0; padding: 0 12px; margin-left: -12px; }
 .dc.is-phone .dc-btn.is-ask { padding: 0 16px 0 14px; }
-.dc.is-phone .dc-btn.is-primary { flex: 1; min-width: 0; }
+.dc.is-phone .dc-btn:is(.is-primary, .is-confirm) { flex: 1; min-width: 0; }
+/* The narrowest phones: what the answer's button says needs the room. */
+@media (max-width: 360px) {
+  .dc.is-phone .dc-btn.is-ask { width: 48px; padding: 0; }
+  .dc-ask-word { display: none; }
+}
 .dc-foot-note { flex: 1 1 260px; color: var(--zl-t2); }
 .dc-error { flex: 1 0 100%; color: var(--zl-red); }
 .dc.is-phone .dc-foot-note { flex-basis: 100%; }
+
+/* The sheet over a conversation: as tall as the question, up to the screen. */
+.sheet.dc-sheet { max-width: 704px; display: flex; flex-direction: column; overflow: hidden; }
+.sheet.dc-sheet .sheet-body { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.dc-sheet .dc, .dc-sheet .dc-scroll { flex: 0 1 auto; }
+.dc-sheet .dc-head { width: 100%; padding: 16px 20px 0 32px; }
+.dc-sheet .dc:not(.is-phone) .dc-col { padding-top: 12px; padding-bottom: 28px; }
+.sheet.dc-sheet.is-bottom .dc-head { min-height: 44px; padding: 0 8px 0 16px; touch-action: none; }
+.sheet.dc-sheet.is-bottom .zl-x { width: 44px; height: 44px; background: none; box-shadow: none; }
+.sheet-overlay[data-keyboard] .sheet.dc-sheet { max-height: calc(100% - 12px); }
 
 /* A page of the phone that holds a case. */
 .dc-surface[data-keyboard] { top: var(--kb-top); bottom: auto; height: var(--kb-height); }

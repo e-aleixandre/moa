@@ -1,0 +1,99 @@
+// Run by QuestionSheet.test.jsx in a clean process: real hooks, a real store.
+import { expect } from "bun:test";
+import { render } from "preact";
+import { act } from "preact/test-utils";
+import { installMiniDom } from "../../testing/mini-dom.js";
+
+installMiniDom();
+delete globalThis.document.body; // no portal: the sheet is drawn in place
+const posts = [];
+let items = [];
+globalThis.fetch = async (url, init) => {
+  if (init?.method === "POST") { posts.push([String(url), JSON.parse(init.body)]); return new Response(null, { status: 204 }); }
+  return new Response(JSON.stringify(String(url).includes("/for-you") ? { items, news: [] } : { state: "withdrawn", reason: "Not needed." }), { status: 200 });
+};
+const { store, setState } = await import("../../data/store.js");
+const { closeQuestion, openQuestion } = await import("../../data/for-you.js");
+const { handleBack } = await import("../../data/native-back.js");
+const { QuestionSheet } = await import("./QuestionSheet.jsx");
+
+const item = (id, session, extra = {}) => ({ kind: "question", id, session_id: session, async: true, since: "2026-12-23T10:00:00Z", questions: [{ question: `Ship ${id}?`, options: ["Yes", "No"] }], ...extra });
+const ask = (id) => ({ id, async: true, questions: [{ question: `Ship ${id}?`, options: ["Yes", "No"] }] });
+const root = document.createElement("div");
+const settle = async (ms = 5) => { await act(async () => { await Bun.sleep(ms); }); };
+const one = (name) => root.byClass(name)[0] || null;
+const tap = async (node) => { await act(async () => { node.dispatch("click"); }); await settle(); };
+const known = (list) => { items = list; act(() => setState({ forYou: { items: list, news: [], loaded: true } })); };
+const isOpen = () => !!one("dc-sheet") && !one("dc-sheet").className.includes("is-leaving");
+
+act(() => setState({
+  isMobile: true, activeSession: "s1", sessionsLoaded: true, view: null, inboxOpen: false,
+  sessions: { s1: { id: "s1", title: "Web", state: "idle" }, s2: { id: "s2", title: "Menu", state: "idle" } },
+}));
+act(() => render(<QuestionSheet />, root));
+expect(one("dc-sheet")).toBeNull();
+
+// So new that For you has not read it: the conversation's own is enough. It is
+// under the sheet, so there is no link to it.
+act(() => setState((s) => ({ sessions: { ...s.sessions, s1: { ...s.sessions.s1, pendingAsk: ask("q1") } } })));
+act(() => openQuestion("q1", "s1"));
+await settle();
+expect(one("dc-question").textContent).toBe("Ship q1?");
+expect(one("dc-session")).toBeNull();
+
+// Answered: it goes by itself and the place never changed.
+known([item("q1", "s1")]);
+await tap(root.byClass("dc-option")[1]);
+expect(posts).toEqual([]);
+await tap(one("is-confirm"));
+expect(posts).toEqual([["/api/sessions/s1/ask", { id: "q1", answers: ["No"] }]]);
+items = [];
+await settle(500);
+expect(store.get().openQuestion).toBeNull();
+expect(isOpen()).toBe(false);
+expect([store.get().view, store.get().activeSession]).toEqual([null, "s1"]);
+expect(store.get().forYou.items).toEqual([]);
+await settle(400);
+
+// A question of another session, opened from its owner's conversation: the link
+// leads there and leaves the question.
+known([item("q2", "s2")]);
+act(() => openQuestion("q2", "s1"));
+await settle();
+await tap(one("dc-session"));
+expect(store.get().activeSession).toBe("s2");
+expect(store.get().openQuestion).toBeNull();
+await settle(400);
+
+// A notification takes the user elsewhere: the question does not follow.
+act(() => openQuestion("q2", "s2"));
+await settle();
+expect(isOpen()).toBe(true);
+await act(async () => { setState({ activeSession: "s1" }); });
+await settle();
+expect(store.get().openQuestion).toBeNull();
+await settle(400);
+
+// The tap that opens it can also move the focus to its pane.
+await act(async () => { openQuestion("q2", "s2"); setState({ activeSession: "s2" }); });
+await settle();
+expect(isOpen()).toBe(true);
+// Android's Back closes it before anything under it.
+const under = [];
+let handled = false;
+await act(async () => { handled = handleBack({ escape: () => { closeQuestion(); return {}; }, actions: { updateSession: () => under.push(1) } }); });
+expect([handled, under]).toEqual([true, []]);
+await settle(400);
+expect(one("dc-sheet")).toBeNull();
+
+// It closes elsewhere while it is read: it says how, and leads out.
+known([item("q3", "s2")]);
+act(() => openQuestion("q3", "s2"));
+await settle();
+known([]);
+await settle(20);
+expect(root.textContent).toContain("withdrew this question: Not needed.");
+await tap(one("dc-foot").byClass("is-primary")[0]);
+expect(store.get().openQuestion).toBeNull();
+act(() => render(null, root));
+process.exit(0);

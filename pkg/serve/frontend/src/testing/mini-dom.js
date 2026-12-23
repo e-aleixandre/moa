@@ -65,8 +65,8 @@ class Node {
   contains(node) { for (let n = node; n; n = n.parentNode) if (n === this) return true; return false; }
   addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
   removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); }
-  dispatch(type) {
-    const event = { type, target: this, currentTarget: this, stopPropagation() { this.stopped = true; }, preventDefault() {} };
+  dispatch(type, init = {}) {
+    const event = { type, target: this, currentTarget: this, stopPropagation() { this.stopped = true; }, preventDefault() {}, ...init };
     for (let n = this; n && !event.stopped; n = n.parentNode) {
       event.currentTarget = n;
       // preact names the event "Click" when "onclick" is not a property of

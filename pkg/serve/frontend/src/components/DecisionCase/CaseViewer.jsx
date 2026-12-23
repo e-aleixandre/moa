@@ -149,7 +149,9 @@ function PageStage({ page }) {
 }
 
 // CaseViewer — the material of a case at full size: the images as a strip to
-// swipe, or a page. A viewer, so on the phone it closes by dragging down.
+// swipe, or a page. A viewer, so on the phone it closes by dragging down; and
+// a full page, so the sheet it may be opened from stays under it: a picture
+// travels out of its thumbnail and back.
 // `view` is { attachment, index } or null; `origin(i)` finds the
 // thumbnail a picture came from.
 export function CaseViewer({ view, origin, onIndex, onClose }) {
@@ -169,7 +171,7 @@ export function CaseViewer({ view, origin, onIndex, onClose }) {
     else onClose();
   };
   return (
-    <Sheet open={!!view} onClose={close} viewer class={`dcv is-${attachment.kind}`} ariaLabel={attachment.title}>
+    <Sheet open={!!view} onClose={close} viewer page class={`dcv is-${attachment.kind}`} ariaLabel={attachment.title}>
       <div class="dcv-head">
         <span class="dcv-title">{images ? `${index + 1} of ${images.length}` : keepUnits(attachment.title)}</span>
         <button type="button" class="dcv-x" aria-label="Close" onClick={close}><X size={18} aria-hidden="true" /></button>

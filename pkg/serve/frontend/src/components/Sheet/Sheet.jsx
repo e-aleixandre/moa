@@ -151,7 +151,8 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
     return () => {
       const toRestore = previousFocusRef.current;
       if (toRestore && typeof toRestore.focus === "function") {
-        toRestore.focus();
+        // What is under the sheet stays where it was being read.
+        toRestore.focus({ preventScroll: true });
       }
     };
   }, [open, focusReady, bottom]);

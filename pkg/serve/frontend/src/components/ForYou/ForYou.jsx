@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { RememberedBlock } from "../RememberedSecrets/RememberedSecrets.jsx";
-import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, UserCheck, Hourglass } from "lucide-preact";
+import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, Hourglass } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
-import { forYouSlice, forgetForYouItem, forYouCaseId, isStopped, isWorking, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, openForYouCase, orderWaiting } from "../../data/for-you.js";
+import { forYouSlice, forgetForYouItem, forYouCaseId, isStopped, isWorking, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, openQuestion, orderWaiting } from "../../data/for-you.js";
 import { forYouScopeIds } from "../../data/for-you-session.js";
 import { ownersSlice } from "../../data/owners.js";
 import { ownerRows, ownerState } from "../../data/owners-model.js";
@@ -16,21 +16,19 @@ import { addToast } from "../../data/notifications.js";
 import { openTaskSession } from "../Tasks/parts.jsx";
 import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
-import { AskUserPrompt } from "../AskUserCard/AskUserPrompt.jsx";
 import "./ForYou.css";
 import { isTypingTarget, nextCursor, keysBlocked } from "./triage.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
 import { store } from "../../data/store.js";
 import { Requests } from "./Requests.jsx";
 import { RecurringWatch } from "../Tasks/ScheduledVisible.jsx";
-import { QuestionCall, StopQuestionCall } from "./QuestionCall.jsx";
+import { QuestionCall } from "./QuestionCall.jsx";
 import { useFlip } from "../../hooks/useFlip.js";
-import { keepUnits, caseFromRow, caseOf } from "../../data/decision-case.js";
-import { CasePane, CaseStack, useCases } from "./ForYouCases.jsx";
+import { keepUnits, caseFromRow, questionKey } from "../../data/decision-case.js";
+import { CasePane, CaseStack, forgetCase, useCases } from "./ForYouCases.jsx";
 import { CaseReview } from "../DecisionCase/CaseReview.jsx";
 import { BackIcon } from "../Tasks/parts.jsx";
 import { usePageEscape } from "../../hooks/usePageEscape.js";
-import { useKeyboardBox } from "../../hooks/useKeyboardBox.js";
 
 function age(since) {
   const t = Date.parse(since || "");
@@ -104,14 +102,13 @@ function useRows(scope) {
 function KindIcon({ item }) {
   if (item.kind === "permission") return <SquareTerminal size={15} aria-hidden="true" />;
   if (item.kind === "secret") return <KeyRound size={15} aria-hidden="true" />;
-  if (item.requires_tap) return <UserCheck size={15} aria-hidden="true" />;
   return <MessageCircleQuestionMark size={15} aria-hidden="true" />;
 }
 
 // onLeave: the host (the header's sheet) closes itself when an action takes
 // the user to a conversation or to Tasks — also when it is the one already
 // on screen, where nothing else would change and the sheet would stay over it.
-function openConversation(sessionId, onLeave) {
+export function openConversation(sessionId, onLeave) {
   onLeave?.();
   navigate(null);
   openTaskSession(sessionId);
@@ -120,18 +117,6 @@ function openConversation(sessionId, onLeave) {
 function Answer({ row, phone, onDone, onLeave }) {
   const { item } = row;
   const [busy, setBusy] = useState(false);
-  if (item.kind === "question") {
-    const ask = { id: item.id, questions: item.questions || [], async: !!item.async, requires_tap: !!item.requires_tap };
-    return (
-      <AskUserPrompt
-        key={item.id}
-        ask={ask}
-        sessionId={item.session_id}
-        compact
-        onDone={onDone}
-      />
-    );
-  }
   if (item.kind === "permission") {
     const decide = (approved) => {
       setBusy(true);
@@ -164,40 +149,37 @@ function Answer({ row, phone, onDone, onLeave }) {
   );
 }
 
+const rowKey = (item) => (item.kind === "question" ? questionKey(item) : item.id);
+
 // Row — one thing that waits. The project's face leads, then the question,
 // then whose it is. Most sessions here are stopped, so a row only shows the
-// exception, one still working; a screen reader hears both. A decision case opens as a page
-// (onOpenCase); the rest answers in place.
+// exception, one still working; a screen reader hears both. A question opens
+// on its own (onOpenCase), and says there what else it needs; the rest answers
+// in place.
 export function Row({ row, open, phone, current, onToggle, onOpenCase, onLeave }) {
   const { item, owner } = row;
-  const isCase = !!caseOf(item);
+  const isQuestion = item.kind === "question";
   const more = (item.questions?.length || 0) - 1;
-  const done = (outcome) => {
-    forgetForYouItem(item.id);
-    if (outcome === "dismissed") addToast({ title: "Dismissed", detail: row.session, type: "info" });
-  };
+  const key = rowKey(item);
   return (
-    <li class={`fy-row${isCase ? " is-case" : ""}${open ? " is-open" : ""}${current ? " is-current" : ""}`} data-item={item.id} data-flip={item.id}>
-      <button type="button" class="fy-row-head" aria-expanded={isCase ? undefined : open} aria-current={current ? "true" : undefined} onClick={isCase ? () => onOpenCase?.(row) : onToggle}>
+    <li class={`fy-row${isQuestion ? " is-question" : ""}${open ? " is-open" : ""}${current ? " is-current" : ""}`} data-item={key} data-flip={key}>
+      <button type="button" class="fy-row-head" aria-expanded={isQuestion ? undefined : open} aria-current={current ? "true" : undefined} onClick={isQuestion ? () => onOpenCase?.(row) : onToggle}>
         <span class={`fy-ico is-${item.kind}`}>{owner ? <OwnerAvatarFor owner={owner} state={ownerState(owner)} size={28} /> : <KindIcon item={item} />}</span>
         <span class="fy-main">
           <span class={`fy-title${item.kind === "permission" && !open ? " is-line" : ""}`}>{open ? title(item) : <ClosedTitle item={item} />}</span>
-          {!isCase && !open && item.questions?.[0]?.context && <span class="fy-ctx">{keepUnits(item.questions[0].context)}</span>}
           <span class="fy-meta">
             <span class="fy-mi fy-mi-who"><span class="fy-who">{owner ? owner.name : row.session}</span>{row.stopped && <span class="fy-sr">, stopped until you answer</span>}</span>
             {row.working && <span class="fy-mi">Still working</span>}
             <span class="fy-mi fy-age">{age(item.since)}</span>
             {more > 0 && <span class="fy-mi">+{more} question{more > 1 ? "s" : ""}</span>}
-            {item.call_state && (!isCase || item.call_state !== "pending") && <span class="fy-mi"><QuestionCall item={item} /></span>}
-            {item.requires_tap && !isCase && <span class="fy-mi">Only you can answer</span>}
+            {item.call_state && item.call_state !== "pending" && <span class="fy-mi"><QuestionCall item={item} /></span>}
           </span>
         </span>
         <ChevronRight size={16} class="fy-chev" aria-hidden="true" />
       </button>
-      {!isCase && open && (
-        <div class={`fy-body${(item.questions?.length || 0) === 1 ? " is-single" : ""}`}>
-          <Answer row={row} phone={phone} onDone={done} onLeave={onLeave} />
-          <StopQuestionCall item={item} />
+      {!isQuestion && open && (
+        <div class="fy-body">
+          <Answer row={row} phone={phone} onDone={() => forgetForYouItem(item.id)} onLeave={onLeave} />
           <button type="button" class="fy-open" onClick={() => openConversation(item.session_id, onLeave)}>
             Open conversation<ArrowUpRight size={14} aria-hidden="true" />
           </button>
@@ -512,8 +494,9 @@ function useTriageKeys(enabled, news, onCursor, shown) {
 // What asks or stops a session first, then News, then the agents' requests
 // folded under one line. Nothing opens by itself: it is read at a glance.
 // `onReturn` reopens the host (the header's sheet) when the user comes back
-// from Tasks.
-function List({ phone, scope, keys, cases, onOpenAll, onLeave, onReturn }) {
+// from Tasks. `from` is the conversation the sheet is over, where a question
+// opens and is left.
+function List({ phone, scope, keys, cases, from = null, onOpenAll, onLeave, onReturn }) {
   const { rows: scopedRows, loaded } = useRows(scope);
   const allNews = useStore((s) => forYouSlice(s).news);
   const sessions = useStore((s) => rosterSessions(s.sessions));
@@ -558,16 +541,17 @@ function List({ phone, scope, keys, cases, onOpenAll, onLeave, onReturn }) {
   const waiting = rows
     .filter((r) => isWaitingItem(r.item))
     .sort((a, b) => Number(b.stopped) - Number(a.stopped));
-  const reviewable = waiting.filter((r) => !!caseOf(r.item));
+  const reviewable = waiting.filter((r) => r.item.kind === "question");
   const openCase = (row) => {
-    if (cases) { setOpenId(null); cases.open(row.item.id); return; }
+    const key = questionKey(row.item);
+    if (cases) { setOpenId(null); cases.open(key); return; }
     onLeave?.();
-    openForYouCase(row.item.id);
+    openQuestion(key, from);
   };
   const requests = rows.filter((r) => !isWaitingItem(r.item));
   const upToDate = loaded && waiting.length === 0 && requests.length === 0 && quiet.length === 0 && !news.some((n) => !n.read_at);
   // A row that is answered lets the ones under it close the gap.
-  const flip = useFlip([waiting.map((r) => r.item.id).join(), openId]);
+  const flip = useFlip([waiting.map((r) => rowKey(r.item)).join(), openId]);
   return (
     <div class="fy-flow" ref={flip}>
       <RememberedBlock onLeave={onLeave} />
@@ -584,11 +568,11 @@ function List({ phone, scope, keys, cases, onOpenAll, onLeave, onReturn }) {
           <ul class="fy-list">
             {waiting.map((r) => (
               <Row
-                key={r.item.id}
+                key={rowKey(r.item)}
                 row={r}
                 phone={phone}
                 onLeave={onLeave}
-                current={!!caseId && (r.item.id === caseId || !!r.item.replaces?.includes(caseId))}
+                current={!!caseId && (rowKey(r.item) === caseId || !!r.item.replaces?.includes(caseId))}
                 open={openId === r.item.id}
                 onToggle={() => setOpenId(openId === r.item.id ? null : r.item.id)}
                 onOpenCase={openCase}
@@ -622,14 +606,14 @@ function ListSkeleton() {
   );
 }
 
-// useForYouCases — the cases of the whole For you, for the place that hosts
+// useForYouCases — the questions of the whole For you, for the place that hosts
 // them, and how many things wait in all.
 function useForYouCases() {
   const { rows } = useRows(null);
   const waiting = useMemo(() => rows.filter((r) => isWaitingItem(r.item)), [rows]);
   return { cases: useCases(waiting, { age: agoOf, openConversation }), waiting: waiting.length };
 }
-const agoOf = (since) => { const a = age(since); return a && a !== "now" ? `${a} ago` : a; };
+export const agoOf = (since) => { const a = age(since); return a && a !== "now" ? `${a} ago` : a; };
 
 // The case reads beside the list where both fit; narrower, it takes the area.
 const SPLIT = "(min-width: 1120px)";
@@ -646,7 +630,7 @@ function useWide() {
 }
 
 // ForYouScreen — the desktop's middle zone: the list, and beside it the
-// decision being read. Without decisions it is only the list, centred; once
+// question being read. Without questions it is only the list, centred; once
 // there were some the two columns stay for the visit, so answering the last
 // one does not move everything.
 export function ForYouScreen() {
@@ -659,7 +643,7 @@ export function ForYouScreen() {
   if (cases.review) {
     return (
       <main class="conversation-main fy-main" aria-label="One by one">
-        <CaseReview cases={cases.review} live={cases.byId} actions={cases.actions} waiting={waiting} onSettled={forgetForYouItem} onExit={cases.endReview} />
+        <CaseReview cases={cases.review} live={cases.byId} actions={cases.actions} waiting={waiting} onSettled={forgetCase} onExit={cases.endReview} />
       </main>
     );
   }
@@ -679,16 +663,14 @@ export function ForYouScreen() {
   );
 }
 
-// MobileForYouView — the phone's For you place: ☰ opens the drawer, a case is
+// MobileForYouView — the phone's For you place: ☰ opens the drawer, a question is
 // a page over it.
 export function MobileForYouView() {
   const { cases, waiting } = useForYouCases();
-  const page = useRef(null);
-  useKeyboardBox(page);
   return (
     <div class="minbox is-place" role="main" aria-label="For you" tabIndex={-1}>
       <CaseStack store={cases} waiting={waiting}>
-        <div class="zi-inbox is-phone fy-phone" ref={page}>
+        <div class="zi-inbox is-phone fy-phone">
           <div class="zi-head">
             <PlaceMenu />
             <span class="zi-title">For you</span>
@@ -706,5 +688,5 @@ export function SessionForYouList({ sessionId, phone, onOpenAll, onLeave, onRetu
   const sessions = useStore((s) => rosterSessions(s.sessions));
   const owners = useStore((s) => ownersSlice(s).list);
   const scope = useMemo(() => forYouScopeIds(sessionId, sessions, owners), [sessionId, sessions, owners]);
-  return <List phone={phone} scope={scope} onOpenAll={onOpenAll} onLeave={onLeave} onReturn={onReturn} />;
+  return <List phone={phone} scope={scope} from={sessionId} onOpenAll={onOpenAll} onLeave={onLeave} onReturn={onReturn} />;
 }

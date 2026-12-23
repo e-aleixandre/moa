@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
+import { useState, useEffect, useRef, useCallback } from "preact/hooks";
 import { ChevronUp, ChevronDown, Check } from "lucide-preact";
 import { AskUserCard } from "./AskUserCard.jsx";
 import { resolveAskUser, dismissAskUser } from "../../data/session-actions.js";
@@ -21,14 +21,8 @@ import "./AskUserPrompt.css";
 // other, a counter with up/down steppers, Continue/Submit jumps to the first
 // unanswered question, Skip fills the blanks with '(skipped)', and picking an
 // option auto-advances to the next question.
-// `ask` and `sessionId` let a view that is not the session's own (For you)
-// drive the same card for a question it read elsewhere; `compact` drops the
-// card's own frame and note when it sits inside a pinned bar; `onDone` hears
-// the outcome ("answered" | "dismissed"); `onStep` that another question of
-// the batch is on screen.
-export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, compact = false, onDone, onStep }) {
-  const ask = askProp || session?.pendingAsk;
-  const sid = sessionId || session?.id;
+export function AskUserPrompt({ session }) {
+  const ask = session?.pendingAsk;
   const questions = ask?.questions || [];
 
   const [current, setCurrent] = useState(0);
@@ -74,12 +68,6 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
   // question was on screen at mount.
   const currentRef = useRef(current);
   currentRef.current = current;
-  const steppedFrom = useRef(current);
-  useLayoutEffect(() => {
-    if (steppedFrom.current === current) return;
-    steppedFrom.current = current;
-    onStep?.();
-  }, [current]);
   const questionsRef = useRef(questions);
   questionsRef.current = questions;
   // Scopes the keyboard shortcut to this card (see the effect below).
@@ -203,8 +191,7 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
     resolvingRef.current = true;
     setSubmitting(true);
     try {
-      await resolveAskUser(sid, ask.id, finalAnswers);
-      onDone?.("answered");
+      await resolveAskUser(session.id, ask.id, finalAnswers);
     } catch (e) {
       console.error("Ask user resolve failed:", e);
       resolvingRef.current = false;
@@ -228,8 +215,7 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
     setSubmitting(true);
     setDismissing(true);
     try {
-      await dismissAskUser(sid, ask.id);
-      onDone?.("dismissed");
+      await dismissAskUser(session.id, ask.id);
     } catch (e) {
       console.error("Ask user dismiss failed:", e);
       resolvingRef.current = false;
@@ -280,7 +266,7 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
   };
 
   return (
-    <div class={`ask-user-prompt${compact ? " is-compact" : ""}`} ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown}>
+    <div class="ask-user-prompt" ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown}>
       <AskUserCard
         question={q.question}
         context={q.context || ""}
@@ -297,7 +283,7 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
       {voiceError && (
         <div class="ask-user-prompt-voice-error" role="alert">{voiceError}</div>
       )}
-      {ask.async && !compact && (
+      {ask.async && (
         <div class="ask-user-prompt-async">Stop keeps this question open. Answer now or later, or Dismiss it.</div>
       )}
       <div class="ask-user-prompt-foot">
