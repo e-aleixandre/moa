@@ -22,6 +22,10 @@ func TestMain(m *testing.M) {
 		fakeacp.Serve()
 		os.Exit(0)
 	}
+	if modeFile := os.Getenv(mcpStdioHelperEnv); modeFile != "" {
+		serveMCPStdioHelper(modeFile)
+		os.Exit(0)
+	}
 	// The crash children of the asynchronous tests are asynchronous whatever
 	// the suite's mode: they are re-executions of those tests.
 	askUserAsyncDefault.Store(askUserAsyncBuildDefault && os.Getenv("MOA_TEST_ASK_ASYNC") != "0" || os.Getenv(f1CrashChildEnv) != "")

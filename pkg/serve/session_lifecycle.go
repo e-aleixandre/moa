@@ -2047,8 +2047,15 @@ func (s *ManagedSession) publishMCPChanged() {
 // at quiescence. A handshake that finishes during a turn is queued onto the
 // existing deferred-reconcile worker so the live tool set does not change
 // mid-request.
+//
+// A cancelled session context means moa or the session is stopping: the
+// handshake it aborts reports the server as failed, and syncing that would
+// withdraw its tools from the session about to be saved.
 func (s *ManagedSession) scheduleMCPToolSync(name string) {
 	if name == "" || s.closing.Load() {
+		return
+	}
+	if ctx := s.infra.sessionCtx; ctx != nil && ctx.Err() != nil {
 		return
 	}
 	s.pendingMCPMu.Lock()
