@@ -46,10 +46,12 @@ forward() {
 	# Until the child has exec'd it still runs bash's signal handlers, which can
 	# swallow the signal. Wait for the mark (about 5s at most) rather than signal
 	# twice: many programs take a second signal as "quit now".
-	for ((i = 0; i < 500; i++)); do
+	i=0
+	while [ "$i" -lt 500 ]; do
 		[ -e "$root/launched" ] && break
 		kill -0 "$child" 2>/dev/null || break
 		sleep 0.01 || true
+		i=$((i + 1))
 	done
 	kill -"$1" -- "-$child" 2>/dev/null || true
 	wait "$child" 2>/dev/null || true
