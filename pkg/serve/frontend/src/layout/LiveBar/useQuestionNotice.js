@@ -5,7 +5,7 @@ import { isPlaceView } from "../../data/places.js";
 import { markQuestionNoticed, questionNoticed } from "../../data/question-notice.js";
 
 export const NOTICE_MS = 7000;
-const AFTER_HOLD_MS = 2500;
+export const AFTER_HOLD_MS = 2500;
 
 // On screen for real: the page is visible, this conversation is the one shown
 // and no place or drawer covers it. Announcing to nobody would spend the one
@@ -20,15 +20,16 @@ function beingRead(sessionId) {
 // the question closes, or when the panel opens (its row says it whole).
 // `end()` is for when it is opened to be answered: it has been read.
 // `said` is for the screen reader, which hears it with the panel open too.
+// `busy` is the slot saying something else: the question waits its turn.
 // `hold(true)` keeps it while the pointer or the focus is on it.
-export function useQuestionNotice({ sessionId, askId, listed }) {
+export function useQuestionNotice({ sessionId, askId, listed, busy = false }) {
   const [active, setActive] = useState(null);
   const [held, hold] = useState(false);
   const [wait, setWait] = useState(NOTICE_MS);
   const [said, setSaid] = useState(null);
 
   useEffect(() => {
-    if (!askId || questionNoticed(askId)) return undefined;
+    if (busy || !askId || questionNoticed(askId)) return undefined;
     let stop = () => {};
     const start = () => {
       if (!beingRead(sessionId)) return false;
@@ -43,9 +44,9 @@ export function useQuestionNotice({ sessionId, askId, listed }) {
     document.addEventListener("visibilitychange", start);
     stop = () => { off(); document.removeEventListener("visibilitychange", start); };
     return () => stop();
-  }, [sessionId, askId, listed]);
+  }, [sessionId, askId, listed, busy]);
 
-  const on = !!askId && active === askId && !listed;
+  const on = !!askId && active === askId && !listed && !busy;
   useEffect(() => {
     if (!active) return undefined;
     // Only this one: the effect above may have just started the next question.

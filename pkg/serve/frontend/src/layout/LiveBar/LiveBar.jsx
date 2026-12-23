@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { AlertTriangle, Clock3, LoaderCircle, Lock, MessageCircleQuestionMark, Square } from "lucide-preact";
+import { AlertTriangle, Clock3, Inbox, LoaderCircle, Lock, MessageCircleQuestionMark, Square } from "lucide-preact";
 import { activityPhase, activityText, backgroundSummarizing, formatElapsed } from "../../data/util/activity.js";
 import { StateDot } from "../../primitives/StateDot/StateDot.jsx";
 import { PendingReports } from "../../components/Owners/PendingReports.jsx";
@@ -8,7 +8,7 @@ import { waitsOnYou } from "../../data/owners-model.js";
 import { ProviderWaitInfo } from './ProviderWaitInfo.jsx';
 import { MobileSheet } from "../mobile/MobileSheet/MobileSheet.jsx";
 import { TasksGlyph } from "../../components/Tasks/TasksGlyph.jsx";
-import { openQuestion } from "../../data/for-you.js";
+import { openForYouView, openQuestion } from "../../data/for-you.js";
 import { pinsSpoken, pinsTally, questionLine } from "../../data/session-pins.js";
 import { useStore } from "../../hooks/useStore.js";
 import { tasksSlice } from "../../data/tasks.js";
@@ -16,6 +16,7 @@ import { usePresence } from "../../hooks/usePresence.js";
 import { MOTION } from "../../hooks/motion.js";
 import { FoldedRows, PinGroup, QuestionRow, RequestNote, RequestRow, ScheduledRow } from "./PinRows.jsx";
 import { useQuestionNotice } from "./useQuestionNotice.js";
+import { useNextQuestion } from "./useNextQuestion.js";
 import "./LiveBar.css";
 
 // LiveBar — ONE bar of live work above the composer. Markup and CSS are the
@@ -245,7 +246,12 @@ export function LiveBar({
   if (completing) noteTask.current = completing;
   const heldTitle = useStore((s) => tasksSlice(s).details[noteTask.current?.id]?.title);
 
-  const model = liveBarModel(session, list, nowMs, pins);
+  // In repose the bar is there only to say what waits next.
+  const next = useNextQuestion(session?.id);
+  const offered = usePresence(!!next.offer, MOTION.exitBase);
+  const lastOffer = useRef(null);
+  if (next.offer) lastOffer.current = next.offer;
+  const model = liveBarModel(session, list, nowMs, pins) || (offered.mounted ? { sentence: { kind: "quiet" }, tally: null, secondary: null } : null);
 
   // Unfolding stays as the user left it, with one exception: once the last
   // thing held for him is gone there is no panel to see, and the next question
@@ -256,7 +262,7 @@ export function LiveBar({
     else if (heldOnly.current && expanded) setExpanded(false);
   }, [listed, list.length, expanded]);
 
-  const notice = useQuestionNotice({ sessionId: session?.id, askId: ask?.id, listed: openPanel });
+  const notice = useQuestionNotice({ sessionId: session?.id, askId: ask?.id, listed: openPanel, busy: offered.mounted });
   const noticed = usePresence(notice.on, MOTION.exitBase);
 
   const [stopArmed, setStopArmed] = useState(false);
@@ -323,7 +329,7 @@ export function LiveBar({
   const spoken = [...pinsSpoken(held), tally?.count > 0 && `${tally.count} in the background`, tally?.waiting && "something waits on you"].filter(Boolean).join(", ");
 
   return (
-    <div class={`zl-live${dense ? " is-dense" : ""}${openPanel ? " is-open" : ""}${sentence.kind === "ended" ? " is-ended" : ""}${held ? " has-pins" : ""}${crowded ? " is-crowded" : ""}${roomy ? " is-roomy" : ""}${notice.on ? " is-announcing" : ""}`}>
+    <div class={`zl-live${dense ? " is-dense" : ""}${openPanel ? " is-open" : ""}${sentence.kind === "ended" ? " is-ended" : ""}${held ? " has-pins" : ""}${crowded ? " is-crowded" : ""}${roomy ? " is-roomy" : ""}${notice.on || next.offer ? " is-announcing" : ""}`}>
       {openPanel && (
         <div
           ref={panelRef}
@@ -357,7 +363,7 @@ export function LiveBar({
       )}
 
       <div class="zl-live-bar">
-        <div class={`zl-live-slot${notice.on ? " is-noticing" : ""}`}>
+        <div class={`zl-live-slot${notice.on || next.offer ? " is-noticing" : ""}`}>
           {sentence.kind === "foreground" || sentence.kind === "summary" ? (
             <div class={`zl-live-now${waiting ? " is-waiting" : ""}`} role="status" aria-live="polite">
               <span class={`zl-live-dot is-${sentence.phase || "working"}`} aria-hidden="true" />
@@ -400,8 +406,15 @@ export function LiveBar({
               <span class="zl-live-notice-t">{questionLine(ask.questions[0].question)}</span>
             </button>
           )}
+          {offered.mounted && (
+            <NextQuestion
+              offer={lastOffer.current} leaving={offered.leaving} hold={next.hold}
+              onAll={() => { next.end(); openForYouView(); }}
+              onNext={() => { next.end(); openQuestion(lastOffer.current.key, session.id); }}
+            />
+          )}
         </div>
-        <span class="zl-live-sr" role="status">{notice.said && ask ? `New question: ${ask.questions[0].question}` : null}</span>
+        <span class="zl-live-sr" role="status">{next.offer ? `${next.offer.n} more waiting` : notice.said && ask ? `New question: ${ask.questions[0].question}` : null}</span>
 
         {tally && (
           <button
@@ -477,6 +490,34 @@ export function LiveBar({
           <span class="zl-live-dot is-summary" aria-hidden="true" />
           <span class="zl-live-sub-txt">{secondary}</span>
         </div>
+      )}
+    </div>
+  );
+}
+
+// NextQuestion — what else waits, said in the sentence's place on the way back
+// from an answer. It reads and is tapped from its left end: Stop or the tally
+// can come in on the right without taking a tap meant for it.
+function NextQuestion({ offer, leaving, hold, onAll, onNext }) {
+  return (
+    <div
+      class={`zl-live-next${leaving ? " is-leaving" : ""}${offer.key ? "" : " is-alone"}`}
+      onPointerEnter={() => hold(true)}
+      onPointerLeave={() => hold(false)}
+      onFocusIn={() => hold(true)}
+      onFocusOut={() => hold(false)}
+    >
+      <button type="button" class="zl-live-next-all" onClick={onAll} title="See all in For you" aria-label={`${offer.n} more waiting. See all in For you`}>
+        <Inbox size={14} aria-hidden="true" />
+        <span class="zl-live-next-n">{offer.n}</span>
+        <span class="zl-live-next-word">more waiting</span>
+      </button>
+      {offer.key && (
+        <button type="button" class="zl-live-next-go" onClick={onNext} aria-label={`Next: ${offer.question} ${offer.who}`}>
+          <span class="zl-live-next-verb">Next</span>
+          <span class="zl-live-next-t">{questionLine(offer.question)}</span>
+          <span class="zl-live-next-who">{offer.who}</span>
+        </button>
       )}
     </div>
   );

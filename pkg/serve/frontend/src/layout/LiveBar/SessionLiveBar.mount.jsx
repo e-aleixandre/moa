@@ -11,6 +11,7 @@ globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v)
 globalThis.fetch = async () => new Response(JSON.stringify({ requests: [], checklist: [], scheduled: [] }), { status: 200 });
 
 const { store, setState, updateSession, TASKS_INITIAL } = await import("../../data/store.js");
+const { offerNextQuestion } = await import("../../data/for-you.js");
 const { SessionLiveBar } = await import("./SessionLiveBar.jsx");
 const { NOTICE_MS } = await import("./useQuestionNotice.js");
 const { getToasts } = await import("../../data/notifications.js");
@@ -330,5 +331,52 @@ set({ pendingAsk: ask("q4", { questions: [{ question: "Which?", case: { facts: [
 tap(one("is-ask"), { agents });
 expect(openedQuestion()).toEqual({ key: "q4", from: "s1" });
 expect(store.get().view).toBe("grid");
+// Back from an answer: what else waits is said once in the sentence's place,
+// even with nothing else in the bar, and goes by itself.
+const waitingItem = (id, session = "s2", extra = {}) => ({ kind: "question", id, async: true, session_id: session, questions: [{ question: `Ship ${id}?` }], ...extra });
+const rowOf = (item) => ({ item, session: "Menu", owner: null });
+const offer = (items, props) => { act(() => { setState((s) => ({ forYou: { ...s.forYou, items } })); offerNextQuestion("s1", items.map(rowOf)); }); paint(props); };
+act(() => { setState({ view: null, isMobile: true, openQuestion: null, tasks: { ...TASKS_INITIAL } }); });
+set({ pendingAsk: null, dockOpen: false }, { phone: true });
+advance(1000); paint({ phone: true });
+expect(one("zl-live")).toBeNull();
+offer([waitingItem("n1"), waitingItem("n2")], { phone: true });
+expect(one("zl-live-next-n").textContent).toBe("2");
+expect(one("zl-live-next-go").textContent).toBe("NextShip n1?Menu");
+
+// A newer one arrives, there or here: the line does not change, and the one of
+// this conversation is counted at once but waits its turn to be said.
+act(() => setState((s) => ({ forYou: { ...s.forYou, items: [waitingItem("n0"), ...s.forYou.items] } })));
+set({ pendingAsk: ask("q9") }, { phone: true });
+expect(one("zl-live-next-go").textContent).toBe("NextShip n1?Menu");
+expect(one("zl-live-notice")).toBeNull();
+expect(one("is-wait")).toBeTruthy();
+expect(store.get().openQuestion).toBeNull();
+advance(NOTICE_MS + 1); paint({ phone: true });
+advance(1000); paint({ phone: true });
+expect(one("zl-live-next")).toBeNull();
+expect(one("zl-live-notice").textContent).toBe("Ship q9?");
+set({ pendingAsk: null }, { phone: true });
+
+// Next opens it over this same conversation; the count leads to the list.
+offer([waitingItem("n1")], { phone: true });
+tap(one("zl-live-next-go"), { phone: true });
+expect(openedQuestion()).toEqual({ key: "n1", from: "s1" });
+expect([store.get().nextQuestion, store.get().view]).toEqual([null, null]);
+offer([waitingItem("n1")], { phone: true });
+tap(one("zl-live-next-all"), { phone: true });
+expect(store.get().view).toBe("foryou");
+act(() => setState({ view: null }));
+
+// It does not outlive its question. A permission waits too, but only For you
+// can show it. With nothing left there is no line.
+offer([waitingItem("n1"), waitingItem("n2")], { phone: true });
+act(() => setState((s) => ({ forYou: { ...s.forYou, items: [waitingItem("n2")] } })));
+expect(store.get().nextQuestion).toBeNull();
+offer([waitingItem("p1", "s2", { kind: "permission" })], { phone: true });
+expect(one("zl-live-next-go")).toBeNull();
+expect(one("zl-live-next-all").textContent).toBe("1more waiting");
+offer([waitingItem("t1", "s2", { kind: "task_request" })], { phone: true });
+expect(store.get().nextQuestion).toBeNull();
 act(() => render(null, root));
 process.exit(0);

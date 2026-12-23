@@ -5,6 +5,7 @@
 // the same foreground/online refreshes; answering goes through the session's
 // own endpoints, never through here.
 
+import { questionKey } from './decision-case.js';
 import { api } from './api.js';
 import { setState, store } from './store.js';
 import { navigate } from './router.js';
@@ -172,6 +173,28 @@ export function openQuestion(key, from) {
 }
 export function closeQuestion() {
   if (openQuestionOf(store.get())) setState({ openQuestion: null });
+}
+
+// What waits after the question just answered, offered for a few seconds in
+// that conversation's live bar: { from, n, key, question, who }. It is taken
+// once: what arrives meanwhile changes nothing under the finger.
+export const nextQuestionOf = (state, sessionId) => (state?.nextQuestion?.from === sessionId ? state.nextQuestion : null);
+export function offerNextQuestion(from, rows) {
+  const n = rows.filter((r) => isWaitingItem(r.item)).length;
+  const next = rows.find((r) => r.item.kind === 'question');
+  setState({
+    nextQuestion: n ? { from, n, key: next ? questionKey(next.item) : null, question: next?.item.questions[0].question, who: next?.owner?.name || next?.session } : null,
+  });
+}
+// Only this one: a newer offer is not the old one's to take away.
+export function dropNextQuestion(offer) {
+  if (offer && store.get().nextQuestion === offer) setState({ nextQuestion: null });
+}
+
+// findOpenQuestion — a question of For you by its key, or the version that
+// took its place.
+export function findOpenQuestion(state, key) {
+  return forYouSlice(state).items.find((it) => it.kind === 'question' && (questionKey(it) === key || it.replaces?.includes(key))) || null;
 }
 
 let from = null;

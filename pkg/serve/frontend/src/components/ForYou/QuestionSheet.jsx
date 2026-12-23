@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import { X } from "lucide-preact";
+import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
-import { closeQuestion, forYouSlice, openQuestionOf } from "../../data/for-you.js";
-import { caseFromRow, questionKey } from "../../data/decision-case.js";
+import { closeQuestion, findOpenQuestion, forYouSlice, offerNextQuestion, openQuestionOf } from "../../data/for-you.js";
+import { caseFromRow } from "../../data/decision-case.js";
 import { focusedSessionId } from "../../data/selectors.js";
 import { ownersSlice } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
@@ -18,10 +19,17 @@ import { agoOf, joinItems, openConversation } from "./ForYou.jsx";
 // that took its place there; a question so new that For you has not read it yet
 // is the conversation's own.
 export function findQuestion(state, { key, from }) {
-  const item = forYouSlice(state).items.find((it) => it.kind === "question" && (questionKey(it) === key || it.replaces?.includes(key)));
+  const item = findOpenQuestion(state, key);
   if (item) return item;
   const ask = state.sessions[from]?.pendingAsk;
   return ask?.async && ask.id === key ? ask : null;
+}
+
+// Back in the conversation, its live bar says what else waits, in For you's
+// order.
+function offerNext(from) {
+  const s = store.get();
+  offerNextQuestion(from, joinItems(forYouSlice(s).items, rosterSessions(s.sessions), ownersSlice(s).list));
 }
 
 const underLayer = () => hasBlockingOverlay() || openLayers() > 1; // its own is one
@@ -46,7 +54,7 @@ function OpenQuestion({ open }) {
       <DecisionCase
         data={live} initial={known} phone={phone} shortcuts={!phone} covered={underLayer} {...actions}
         onOpenSession={known.sessionId === open.from ? undefined : actions.onOpenSession}
-        onDone={() => { closeQuestion(); forgetCase(known); }}
+        onDone={() => { closeQuestion(); forgetCase(known); offerNext(open.from); }}
       />
     </>
   );

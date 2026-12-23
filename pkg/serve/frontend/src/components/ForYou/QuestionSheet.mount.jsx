@@ -86,6 +86,21 @@ expect([handled, under]).toEqual([true, []]);
 await settle(400);
 expect(one("dc-sheet")).toBeNull();
 
+// Answered with others waiting: back in the conversation, and the next one is
+// offered there. Closing without an answer offers nothing.
+expect(store.get().nextQuestion ?? null).toBeNull();
+known([item("q5", "s2"), item("q6", "s1")]);
+act(() => openQuestion("q5", "s2"));
+await settle();
+await tap(root.byClass("dc-option")[0]);
+await tap(one("is-confirm"));
+items = [item("q6", "s1")];
+await settle(500);
+expect(store.get().openQuestion).toBeNull();
+expect(store.get().nextQuestion).toMatchObject({ from: "s2", n: 1, key: "q6", question: "Ship q6?", who: "Web" });
+act(() => setState({ nextQuestion: null }));
+await settle(400);
+
 // It closes elsewhere while it is read: it says how, and leads out.
 known([item("q3", "s2")]);
 act(() => openQuestion("q3", "s2"));
