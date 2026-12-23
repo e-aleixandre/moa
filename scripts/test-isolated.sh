@@ -33,17 +33,28 @@ export HOME="$root/home" MOA_CONFIG_DIR="$root/config" XDG_CONFIG_HOME="$root/xd
 # sleep, say), not just its first process. Bash restores SIGINT in the
 # subshell before exec. The parent stays alive to forward signals and remove
 # the sandbox after the command ends.
-set -m
-(trap - INT; exec "$@") <&0 &
-child=$!
-set +m
+#
+# The traps go in before the launch, so no signal can end the wrapper and leave
+# the command running. One that arrives before the PID is known is kept and
+# forwarded as soon as it is.
+child='' pending=''
 forward() {
+	if [ -z "$child" ]; then
+		pending="$1 $2"
+		return
+	fi
 	kill -"$1" -- "-$child" 2>/dev/null || true
 	wait "$child" 2>/dev/null || true
 	exit "$2"
 }
 trap 'forward TERM 143' TERM
 trap 'forward INT 130' INT
+set -m
+(trap - TERM INT; exec "$@") <&0 &
+child=$!
+set +m
+# Unquoted on purpose: signal name and exit status.
+[ -z "$pending" ] || forward $pending
 rc=0
 wait "$child" || rc=$?
 exit "$rc"
