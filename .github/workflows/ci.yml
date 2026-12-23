@@ -119,6 +119,8 @@ jobs:
             pkg/serve/frontend/package-lock.json
 
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
 
       - name: Test
         working-directory: pkg/serve/frontend
@@ -217,6 +219,8 @@ jobs:
 
       - if: steps.changes.outputs.run == 'true'
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
 
       - name: Install dependencies
         if: steps.changes.outputs.run == 'true'
