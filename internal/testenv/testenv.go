@@ -85,6 +85,10 @@ func Run(m *testing.M) (code int) {
 		}
 	}
 	_ = os.Unsetenv("MOA_CONFIG_DIR")
+	if err := disableGoTelemetry(); err != nil {
+		fmt.Fprintln(os.Stderr, "testenv:", err)
+		return 1
+	}
 	install(roots)
 	return m.Run()
 }
@@ -113,6 +117,22 @@ func removeSandbox(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// disableGoTelemetry turns Go telemetry off for the sandbox's config directory.
+// In a fresh one, a go command started by a test leaves a detached telemetry
+// process that keeps writing after it exits, and can make removeSandbox fail
+// with "directory not empty".
+func disableGoTelemetry() error {
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(config, "go", "telemetry")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "mode"), []byte("off"), 0o600)
+}
+
 // pinGoLocations fixes the Go locations that derive from the incoming HOME, so
 // go commands started by tests keep using the shared caches instead of
 // downloading and rebuilding inside the sandbox. When a go binary is on PATH
@@ -121,9 +141,8 @@ func removeSandbox(dir string) error {
 // failing query is an error rather than a guess. Without go on PATH the
 // built-in defaults apply, leaving explicit values alone.
 //
-// Known debt: Go telemetry may recreate a few small .count files after the
-// sandbox is removed; the residue is bounded (KB) and accepted, telemetry is
-// left enabled.
+// This query runs before the sandbox exists, so it uses the incoming
+// environment's Go telemetry settings, which are left as they are.
 func pinGoLocations() error {
 	goPath, err := exec.LookPath("go")
 	if err != nil {

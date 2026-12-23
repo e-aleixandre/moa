@@ -598,6 +598,17 @@ func TestRunFailsWhenTheSandboxCannotBeRemoved(t *testing.T) {
 	}
 }
 
+// quietGoTelemetry makes home the HOME of this test with Go telemetry off, for
+// the go commands a child runs there before it builds its own sandbox.
+func quietGoTelemetry(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if err := disableGoTelemetry(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Unset Go cache variables must resolve against the incoming HOME, not the
 // sandbox one; explicit values stay as given.
 func TestRunPinsGoDefaultsFromIncomingHome(t *testing.T) {
@@ -606,7 +617,7 @@ func TestRunPinsGoDefaultsFromIncomingHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	quietGoTelemetry(t, home)
 	t.Setenv("XDG_CACHE_HOME", "")
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
@@ -665,6 +676,19 @@ func TestGoDefaultsHelper(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("child go env = %q, want shared locations %q", got, want)
 	}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A telemetry-enabled go command would have written counters here, and left
+	// a process behind that races the sandbox removal.
+	entries, err := os.ReadDir(filepath.Join(config, "go", "telemetry"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "mode" {
+		t.Errorf("go telemetry wrote into the sandbox: %v", entries)
+	}
 }
 
 // Settings persisted with go env -w must win over the built-in defaults, and a
@@ -679,6 +703,7 @@ func TestRunPinsGoLocationsFromPersistedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := t.TempDir()
+	quietGoTelemetry(t, fake)
 	goenv := filepath.Join(t.TempDir(), "go.env")
 	base := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + fake, "GOENV=" + goenv, "GOTOOLCHAIN=local", "GOPROXY=off"}
 	want := []string{"/x/pa" + string(os.PathListSeparator) + "/x/pb", "/x/mod", "/x/cache"}
