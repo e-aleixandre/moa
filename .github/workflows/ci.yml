@@ -10,6 +10,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # pkg/serve takes most of the test time with -race, so two jobs share it: one
+  # runs the tests matching this pattern and the other one skips them. Using the
+  # same pattern for -run and -skip keeps every test, example and fuzz target in
+  # exactly one of the two.
+  SERVE_SPLIT: '^Test[CDR-Z]'
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -62,9 +69,13 @@ jobs:
           git diff --exit-code go.sum
 
       - name: Test
-        # pkg/serve alone takes 1180-1195 s with -race (Dec 2026), at the
-        # edge of 20 minutes; splitting it is pending.
-        run: go test -race -count=1 -timeout=30m ./...
+        # Everything but the part of pkg/serve that the test-serve job runs.
+        run: |
+          status=0
+          others="$(go list ./... | grep -vx "$(go list ./pkg/serve)")"
+          go test -race -count=1 -timeout=30m $others || status=1
+          go test -race -count=1 -timeout=30m -skip "$SERVE_SPLIT" ./pkg/serve || status=1
+          exit $status
 
       - name: Check Go vulnerabilities
         run: |
@@ -75,6 +86,21 @@ jobs:
         working-directory: pkg/serve/frontend
         run: npm audit --omit=dev --audit-level=high
 
+
+  test-serve:
+    name: Test pkg/serve (split)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 1.26.12
+
+      # The frontend bundle pkg/serve embeds is versioned, and Build & Test
+      # checks it is up to date.
+      - name: Test
+        run: go test -race -count=1 -timeout=30m -run "$SERVE_SPLIT" ./pkg/serve
 
   # The Markdown sanitizer is security-relevant and only testable in a real
   # browser (bun tests stub DOMPurify). The runner's preinstalled Chrome avoids
