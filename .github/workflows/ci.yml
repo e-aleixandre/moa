@@ -102,6 +102,30 @@ jobs:
       - name: Test
         run: go test -race -count=1 -timeout=30m -run "$SERVE_SPLIT" ./pkg/serve
 
+  # --isolate (in the npm script) gives each file its own globals: many stub
+  # modules with mock.module, which otherwise leaks into whichever file runs
+  # next. The scripts/ tests need a real browser and run in the job below.
+  frontend:
+    name: Frontend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            pkg/serve/frontend/package-lock.json
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Test
+        working-directory: pkg/serve/frontend
+        run: |
+          npm ci
+          npm test
+
   # The Markdown sanitizer is security-relevant and only testable in a real
   # browser (bun tests stub DOMPurify). The runner's preinstalled Chrome avoids
   # a browser download; playwright-core stays out of package.json on purpose.
@@ -123,7 +147,7 @@ jobs:
         run: |
           npm ci
           npm i --no-save playwright-core@1.63.0
-          MOA_CHROMIUM_PATH="$(command -v google-chrome)" node --test scripts/markdown-security.test.mjs
+          MOA_CHROMIUM_PATH="$(command -v google-chrome)" node --test scripts/*.test.mjs
 
   relay:
     name: Push relay

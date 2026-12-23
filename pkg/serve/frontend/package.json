@@ -5,6 +5,7 @@
     "build": "node esbuild.mjs --prune",
     "watch": "node esbuild.mjs --watch",
     "catalog": "node catalog-serve.mjs",
+    "test": "bun test --isolate --path-ignore-patterns='scripts/**'",
     "check:fields": "node scripts/check-fields.mjs"
   },
   "dependencies": {
