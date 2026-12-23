@@ -1,5 +1,5 @@
 // usage-pills.test.js — run with `bun test`
-import { test, expect } from "bun:test";
+import { test, expect, setSystemTime, afterEach } from "bun:test";
 import { usageForSession, usageLevel, fmtReset, fmtResetAt, fmtResetFull, money, fmtCost } from "./usage-pills.js";
 
 // --- usageLevel thresholds ---------------------------------------------------
@@ -14,10 +14,15 @@ test("usageLevel buckets by threshold (>=80 high, >=50 med, else low)", () => {
   expect(usageLevel(100)).toBe("high");
 });
 
+// Countdowns sit on exact boundaries here, so the clock is frozen: a
+// millisecond between two readings turns "2d 3h" into "2d 2h".
+afterEach(() => setSystemTime());
+
 // --- fmtReset ranges ---------------------------------------------------------
 
 test("fmtReset renders days/hours/minutes and edge cases", () => {
-  const iso = (ms) => new Date(Date.now() + ms + 1000).toISOString();
+  setSystemTime(new Date());
+  const iso = (ms) => new Date(Date.now() + ms).toISOString();
   expect(fmtReset(iso(2 * 86400000 + 3 * 3600000))).toBe("2d 3h");
   expect(fmtReset(iso(4 * 3600000 + 5 * 60000))).toBe("4h 5m");
   expect(fmtReset(iso(30 * 60000))).toBe("30m");
@@ -243,6 +248,7 @@ test("openai windows carry resets_at; Go zero time is unknown", () => {
 });
 
 test("fmtResetAt shows local date/time, keeps countdown in fmtResetFull", () => {
+  setSystemTime(new Date());
   const iso = new Date(Date.now() + 2 * 86400000 + 3 * 3600000).toISOString();
   const at = fmtResetAt(iso);
   expect(at).toMatch(/\d{1,2}:\d{2}|\d{2}\.\d{2}/);

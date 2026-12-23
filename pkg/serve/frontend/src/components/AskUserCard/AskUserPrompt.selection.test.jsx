@@ -18,6 +18,7 @@ mock.module("preact/hooks", () => ({
     return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
   },
   useEffect() {},
+  useLayoutEffect() {},
   useRef(initial) { return { current: initial }; },
   useCallback(fn) { return fn; },
 }));

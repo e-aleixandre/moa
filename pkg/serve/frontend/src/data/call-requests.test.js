@@ -99,12 +99,14 @@ test("Call on a held request accepts it, hangs up the current call, then calls w
   posts.length = 0;
   expect(await callHeldRequest(held)).toBe(true);
   await new Promise((r) => setTimeout(r, 5));
-  expect(posts.map((p) => `${p.method} ${p.url}`)).toEqual([
+  // Opening the session may also fetch the roster; only the call traffic matters.
+  const voice = posts.filter((p) => p.url.startsWith("/api/voice/"));
+  expect(voice.map((p) => `${p.method} ${p.url}`)).toEqual([
     "POST /api/voice/requests/r3/accept",
     "POST /api/voice/calls/c1/hangup",
     "POST /api/voice/calls",
   ]);
-  expect(posts[2].body).toEqual({ session_id: "s1", call_request_id: "r3" });
+  expect(voice[2].body).toEqual({ session_id: "s1", call_request_id: "r3" });
 });
 
 test("a held request that is gone (409) starts nothing and leaves the call alone", async () => {

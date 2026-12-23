@@ -39,6 +39,7 @@ mock.module("preact/hooks", () => ({
     cell.deps = deps;
     effects.push(fn);
   },
+  useLayoutEffect() {},
   useRef(initial) {
     const cell = hooks[cursor] || (hooks[cursor] = { value: { current: initial } });
     cursor++;

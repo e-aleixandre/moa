@@ -16,6 +16,7 @@ mock.module("preact/hooks", () => ({
   ...realHooks,
   useState(initial) { return [typeof initial === "function" ? initial() : initial, () => {}]; },
   useEffect() {},
+  useLayoutEffect() {},
   useRef(initial) {
     const ref = { current: initial };
     refs.push(ref);

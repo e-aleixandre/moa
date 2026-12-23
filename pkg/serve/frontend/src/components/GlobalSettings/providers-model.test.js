@@ -91,12 +91,15 @@ test("with plan accounts listed, the row adds an account instead of one sign-in"
 });
 
 test("an account reads available, exhausted until a time, or needing a reconnect", () => {
-  const now = new Date("2026-11-17T09:00:00Z");
+  // Built in local time: "same day" is the reader's calendar, not UTC's.
+  const at = (day, hour) => new Date(2026, 10, day, hour);
+  const now = at(17, 9);
+  const until = (day) => ({ ...ACCOUNTS[1], limited_until: at(day, 14).toISOString() });
   expect(accountReading(ACCOUNTS[0], now).text).toBe("Available");
-  const limited = accountReading(ACCOUNTS[1], now);
+  const limited = accountReading(until(17), now);
   expect(limited.text).toMatch(/^Exhausted until \d/);
   expect(limited.tone).toBe("warn");
-  const later = accountReading({ ...ACCOUNTS[1], limited_until: "2026-11-20T14:00:00Z" }, now);
+  const later = accountReading(until(20), now);
   expect(later.text).toMatch(/^Exhausted until [A-Za-z]+ /);
   expect(accountReading({ state: "reconnect" }, now)).toEqual({ text: "Sign-in expired. Reconnect.", tone: "bad" });
 });

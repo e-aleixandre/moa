@@ -229,7 +229,9 @@ for (const fail of [false, true]) {
     disabled(true);
     settles[2].resolve({ calls: settles[2].payload.calls }); await tick(); disabled(false);
     expect(values()).toEqual({ from: '10:00', until: '21:00' });
-    expect(f.confirmed()).toMatchObject({ ring_seconds: 45, hours: { from: '10:00', until: '21:00', tz: 'UTC' } });
+    // A save stamps the device's zone over the stored one.
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(f.confirmed()).toMatchObject({ ring_seconds: 45, hours: { from: '10:00', until: '21:00', tz } });
     console.log('H4 NATIVE', JSON.stringify({ fail, patches, confirmed: f.confirmed(), fields: values() }));
   });
 }
