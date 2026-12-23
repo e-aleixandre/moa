@@ -373,8 +373,12 @@ func (m *Manager) ownerPendingLine(id string) string {
 		// working, and the answer is what it waits for.
 		lines = append(lines, fmt.Sprintf("open question (ask_id %s): %s", ask.ID, strings.Join(questions, " | ")))
 	}
-	if pending.Permission != nil {
-		lines = append(lines, fmt.Sprintf("waiting for the user to approve %s", pending.Permission.ToolName))
+	if len(pending.Permissions) > 0 {
+		tools := make([]string, len(pending.Permissions))
+		for i, p := range pending.Permissions {
+			tools[i] = p.ToolName
+		}
+		lines = append(lines, "waiting for the user to approve "+strings.Join(tools, ", "))
 	}
 	return strings.Join(lines, "; ")
 }

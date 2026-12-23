@@ -4,6 +4,7 @@ import { triggerAttention } from '../notifications.js';
 import { acknowledgeVisibleAttentionThrough } from '../api.js';
 import { store, setState, updateSession, visibleSessionIds } from '../store.js';
 import { finishHistoryHydration } from '../history-hydration.js';
+import { withPermission, withoutPermission } from '../permission-queue.js';
 import { normalizeSecretRequest, secretIdsOf, withSecret, withoutSecret } from '../secret-action.js';
 
 export function parseAttentionNamespace(namespace) {
@@ -93,15 +94,16 @@ export function handleWsAskUser(id, data, seq = 0) {
 export function handleWsPermissionRequest(id, data, seq = 0) {
   updateSession(id, {
     state: 'permission',
-    pendingPerm: {
+    ...withPermission(store.get().sessions[id], {
       id: data.id,
       tool_name: data.tool_name,
       args: data.args,
       allow_pattern: data.allow_pattern || '',
-    },
+    }),
   });
   markUnseen(id, seq, true);
   acknowledgeVisibleLiveAttention(id, seq);
+  import('../for-you.js').then((m) => m.loadForYou()).catch(() => {});
   flashSession(id, 'attention');
   const state = store.get();
   if (!visibleSessionIds(state).includes(id)) {
@@ -124,12 +126,8 @@ export function acknowledgeVisibleLiveAttention(id, seq) {
 }
 
 export function handleWsPermissionResolved(id, data) {
-  const perm = store.get().sessions[id]?.pendingPerm;
-  if (!perm) return;
-  if (data?.id && data.id !== perm.id) return;
-  updateSession(id, {
-    pendingPerm: null,
-  });
+  updateSession(id, withoutPermission(store.get().sessions[id], data.id));
+  import('../for-you.js').then((m) => m.forgetForYouItem(data.id)).catch(() => {});
 }
 
 // A secret request is a blocking prompt like a permission, but several can be

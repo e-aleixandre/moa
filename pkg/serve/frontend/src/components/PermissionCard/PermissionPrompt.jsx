@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useRef } from "preact/hooks";
 import { PermissionCard } from "./PermissionCard.jsx";
 import { resolvePermission, addPermissionRule } from "../../data/session-actions.js";
 import { formatArgs, shortPath } from "../../data/util/format.js";
@@ -55,10 +55,18 @@ function permissionScope(perm) {
 //     resolvePermission's `feedback` option (not sent with add-rule, matching
 //     the old bar).
 // permBusy disables every action while a request is in flight; permError
-// shows inline on failure. State resets whenever the pending permission's id
-// changes (new prompt) or it disappears (resolved elsewhere/reconnect).
+// shows inline on failure. Each permission is its own card: nothing typed or
+// pressed for one reaches the next, which takes its place as soon as it goes.
 export function PermissionPrompt({ session }) {
   const perm = session.pendingPerm;
+  return perm ? <Prompt key={perm.id} session={session} perm={perm} /> : null;
+}
+
+// The next card can land under a finger that is tapping twice: a card answers
+// nothing until it could have been seen.
+const SEEN_AFTER_MS = 400;
+
+function Prompt({ session, perm }) {
   const permissionMode = session.permissionMode || "yolo";
 
   const [busy, setBusy] = useState(false);
@@ -69,23 +77,12 @@ export function PermissionPrompt({ session }) {
   const [rule, setRule] = useState("");
   // Synchronous in-flight guard: `busy` is reactive state, so two clicks before
   // the next render could both fire a resolve. This ref latches immediately and
-  // is only released on error / new perm.id, guaranteeing a single resolution.
+  // is only released on error, guaranteeing a single resolution.
   const resolvingRef = useRef(false);
-
-  useEffect(() => {
-    setBusy(false);
-    setError("");
-    setFeedbackOpen(false);
-    setFeedback("");
-    setRuleOpen(false);
-    setRule("");
-    resolvingRef.current = false;
-  }, [perm?.id]);
-
-  if (!perm) return null;
+  const [shownAt] = useState(() => performance.now());
 
   const resolve = async (approved, alwaysAllow = false) => {
-    if (resolvingRef.current) return;
+    if (resolvingRef.current || performance.now() - shownAt < SEEN_AFTER_MS) return;
     resolvingRef.current = true;
     setBusy(true);
     setError("");
@@ -94,10 +91,6 @@ export function PermissionPrompt({ session }) {
         feedback: feedback.trim(),
         allow: alwaysAllow ? (perm.allow_pattern || "") : "",
       });
-      setFeedbackOpen(false);
-      setFeedback("");
-      setRuleOpen(false);
-      setRule("");
     } catch (e) {
       console.error("Permission resolve failed:", e);
       setError(e.message || "Permission resolve failed");

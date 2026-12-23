@@ -78,6 +78,23 @@ func (sm *StateMachine) TransitionWithError(to SessionState, errMsg string) erro
 func (sm *StateMachine) TransitionWithErrorDetail(to SessionState, errMsg string, detail *core.ProviderErrorDetail) error {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
+	return sm.transitionLocked(to, errMsg, detail)
+}
+
+// LeavePermission returns a session from StatePermission to StateRunning, unless
+// blocked reports that something still waits for the user. Both are decided under
+// the state lock: a run that settles meanwhile is never set running again, and a
+// request registered meanwhile either is seen here or moves the state back
+// itself. blocked must not call the state machine.
+func (sm *StateMachine) LeavePermission(blocked func() bool) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	if sm.current == StatePermission && !blocked() {
+		_ = sm.transitionLocked(StateRunning, "", nil)
+	}
+}
+
+func (sm *StateMachine) transitionLocked(to SessionState, errMsg string, detail *core.ProviderErrorDetail) error {
 	if allowed := validTransitions[sm.current]; !allowed[to] {
 		return fmt.Errorf("%w: %s → %s", ErrInvalidTransition, sm.current, to)
 	}

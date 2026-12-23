@@ -1190,7 +1190,10 @@ func buildInitData(sess *ManagedSession, streaming bus.StreamingAggregate, liveT
 		}
 	}
 
-	data.PendingPermission, data.PendingAsk = pendingAttentionData(pending)
+	data.PendingPermissions, data.PendingAsk = pendingAttentionData(pending)
+	if len(data.PendingPermissions) > 0 {
+		data.PendingPermission = &data.PendingPermissions[0]
+	}
 	if broker := sess.runtime.Context().SecretBroker; broker != nil {
 		data.PendingSecretRequests = broker.Pending()
 	}
@@ -1206,15 +1209,12 @@ func buildInitData(sess *ManagedSession, streaming bus.StreamingAggregate, liveT
 	return data
 }
 
-func pendingAttentionData(pending bus.PendingApprovalInfo) (*PermissionData, *AskData) {
-	var permissionData *PermissionData
-	if pending.Permission != nil {
-		permissionData = &PermissionData{
-			ID:           pending.Permission.ID,
-			ToolName:     pending.Permission.ToolName,
-			Args:         pending.Permission.Args,
-			AllowPattern: pending.Permission.AllowPattern,
-		}
+func pendingAttentionData(pending bus.PendingApprovalInfo) ([]PermissionData, *AskData) {
+	var permissions []PermissionData
+	for _, p := range pending.Permissions {
+		permissions = append(permissions, PermissionData{
+			ID: p.ID, ToolName: p.ToolName, Args: p.Args, AllowPattern: p.AllowPattern,
+		})
 	}
 	var askData *AskData
 	if pending.Ask != nil {
@@ -1225,7 +1225,7 @@ func pendingAttentionData(pending bus.PendingApprovalInfo) (*PermissionData, *As
 			Async:       pending.Ask.Async,
 		}
 	}
-	return permissionData, askData
+	return permissions, askData
 }
 
 func launchedSubagentJobIDs(msgs []core.AgentMessage) map[string]bool {

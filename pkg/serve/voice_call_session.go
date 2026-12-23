@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -213,7 +214,9 @@ func (c *voiceCall) requestTap(toolID, itemID string) voice.ToolResult {
 	}
 	switch {
 	case !ok || itemID == "":
-	case info.Permission != nil && info.Permission.ID == itemID && !voiceSecretTool(info.Permission.ToolName):
+	case slices.ContainsFunc(info.Permissions, func(p bus.PendingPermissionInfo) bool {
+		return p.ID == itemID && !voiceSecretTool(p.ToolName)
+	}):
 		c.needsTap(itemID, "permission")
 		return voiceResult(toolID, map[string]any{"status": "highlighted"})
 	}
@@ -499,7 +502,7 @@ func (m *Manager) voicePendingSummary(sessionID string) string {
 		}
 	}
 	secret := sess.runtime.Context().SecretBroker != nil && len(sess.runtime.Context().SecretBroker.Pending()) > 0
-	if p := info.Permission; p != nil {
+	for _, p := range info.Permissions {
 		if voiceSecretTool(p.ToolName) {
 			secret = true
 		} else {

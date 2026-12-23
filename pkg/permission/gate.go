@@ -30,6 +30,9 @@ type Response struct {
 // Request is sent to the UI when user approval is needed.
 // The receiver must send exactly one value on Response.
 type Request struct {
+	// Ctx is the call that waits: once it is done nobody reads Response, so the
+	// receiver must stop offering the request. Nil means it never ends.
+	Ctx      context.Context
 	ToolName string
 	Args     map[string]any
 	Response chan<- Response
@@ -289,7 +292,7 @@ func (g *Gate) askUser(ctx context.Context, name string, args map[string]any) *c
 	respCh := make(chan Response, 1)
 
 	select {
-	case g.reqCh <- Request{ToolName: name, Args: core.CloneArgs(args), Response: respCh}:
+	case g.reqCh <- Request{Ctx: ctx, ToolName: name, Args: core.CloneArgs(args), Response: respCh}:
 	case <-ctx.Done():
 		return cancelledDecision(ctx)
 	}

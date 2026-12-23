@@ -245,9 +245,9 @@ func (s *Service) Attach(b bus.EventBus, sessionID, alias, title string, initial
 		}
 	}
 	if info, err := bus.QueryTyped[bus.GetPendingApproval, bus.PendingApprovalInfo](b, bus.GetPendingApproval{}); err == nil {
-		if info.Permission != nil {
+		for _, p := range info.Permissions {
 			req.seedPerm = append(req.seedPerm, seedPending{
-				refID: info.Permission.ID, toolName: info.Permission.ToolName, args: info.Permission.Args,
+				refID: p.ID, toolName: p.ToolName, args: p.Args,
 			})
 		}
 		if info.Ask != nil {
