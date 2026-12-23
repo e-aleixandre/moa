@@ -17,13 +17,15 @@ import (
 
 type review72ChildProvider struct {
 	*criticalChildProvider
-	real     *anthropic.Anthropic
-	finished chan error
+	real       *anthropic.Anthropic
+	finished   chan error
+	returnPing <-chan struct{}
 }
 
 func (p *review72ChildProvider) Prewarm(ctx context.Context, req core.Request) (core.Usage, error) {
 	u, err := p.real.Prewarm(ctx, req)
 	p.finished <- err
+	<-p.returnPing
 	return u, err
 }
 
@@ -65,7 +67,15 @@ func TestReview72REDChildCancellationBeforeActualHTTPDispatch(t *testing.T) {
 		<-authRelease
 		return "sk-ant-oat-review-not-a-real-token", nil
 	})
-	provider := &review72ChildProvider{criticalChildProvider: &criticalChildProvider{}, real: real, finished: make(chan error, 1)}
+	returnPing := make(chan struct{})
+	releasePrewarm := sync.OnceFunc(func() { close(returnPing) })
+	defer releasePrewarm()
+	provider := &review72ChildProvider{
+		criticalChildProvider: &criticalChildProvider{},
+		real:                  real,
+		finished:              make(chan error, 1),
+		returnPing:            returnPing,
+	}
 	toolStarted, toolCanceled, toolRelease := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	tool := core.Tool{Name: "slow_cleanup", Parameters: []byte(`{"type":"object"}`), Effect: core.EffectShell,
 		Execute: func(ctx context.Context, _ map[string]any, _ func(core.Result)) (core.Result, error) {
@@ -111,10 +121,13 @@ func TestReview72REDChildCancellationBeforeActualHTTPDispatch(t *testing.T) {
 	criticalReceive(t, toolCanceled, "tool acknowledged subagent_cancel")
 	defer func() {
 		releaseAuth()
+		releasePrewarm()
 		close(toolRelease)
 		criticalReceive(t, j.done, "child exit")
 		criticalReceive(t, cancelDone, "cancel tool exit")
 	}()
+	// Release auth as soon as the tool observes cancellation: the ping may
+	// not have observed it yet, and we still want to exercise that send race.
 	ctxErrAtCancel := pingCtx.Err()
 	releaseAuth()
 	err = criticalReceive(t, provider.finished, "production Anthropic Prewarm finished")
@@ -122,8 +135,11 @@ func TestReview72REDChildCancellationBeforeActualHTTPDispatch(t *testing.T) {
 	case at := <-arrived:
 		t.Fatalf("NEW Anthropic HTTP POST after subagent_cancel canceled the tool context, while cleanup still blocked; ping ctx at cancellation=%v, Prewarm error=%v, HTTP at=%s", ctxErrAtCancel, err, at)
 	default:
-		if ctxErrAtCancel != context.Canceled {
-			t.Fatalf("active ping context not canceled: %v", ctxErrAtCancel)
-		}
+	}
+	// Anthropic Prewarm has returned, but keep the wrapper parked so
+	// keep-alive cannot cancel its own ping before we observe run cancellation.
+	criticalReceive(t, pingCtx.Done(), "active ping context cancellation")
+	if err := pingCtx.Err(); err != context.Canceled {
+		t.Fatalf("active ping context not canceled: %v", err)
 	}
 }
