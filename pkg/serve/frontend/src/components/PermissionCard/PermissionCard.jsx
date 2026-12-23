@@ -47,7 +47,7 @@ function buildCommandFragments(command, dangerTokens = []) {
   return fragments;
 }
 
-function permissionText(text, json = false) {
+export function permissionText(text, json = false) {
   if (typeof text !== "string") return text;
   return permissionParts(text, json).map((part) => typeof part === "string" ? part : (
     <span class="zl-ask-control" role="img" aria-label={`Unicode ${part.code}`} title={part.code}>
@@ -129,9 +129,9 @@ export function PermissionCard({
     onAllow?.();
   };
 
-  const aux = (flow = false) => (
+  const aux = (head = false) => (
     (onRuleToggle || onFeedbackToggle) && (
-          <div class={`zl-ask-aux${flow ? " is-flow" : ""}`}>
+          <div class={`zl-ask-aux${head ? " is-head" : ""}`}>
             {onRuleToggle && (
               <button
                 type="button"
@@ -173,6 +173,7 @@ export function PermissionCard({
         </span>
         <span class="zl-ask-t">{permissionText(heading)}</span>
         {timer && <span class="zl-ask-timer zl-data">{timer}</span>}
+        {aux(true)}
       </div>
       <div class="zl-ask-cmd">
         {cwd && <div class="zl-ask-cwd zl-data">{permissionText(cwd)}</div>}
@@ -184,7 +185,6 @@ export function PermissionCard({
           </div>
         )}
       </div>
-      {aux(true)}
       {scope.length > 0 && (
         <div class="zl-ask-scope">
           {scope.map((chip, i) => (
@@ -220,7 +220,7 @@ export function PermissionCard({
             disabled={disabled}
             onClick={onAlways}
           >
-            <span class="zl-ask-always-for">Always for</span> <b>{permissionText(alwaysLabel)}</b>
+            <span class="zl-ask-always-for">Always <span>for</span></span> <b>{permissionText(alwaysLabel)}</b>
           </button>
         )}
         <button type="button" class="zl-ask-btn" disabled={disabled} onClick={onDeny}>

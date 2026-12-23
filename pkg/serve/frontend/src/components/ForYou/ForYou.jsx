@@ -16,6 +16,8 @@ import { addToast } from "../../data/notifications.js";
 import { openTaskSession } from "../Tasks/parts.jsx";
 import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
+import { permissionText } from "../PermissionCard/PermissionCard.jsx";
+import { permissionCommand } from "../PermissionCard/PermissionPrompt.jsx";
 import { AskUserPrompt } from "../AskUserCard/AskUserPrompt.jsx";
 import "./ForYou.css";
 import { isTypingTarget, nextCursor, keysBlocked } from "./triage.js";
@@ -30,6 +32,7 @@ import { CasePane, CaseStack, useCases } from "./ForYouCases.jsx";
 import { CaseReview } from "../DecisionCase/CaseReview.jsx";
 import { BackIcon } from "../Tasks/parts.jsx";
 import { usePageEscape } from "../../hooks/usePageEscape.js";
+import { useMoreBelow } from "../../hooks/useMoreBelow.js";
 import { useKeyboardBox } from "../../hooks/useKeyboardBox.js";
 
 function age(since) {
@@ -117,6 +120,15 @@ function openConversation(sessionId, onLeave) {
   openTaskSession(sessionId);
 }
 
+// PhoneCommand — what Allow approves, the same text as in the conversation's
+// card: for a tool other than the shell, all it was given and not just a path.
+function PhoneCommand({ item }) {
+  const ref = useRef(null);
+  useMoreBelow(ref);
+  const { command, commandIsJSON } = permissionCommand(item, true);
+  return <pre class="fy-cmd is-phone zl-data" ref={ref}>{permissionText(command || item.tool, commandIsJSON)}</pre>;
+}
+
 function Answer({ row, phone, onDone, onLeave }) {
   const { item } = row;
   const [busy, setBusy] = useState(false);
@@ -144,7 +156,7 @@ function Answer({ row, phone, onDone, onLeave }) {
     };
     return (
       <div class="fy-perm">
-        <pre class="fy-cmd zl-data">{permissionLine(item)}</pre>
+        {phone ? <PhoneCommand item={item} /> : <pre class="fy-cmd zl-data">{permissionLine(item)}</pre>}
         <div class="fy-actions">
           <button type="button" class="fy-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
           <button type="button" class="fy-btn is-primary" disabled={busy} onClick={() => decide(true)}>Allow once</button>

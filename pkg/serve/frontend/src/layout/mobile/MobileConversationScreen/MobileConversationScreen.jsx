@@ -51,6 +51,7 @@ import { MobileBashJobView } from "./MobileBashJobView.jsx";
 import { MobileInboxView } from "./MobileInboxView.jsx"; // wake-on-event
 import { SessionLiveBar } from "../../LiveBar/SessionLiveBar.jsx";
 import { onViewportSettled } from "../../../hooks/settled-viewport.js";
+import { usePermissionFit } from "../../../hooks/usePermissionFit.js";
 import { useEdgeSwipeDrawer } from "../../../hooks/useEdgeSwipeDrawer.js";
 import { selectMobileChrome } from "./chrome.js";
 import "./MobileConversationScreen.css";
@@ -149,6 +150,17 @@ export function MobileConversationScreen({ version = null, forceMobile = false }
   );
 }
 
+function BlockingStrip({ session }) {
+  const ref = useRef(null);
+  usePermissionFit(ref, session.pendingPerm?.id);
+  return (
+    <div class="mconv-blocking" ref={ref}>
+      {session.untrustedMcp && <McpBanner sessionId={session.id} />}
+      {session.pendingPerm && <PermissionPrompt session={session} phone />}
+    </div>
+  );
+}
+
 function MobileConversationBody({ forceMobile = false }) {
   const session = useStore((s) => mobileFocusedSession(s, forceMobile).session);
   const activeId = useStore((s) => mobileFocusedSession(s, forceMobile).id);
@@ -233,12 +245,7 @@ function MobileConversationBody({ forceMobile = false }) {
           onOpenSubagent={(id) => openPersistedSubagent(session.id, id)}
           tail={pendingPromptsTail(session)}
         />
-        {blocking && (
-          <div class="mconv-blocking">
-            {session.untrustedMcp && <McpBanner key={session.id} sessionId={session.id} />}
-            {session.pendingPerm && <PermissionPrompt key={session.id} session={session} />}
-          </div>
-        )}
+        {blocking && <BlockingStrip key={`blocking-${session.id}`} session={session} />}
         {/* One bar of live work between the transcript and the composer: the
             foreground run owns the sentence, the background takes it only
             when the foreground is silent, and the tally is the door to the

@@ -78,7 +78,7 @@ test("a bash permission prints the command, not a JSON wrapper", () => {
   expect(prompt).toContain("function permissionCommand");
   expect(prompt).toMatch(/typeof args\.command === "string"/);
   expect(prompt).not.toMatch(/Object\.keys\(args\)\.length === 1/);
-  expect(prompt).toContain("{...permissionCommand(perm)}");
+  expect(prompt).toContain("{...permissionCommand(perm, phone)}");
   expect(prompt).toContain("scope={permissionScope(perm)}");
 });
 
@@ -95,11 +95,10 @@ test("the Always button never grows with a long rule pattern", () => {
   expect(css).toMatch(/\.zl-ask \{[^}]*overflow-y:\s*auto/);
 });
 
-test("the decision is pinned under a scrolling card and the short-screen layout keeps one row", () => {
+test("the decision is pinned under a scrolling card", () => {
   expect(css).toMatch(/\.zl-ask-acts \{[^}]*position:\s*sticky/);
-  expect(css).toMatch(/@media \(max-height:\s*520px\)/);
-  // Geometry (Allow/Always/Deny hit-tested at 390x400 and 390x844) is checked
-  // in Chromium during QA: bun has no layout engine.
+  // What a phone gives up to keep the command above the buttons is geometry:
+  // scripts/permission-layout.test.mjs checks it in Chromium.
 });
 
 test("danger matches use the original command and their contents still get isolated badges", () => {

@@ -105,6 +105,7 @@ jobs:
   # The Markdown sanitizer is security-relevant and only testable in a real
   # browser (bun tests stub DOMPurify). The runner's preinstalled Chrome avoids
   # a browser download; playwright-core stays out of package.json on purpose.
+  # The phone's permission card is geometry, which bun cannot see either.
   markdown-security:
     name: Markdown security (Chromium)
     runs-on: ubuntu-latest
@@ -123,7 +124,7 @@ jobs:
         run: |
           npm ci
           npm i --no-save playwright-core@1.63.0
-          MOA_CHROMIUM_PATH="$(command -v google-chrome)" node --test scripts/markdown-security.test.mjs
+          MOA_CHROMIUM_PATH="$(command -v google-chrome)" node --test scripts/markdown-security.test.mjs scripts/permission-layout.test.mjs
 
   relay:
     name: Push relay

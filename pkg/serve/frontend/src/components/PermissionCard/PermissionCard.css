@@ -163,15 +163,14 @@
   position: static;
   padding-bottom: 0;
 }
-/* Short phone screens: the secondary toggles leave the pinned row and sit
-   after the command, inside the scrolling area. */
-.zl-ask-aux.is-flow { display: none; margin: 8px 0 0; }
 .zl-ask-aux {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin-right: auto;
 }
+/* The copy a phone short of room shows beside the title instead. */
+.zl-ask-aux.is-head { display: none; }
 .zl-ask-btn {
   display: inline-flex;
   align-items: center;
@@ -363,23 +362,6 @@
 .mconv-blocking .zl-ask {
   max-width: none;
 }
-/* The strip gives way before the stream does: with a short screen the card
-   shrinks to what is left between the header and the composer. */
-@media (max-height: 520px) {
-  .mconv-blocking .zl-ask { padding: 8px 12px 0; }
-  .mconv-blocking .zl-ask-cmd { margin-top: 6px; }
-  /* One scroll surface: the card scrolls, with the buttons pinned below. */
-  .mconv-blocking .zl-ask-cmd { flex: none; overflow: visible; min-height: 0; }
-  .mconv-blocking .zl-ask-head { min-height: 22px; }
-  .mconv-blocking .zl-ask-glyph { width: 22px; height: 22px; }
-  .mconv-blocking .zl-ask-acts { padding-top: 8px; padding-bottom: 10px; flex-wrap: nowrap; }
-  /* Allow / Always / Deny share one row; the secondary toggles move into the
-     scrolling area (the `is-flow` copy). */
-  .mconv-blocking .zl-ask-acts .zl-ask-aux { display: none; }
-  .mconv-blocking .zl-ask-aux.is-flow { display: flex; }
-  .mconv-blocking .zl-ask-btn { min-width: 0; padding: 0 10px; }
-  .mconv-blocking .zl-ask-btn.is-always { flex: 1 1 0; }
-}
 .mconv-blocking .zl-ask-btn {
   height: 44px;
   min-height: 44px;
@@ -396,3 +378,58 @@
 .mconv-blocking .zl-ask .perm-inline-save {
   min-height: 44px;
 }
+
+/* The command goes on below: it fades out at the edge instead of ending in a
+   line that could pass for the last. The strip takes no room of its own. */
+.mconv-blocking .zl-ask-cmd[data-more]::after,
+.fy-cmd.is-phone[data-more]::after {
+  content: "";
+  position: sticky;
+  bottom: -10px;
+  order: 2;
+  display: block;
+  flex: none;
+  height: 28px;
+  margin: -28px -12px 0;
+  background: linear-gradient(to top, var(--well, var(--zl-canvas)) 4px, transparent);
+  pointer-events: none;
+}
+
+/* Short of room (hooks/usePermissionFit.js), so that the command is always
+   above the buttons and never under them. 1: the toggles go up beside the
+   title, and the decision takes two rows. */
+.mconv[data-fit~="1"] .mconv-blocking .zl-ask { max-height: none; }
+.mconv[data-fit~="1"] .mconv-blocking .zl-ask-t { flex: 1; min-width: 0; }
+@media (max-width: 359px) {
+  .mconv[data-fit~="1"] .mconv-blocking .zl-ask-glyph { display: none; }
+  .mconv[data-fit~="1"] .mconv-blocking .zl-ask-aux.is-head { gap: 0; }
+  .mconv[data-fit~="1"] .mconv-blocking .zl-ask-aux.is-head .zl-ask-btn { padding: 0 8px; }
+}
+.mconv[data-fit~="1"] .mconv-blocking .zl-ask-acts .zl-ask-aux { display: none; }
+.mconv[data-fit~="1"] .mconv-blocking .zl-ask-aux.is-head {
+  display: flex;
+  flex: none;
+  margin: -8px -8px -8px 0;
+}
+.mconv-blocking .zl-ask-aux.is-head .zl-ask-btn[aria-pressed="true"] { background: none; box-shadow: none; }
+.mconv[data-fit~="1"] .mconv-blocking .zl-ask-acts .zl-ask-btn { justify-content: center; }
+.mconv[data-fit~="1"] .mconv-blocking .zl-ask-btn.is-always { order: 1; flex-basis: 100%; }
+/* 2: one row, and tighter. The whole rule is still in the command block. */
+.mconv[data-fit~="2"] .mconv-blocking .zl-ask { padding: 8px 12px 0; }
+.mconv[data-fit~="2"] .mconv-blocking .zl-ask-cmd { margin-top: 6px; }
+.mconv[data-fit~="2"] .mconv-blocking .zl-ask-acts { padding: 8px 0 10px; flex-wrap: nowrap; }
+.mconv[data-fit~="2"] .mconv-blocking .zl-ask-acts .zl-ask-btn { min-width: 0; padding: 0 10px; }
+.mconv[data-fit~="2"] .mconv-blocking .zl-ask-btn.is-always { order: 0; flex-basis: auto; }
+.mconv[data-fit~="2"] .mconv-blocking .zl-ask-btn.is-always :is(b, .zl-ask-always-for > span) {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+/* 4: only the command and its decision; where it runs goes after it. */
+.mconv[data-fit~="4"] .mconv-blocking .zl-ask-head { display: none; }
+.mconv[data-fit~="4"] .mconv-blocking .zl-ask-cmd { display: flex; flex-direction: column; margin-top: 0; padding-block: 6px; }
+.mconv[data-fit~="4"] .mconv-blocking .zl-ask-cmd > * { flex: none; }
+.mconv[data-fit~="4"] .mconv-blocking .zl-ask-cwd { order: 1; margin: 4px 0 0; }
+.mconv-blocking .perm-inline-editor:last-child { margin-bottom: 12px; }

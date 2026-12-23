@@ -69,6 +69,8 @@
   background: var(--zl-sheet); box-shadow: var(--zl-rim);
   color: var(--zl-t1); font-family: var(--mono); font-size: 13px; white-space: pre-wrap; word-break: break-word;
 }
+/* On a phone: a file written whole must not push the decision screens away. */
+.fy-cmd.is-phone { --well: var(--zl-sheet); max-height: 45vh; max-height: 45dvh; overflow-y: auto; overscroll-behavior: contain; }
 .fy-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .fy-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;

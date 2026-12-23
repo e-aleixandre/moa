@@ -10,11 +10,13 @@ import { Field } from "../../primitives/index.js";
 // timeout, async). Unwrap the command so the user reads the exact string
 // that will run; timeout/async become scope chips so they stay visible.
 // Any other shape still goes through formatArgs, unabridged.
-function permissionCommand(perm) {
-  const args = perm?.args;
+// On a phone the file goes first: the rest may not fit.
+export function permissionCommand(perm, phone = false) {
+  let args = perm?.args;
   if (args && typeof args === "object" && !Array.isArray(args) && typeof args.command === "string") {
     return { command: args.command };
   }
+  if (phone && typeof args?.path === "string") args = { path: args.path, ...args };
   return { command: formatArgs(args), commandIsJSON: typeof args === "object" };
 }
 
@@ -57,7 +59,7 @@ function permissionScope(perm) {
 // permBusy disables every action while a request is in flight; permError
 // shows inline on failure. State resets whenever the pending permission's id
 // changes (new prompt) or it disappears (resolved elsewhere/reconnect).
-export function PermissionPrompt({ session }) {
+export function PermissionPrompt({ session, phone = false }) {
   const perm = session.pendingPerm;
   const permissionMode = session.permissionMode || "yolo";
 
@@ -139,7 +141,7 @@ export function PermissionPrompt({ session }) {
   return (
     <PermissionCard
       title={title}
-      {...permissionCommand(perm)}
+      {...permissionCommand(perm, phone)}
       cwd={permissionCwd(perm, session)}
       scope={permissionScope(perm)}
       alwaysLabel={permissionMode === "ask" ? perm.allow_pattern || undefined : undefined}
