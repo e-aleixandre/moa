@@ -110,13 +110,14 @@ External events (a Sentry alert, a mail reply, a CI failure) reach moa through
 an inbound webhook, not the Automation API. Each source has its own secret in
 the URL; there is no bearer token and no CSRF header.
 
-**From the web UI**, open **Events → Hooks** (or **Settings → Conversations →
-Hooks**). Add a hook by giving it a name and choosing where its events go, then
-**Copy URL** and paste it in the service that sends them. On a hook's page you
-can change its destination and behavior without touching the URL, delete it, or
-**Replace URL…**, which generates a new secret and rejects the old URL from
-that moment. A hook whose destination is gone is marked in red with **Fix**.
-Changes apply to the next event, with no restart.
+**From the web UI**, open **Settings → Conversations → Hooks**, or **Events →
+Hooks** (the Events button appears once an event has arrived). Add a hook by
+giving it a name and choosing where its events go, then **Copy URL** and paste it
+in the service that sends them. On a hook's page you can change its destination
+and behavior without touching the URL, delete it, or **Replace URL…**, which
+generates a new secret and rejects the old URL from that moment. A hook whose
+destination is gone is marked in red with **Fix**. Changes apply to the next
+event, with no restart.
 
 If services reach Serve at another address than your browser does (a Funnel,
 see "Exposing the path" below), set **Public address** once: it is the origin put in

@@ -5,6 +5,56 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.54.0] - 2026-12-23
+
+### Added
+
+- **[Decisions](docs/serve.md#questions-and-decisions).** When a question is more than a
+  formality, an agent can lay it out in For you: what is happening, what it
+  checked, what follows from each option, which one it recommends and what
+  happens if you don't answer, with images, pages or a comparison to look at.
+- **[Event hooks in the web UI](docs/automation.md#event-hooks).** Add, edit and
+  delete hooks, copy or replace their URL, and choose which owner, folder or
+  session gets their events, without editing `config.json`. When you place a
+  waiting event with an owner, you can send the next ones there too.
+
+### Changed
+
+- **Every [question in For you](docs/serve.md#questions-and-decisions)** is now
+  laid out like a decision, with or without that extra context. **Ask** about it
+  before answering, or go through them **One by one**.
+- **Answering from a conversation** opens the question over it and brings you
+  back to the same line, with your draft as it was. If more are waiting, the
+  live bar shows for a few seconds how many and the next one, with **Next**.
+- **Questions, requests and scheduled runs** of a conversation now wait in the
+  [live bar](docs/serve.md#questions-from-the-agent) instead of stacking over
+  the message box. A new question shows its text there for a few seconds, then
+  folds into a count until you open it.
+- **[Sidebar](docs/serve.md#session-list).** Closed and dormant owners and saved
+  sessions each open a screen of their own, with a filter. **By project** only
+  lists projects with something open.
+- **New [owner faces](docs/owners.md#the-interface).** A closed owner folds
+  asleep, and an error no longer looks like a question.
+- For you marks the questions whose agent is **Still working**, instead of
+  marking the ones that stopped to wait.
+
+### Fixed
+
+- On a phone, the button that sends your answer stays above the keyboard when
+  you write it in your own words.
+- On a computer, clicking a notification opens its session once, instead of
+  over and over until it fails.
+- A request you complete with a note stays open, note included, if it can't be
+  sent.
+- A session keeps its owner after its directory, such as a merged worktree, is
+  removed.
+- Renaming an owner no longer breaks the event hooks that name it, and saving
+  settings keeps the `config.json` fields this version doesn't know.
+- Stopping Moa or closing a session no longer waits for an MCP server that is
+  still starting, and a restart keeps the session's tools.
+- An answer given just before **Stop** no longer makes Moa retry it nonstop
+  while the session is busy.
+
 ## [0.53.0] - 2026-12-22
 
 ### Added

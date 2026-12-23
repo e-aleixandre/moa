@@ -257,6 +257,9 @@ nothing more.
 
 What is put away is one row each, the closed owners and the saved sessions. The
 row opens a screen of its own inside the column, with a filter and a way back.
+An owner that has been idle for over a week, with nothing waiting, unread or
+working, is **dormant**: it leaves the list for that same screen, and returns as
+soon as something needs a look.
 
 In **By project** the owner is the first row of its group, under the heading
 that has just named the project, with an `owner` tag. There is no Owners

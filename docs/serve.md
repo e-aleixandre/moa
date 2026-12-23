@@ -365,6 +365,9 @@ head holds search (`⌘K`), **+** for a new session, and the two orders:
 
 Closed owners and saved sessions are one row each: it opens a screen of its own
 in the same column, with a filter. **‹**, Escape or a drag to the right go back.
+[Dormant owners](./owners.md#the-interface) share the closed owners' screen. A
+saved session with an open question stays in the list until you answer. In **By
+project**, each group also has a row for its own saved sessions.
 
 Each row says why a session wants you in words, not only in colour. Use a row's
 menu to close or reopen it, copy its ID, or delete it. **[For you](#for-you)**
@@ -1133,11 +1136,12 @@ incarnation.
 
 ## Questions and decisions
 
-Every question opens the same way: what is asked, what the agent says about it
-and the options. Choose one, or write your own, then **Confirm**; nothing is
-chosen for you. On a computer the letters choose and `⌘↩` (`Alt+↩` off Mac)
-confirms. Several questions asked together are on one page and go in one send;
-the button says how many are left and takes you to the next.
+A question opened from For you or the live bar always looks the same: what is
+asked, what the agent says about it and the options. Choose one, or write your
+own, then **Confirm**; nothing is chosen for you. On a computer the letters
+choose and `⌘↩` (`Alt+↩` off Mac) confirms. Several questions asked together are
+on one page and go in one send; the button says how many are left and takes you
+to the next.
 
 From a conversation the question opens over it. Answer, dismiss or close it
 and you are back at the same line, with your draft as it was. After an answer
@@ -1256,6 +1260,10 @@ Choosing a destination starts a turn on it: placing an event by hand *is* the
 instruction to act on it, whatever the source's unattended `autorun` setting
 says. A route the server refuses leaves the event pending with an error instead
 of silently closing Events.
+
+[Hooks](./automation.md#event-hooks) are managed here too, with the **Hooks**
+button at the top of Events, or from **Settings → Conversations → Hooks** before
+the first event arrives.
 
 The Events view keeps history: pending, delivered, and dismissed. A dismissal
 survives a restart (`~/.config/moa/events.json`).
