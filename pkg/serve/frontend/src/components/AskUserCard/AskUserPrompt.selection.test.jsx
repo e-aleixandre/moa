@@ -114,6 +114,33 @@ test("an option still auto-advances and is restored after Back", () => {
   expect(card(tree).props.currentAnswer).toBe("Yes");
 });
 
+// The phone's keyboard slides the card up while a tap on the field is still in
+// progress, and Submit arrives under it: that click is not an answer.
+test("a tap that began on the field does not send the answer when it ends on Submit", async () => {
+  reset();
+  const ask = session([{ question: "Continue?", options: ["Yes", "No"] }]);
+  let tree = render(ask);
+  card(tree).props.onFreeChange("Tuesday");
+  tree = render(ask);
+  submitButton(tree).props.onClick({ detail: 1, pointerId: 4 });
+  await Promise.resolve();
+  expect(resolved).toHaveLength(0);
+
+  submitButton(tree).props.onPointerDown({ pointerId: 5 });
+  submitButton(tree).props.onClick({ detail: 1, pointerId: 5 });
+  await Promise.resolve();
+  expect(resolved).toEqual([["session-1", "ask-1", ["Tuesday"]]]);
+
+  // A screen reader or Enter on the button: no pointer at all.
+  reset();
+  tree = render(ask);
+  card(tree).props.onFreeChange("Tuesday");
+  tree = render(ask);
+  submitButton(tree).props.onClick({ detail: 0 });
+  await Promise.resolve();
+  expect(resolved).toHaveLength(1);
+});
+
 const submitButton = (tree) => descendants(tree).find((node) => node.props?.class === "ask-user-prompt-submit");
 
 test("multiple: ticking toggles without advancing, and Submit sends picks plus free text as one answer", async () => {

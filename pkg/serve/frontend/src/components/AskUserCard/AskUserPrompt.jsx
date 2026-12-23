@@ -50,6 +50,9 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
   // elsewhere can land on Skip and throw away a question the agent is blocked
   // on. See skipActivates for the rule and the precedent.
   const skipPointerDown = useRef(null);
+  // Submit slides to where the field was when the phone's keyboard opens, so a
+  // tap begun on the field must not end on it either.
+  const submitPointerDown = useRef(false);
 
   // Reset whenever the ask batch changes (new ask.id) — mirrors the old
   // card's `useEffect(..., [ask.id])`.
@@ -253,6 +256,13 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
     if (last) handleSubmit();
     else goTo(current + 1);
   };
+  const handleSubmitClick = (e) => {
+    const own = submitPointerDown.current;
+    submitPointerDown.current = false;
+    // `detail` is 0 for the keyboard and assistive technology: no pointer.
+    if (e?.detail && !own) return;
+    handleContinue();
+  };
   // With one question there is nowhere to jump: the blank one is on screen.
   const jumps = last && !canSubmit && questions.length > 1;
   const continueLabel = last && !jumps ? "Submit" : "Continue";
@@ -333,7 +343,14 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
               Skip
             </button>
           )}
-          <button type="button" class="ask-user-prompt-submit" disabled={blocked} onClick={handleContinue}>
+          <button
+            type="button"
+            class="ask-user-prompt-submit"
+            disabled={blocked}
+            onPointerDown={() => { submitPointerDown.current = true; }}
+            onPointerCancel={() => { submitPointerDown.current = false; }}
+            onClick={handleSubmitClick}
+          >
             {/* A phone's foot has no room for the long one (AskUserPrompt.css). */}
             {jumps && <span class="ask-user-prompt-jump">Submit — jump to unanswered</span>}
             <span class={jumps ? "ask-user-prompt-jump-short" : undefined}>{continueLabel}</span>

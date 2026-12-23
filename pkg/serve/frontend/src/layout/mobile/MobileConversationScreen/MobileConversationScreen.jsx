@@ -50,6 +50,7 @@ import { MobileSubagentView } from "./MobileSubagentView.jsx";
 import { MobileBashJobView } from "./MobileBashJobView.jsx";
 import { MobileInboxView } from "./MobileInboxView.jsx"; // wake-on-event
 import { SessionLiveBar } from "../../LiveBar/SessionLiveBar.jsx";
+import { useAnswerBox } from "../../../hooks/useAnswerBox.js";
 import { useEdgeSwipeDrawer } from "../../../hooks/useEdgeSwipeDrawer.js";
 import { selectMobileChrome } from "./chrome.js";
 import "./MobileConversationScreen.css";
@@ -124,6 +125,7 @@ export function MobileConversationScreen({ version = null, forceMobile = false }
     onOpen: () => openDrawer("list"),
     onClose: closeDrawer,
   });
+  useAnswerBox(drawerGesture.surfaceRef);
   // Keep the transcript or expanded owners mounted, but give the new place
   // the keyboard. Settings already focuses its own page title.
   const bodyRef = useRef(null);

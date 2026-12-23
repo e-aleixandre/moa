@@ -65,3 +65,18 @@
   flex-direction: column;
   gap: var(--space-2);
 }
+
+/* A blocking question answered in words (hooks/useAnswerBox.js): the screen
+   stands on the keyboard and the transcript takes all of it. The strip and the
+   composer are pushed below it, not hidden: they keep their size, their draft
+   and their place, and the whole screen is seen to move as one while the
+   keyboard slides over them (reset.css clips the page itself). */
+.mconv[data-answering] { top: var(--kb-top); height: var(--kb-height); overflow: visible; }
+.mconv[data-answering] .zl-transcript-frame,
+.mconv[data-answering] .mconv-blocking { flex: none; }
+.mconv[data-answering] .zl-transcript-frame { height: 100%; }
+/* It would lie over Submit; typing already brings the reader back. */
+.mconv[data-answering] .zl-transcript-new { display: none; }
+/* Clear of the transcript's bottom fade; from above, of the header and with
+   its field. */
+.mconv .zl-transcript .ask-user-prompt-foot { scroll-margin-block: calc(var(--shell-top) + 140px) 24px; }
