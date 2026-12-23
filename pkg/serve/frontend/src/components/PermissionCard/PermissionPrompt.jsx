@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useRef } from "preact/hooks";
 import { PermissionCard } from "./PermissionCard.jsx";
 import { resolvePermission, addPermissionRule } from "../../data/session-actions.js";
+import { useFreshPress } from "../../hooks/useFreshPress.js";
 import { formatArgs, shortPath } from "../../data/util/format.js";
 import { permissionParts } from "./permissionText.js";
 import { Field } from "../../primitives/index.js";
@@ -10,11 +11,13 @@ import { Field } from "../../primitives/index.js";
 // timeout, async). Unwrap the command so the user reads the exact string
 // that will run; timeout/async become scope chips so they stay visible.
 // Any other shape still goes through formatArgs, unabridged.
-function permissionCommand(perm) {
-  const args = perm?.args;
+// On a phone the file goes first: the rest may not fit.
+export function permissionCommand(perm, phone = false) {
+  let args = perm?.args;
   if (args && typeof args === "object" && !Array.isArray(args) && typeof args.command === "string") {
     return { command: args.command };
   }
+  if (phone && typeof args?.path === "string") args = { path: args.path, ...args };
   return { command: formatArgs(args), commandIsJSON: typeof args === "object" };
 }
 
@@ -43,6 +46,19 @@ function permissionScope(perm) {
   return chips;
 }
 
+// permissionKey — what is being asked. Not the id alone: a restarted server
+// counts from the start, and its perm_1 is another request.
+export function permissionKey(perm) {
+  return perm ? JSON.stringify([perm.id, perm.tool_name, perm.args, perm.allow_pattern]) : "";
+}
+
+// ruleCut — whether the Always button shows less than the rule it gives: cut,
+// left out, or with line breaks and spaces that a single line folds.
+function ruleCut(button, rule) {
+  const shown = button.querySelector("b");
+  return shown.scrollWidth > shown.clientWidth || /[^\S ]| {2}/.test(rule);
+}
+
 // PermissionPrompt — stateful container around the presentational PermissionCard
 // mock. Ports the semantics of the old SPA's permission-prompt-bar
 // (pkg/serve/frontend/src/components/InputBar.jsx: permissionActive /
@@ -55,9 +71,18 @@ function permissionScope(perm) {
 //     resolvePermission's `feedback` option (not sent with add-rule, matching
 //     the old bar).
 // permBusy disables every action while a request is in flight; permError
-// shows inline on failure. State resets whenever the pending permission's id
-// changes (new prompt) or it disappears (resolved elsewhere/reconnect).
-export function PermissionPrompt({ session }) {
+// shows inline on failure. Another request is another card (permissionKey):
+// nothing of this state, nor a press meant for it, reaches the next one.
+//
+// On a phone (`phone`), Always is given at once only when its button shows the
+// whole rule. Otherwise the first tap shows it (`showingRule`, kept by the host
+// because its layout depends on it) and the second one gives it.
+export function PermissionPrompt(props) {
+  const key = permissionKey(props.session.pendingPerm);
+  return key ? <Prompt key={key} {...props} /> : null;
+}
+
+function Prompt({ session, phone = false, showingRule = false, onShowRule, onReview, moved }) {
   const perm = session.pendingPerm;
   const permissionMode = session.permissionMode || "yolo";
 
@@ -69,20 +94,9 @@ export function PermissionPrompt({ session }) {
   const [rule, setRule] = useState("");
   // Synchronous in-flight guard: `busy` is reactive state, so two clicks before
   // the next render could both fire a resolve. This ref latches immediately and
-  // is only released on error / new perm.id, guaranteeing a single resolution.
+  // is only released on error, guaranteeing a single resolution.
   const resolvingRef = useRef(false);
-
-  useEffect(() => {
-    setBusy(false);
-    setError("");
-    setFeedbackOpen(false);
-    setFeedback("");
-    setRuleOpen(false);
-    setRule("");
-    resolvingRef.current = false;
-  }, [perm?.id]);
-
-  if (!perm) return null;
+  const { fresh, guard } = useFreshPress(showingRule, moved);
 
   const resolve = async (approved, alwaysAllow = false) => {
     if (resolvingRef.current) return;
@@ -104,6 +118,11 @@ export function PermissionPrompt({ session }) {
       resolvingRef.current = false;
       setBusy(false);
     }
+  };
+
+  const always = (event) => {
+    if (phone && !showingRule && ruleCut(event.currentTarget, perm.allow_pattern)) onShowRule(true);
+    else resolve(true, true);
   };
 
   const saveRule = async () => {
@@ -139,15 +158,20 @@ export function PermissionPrompt({ session }) {
   return (
     <PermissionCard
       title={title}
-      {...permissionCommand(perm)}
+      {...permissionCommand(perm, phone)}
       cwd={permissionCwd(perm, session)}
       scope={permissionScope(perm)}
       alwaysLabel={permissionMode === "ask" ? perm.allow_pattern || undefined : undefined}
       disabled={busy}
       error={error}
       onAllow={() => resolve(true)}
-      onAlways={() => resolve(true, true)}
+      onAlways={always}
       onDeny={() => resolve(false)}
+      showingRule={showingRule}
+      onRuleBack={() => onShowRule(false)}
+      onReview={onReview}
+      fresh={fresh}
+      guard={guard}
       onFeedbackToggle={() => setFeedbackOpen((v) => !v)}
       feedbackActive={feedbackOpen}
       onRuleToggle={permissionMode === "auto" ? () => setRuleOpen((v) => !v) : undefined}

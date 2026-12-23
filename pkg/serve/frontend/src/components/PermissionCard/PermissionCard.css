@@ -163,15 +163,14 @@
   position: static;
   padding-bottom: 0;
 }
-/* Short phone screens: the secondary toggles leave the pinned row and sit
-   after the command, inside the scrolling area. */
-.zl-ask-aux.is-flow { display: none; margin: 8px 0 0; }
 .zl-ask-aux {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin-right: auto;
 }
+/* The copy a phone short of room shows beside the title instead. */
+.zl-ask-aux.is-head { display: none; }
 .zl-ask-btn {
   display: inline-flex;
   align-items: center;
@@ -363,23 +362,6 @@
 .mconv-blocking .zl-ask {
   max-width: none;
 }
-/* The strip gives way before the stream does: with a short screen the card
-   shrinks to what is left between the header and the composer. */
-@media (max-height: 520px) {
-  .mconv-blocking .zl-ask { padding: 8px 12px 0; }
-  .mconv-blocking .zl-ask-cmd { margin-top: 6px; }
-  /* One scroll surface: the card scrolls, with the buttons pinned below. */
-  .mconv-blocking .zl-ask-cmd { flex: none; overflow: visible; min-height: 0; }
-  .mconv-blocking .zl-ask-head { min-height: 22px; }
-  .mconv-blocking .zl-ask-glyph { width: 22px; height: 22px; }
-  .mconv-blocking .zl-ask-acts { padding-top: 8px; padding-bottom: 10px; flex-wrap: nowrap; }
-  /* Allow / Always / Deny share one row; the secondary toggles move into the
-     scrolling area (the `is-flow` copy). */
-  .mconv-blocking .zl-ask-acts .zl-ask-aux { display: none; }
-  .mconv-blocking .zl-ask-aux.is-flow { display: flex; }
-  .mconv-blocking .zl-ask-btn { min-width: 0; padding: 0 10px; }
-  .mconv-blocking .zl-ask-btn.is-always { flex: 1 1 0; }
-}
 .mconv-blocking .zl-ask-btn {
   height: 44px;
   min-height: 44px;
@@ -396,3 +378,87 @@
 .mconv-blocking .zl-ask .perm-inline-save {
   min-height: 44px;
 }
+
+/* The command goes on below: it fades out at the edge instead of ending in a
+   line that could pass for the last. The strip takes no room of its own. */
+.mconv-blocking .zl-ask-cmd[data-more]::after,
+.fy-cmd.is-phone[data-more]::after {
+  content: "";
+  position: sticky;
+  bottom: -10px;
+  order: 2;
+  display: block;
+  flex: none;
+  height: 28px;
+  margin: -28px -12px 0;
+  background: linear-gradient(to top, var(--well, var(--zl-canvas)) 4px, transparent);
+  pointer-events: none;
+}
+
+/* The larger the text, the more rows of buttons: a label is never cut short or
+   run over the next. */
+.mconv-blocking .zl-ask-acts .zl-ask-btn { white-space: nowrap; }
+.mconv-blocking .zl-ask-acts .zl-ask-btn:not(.is-always) { min-width: max-content; }
+
+/* Short of room (hooks/usePermissionFit.js). Compact: the toggles go up beside
+   the title and the decision fits in a row. The whole rule is still in the
+   command block, and comes first with the first tap on Always. */
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask { max-height: none; padding: 8px 12px 0; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-head { flex-wrap: wrap; row-gap: 0; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-t { flex: 1 1 7em; min-width: 0; }
+@media (max-width: 359px) {
+  .mconv[data-fit="compact"] .mconv-blocking .zl-ask-glyph { display: none; }
+  .mconv[data-fit="compact"] .mconv-blocking .zl-ask-aux.is-head { gap: 0; }
+  .mconv[data-fit="compact"] .mconv-blocking .zl-ask-aux.is-head .zl-ask-btn { padding: 0 8px; }
+}
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-acts .zl-ask-aux { display: none; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-aux.is-head { display: flex; flex: none; margin: -8px; }
+.mconv-blocking .zl-ask-aux.is-head .zl-ask-btn[aria-pressed="true"] { background: none; box-shadow: none; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-cmd { margin-top: 6px; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-acts { padding: 8px 0 10px; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-acts .zl-ask-btn { min-width: max-content; padding: 0 10px; justify-content: center; }
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-btn.is-always :is(b, .zl-ask-always-for > span) {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.mconv[data-fit="compact"] .mconv-blocking .zl-ask-btn.is-always:not(.is-asked) .zl-ask-always-for::after { content: "\2026" / ""; }
+.mconv-blocking .perm-inline-editor:last-child { margin-bottom: 12px; }
+
+/* Waiting: no room to read the command, so nothing to answer here. One row
+   says what waits and opens it; an editor in use keeps its field. */
+.zl-ask-review { display: none; }
+.mconv[data-fit="waiting"] .mconv-blocking { flex: none; }
+.mconv[data-fit="waiting"] .mconv-blocking .zl-ask { max-height: none; padding: 0 12px; overflow: hidden; }
+.mconv[data-fit="waiting"] .mconv-blocking .zl-ask > * { display: none; }
+.mconv[data-fit="waiting"][data-card-typing] .mconv-blocking .zl-ask > .perm-inline-editor { display: flex; margin-top: 0; }
+.mconv[data-fit="waiting"] .mconv-blocking .zl-ask > .zl-ask-review {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin: 0 -12px;
+  padding: 0 8px 0 12px;
+  text-align: left;
+  color: var(--zl-t1);
+}
+.zl-ask-review-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--zl-fs-title);
+  font-weight: 500;
+}
+.zl-ask-review-go { display: inline-flex; align-items: center; gap: 2px; flex: none; color: var(--zl-accent); font-size: var(--zl-fs-body); font-weight: 600; }
+.zl-ask-review:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; border-radius: var(--zl-r-lg); }
+
+/* Always, asked for: its whole rule first, then the command it came from. */
+.zl-ask-rule.is-asked { margin: 0 0 10px; padding: 0 0 10px; border-top: 0; border-bottom: 1px solid var(--zl-hi); }
+.zl-ask-rule.is-asked .zl-ask-rule-v { color: var(--zl-t1); font-size: var(--zl-fs-body); }
+.mconv .mconv-blocking .zl-ask-btn.is-always.is-asked { order: 0; flex: 1 1 auto; justify-content: center; }
+.mconv .mconv-blocking .zl-ask-btn.is-asked + .zl-ask-btn { justify-content: center; }
+.zl-ask-btn.is-asked b { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }

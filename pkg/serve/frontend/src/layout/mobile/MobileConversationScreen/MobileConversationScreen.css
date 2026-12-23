@@ -35,22 +35,27 @@
 }
 
 /* On a short screen the blocking strip may take everything but the header: the
-   stream keeps just the band the floating header covers. */
+   stream keeps just the band the floating header covers. Its padding (74px +
+   24px) is taller than that band, and what overflowed would be painted over
+   the strip and eat its first taps. */
 .mconv .zl-transcript-frame {
   min-height: calc(var(--shell-top) + 64px);
-}
-/* The transcript's own padding (74px + 24px) is taller than that band, and its
-   overflow would sit on top of the strip below and eat its first taps. */
-@media (max-height: 520px) {
-  .mconv .zl-transcript-frame { overflow: hidden; }
+  overflow: hidden;
 }
 
-/* While a permission card is up on a short screen the status line and its
-   Stop would sit between the card and the composer: Deny already answers it,
-   and those 55px are what keeps the command readable. */
-@media (max-height: 520px) {
-  .mconv:has(.mconv-blocking .zl-ask) .zl-live { display: none; }
-}
+/* What gives way when a permission leaves no room to read its command
+   (hooks/usePermissionFit.js; the card's own part is in PermissionCard.css):
+   the MCP banner, which stops nothing, and the live bar, whose Stop Deny
+   already answers. They are back with the answer. */
+.mconv[data-fit] .mcp-banner,
+.mconv[data-fit] .mcomposer > .zl-live { display: none; }
+.mconv[data-fit="waiting"] .mcomposer > .zl-status { display: none; }
+/* Pushed under the keyboard, not hidden: it keeps its size and its draft. */
+.mconv[data-fit][data-card-typing] .mcomposer { position: absolute; top: 100%; left: 0; right: 0; }
+/* The band the stream keeps is the header's: there is no room for its pill. */
+.mconv[data-fit] .zl-transcript-new { display: none; }
+.mconv[data-over-keyboard] { top: var(--kb-top); height: var(--kb-height); }
+.mconv[data-over-keyboard] .mcomposer { padding-bottom: 8px; }
 
 /* Blocking prompts (permission / mcp) sit between the stream and the composer,
    exactly like the desktop .conversation-blocking. The card's own CSS (and
