@@ -50,7 +50,7 @@ import { MobileSubagentView } from "./MobileSubagentView.jsx";
 import { MobileBashJobView } from "./MobileBashJobView.jsx";
 import { MobileInboxView } from "./MobileInboxView.jsx"; // wake-on-event
 import { SessionLiveBar } from "../../LiveBar/SessionLiveBar.jsx";
-import { useAnswerBox } from "../../../hooks/useAnswerBox.js";
+import { onViewportSettled } from "../../../hooks/settled-viewport.js";
 import { useEdgeSwipeDrawer } from "../../../hooks/useEdgeSwipeDrawer.js";
 import { selectMobileChrome } from "./chrome.js";
 import "./MobileConversationScreen.css";
@@ -125,7 +125,6 @@ export function MobileConversationScreen({ version = null, forceMobile = false }
     onOpen: () => openDrawer("list"),
     onClose: closeDrawer,
   });
-  useAnswerBox(drawerGesture.surfaceRef);
   // Keep the transcript or expanded owners mounted, but give the new place
   // the keyboard. Settings already focuses its own page title.
   const bodyRef = useRef(null);
@@ -178,39 +177,9 @@ function MobileConversationBody({ forceMobile = false }) {
   const [kbdOpen, setKbdOpen] = useState(false);
   useEffect(() => {
     const vv = typeof window !== "undefined" && window.visualViewport;
-    if (!vv) return;
-    let frame = null;
-    let settleTimer = null;
-    const sync = () => setKbdOpen(window.innerHeight - vv.height > 150);
-    // Safari can report its final visual-viewport height a frame or two after
-    // it sends the event, especially when an installed PWA returns foreground.
-    // Sample both immediately and after that settle period so the Live Dock is
-    // not left compact after the keyboard is gone.
-    const scheduleSync = () => {
-      sync();
-      if (frame !== null) cancelAnimationFrame(frame);
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      frame = requestAnimationFrame(sync);
-      settleTimer = setTimeout(sync, 180);
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") scheduleSync();
-    };
-    vv.addEventListener("resize", scheduleSync);
-    vv.addEventListener("scroll", scheduleSync);
-    window.addEventListener("resize", scheduleSync);
-    window.addEventListener("orientationchange", scheduleSync);
-    document.addEventListener("visibilitychange", onVisibility);
-    scheduleSync();
-    return () => {
-      vv.removeEventListener("resize", scheduleSync);
-      vv.removeEventListener("scroll", scheduleSync);
-      window.removeEventListener("resize", scheduleSync);
-      window.removeEventListener("orientationchange", scheduleSync);
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (frame !== null) cancelAnimationFrame(frame);
-      if (settleTimer !== null) clearTimeout(settleTimer);
-    };
+    if (!vv) return undefined;
+    // Settled, so the Live Dock is not left compact after the keyboard is gone.
+    return onViewportSettled(() => setKbdOpen(window.innerHeight - vv.height > 150));
   }, []);
 
   const onSelectFromDrawer = (id) => selectMobileDrawerSession(store.get().sessions[id], {

@@ -1,5 +1,5 @@
 // Run by AnswerBox.test.js in a clean process: the real screen, its real
-// hooks, and a keyboard that shrinks either the visual viewport or the page.
+// hooks, a fake clock, and a window that loses height for several reasons.
 import { expect } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
@@ -10,6 +10,7 @@ const heard = {};
 document.addEventListener = (t, fn) => { (heard[t] ||= new Set()).add(fn); };
 document.removeEventListener = (t, fn) => { heard[t]?.delete(fn); };
 document.activeElement = document.body;
+document.visibilityState = "visible";
 const seen = { resize: new Set(), scroll: new Set() };
 globalThis.visualViewport = {
   height: 844, offsetTop: 0, scale: 1,
@@ -17,112 +18,180 @@ globalThis.visualViewport = {
 };
 globalThis.window = Object.assign(globalThis, { innerWidth: 390, innerHeight: 844, addEventListener() {}, removeEventListener() {} });
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
-globalThis.requestAnimationFrame = () => 0;
-globalThis.cancelAnimationFrame = () => {};
 globalThis.fetch = async () => Response.json({});
 
-const { setState, store } = await import("../../../data/store.js");
+const { setState, updateSession, store } = await import("../../../data/store.js");
 const { MobileConversationScreen } = await import("./MobileConversationScreen.jsx");
 
-const root = document.createElement("div");
-const session = {
-  id: "s1", title: "Bookings", state: "running", messages: [], subagents: {}, historyHydrated: true,
-  pendingAsk: { id: "a1", questions: [{ question: "Ship it?", options: ["Yes", "No"] }] },
+let now = 1_000_000;
+const timers = new Map();
+performance.now = () => now;
+globalThis.setTimeout = (fn, delay = 0) => { const id = {}; timers.set(id, [fn, now + delay]); return id; };
+globalThis.clearTimeout = (id) => timers.delete(id);
+globalThis.requestAnimationFrame = (fn) => globalThis.setTimeout(fn, 16);
+globalThis.cancelAnimationFrame = globalThis.clearTimeout;
+globalThis.setInterval = () => 0;
+globalThis.clearInterval = () => {};
+const advance = (ms) => {
+  now += ms;
+  act(() => { for (const [id, [fn, at]] of [...timers]) if (at <= now && timers.delete(id)) fn(); });
 };
+
+const root = document.createElement("div");
+const ask = (id) => ({ id, questions: [{ question: "Ship it?", options: ["Yes", "No"] }] });
+const session = { id: "s1", title: "Bookings", state: "running", messages: [], subagents: {}, historyHydrated: true, pendingAsk: ask("a0") };
 act(() => setState({ isMobile: true, sessionsLoaded: true, activeSession: "s1", view: null, sessions: { s1: session } }));
 const paint = () => act(() => render(h(MobileConversationScreen, { forceMobile: true }), root));
 paint();
 
 const one = (name) => root.byClass(name)[0] || null;
-const inside = (name, tag) => one(name).all((n) => n.localName === tag)[0];
 const screen = one("mconv");
-const field = inside("ask-free", "input");
-const submit = one("ask-user-prompt-submit");
 const composer = one("zl-ta");
+const answering = () => screen.hasAttribute("data-answering");
+let field;
+let submit;
 let revealed = 0;
-one("ask-user-prompt-foot").scrollIntoView = () => { revealed += 1; };
+let asks = 0;
 const focus = (node) => act(() => {
-  if (node !== document.body) node.tagName = node.localName.toUpperCase();
+  const from = document.activeElement;
+  if (from === node) return;
   document.activeElement = node;
+  from.dispatch("focusout");
+  if (node === document.body) return;
   heard.focusin?.forEach((fn) => fn({ target: node }));
 });
-const resize = ({ page = 844, visible = page, top = 0, width = 390 }) => act(() => {
+const tapField = () => { act(() => field.dispatch("pointerdown")); focus(field); };
+const view = ({ page = 844, visible = page, top = 0, width = 390 }) => {
   Object.assign(window, { innerHeight: page, innerWidth: width });
   Object.assign(visualViewport, { height: visible, offsetTop: top });
-  seen.resize.forEach((fn) => fn());
-});
-const answering = () => screen.hasAttribute("data-answering");
+};
+const fire = () => act(() => [...seen.resize].forEach((fn) => fn()));
+const resize = (size) => { view(size); fire(); };
+// Every case starts whole, with a question of its own and nothing focused.
+const fresh = () => {
+  document.activeElement = document.body;
+  resize({});
+  advance(5000);
+  act(() => updateSession("s1", { pendingAsk: ask(`a${asks += 1}`) }));
+  paint();
+  field = one("ask-free").all((n) => n.localName === "input")[0];
+  submit = one("ask-user-prompt-submit");
+  one("ask-user-prompt-foot").scrollIntoView = () => { revealed += 1; };
+  revealed = 0;
+  expect(answering()).toBe(false);
+};
 const keyboards = { ios: { visible: 508, top: 120 }, android: { page: 508 } };
 
-for (const keyboard of Object.values(keyboards)) {
+for (const [name, keyboard] of Object.entries(keyboards)) {
   // The composer's own keyboard changes nothing.
+  fresh();
   focus(composer);
   resize(keyboard);
   expect(answering()).toBe(false);
-  focus(document.body);
-  resize({});
 
-  // The field alone changes nothing: a hardware keyboard takes no room.
-  revealed = 0;
-  focus(field);
+  // Nor does the field alone: a hardware keyboard takes no room.
+  fresh();
+  tapField();
   expect(answering()).toBe(false);
+  advance(250);
   resize(keyboard);
   expect(answering()).toBe(true);
   expect(screen.style["--kb-height"]).toBe("508px");
   expect(screen.style["--kb-top"]).toBe(`${keyboard.top || 0}px`);
   expect(revealed).toBe(1);
 
-  // A viewport that only pans leaves the reader where they scrolled to;
-  // typing brings the field and Submit back.
-  act(() => seen.scroll.forEach((fn) => fn()));
+  // It lasts while it is typed in, and a viewport that only pans leaves the
+  // reader where they scrolled to; typing brings the field and Submit back.
+  advance(60_000);
+  act(() => [...seen.scroll].forEach((fn) => fn()));
+  advance(200);
+  expect(answering()).toBe(true);
   expect(revealed).toBe(1);
   field.value = "Tuesday";
   act(() => field.dispatch("input"));
   expect(revealed).toBe(2);
 
-  // Pressing Submit takes the focus before the click: nothing moves yet.
-  focus(submit);
+  // The finger goes to Submit: the focus leaves before the click (to nothing
+  // on iOS, to the button on Android) and nothing moves until then.
+  focus(name === "ios" ? document.body : submit);
+  advance(20);
   expect(answering()).toBe(true);
-  focus(document.body);
-  expect(answering()).toBe(true);
-  resize({});
+  // Answered: the question goes, and the composer is back with the keyboard up.
+  act(() => updateSession("s1", { pendingAsk: null }));
+  document.activeElement = document.body;
+  paint();
   expect(answering()).toBe(false);
 
-  // Put away with the field still focused (Android's back), and up again.
-  focus(field);
+  // Left for good, with the keyboard still up.
+  fresh();
+  tapField();
+  resize(keyboard);
+  focus(document.body);
+  advance(200);
+  expect(answering()).toBe(false);
+
+  // Put away with the field still focused (Android's back), and tapped again.
+  fresh();
+  tapField();
   resize(keyboard);
   resize({});
   expect(answering()).toBe(false);
+  advance(30_000);
+  tapField();
   resize(keyboard);
   expect(answering()).toBe(true);
 
   // A sheet over the conversation, or the composer, has the screen whole.
-  const sheet = document.createElement("section");
-  screen.appendChild(sheet);
-  focus(sheet);
-  expect(answering()).toBe(false);
-  sheet.remove();
-  focus(field);
+  for (const other of [screen.appendChild(document.createElement("section")), composer]) {
+    fresh();
+    tapField();
+    resize(keyboard);
+    expect(answering()).toBe(true);
+    focus(other);
+    expect(answering()).toBe(false);
+  }
+
+  // The event comes before the final height, on the way up and on the way down.
+  fresh();
+  tapField();
+  fire();
+  view(keyboard);
+  advance(200);
   expect(answering()).toBe(true);
-  focus(composer);
+  fire();
+  view({});
+  advance(200);
+  expect(answering()).toBe(false);
+}
+
+// A window that was already low, a split screen or a small desktop window, is
+// not a keyboard: before the field is focused, or while it is.
+for (const [width, page, low] of [[390, 844, 420], [720, 900, 640]]) {
+  fresh();
+  resize({ width, page });
+  resize({ width, page: low });
+  tapField();
+  fire();
+  advance(200);
   expect(answering()).toBe(false);
 
-  // From the composer to the question with the keyboard already up.
-  revealed = 0;
-  focus(field);
-  expect(answering()).toBe(true);
-  expect(revealed).toBe(1);
-  focus(document.body);
-  resize({});
+  fresh();
+  resize({ width, page });
+  tapField();
+  advance(5000);
+  resize({ width, page: low });
+  advance(200);
+  expect(answering()).toBe(false);
 }
+
+// Turning the phone is not a keyboard either.
+fresh();
+tapField();
+resize({ page: 390, width: 844 });
+expect(answering()).toBe(false);
 
 // The composer is the same one, and never left the tree.
 expect(one("zl-ta")).toBe(composer);
-
-// Turning the phone is not a keyboard.
-focus(field);
-resize({ page: 390, width: 844 });
-expect(answering()).toBe(false);
 
 act(() => render(null, root));
 expect(seen.resize.size + seen.scroll.size + (heard.focusin?.size || 0)).toBe(0);

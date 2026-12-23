@@ -4,6 +4,7 @@ import { AskUserCard } from "./AskUserCard.jsx";
 import { resolveAskUser, dismissAskUser } from "../../data/session-actions.js";
 import { addToast } from "../../data/notifications.js";
 import { useVoiceGesture } from "../../hooks/useVoiceGesture.js";
+import { useAnswerBox } from "../../hooks/useAnswerBox.js";
 import { useCanTranscribe } from "../../hooks/useCanTranscribe.js";
 import {
   initAnswers, setAnswer, firstUnanswered, allAnswered, skipAnswers, skipActivates, submitBlocked,
@@ -83,6 +84,7 @@ export function AskUserPrompt({ session, ask: askProp = null, sessionId = null, 
   questionsRef.current = questions;
   // Scopes the keyboard shortcut to this card (see the effect below).
   const rootRef = useRef(null);
+  useAnswerBox(rootRef, !submitting && questions.length > 0 && ask.id);
   // The ask batch a recording belongs to. A transcription resolves
   // asynchronously, so one started under a previous batch (or after the answer
   // was submitted) must be dropped rather than typed into a different question.
