@@ -175,15 +175,17 @@ export function closeQuestion() {
   if (openQuestionOf(store.get())) setState({ openQuestion: null });
 }
 
-// What waits after the question just answered, offered for a few seconds in
-// that conversation's live bar: { from, n, key, question, who }. It is taken
-// once: what arrives meanwhile changes nothing under the finger.
+// The question to go on to after the one just answered, offered for a few
+// seconds in that conversation's live bar: { from, key, question, who }, with
+// no key when what waits is not a question. It is taken once: one that arrives
+// meanwhile does not take its place under the finger.
 export const nextQuestionOf = (state, sessionId) => (state?.nextQuestion?.from === sessionId ? state.nextQuestion : null);
 export function offerNextQuestion(from, rows) {
-  const n = rows.filter((r) => isWaitingItem(r.item)).length;
   const next = rows.find((r) => r.item.kind === 'question');
   setState({
-    nextQuestion: n ? { from, n, key: next ? questionKey(next.item) : null, question: next?.item.questions[0].question, who: next?.owner?.name || next?.session } : null,
+    nextQuestion: rows.some((r) => isWaitingItem(r.item))
+      ? { from, key: next ? questionKey(next.item) : null, question: next?.item.questions[0].question, who: next?.owner?.name || next?.session }
+      : null,
   });
 }
 // Only this one: a newer offer is not the old one's to take away.

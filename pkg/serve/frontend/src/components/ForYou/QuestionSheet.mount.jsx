@@ -98,8 +98,21 @@ await tap(one("is-confirm"));
 items = [item("q6", "s1")];
 await settle(500);
 expect(store.get().openQuestion).toBeNull();
-expect(store.get().nextQuestion).toMatchObject({ from: "s2", n: 1, key: "q6", question: "Ship q6?", who: "Web" });
-act(() => setState({ nextQuestion: null }));
+expect(store.get().nextQuestion).toMatchObject({ from: "s2", key: "q6", question: "Ship q6?", who: "Web" });
+// The next one is answered the same way, back in the same conversation, and
+// with nothing else waiting nothing is offered.
+await settle(400);
+posts.length = 0;
+act(() => openQuestion("q6", "s2"));
+await settle();
+expect(one("dc-question").textContent).toBe("Ship q6?");
+expect(root.byClass("dc-option").some((n) => n.className.includes("is-on"))).toBe(false);
+await tap(root.byClass("dc-option")[1]);
+await tap(one("is-confirm"));
+items = [];
+await settle(500);
+expect(posts).toEqual([["/api/sessions/s1/ask", { id: "q6", answers: ["No"] }]]);
+expect([store.get().openQuestion, store.get().nextQuestion, store.get().activeSession]).toEqual([null, null, "s2"]);
 await settle(400);
 
 // It closes elsewhere while it is read: it says how, and leads out.

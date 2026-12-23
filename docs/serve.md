@@ -1140,9 +1140,12 @@ confirms. Several questions asked together are on one page and go in one send;
 the button says how many are left and takes you to the next.
 
 From a conversation the question opens over it. Answer, dismiss or close it
-and you are back at the same line, with your draft as it was. From **[For
-you](#for-you)** it takes the whole screen on a phone and the side pane on a
-wide one, and you go back to the list.
+and you are back at the same line, with your draft as it was. After an answer
+or a dismissal, if anything else waits, the live bar says so for a few
+seconds: tap **Next** to open the next question over the same conversation, or
+the number to see them all in **[For you](#for-you)**. From For you a question
+takes the whole screen on a phone and the side pane on a wide one, and you go
+back to the list.
 
 When a question is more than a formality, the agent can post it as a **case**:
 what it checked, what follows from each option, the one it recommends, what

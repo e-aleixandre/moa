@@ -250,7 +250,7 @@ export function LiveBar({
   const next = useNextQuestion(session?.id);
   const offered = usePresence(!!next.offer, MOTION.exitBase);
   const lastOffer = useRef(null);
-  if (next.offer) lastOffer.current = next.offer;
+  if (next.offer && next.n) lastOffer.current = { ...next.offer, n: next.n };
   const model = liveBarModel(session, list, nowMs, pins) || (offered.mounted ? { sentence: { kind: "quiet" }, tally: null, secondary: null } : null);
 
   // Unfolding stays as the user left it, with one exception: once the last
@@ -414,7 +414,7 @@ export function LiveBar({
             />
           )}
         </div>
-        <span class="zl-live-sr" role="status">{next.offer ? `${next.offer.n} more waiting` : notice.said && ask ? `New question: ${ask.questions[0].question}` : null}</span>
+        <span class="zl-live-sr" role="status">{next.offer ? `${lastOffer.current.n} more waiting` : notice.said && ask ? `New question: ${ask.questions[0].question}` : null}</span>
 
         {tally && (
           <button

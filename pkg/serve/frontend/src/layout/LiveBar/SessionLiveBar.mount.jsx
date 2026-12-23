@@ -349,6 +349,7 @@ expect(one("zl-live-next-go").textContent).toBe("NextShip n1?Menu");
 act(() => setState((s) => ({ forYou: { ...s.forYou, items: [waitingItem("n0"), ...s.forYou.items] } })));
 set({ pendingAsk: ask("q9") }, { phone: true });
 expect(one("zl-live-next-go").textContent).toBe("NextShip n1?Menu");
+expect(one("zl-live-next-n").textContent).toBe("3");
 expect(one("zl-live-notice")).toBeNull();
 expect(one("is-wait")).toBeTruthy();
 expect(store.get().openQuestion).toBeNull();
@@ -357,6 +358,16 @@ advance(1000); paint({ phone: true });
 expect(one("zl-live-next")).toBeNull();
 expect(one("zl-live-notice").textContent).toBe("Ship q9?");
 set({ pendingAsk: null }, { phone: true });
+
+// The keyboard coming up on the way back neither takes it away nor sends it
+// anywhere else, and one answered elsewhere only corrects the number.
+offer([waitingItem("n1"), waitingItem("n2")], { phone: true });
+paint({ phone: true, keyboard: true });
+expect(one("zl-live-slot").byClass("zl-live-next-go")).toHaveLength(1);
+expect(one("zl-live-panel")).toBeNull();
+act(() => setState((s) => ({ forYou: { ...s.forYou, items: [waitingItem("n1")] } })));
+paint({ phone: true });
+expect([one("zl-live-next-n").textContent, one("zl-live-next-go").textContent]).toEqual(["1", "NextShip n1?Menu"]);
 
 // Next opens it over this same conversation; the count leads to the list.
 offer([waitingItem("n1")], { phone: true });
