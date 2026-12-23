@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"os"
@@ -123,17 +124,56 @@ func TestManagerStartDoesNotWaitForHandshake(t *testing.T) {
 	}
 }
 
+// TestMCPStalledHandshakeHelper reads initialize but never replies or exits
+// on stdin EOF. A finite lifetime is a backstop if a test is interrupted.
+func TestMCPStalledHandshakeHelper(t *testing.T) {
+	pidFile := os.Getenv("MCP_STALLED_HANDSHAKE_PID")
+	if pidFile == "" {
+		return
+	}
+	if _, err := bufio.NewReader(os.Stdin).ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Second)
+}
+
 func TestManagerCloseAbortsInFlightStart(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	mgr := NewManager(nil, "")
-	mgr.Start(ctx, map[string]core.MCPServer{
-		"slow": {Command: "sleep", Args: []string{"10"}},
-	}, nil)
-	cancel()
-	t0 := time.Now()
-	mgr.Close()
-	if elapsed := time.Since(t0); elapsed > 2*time.Second {
-		t.Fatalf("Close blocked for %s after cancel, want handshake abort", elapsed)
+	for _, tc := range []struct {
+		name         string
+		cancelParent bool
+	}{
+		{"parent canceled", true},
+		{"close alone", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			mgr := NewManager(nil, "")
+			defer mgr.Close()
+			pidFile := filepath.Join(t.TempDir(), "handshake-pid")
+			mgr.Start(ctx, map[string]core.MCPServer{
+				"slow": {
+					Command: os.Args[0],
+					Args:    []string{"-test.run=^TestMCPStalledHandshakeHelper$"},
+					Env:     map[string]string{"MCP_STALLED_HANDSHAKE_PID": pidFile},
+				},
+			}, nil)
+			pid := waitForPID(t, pidFile)
+			if tc.cancelParent {
+				cancel()
+			}
+			t0 := time.Now()
+			mgr.Close()
+			if elapsed := time.Since(t0); elapsed > 2*time.Second {
+				t.Errorf("Close blocked for %s, want handshake abort", elapsed)
+			}
+			if procGroupSupported && processAlive(pid) {
+				t.Errorf("process %d still alive after Close", pid)
+			}
+		})
 	}
 }
 

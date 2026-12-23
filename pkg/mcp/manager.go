@@ -139,6 +139,11 @@ type Manager struct {
 	logger *slog.Logger
 	cwd    string
 
+	// Close cancels pending initialization/discovery without changing how
+	// already connected sessions are shut down.
+	closeCtx     context.Context
+	stopConnects context.CancelFunc
+
 	mu       sync.Mutex
 	servers  []*serverSession // stable order = config discovery order
 	byName   map[string]*serverSession
@@ -421,10 +426,13 @@ func NewManager(logger *slog.Logger, cwd string) *Manager {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	closeCtx, stopConnects := context.WithCancel(context.Background())
 	return &Manager{
-		logger: logger,
-		cwd:    cwd,
-		byName: map[string]*serverSession{},
+		logger:       logger,
+		cwd:          cwd,
+		closeCtx:     closeCtx,
+		stopConnects: stopConnects,
+		byName:       map[string]*serverSession{},
 	}
 }
 
@@ -643,14 +651,20 @@ func (m *Manager) connect(ctx context.Context, sess *serverSession, cfg core.MCP
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	if err := m.closeCtx.Err(); err != nil {
+		return err
+	}
 	startCtx, cancel := context.WithTimeout(ctx, serverStartTimeout)
 	defer cancel()
+	stopOnClose := context.AfterFunc(m.closeCtx, cancel)
+	defer stopOnClose()
 
 	// A remote server has no process: cmd stays nil and every teardown path
 	// (killProcGroup, Close, the exit watcher) tolerates that, so the whole
 	// lifecycle collapses to closing the client session.
 	var cmd *exec.Cmd
 	var transport sdkmcp.Transport
+	var startup *startupCommandTransport
 	var oauth *oauthHandler
 	if cfg.IsRemote() {
 		// Every remote connect carries the handler: that is what turns a 401
@@ -683,7 +697,8 @@ func (m *Manager) connect(ctx context.Context, sess *serverSession, cfg core.MCP
 			}
 		}
 		setProcGroup(cmd)
-		transport = &sdkmcp.CommandTransport{Command: cmd}
+		startup = &startupCommandTransport{CommandTransport: sdkmcp.CommandTransport{Command: cmd}}
+		transport = startup
 	}
 
 	client := sdkmcp.NewClient(&sdkmcp.Implementation{
@@ -693,6 +708,10 @@ func (m *Manager) connect(ctx context.Context, sess *serverSession, cfg core.MCP
 
 	session, err := client.Connect(startCtx, transport, nil)
 	if err != nil {
+		if startup != nil {
+			startup.finish()
+			err = startupError(startCtx, err)
+		}
 		killProcGroup(cmd)
 		if authFailed(oauth, err) {
 			return errAuthRequired
@@ -701,9 +720,15 @@ func (m *Manager) connect(ctx context.Context, sess *serverSession, cfg core.MCP
 	}
 
 	listResult, err := session.ListTools(startCtx, nil)
+	if startup != nil {
+		startup.finish()
+		// The transport may have aborted just as the tools arrived. Never
+		// publish the killed process as ready.
+		err = startupError(startCtx, err)
+	}
 	if err != nil {
-		_ = session.Close()
 		killProcGroup(cmd)
+		_ = session.Close()
 		if authFailed(oauth, err) {
 			return errAuthRequired
 		}
@@ -1089,6 +1114,7 @@ func (m *Manager) disableLocked(sess *serverSession) ServerStatus {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
+	m.stopConnects()
 	servers := m.servers
 	m.servers = nil
 	m.byName = map[string]*serverSession{}
