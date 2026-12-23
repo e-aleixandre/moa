@@ -51,6 +51,7 @@
   animation: sl-level-in var(--motion-base) var(--motion-ease);
 }
 .sl-level * { touch-action: pan-y; }
+.sl-level:focus { outline: none; }
 .sl-level.is-swiping { will-change: transform; }
 @keyframes sl-level-in { from { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) {
@@ -89,9 +90,8 @@
 .is-phone .sl-back { min-width: 44px; height: 44px; }
 .sl-back svg { width: 16px; height: 16px; flex: none; }
 .zl-side-body .sl-back .sl-back-n { color: var(--zl-yellow); font-weight: 600; }
+.sl-head-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sl-title {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -100,6 +100,15 @@
   letter-spacing: -0.01em;
 }
 .sl-title:focus, .sl-title:focus-visible { outline: none; }
+/* Under the title, in the voice of the row that has it (SessionRow.css). */
+.sl-stopped {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--zl-fs-meta);
+  line-height: 16px;
+  color: var(--zl-red);
+}
 .sl-n { flex: none; color: var(--zl-t4); }
 .sl-filter.field { background: var(--zl-raised); border-color: var(--zl-line); }
 /* On a pointer the field has the focus from the start: one line says it, not
@@ -127,10 +136,18 @@
 
 /* ── Rows ─────────────────────────────────────────────────────────────── */
 
+/* useSteadyList holds the scroll, in every browser the same. */
+.sl-list { overflow-anchor: none; }
 .sdrawer .sl-list { padding-bottom: 16px; }
 /* No dots in here to keep on one column (SessionRow.css): the ages line up
    with the count above them. */
 .zl-side-body .sl-list .zl-row-when { text-align: right; }
+/* One height for every row, so the end of the list never moves on its own. A
+   project's screen has one line per row: the path would be the same on all. */
+.sl-rows { --sl-row: 54px; }
+.is-phone .sl-rows { --sl-row: 58px; }
+.sl-rows.is-line { --sl-row: 46px; }
+.is-phone .sl-rows.is-line { --sl-row: 54px; }
 .sl-rows .zl-session { height: calc(var(--sl-row) - 2px); margin: 0 0 2px; }
 .sl-rows .zl-row-slot { height: 100%; }
 .zl-side-body .sl-rows .zl-row { height: 100%; min-height: 0; }

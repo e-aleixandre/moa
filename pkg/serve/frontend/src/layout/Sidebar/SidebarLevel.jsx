@@ -9,7 +9,8 @@ import { ownerSignal, ownerState } from "../../data/owners-model.js";
 import { matchIndex, searchIndex } from "../../data/util/project-sessions.js";
 import { projectName, shortPath } from "../../data/util/format.js";
 import { usePageEscape } from "../../hooks/usePageEscape.js";
-import { useRowWindow } from "../../hooks/useRowWindow.js";
+import { useGrowingList } from "../../hooks/useGrowingList.js";
+import { useSteadyList } from "../../hooks/useSteadyList.js";
 import "./SidebarLevel.css";
 
 // SidebarLevel — the sidebar's second level: what is put away (the closed
@@ -95,21 +96,26 @@ export function SavedDoor({ n, project, onOpen }) {
 
 // LevelFrame — head, filter and list. `edge` is the stack's back gesture; its
 // `back` is what ‹ and Escape run too, so every way out is the same movement.
+//
+// The level covers the list that says what needs you, so its head keeps saying
+// it: `waiting` is the number on For you, and only that; `failed` counts the
+// sessions stopped by an error, which For you does not list.
 function LevelFrame({
-  edge, phone, title, total, found, waiting = 0, placeholder,
-  query, onQuery, onFirst, none, listRef, onListScroll, children,
+  edge, phone, title, total, found, waiting = 0, failed = 0, placeholder,
+  query, onQuery, onFirst, none, listRef, children,
 }) {
   const titleRef = useRef(null);
   const inputRef = useRef(null);
   const headRef = useRef(null);
   const filtering = query.trim() !== "";
+  const stopped = failed > 0 ? `${count(failed)} stopped with an error` : "";
 
   // A pointer came here to look something up, so the field takes the keyboard.
   // On the phone that would raise the keyboard over the list you just asked
   // for: there the title takes the focus and announces where you are.
-  useEffect(() => {
-    (phone ? titleRef : inputRef).current?.focus({ preventScroll: true });
-  }, []);
+  const focusEntry = () => (phone ? titleRef : inputRef).current?.focus({ preventScroll: true });
+  useEffect(focusEntry, []);
+  useSteadyList(listRef, focusEntry);
 
   // The drawer is modal, and Android's Back sends its Escape to the document.
   // Docked, the key belongs to the conversation unless the focus is in here.
@@ -153,6 +159,9 @@ function LevelFrame({
       class={`sl-level${edge.dragging ? " is-swiping" : ""}`}
       role="group"
       aria-label={title}
+      /* A press on anything that takes no focus itself leaves it in here, where
+         Escape works. */
+      tabIndex={-1}
       ref={edge.screenRef}
       onKeyDown={onKeyDown}
       {...edge.swipeBind}
@@ -163,12 +172,15 @@ function LevelFrame({
             type="button"
             class="sl-back"
             onClick={edge.back}
-            aria-label={waiting > 0 ? `Back, ${waiting} waiting on you` : "Back"}
+            aria-label={["Back", waiting > 0 && `${waiting} waiting on you`, stopped].filter(Boolean).join(", ")}
           >
             <BackIcon />
             {waiting > 0 && <span class="sl-back-n zl-data" aria-hidden="true">{waiting > 9 ? "9+" : waiting}</span>}
           </button>
-          <span class="sl-title" role="heading" aria-level="2" tabIndex={-1} ref={titleRef}>{title}</span>
+          <span class="sl-head-main">
+            <span class="sl-title" role="heading" aria-level="2" tabIndex={-1} ref={titleRef}>{title}</span>
+            {stopped && <span class="sl-stopped">{stopped}</span>}
+          </span>
           <span class="sl-n zl-data" role="status" aria-label={filtering ? `${count(found)} of ${count(total)}` : undefined}>
             {filtering ? `${count(found)}/${count(total)}` : count(total)}
           </span>
@@ -196,10 +208,7 @@ function LevelFrame({
       <div
         class="zl-list sl-list"
         ref={listRef}
-        onScroll={(e) => {
-          headRef.current?.toggleAttribute("data-scrolled", e.currentTarget.scrollTop > 0);
-          onListScroll?.();
-        }}
+        onScroll={(e) => headRef.current?.toggleAttribute("data-scrolled", e.currentTarget.scrollTop > 0)}
         /* Scrolling the results puts the keyboard away, as in any iOS search. */
         onTouchMove={() => { if (document.activeElement === inputRef.current) inputRef.current.blur(); }}
       >
@@ -263,7 +272,7 @@ function AwayOwnerRow({ owner, phone, active, onOpen, menu, press }) {
   );
 }
 
-export function OwnersLevel({ edge, phone, waiting, waitingInside = false, dormant, closed, activeId, onOpen, menuFor, pressFor }) {
+export function OwnersLevel({ edge, phone, waiting, failed, waitingInside = false, dormant, closed, activeId, onOpen, menuFor, pressFor }) {
   const all = useMemo(() => [...dormant, ...closed], [dormant, closed]);
   const { query, setQuery, found } = useFilter(all, ownerText);
   const listRef = useRef(null);
@@ -281,6 +290,7 @@ export function OwnersLevel({ edge, phone, waiting, waitingInside = false, dorma
       total={all.length}
       found={found.length}
       waiting={waiting}
+      failed={failed}
       placeholder="Filter by name"
       query={query}
       onQuery={setQuery}
@@ -314,26 +324,17 @@ export function OwnersLevel({ edge, phone, waiting, waitingInside = false, dorma
 // and its path without the home directory, which every one of them shares.
 const sessionText = (s) => `${s.title} ${projectName(s.cwd)} ${shortPath(s.cwd, Infinity)}`;
 
-// One height for every row: the window (useRowWindow) is arithmetic over it,
-// and the stylesheet takes the same number from --sl-row. A project's screen
-// has one line per row: the path would be the same on all of them.
-const ROW_HEIGHT = { desktop: 54, phone: 58 };
-const LINE_HEIGHT = { desktop: 46, phone: 54 };
-
-export function SavedLevel({ edge, phone, waiting, sessions, project = "", renderRow, onOpen }) {
+export function SavedLevel({ edge, phone, waiting, failed, sessions, project = "", renderRow, onOpen }) {
   const { query, setQuery, found } = useFilter(sessions, sessionText);
   const listRef = useRef(null);
-  const rowHeight = (project ? LINE_HEIGHT : ROW_HEIGHT)[phone ? "phone" : "desktop"];
-  const win = useRowWindow(listRef, { count: found.length, rowHeight });
-  // A scroll only draws the rows that come in: the same element is the same
-  // row to Preact, which does not look at it again.
-  const drawn = useMemo(() => new Map(), [found, renderRow]);
-  const rowAt = (i) => {
-    if (!drawn.has(i)) {
-      drawn.set(i, renderRow(found[i], { role: "listitem", "aria-setsize": found.length, "aria-posinset": i + 1 }));
-    }
-    return drawn.get(i);
-  };
+  const { n, endRef } = useGrowingList(listRef, found, query);
+  // Another page only draws the rows that come in: the same element is the
+  // same row to Preact, which does not look at it again.
+  const drawn = useMemo(() => [], [found, renderRow]);
+  while (drawn.length < n) {
+    const i = drawn.length;
+    drawn.push(renderRow(found[i], { role: "listitem", "aria-setsize": found.length, "aria-posinset": i + 1 }));
+  }
   return (
     <LevelFrame
       edge={edge}
@@ -342,17 +343,16 @@ export function SavedLevel({ edge, phone, waiting, sessions, project = "", rende
       total={sessions.length}
       found={found.length}
       waiting={waiting}
+      failed={failed}
       placeholder={project ? "Filter saved by title" : "Filter by title or project"}
       query={query}
       onQuery={setQuery}
       onFirst={() => found[0] && onOpen(found[0].id)}
       none={query.trim() ? "No saved session" : "No saved sessions"}
       listRef={listRef}
-      onListScroll={win.onScroll}
     >
-      <div class={`sl-rows${project ? " is-line" : ""}`} role="list" style={{ ...win.style, "--sl-row": `${rowHeight}px` }}>
-        {Array.from({ length: win.last - win.first }, (_, i) => rowAt(win.first + i))}
-      </div>
+      <div class={`sl-rows${project ? " is-line" : ""}`} role="list">{drawn.slice(0, n)}</div>
+      <div ref={endRef} aria-hidden="true" />
     </LevelFrame>
   );
 }

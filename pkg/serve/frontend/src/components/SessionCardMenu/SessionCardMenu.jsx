@@ -1,5 +1,5 @@
 import { Archive, ArchiveRestore, Copy, MoreHorizontal, PhoneCall, Trash2 } from "lucide-preact";
-import { useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { ActionMenu } from "../ActionMenu/ActionMenu.jsx";
 import { copyToClipboard } from "../../data/util/format.js";
 import "./SessionCardMenu.css";
@@ -55,6 +55,17 @@ export function SessionCardMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const rootRef = useRef(null);
+
+  // The menu leaves with the item that has the focus in it, so the row takes
+  // the focus back first.
+  const onOpenChange = useCallback((next) => {
+    const active = document.activeElement;
+    if (!next && active?.closest?.(".action-menu-list") && rootRef.current?.contains(active)) {
+      rootRef.current.querySelector(".session-card-menu-button")?.focus({ preventScroll: true });
+    }
+    setOpen(next);
+  }, []);
 
   useEffect(() => {
     if (!open) setConfirmingDelete(false);
@@ -68,11 +79,11 @@ export function SessionCardMenu({
   });
 
   return (
-    <div class="session-card-menu" onClick={stop}>
+    <div class="session-card-menu" ref={rootRef} onClick={stop}>
       <ActionMenu
         actions={actions}
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={onOpenChange}
         icon={MoreHorizontal}
         label={owner ? "Owner actions" : "Session actions"}
         triggerClass="session-card-menu-button"

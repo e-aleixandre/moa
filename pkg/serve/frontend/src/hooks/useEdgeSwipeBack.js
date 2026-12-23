@@ -254,6 +254,8 @@ export function useEdgeSwipeBack({ onBack, ignore = "", parentRef = null, anywhe
     screenRef,
     dragging,
     back,
+    // Something else took this touch (a long press opened a sheet).
+    cancel: cancelGesture,
     swipeBind: {
       onTouchStart,
       onTouchMove,

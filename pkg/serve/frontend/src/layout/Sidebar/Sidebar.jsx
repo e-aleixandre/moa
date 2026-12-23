@@ -453,6 +453,8 @@ export function Sidebar({
       ? owners.find((o) => o.id === id)
       : [...newResults, ...active, ...saved].find((x) => x.id === id);
     if (!item) return;
+    // The same finger may go on moving: it no longer drags what is under it.
+    edge.cancel();
     setSheet({ owner: key.startsWith("o:"), item });
     setSheetOpen(true);
   }, { enabled: phone });
@@ -506,6 +508,14 @@ export function Sidebar({
     };
   }, [owners, activeOwnerId]);
   const ownersDot = worstOwnerState([...topOwners, ...awayWaiting]);
+  // The sessions stopped by an error, as the list tells them: a row each, and
+  // an owner's by its own error or else by its sessions'. One that also asks
+  // reads as a question and is already in For you.
+  const failedN = useMemo(() => {
+    const failed = (s) => s.state === "error" && s.briefTone !== "yellow";
+    return openSessions.filter(failed).length
+      + owners.reduce((n, o) => n + (o.session_state === "error" ? 1 : (o.children || []).filter(failed).length), 0);
+  }, [openSessions, owners]);
   // By project keeps the same rule: a project is here while something of it is
   // open. Its own saved sessions are one door inside its group.
   const { projectSections, savedInProject } = useMemo(() => {
@@ -890,6 +900,7 @@ export function Sidebar({
           edge={edge}
           phone={phone}
           waiting={forYouN}
+          failed={failedN}
           waitingInside={awayWaiting.length > 0}
           dormant={dormantOwners}
           closed={closedOwners}
@@ -904,6 +915,7 @@ export function Sidebar({
           edge={edge}
           phone={phone}
           waiting={forYouN}
+          failed={failedN}
           sessions={levelSaved}
           project={level.name}
           renderRow={renderSaved}

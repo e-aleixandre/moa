@@ -358,10 +358,13 @@ of the screen. The
 head holds search (`⌘K`), **+** for a new session, and the two orders:
 
 - **Recent** — **Owners** first, then **Needs attention** (a permission or
-  question waiting, an error, or an unread result), **Active** and **Saved**.
-  Owners, Active and Saved fold with their heading; Needs attention never does.
-- **By project** — one group per project, its owner as the first row. A
-  folded group still shows its most urgent state.
+  question waiting, an error, or an unread result) and **Active**. Owners and
+  Active fold with their heading; Needs attention never does.
+- **By project** — one group per project with something open, its owner as the
+  first row. A folded group still shows its most urgent state.
+
+Closed owners and saved sessions are one row each: it opens a screen of its own
+in the same column, with a filter. **‹**, Escape or a drag to the right go back.
 
 Each row says why a session wants you in words, not only in colour. Use a row's
 menu to close or reopen it, copy its ID, or delete it. **[For you](#for-you)**

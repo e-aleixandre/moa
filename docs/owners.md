@@ -247,13 +247,16 @@ Owners are a **section of the sidebar's list**, not a mode of it. The segmented
 says how the sessions are ORDERED — Recent or By project — and an owner is not
 an ordering of your sessions, so it never became a third stop there.
 
-In **Recent** the column reads Owners · Needs attention · Active · Saved.
-Owners, Active and Saved fold away with the project group's own mechanics
-(chevron, count kept on the folded heading) and the choice is persisted beside
-the folder accordion. Needs attention does not fold: it is a promotion, empty
-when nothing is wrong, and a collapsed alarm is an alarm you have chosen not to
-hear. A folded Owners heading gains one mark — the most urgent thing it is
-hiding, and nothing more.
+In **Recent** the column reads Owners · Needs attention · Active.
+Owners and Active fold away with the project group's own mechanics (chevron,
+count kept on the folded heading) and the choice is persisted beside the folder
+accordion. Needs attention does not fold: it is a promotion, empty when nothing
+is wrong, and a collapsed alarm is an alarm you have chosen not to hear. A
+folded Owners heading gains one mark — the most urgent thing it is hiding, and
+nothing more.
+
+What is put away is one row each, the closed owners and the saved sessions. The
+row opens a screen of its own inside the column, with a filter and a way back.
 
 In **By project** the owner is the first row of its group, under the heading
 that has just named the project, with an `owner` tag. There is no Owners
