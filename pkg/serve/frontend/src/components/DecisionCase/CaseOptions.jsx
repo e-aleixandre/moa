@@ -49,9 +49,10 @@ export function GrowingField({ value, onChange, placeholder, label, disabled, ma
 
 // CaseOptions — the answer itself, the one raised surface of a question: every
 // option with what follows from it, and the user's own words as the last one.
-// Nothing is chosen until the user does it. Where several fit, the letter of
-// each one chosen becomes a tick. Without options only the field is left.
-export function CaseOptions({ q, updated = [], choice, onPick, onOwnFocus, own, onOwn, ownRef, disabled, onVoiceError }) {
+// Nothing is chosen until the user does it, and passing through the field with
+// Tab is not choosing it. Where several fit, the letter of each one chosen
+// becomes a tick. Without options only the field is left.
+export function CaseOptions({ q, updated = [], choice, onPick, onPickOwn, onOwnFocus, own, onOwn, ownRef, disabled, onVoiceError }) {
   const alone = q.options.length === 0;
   const ownChosen = !alone && ownCounts(q, choice, own);
   const mark = (i, on) => <span class="dc-key" aria-hidden="true">{q.multiple && on ? <Check size={14} strokeWidth={2.6} /> : LETTERS[i]}</span>;
@@ -86,7 +87,7 @@ export function CaseOptions({ q, updated = [], choice, onPick, onOwnFocus, own, 
         <div
           class={`dc-option is-own${ownChosen ? " is-on" : ""}${alone ? " is-alone" : ""}`}
           data-option="own"
-          onClick={(e) => { if (!disabled && !e.target.closest("button")) ownRef.current?.focus(); }}
+          onClick={(e) => { if (!disabled && !e.target.closest("button")) onPickOwn(); }}
         >
           {!alone && mark(q.options.length, ownChosen)}
           <GrowingField

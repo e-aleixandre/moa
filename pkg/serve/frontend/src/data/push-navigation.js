@@ -32,9 +32,11 @@ export function installOpenSessionNavigation({
     const request = pending;
     if (request.refreshing || request.exhausted) return;
 
+    // Opening it writes to the store, which calls back here: still pending, the
+    // same tap would be selected again from inside its own selection.
+    pending = null;
     try {
       if (selectSession(request.sessionId)) {
-        pending = null;
         acknowledge(request);
         return;
       }
@@ -42,6 +44,7 @@ export function installOpenSessionNavigation({
       // Treat a selection failure like a stale list. The worker must not be
       // told the tap succeeded until the target is actually open.
     }
+    pending = request;
 
     if (request.refreshed) {
       request.exhausted = true;

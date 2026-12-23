@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { installNativeNavigation, installOpenSessionNavigation, openSessionInPlace } from './push-navigation.js';
 import { setState, store } from './store.js';
+import { openSession } from './tile-actions.js';
 
 class FakeServiceWorker {
   listeners = new Set();
@@ -35,6 +36,29 @@ test('warm notification navigation waits for the initial session load', () => {
   setState({ sessions: { 'session-1': { id: 'session-1' } }, sessionsLoaded: true });
   expect(selected).toEqual(['session-1']);
   expect(acknowledgements).toEqual([{ type: 'open-session-ack', requestId: 'tap-1' }]);
+
+  stop();
+});
+
+test('a tap on the session already open on the desktop selects it once', () => {
+  const { sessions, sessionsLoaded, isMobile, tileTree, focusedTile } = store.get();
+  restore = { sessions, sessionsLoaded, isMobile, tileTree, focusedTile };
+  setState({ sessions: { s1: { id: 's1', state: 'saved' } }, sessionsLoaded: true, isMobile: false });
+  openSession('s1');
+  const worker = new FakeServiceWorker();
+  const acknowledgements = [];
+  let selections = 0;
+  let refreshes = 0;
+  const stop = installOpenSessionNavigation({
+    serviceWorker: worker,
+    // The real one writes the pane tree again, which notifies the store.
+    selectSession: id => { selections++; return openSession(id); },
+    refreshSessions: async () => { refreshes++; },
+  });
+
+  worker.send({ type: 'open-session', sessionId: 's1', requestId: 'tap-open' }, [{ postMessage: message => acknowledgements.push(message) }]);
+  expect([selections, refreshes]).toEqual([1, 0]);
+  expect(acknowledgements).toEqual([{ type: 'open-session-ack', requestId: 'tap-open' }]);
 
   stop();
 });

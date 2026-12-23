@@ -139,6 +139,35 @@ test("without options there is only the field, and what is written is the answer
   expect(sent).toEqual([["p2", ["612 000 000"]]]);
 });
 
+test("the focus passing through the field keeps the choice; typing or a press on its row takes it", async () => {
+  draw({ data: plain([ask("¿Publico hoy?", ["Sí", "No"])], { id: "p3", askId: "p3" }) }); await flush();
+  const row = root.byClass("is-own")[0];
+  const field = row.byClass("dc-field")[0];
+  const on = () => [...options(), row].map((n) => n.className.includes("is-on"));
+  await press(options()[0]);
+  field.dispatch("focus"); await flush();
+  expect(on()).toEqual([true, false, false]);
+  expect(confirm().textContent).toContain("Confirm A");
+  field.value = "Mañana"; field.dispatch("input"); await flush();
+  expect(on()).toEqual([false, false, true]);
+  // The words stay when an option takes their place, and a press brings them back.
+  await press(options()[1]);
+  field.dispatch("focus"); await flush();
+  expect([on(), field.value]).toEqual([[false, true, false], "Mañana"]);
+  await press(field);
+  expect(on()).toEqual([false, false, true]);
+  await press(confirm());
+  expect(sent).toEqual([["p3", ["Mañana"]]]);
+});
+
+test("the field merely chosen asks for the words", async () => {
+  draw({ data: plain([ask("¿Publico hoy?", ["Sí", "No"])], { id: "p4", askId: "p4" }) }); await flush();
+  await press(options()[0]);
+  await press(root.byClass("is-own")[0]);
+  expect(options()[0].getAttribute("aria-checked")).toBe("false");
+  expect(confirm().textContent).toContain("Write your answer");
+});
+
 test("where several options fit each tap ticks or unticks, and nothing is sent until confirmed", async () => {
   draw({ data: plain([ask("¿Qué días?", ["Jueves", "Viernes", "Sábado"], { multiple: true })]) }); await flush();
   expect(root.textContent).toContain("Choose one or more.");

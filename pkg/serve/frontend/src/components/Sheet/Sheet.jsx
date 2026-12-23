@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { X } from "lucide-preact";
 import { useSheetLayer } from "../../hooks/useSheetLayer.js";
@@ -47,7 +47,10 @@ const FOCUSABLE_SELECTOR =
 // so the browser painted those on top of it regardless of z-index. Escaping to
 // <body> puts the overlay in the root stacking context, where --z-sheet
 // actually wins.
-export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabelAttr, children, class: className, page = false, viewer = false, ...rest }) {
+//
+// `layerId` names its place in the key order, for content that has to know
+// whether something is over it (isTopLayer).
+export function Sheet({ open, onClose, layerId, title, ariaLabel, "aria-label": ariaLabelAttr, children, class: className, page = false, viewer = false, ...rest }) {
   const panelRef = useRef(null);
   const previousFocusRef = useRef(null);
   const label = ariaLabel ?? ariaLabelAttr ?? title;
@@ -59,7 +62,7 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
   // gets the one-sheet rule.
   const isMobile = useStore((s) => s.isMobile);
   const oneSheet = isMobile && !page;
-  const layer = useSheetLayer({ open, present: open || presence.mounted, sheet: oneSheet });
+  const layer = useSheetLayer({ id: layerId, open, present: open || presence.mounted, sheet: oneSheet });
   const bottom = isMobile && !page && !viewer;
   const draggable = isMobile;
   // The panel is only in the DOM from the commit after `open` (usePresence),
@@ -126,7 +129,8 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      // A press on plain text leaves the focus on the panel itself, before first.
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -138,6 +142,21 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
+  // Focus goes back in the commit that closes the sheet, before any sheet
+  // opened by the same action takes it (a passive effect, below): that one then
+  // keeps it, and has somewhere still on screen to return it to.
+  useLayoutEffect(() => {
+    if (!open || !focusReady) return;
+    return () => {
+      const toRestore = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (toRestore && typeof toRestore.focus === "function") {
+        // What is under the sheet stays where it was being read.
+        toRestore.focus({ preventScroll: true });
+      }
+    };
+  }, [open, focusReady, bottom]);
+
   useEffect(() => {
     if (!open || !focusReady) return;
     previousFocusRef.current = document.activeElement;
@@ -148,13 +167,6 @@ export function Sheet({ open, onClose, title, ariaLabel, "aria-label": ariaLabel
       const firstFocusable = bottom ? null : panel.querySelector(FOCUSABLE_SELECTOR);
       (firstFocusable || panel).focus({ preventScroll: true });
     }
-    return () => {
-      const toRestore = previousFocusRef.current;
-      if (toRestore && typeof toRestore.focus === "function") {
-        // What is under the sheet stays where it was being read.
-        toRestore.focus({ preventScroll: true });
-      }
-    };
   }, [open, focusReady, bottom]);
 
   if (!presence.mounted) return null;

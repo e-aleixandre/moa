@@ -17,14 +17,16 @@ let sheetSeq = 0;
 // hidden: a full-screen surface drawn through Sheet, and the centred Sheet on
 // the desktop, which this rule leaves as it was.
 //
+// `id` is only for a sheet whose place in the key order is asked for by name.
+//
 // A covered sheet gets `data-covered` on its root, which its stylesheet turns
 // into visibility:hidden — hidden, still mounted, state intact. It is written
 // on the element directly rather than rendered, so it lands in the same
 // synchronous step as the stack change: when the sheet on top closes, the one
 // below is visible again before focus is handed back into it.
-export function useSheetLayer({ open, present, sheet = true }) {
+export function useSheetLayer({ id, open, present, sheet = true }) {
   const idRef = useRef(null);
-  if (idRef.current === null) idRef.current = `sheet-${++sheetSeq}`;
+  if (idRef.current === null) idRef.current = id || `sheet-${++sheetSeq}`;
   const rootEl = useRef(null);
   const covered = useRef(false);
   const focusBeforeCover = useRef(null);

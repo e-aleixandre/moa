@@ -8,7 +8,7 @@ import { focusedSessionId } from "../../data/selectors.js";
 import { ownersSlice } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
-import { openLayers } from "../../data/overlay-layers.js";
+import { isTopLayer } from "../../data/overlay-layers.js";
 import { Sheet } from "../Sheet/Sheet.jsx";
 import { CaseHead } from "../DecisionCase/CaseReview.jsx";
 import { DecisionCase } from "../DecisionCase/DecisionCase.jsx";
@@ -32,7 +32,9 @@ function offerNext(from) {
   offerNextQuestion(from, joinItems(forYouSlice(s).items, rosterSessions(s.sessions), ownersSlice(s).list));
 }
 
-const underLayer = () => hasBlockingOverlay() || openLayers() > 1; // its own is one
+const LAYER = "question";
+// What was already open under it (the artifacts drawer) leaves it the keys.
+const underLayer = () => hasBlockingOverlay() || !isTopLayer(LAYER);
 
 function OpenQuestion({ open }) {
   const phone = useStore((s) => s.isMobile);
@@ -74,7 +76,7 @@ export function QuestionSheet() {
   useEffect(() => { over.current = place; }, [open]);
   useEffect(() => { if (over.current !== place) closeQuestion(); }, [place]);
   return (
-    <Sheet open={!!open} onClose={closeQuestion} class="dc-sheet" ariaLabel="Question">
+    <Sheet open={!!open} onClose={closeQuestion} layerId={LAYER} class="dc-sheet" ariaLabel="Question">
       {last.current && <OpenQuestion key={last.current.key} open={last.current} />}
     </Sheet>
   );

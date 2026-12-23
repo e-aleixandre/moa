@@ -14,6 +14,7 @@ globalThis.fetch = async (url, init) => {
 };
 const { store, setState } = await import("../../data/store.js");
 const { closeQuestion, openQuestion } = await import("../../data/for-you.js");
+const { pushLayer } = await import("../../data/overlay-layers.js");
 const { handleBack } = await import("../../data/native-back.js");
 const { QuestionSheet } = await import("./QuestionSheet.jsx");
 
@@ -110,5 +111,34 @@ await settle(20);
 expect(root.textContent).toContain("withdrew this question: Not needed.");
 await tap(one("dc-foot").byClass("is-primary")[0]);
 expect(store.get().openQuestion).toBeNull();
+await settle(400);
+
+// On the desktop the letters answer, whatever was open under the question.
+const keys = new Set();
+globalThis.window = { addEventListener: (type, fn) => type === "keydown" && keys.add(fn), removeEventListener: (type, fn) => keys.delete(fn) };
+const press = async (key, init = {}) => { await act(async () => { for (const fn of [...keys]) fn({ key, target: root, preventDefault() {}, ...init }); }); };
+const chosen = () => root.byClass("dc-option").findIndex((n) => n.className.includes("is-on"));
+const closeDrawer = pushLayer("artifacts");
+act(() => setState({ isMobile: false }));
+known([item("q7", "s2")]);
+act(() => openQuestion("q7", "s2"));
+await settle(50);
+await press("b");
+expect(chosen()).toBe(1);
+await press("c"); // the user's own words
+expect(chosen()).toBe(2);
+await press("a");
+expect(chosen()).toBe(0);
+// Something over the question takes them.
+const closeViewer = pushLayer("viewer");
+await press("b");
+await press("Enter", { ctrlKey: true });
+expect(chosen()).toBe(0);
+closeViewer();
+posts.length = 0;
+await press("Enter", { ctrlKey: true });
+await settle();
+expect(posts).toEqual([["/api/sessions/s2/ask", { id: "q7", answers: ["Yes"] }]]);
+closeDrawer();
 act(() => render(null, root));
 process.exit(0);

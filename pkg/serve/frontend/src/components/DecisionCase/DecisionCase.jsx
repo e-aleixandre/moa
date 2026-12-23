@@ -139,6 +139,10 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     setChoice(i, writeOwn);
     setAt(i);
   };
+  const pickOwn = (i) => {
+    chooseOwn(i);
+    ownRef(i).current?.focus();
+  };
   const setOwn = (i, text) => {
     const next = [...draftOf(c.id).own];
     next[i] = text;
@@ -223,7 +227,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
   }, [threadHere, data?.threadFull]);
 
   const keys = useRef({});
-  keys.current = { confirm, choose, covered, at, options: c.questions[at]?.options.length || 0 };
+  keys.current = { confirm, choose, pickOwn, covered, at, options: c.questions[at]?.options.length || 0 };
   useEffect(() => {
     if (!shortcuts) return undefined;
     const onKey = (e) => {
@@ -234,7 +238,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
       const i = LETTERS.indexOf(e.key.toUpperCase());
       if (i < 0 || i > k.options) return;
       e.preventDefault();
-      if (i === k.options) ownRef(k.at).current?.focus();
+      if (i === k.options) k.pickOwn(k.at);
       else k.choose(k.at, i);
     };
     window.addEventListener("keydown", onKey);
@@ -261,7 +265,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
       {q.summary && <p class="dc-summary">{keepUnits(q.summary)}</p>}
       <CaseOptions
         q={q} updated={updated[i]} choice={gone || changed ? NO_CHOICE : choices[i]} own={owns[i]} ownRef={ownRef(i)} disabled={locked}
-        onPick={(option) => choose(i, option)} onOwnFocus={() => chooseOwn(i)} onOwn={(text) => setOwn(i, text)} onVoiceError={(text) => setError({ text })}
+        onPick={(option) => choose(i, option)} onPickOwn={() => pickOwn(i)} onOwnFocus={() => setAt(i)} onOwn={(text) => setOwn(i, text)} onVoiceError={(text) => setError({ text })}
       />
     </>
   );
