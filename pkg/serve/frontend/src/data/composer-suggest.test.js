@@ -5,6 +5,22 @@ import {
   findMentionToken, computeMentionInsertion, normalizeDashes,
 } from './composer-suggest.js';
 
+test('composer commands match the serve registry', async () => {
+  const source = await Bun.file(new URL('../../../commands.go', import.meta.url)).text();
+  const registry = source.match(/var commandRegistry = map\[string\]commandHandler\{([^}]+)\}/)[1];
+  const server = Array.from(registry.matchAll(/^\s*"([^"]+)":/gm), m => m[1]);
+  // /schedule only explains its retirement. /secret opens a client-side dialog.
+  const expected = server.filter(name => name !== 'schedule').concat('secret');
+  expect(COMMANDS.map(c => c.name).sort()).toEqual(expected.sort());
+});
+
+test('start-fresh matches only from the beginning of the command', () => {
+  for (const prefix of ['/st', '/start']) {
+    expect(slashSuggestions(prefix, prefix.length).map(c => c.name)).toContain('start-fresh');
+  }
+  expect(slashSuggestions('/fresh', 6)).toBeNull();
+});
+
 test('filterCommands with empty filter returns all commands', () => {
   expect(filterCommands('')).toEqual(COMMANDS);
 });

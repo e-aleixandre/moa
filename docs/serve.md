@@ -523,7 +523,9 @@ Next to it, **Start fresh** stops sending the older part of the conversation
 to the model without summarizing it: the model keeps exactly the recent
 messages a compaction would keep verbatim, no model is called, and the
 transcript keeps everything. It appears only when the agent is idle and a cut
-would actually drop something, and at most once per expiry.
+would actually drop something, and at most once per expiry. You can also type
+`/start-fresh` without waiting for expiry. If the conversation is already
+short, the command tells you so and leaves it unchanged.
 - A session ID written by the agent becomes a chip showing that session's name
   and state; tap it to open the session.
 
@@ -809,7 +811,7 @@ You don't have to wait for a run to finish before lining up your next move. What
   - **Queued** (`/compact`, `/prepare-compact`, `/clear`, `/model`, `/thinking`, `/verify`, `/reload`, `/goal <objective>`) — these rewrite or reconfigure the conversation, so they can't run in the middle of a live turn. They wait in the queue (their trace shows the command) and run at the next idle point, in order relative to your messages. So `message → /compact → message` compacts *after* the first message lands and *before* the second.
   - **Instant** (`/rename`, `/permissions`, `/path`, `/tasks`, `/goal status`, `/goal stop`) — these only touch side state, so they run immediately without waiting.
     `/schedule` is retired: it only points to Tasks and the composer clock. Scheduled and recurring tasks live in the task database; on first start, pending records of the old `schedules.json` are imported as scheduled tasks for their session (one already due waits for the owner's Run or Skip) and the file is renamed `schedules.json.migrated`.
-  - **Rejected** (`/handoff`, `/undo`, `/branch`, `/back`, `/plan`) — these only make sense against a settled conversation and are rejected while the agent is working (the `reject` queue policy); stop the run first. `/handoff` also requires an empty message queue so its generated brief cannot omit queued context.
+  - **Rejected** (`/start-fresh`, `/handoff`, `/undo`, `/branch`, `/back`, `/plan`) — these only make sense against a settled conversation and are rejected while the agent is working (the `reject` queue policy); stop the run first. `/handoff` also requires an empty message queue so its generated brief cannot omit queued context.
 - **Attachments** can be added to a mid-run message too (**Attach files** stays available while a run is in flight); the image/file rides along with the steered message.
 - **Editing the queue**: press the queued line (or `Alt+↑`) to bring your queued messages and commands back into the composer, in order — this cancels the not-yet-delivered items so you don't get both the originals and your edit. Individual items can't be edited in place. Queued images can't be brought back, so re-attach them if needed.
 - **Stopping**: press **Stop** in the live bar (tap it twice to confirm) or `Esc` in the composer. Your pending messages return to the composer. Incoming items such as reports and task notices are counted separately. Neither recalling your queue nor stopping the run puts them in your draft or discards them.

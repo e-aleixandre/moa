@@ -8,12 +8,11 @@
 import { fuzzyMatch } from './fuzzy.js';
 import { cleanLabel, uniqueLabel } from './util/mentions.js';
 
-// Available commands for the suggestion popup. Copied 1:1 from InputBar.jsx —
-// keep in sync with the server's command table if it changes.
 export const COMMANDS = [
   { name: 'secret', desc: 'Send secrets without typing values in the chat', args: '[alias …]' },
   { name: 'clear', desc: 'Clear conversation history' },
   { name: 'compact', desc: 'Compact conversation context', args: '[focus]' },
+  { name: 'start-fresh', desc: 'Drop older context without a summary' },
   { name: 'prepare-compact', desc: 'Let the agent write down unsaved work, then compact' },
   { name: 'handoff', desc: 'Start a fresh session with a generated handoff', args: '[--model <spec>] [--thinking <level>]' },
   { name: 'model', desc: 'Switch model', args: '<model>' },
