@@ -194,7 +194,7 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 	if replaces == "" {
 		stored, existed, err = q.repo.InsertQuestion(ctx, question)
 	} else {
-		stored, existed, err = q.repo.ReplaceQuestion(ctx, replaces, question)
+		stored, existed, err = q.repo.PostQuestion(ctx, question, tasks.PostOptions{Replaces: replaces})
 	}
 	if err != nil || existed {
 		discard()

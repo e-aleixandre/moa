@@ -45,7 +45,7 @@ func TestReplaceQuestionInheritsTheCall(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i, at := range []int64{0, asked} { // the second version asks for no call, the third does
-				next, _, err := r.ReplaceQuestion(bg, q.ID, due(fmt.Sprint("next", i), at))
+				next, _, err := r.PostQuestion(bg, due(fmt.Sprint("next", i), at), PostOptions{Replaces: q.ID})
 				if err != nil {
 					t.Fatal(err)
 				}

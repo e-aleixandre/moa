@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,13 +17,29 @@ import (
 const compat8Tables = 3
 
 // sameAfterLaterCompat compares a reviewFullDump entry across a migration
-// that may include compat 8: the outbox's CHECK widens there, its rows stay.
+// that may include later ones: compat 8 widens the outbox's CHECK and compat
+// 11 adds columns to the questions, and both keep every row as it was.
 func sameAfterLaterCompat(table, after, before string) bool {
-	if table != "task_notifications" {
-		return after == before
+	rows := func(s string) (out [][]any) {
+		_ = json.Unmarshal([]byte(s[strings.LastIndex(s, "\n")+1:]), &out)
+		return out
 	}
-	data := func(s string) string { return s[strings.LastIndex(s, "\n")+1:] }
-	return data(after) == data(before)
+	switch table {
+	case "task_notifications":
+		return reflect.DeepEqual(rows(after), rows(before))
+	case "questions":
+		now, then := rows(after), rows(before)
+		if len(now) != len(then) {
+			return false
+		}
+		for i := range then {
+			if len(now[i]) < len(then[i]) || !reflect.DeepEqual(now[i][:len(then[i])], then[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	return after == before
 }
 
 var (

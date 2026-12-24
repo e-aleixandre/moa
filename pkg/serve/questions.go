@@ -915,7 +915,7 @@ func responderLabel(r askuser.Responder) string {
 // renderQuestionAnswer is the title and the text of an answer's event. Only
 // this text reaches the provider: the metadata does not, so authorship has to
 // be in it.
-func renderQuestionAnswer(q tasks.Question) (title, text string) {
+func renderQuestionAnswer(q tasks.Question, _ *tasks.Question) (title, text string) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<question_answer id=\"%s\" asked_at=\"%s\" answered_at=\"%s\" by=\"%s\">\n",
 		xmlAttr(q.ID), time.UnixMilli(q.AskedAt).UTC().Format(time.RFC3339),

@@ -145,18 +145,18 @@ func TestReplaceQuestion(t *testing.T) {
 	}
 	next := newQuestion("s1", "tc2")
 	next.Questions = []askuser.Question{{Text: "Deploy?", Options: []string{"yes", "tomorrow"}, Case: &askuser.Case{Recommended: "tomorrow"}}}
-	b, existed, err := r.ReplaceQuestion(bg, a.ID, next)
+	b, existed, err := r.PostQuestion(bg, next, PostOptions{Replaces: a.ID})
 	if err != nil || existed {
 		t.Fatalf("replace: existed=%v err=%v", existed, err)
 	}
-	if again, existed, err := r.ReplaceQuestion(bg, a.ID, next); err != nil || !existed || again.ID != b.ID {
+	if again, existed, err := r.PostQuestion(bg, next, PostOptions{Replaces: a.ID}); err != nil || !existed || again.ID != b.ID {
 		t.Fatalf("retried replace = %+v existed=%v err=%v", again, existed, err)
 	}
 	var conflict *ErrQuestionConflict
 	if _, err := r.AnswerQuestion(bg, "s1", a.ID, []string{"yes"}, human, renderTest); !errors.As(err, &conflict) {
 		t.Fatalf("answering the old version: %v", err)
 	}
-	c, _, err := r.ReplaceQuestion(bg, b.ID, newQuestion("s1", "tc3"))
+	c, _, err := r.PostQuestion(bg, newQuestion("s1", "tc3"), PostOptions{Replaces: b.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,10 +171,10 @@ func TestReplaceQuestion(t *testing.T) {
 	if err != nil || len(threads[c.ID]) != 1 {
 		t.Fatalf("threads = %+v, %v", threads, err)
 	}
-	if _, _, err := r.ReplaceQuestion(bg, a.ID, newQuestion("s1", "tc4")); !errors.As(err, &conflict) {
+	if _, _, err := r.PostQuestion(bg, newQuestion("s1", "tc4"), PostOptions{Replaces: a.ID}); !errors.As(err, &conflict) {
 		t.Fatalf("replacing a closed question: %v", err)
 	}
-	if _, _, err := r.ReplaceQuestion(bg, c.ID, newQuestion("s2", "tc5")); !errors.Is(err, ErrQuestionNotFound) {
+	if _, _, err := r.PostQuestion(bg, newQuestion("s2", "tc5"), PostOptions{Replaces: c.ID}); !errors.Is(err, ErrQuestionNotFound) {
 		t.Fatalf("replacing another session's question: %v", err)
 	}
 }
@@ -216,7 +216,7 @@ func TestQuestionThreadRaces(t *testing.T) {
 			case 1:
 				_, _, err = other.CloseQuestion(bg, "s1", q.ID, QuestionDismissed, "")
 			case 2:
-				_, _, err = other.ReplaceQuestion(bg, q.ID, newQuestion("s1", "tc2"))
+				_, _, err = other.PostQuestion(bg, newQuestion("s1", "tc2"), PostOptions{Replaces: q.ID})
 			}
 			if err != nil {
 				t.Errorf("close: %v", err)

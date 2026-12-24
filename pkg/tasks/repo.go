@@ -701,6 +701,27 @@ DROP TABLE task_notifications;
 ALTER TABLE task_notifications_new RENAME TO task_notifications;
 CREATE INDEX task_notifications_task ON task_notifications(task_id, created_at);
 CREATE INDEX task_notifications_open ON task_notifications(state, created_at);`,
+	// 11: a question of an owner's session reaches the owner first, and an
+	// owner may have several open (question_owner.go). Columns with defaults
+	// and indexes only. The bound of one open question per session moves from
+	// a unique index to PostQuestion, which counts inside the write
+	// transaction, because it now depends on who asks.
+	//
+	// Rollback limit: an older binary ignores the columns, so a question an
+	// owner was handling is the user's again at once, and one that was raised
+	// shows beside the one raising it; answering either leaves the other open.
+	// It still refuses a second question in a session that has any. Back on
+	// this migration, RouteQuestions releases an original left with nothing
+	// raising it.
+	`ALTER TABLE questions ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN owner_state TEXT NOT NULL DEFAULT ''
+  CHECK(owner_state IN ('','held','raised','passed'));
+ALTER TABLE questions ADD COLUMN owner_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE questions ADD COLUMN owner_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN raises TEXT NOT NULL DEFAULT '';
+DROP INDEX questions_one_open;
+CREATE INDEX questions_open ON questions(session_id) WHERE state = 'open';
+CREATE INDEX questions_raises ON questions(raises) WHERE raises <> '';`,
 }
 
 // newsCompatLevel is the compat migration that created the news table.
@@ -960,6 +981,17 @@ func missingCompatTables(ctx context.Context, conn driver.Conn) (string, error) 
 		}
 		if !hasSubject {
 			b.WriteString("CREATE TEMP VIEW owner_threads AS SELECT *, '' AS subject FROM main.owner_threads;\n")
+		}
+	}
+	if have["questions"] {
+		// The same for the columns of compat 11: no owner handles anything.
+		// The queries order by rowid, which a view has only if it names it.
+		routed, err := hasColumn(ctx, q, "questions", "owner_state")
+		if err != nil {
+			return "", err
+		}
+		if !routed {
+			b.WriteString("CREATE TEMP VIEW questions AS SELECT rowid AS rowid, *, '' AS owner_id, '' AS owner_state, 0 AS owner_at, '' AS owner_reason, '' AS raises FROM main.questions;\n")
 		}
 	}
 	if b.Len() == 0 {

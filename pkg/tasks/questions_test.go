@@ -20,7 +20,7 @@ func newQuestion(session, call string) Question {
 	}
 }
 
-func renderTest(q Question) (string, string) { return "answer " + q.ID, "A: " + q.Answers[0] }
+func renderTest(q Question, _ *Question) (string, string) { return "answer " + q.ID, "A: " + q.Answers[0] }
 
 var human = askuser.Responder{Kind: askuser.ResponderUser, Via: "device:d1"}
 
@@ -77,7 +77,7 @@ func TestQuestionsCompatMigrationFromCompat1KeepsData(t *testing.T) {
 	if _, err := os.Stat(path + ".pre-compat2.bak"); err != nil {
 		t.Fatalf("no backup before compat 2: %v", err)
 	}
-	for _, idx := range []string{"task_notifications_task", "task_notifications_open", "questions_one_open"} {
+	for _, idx := range []string{"task_notifications_task", "task_notifications_open", "questions_open"} {
 		if n := pragmaInt(t, path, "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='"+idx+"'"); n != 1 {
 			t.Fatalf("index %s missing", idx)
 		}

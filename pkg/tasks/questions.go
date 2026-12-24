@@ -102,6 +102,12 @@ type Question struct {
 	CallDueAt   int64
 	CallState   CallState
 	CallAttempt string
+	// OwnerID to Raises are who handles the question first (question_owner.go).
+	OwnerID     string
+	OwnerState  OwnerState
+	OwnerAt     int64
+	OwnerReason string
+	Raises      string
 }
 
 // QuestionAck is the tool result of a post: text for the model, metadata for
@@ -126,11 +132,13 @@ type ErrQuestionConflict struct{ State QuestionState }
 
 func (e *ErrQuestionConflict) Error() string { return "question already " + string(e.State) }
 
-// ErrQuestionOpen means the session already has an open question (the bound of
-// the first pilot is one per session). ID is that question.
+// ErrQuestionOpen means the session has as many open questions as it may
+// (PostOptions.MaxOpen). ID is the oldest of them.
 type ErrQuestionOpen struct{ ID string }
 
-func (e *ErrQuestionOpen) Error() string { return "this session already has an open question: " + e.ID }
+func (e *ErrQuestionOpen) Error() string {
+	return "this session has no room for another open question: " + e.ID
+}
 
 // NewQuestionID mints a question ID. It is global: random, never a counter.
 func NewQuestionID() string {
@@ -141,21 +149,21 @@ func NewQuestionID() string {
 
 const questionCols = `id, session_id, origin_msg_id, origin_tool_call_id, origin_tool, questions_json, requires_tap,
 	state, reason, ack_json, answers_json, responder_json, event_id, work, asked_at, closed_at, updated_at,
-	call_due_at, call_state, call_attempt`
+	call_due_at, call_state, call_attempt, owner_id, owner_state, owner_at, owner_reason, raises`
 
 func scanQuestion(sc interface{ Scan(...any) error }) (Question, error) {
 	var q Question
 	var qsJSON, ackJSON, ansJSON, respJSON, state string
 	var tap int
 	var closed, callDue sql.NullInt64
-	var callState string
+	var callState, ownerState string
 	if err := sc.Scan(&q.ID, &q.SessionID, &q.OriginMsgID, &q.OriginToolCallID, &q.OriginTool, &qsJSON, &tap,
 		&state, &q.Reason, &ackJSON, &ansJSON, &respJSON, &q.EventID, &q.Work, &q.AskedAt, &closed, &q.UpdatedAt,
-		&callDue, &callState, &q.CallAttempt); err != nil {
+		&callDue, &callState, &q.CallAttempt, &q.OwnerID, &ownerState, &q.OwnerAt, &q.OwnerReason, &q.Raises); err != nil {
 		return Question{}, err
 	}
 	q.CallDueAt, q.CallState = callDue.Int64, CallState(callState)
-	q.State = QuestionState(state)
+	q.State, q.OwnerState = QuestionState(state), OwnerState(ownerState)
 	q.RequiresTap = tap != 0
 	q.ClosedAt = closed.Int64
 	if err := json.Unmarshal([]byte(qsJSON), &q.Questions); err != nil {
@@ -291,26 +299,32 @@ func (r *Repo) HasQuestions(ctx context.Context) bool {
 	return false
 }
 
-// InsertQuestion commits a posted question. The invocation that already posted
-// one gets it back (existed), so a retry is idempotent; a session at its bound
-// gets *ErrQuestionOpen. q.ID, q.Ack and the origin are the caller's.
+// InsertQuestion is PostQuestion with no options.
 func (r *Repo) InsertQuestion(ctx context.Context, q Question) (Question, bool, error) {
-	return r.insertQuestion(ctx, "", q)
+	return r.PostQuestion(ctx, q, PostOptions{})
 }
 
-// ReplaceQuestion is InsertQuestion for a new version of the session's open
-// question old. In one transaction the old one closes as withdrawn (see
-// ReplacedBy), the new one opens and the thread moves to it, so nobody ever sees
-// both or neither. Its call goes with it (inheritCall). An old question already closed is a *ErrQuestionConflict
-// and nothing is posted.
-func (r *Repo) ReplaceQuestion(ctx context.Context, old string, q Question) (Question, bool, error) {
-	if old == "" {
-		return Question{}, false, ErrQuestionNotFound
-	}
-	return r.insertQuestion(ctx, old, q)
+// PostOptions is how a question is posted.
+type PostOptions struct {
+	// Replaces is the session's open question this one is a new version of. In
+	// one transaction the old one closes as withdrawn (see ReplacedBy), the new
+	// one opens and the thread moves to it, so nobody ever sees both or
+	// neither. Its call goes with it (inheritCall), and so do its tap and the
+	// question it raises. An old question already closed is a
+	// *ErrQuestionConflict and nothing is posted.
+	Replaces string
+	// Raises is the open question of one of OwnerID's sessions that this one
+	// takes to the user (question_owner.go).
+	Raises, OwnerID string
+	// MaxOpen bounds the session's open questions; 0 is one.
+	MaxOpen int
 }
 
-func (r *Repo) insertQuestion(ctx context.Context, old string, q Question) (Question, bool, error) {
+// PostQuestion commits a posted question. The invocation that already posted
+// one gets it back (existed), so a retry is idempotent; a session at its bound
+// gets *ErrQuestionOpen. q.ID, q.Ack and the origin are the caller's, and so is
+// OwnerState: held gives it to q.OwnerID until OwnerHold passes.
+func (r *Repo) PostQuestion(ctx context.Context, q Question, opts PostOptions) (Question, bool, error) {
 	if q.ID == "" || q.SessionID == "" || q.OriginToolCallID == "" {
 		return Question{}, false, invalid("a question needs an id, a session and an origin")
 	}
@@ -341,7 +355,7 @@ func (r *Repo) insertQuestion(ctx context.Context, old string, q Question) (Ques
 		}
 		now := r.now().UnixMilli()
 		q.CallState, q.CallAttempt = CallNone, ""
-		if old != "" {
+		if old := opts.Replaces; old != "" {
 			prev, err := r.queryQuestions(ctx, tx, "id = ?", old)
 			switch {
 			case err != nil:
@@ -352,6 +366,12 @@ func (r *Repo) insertQuestion(ctx context.Context, old string, q Question) (Ques
 				return false, &ErrQuestionConflict{State: prev[0].State}
 			}
 			q.inheritCall(prev[0])
+			// Rewording a question that needs the user's tap does not lift it.
+			q.RequiresTap = q.RequiresTap || prev[0].RequiresTap
+			q.Raises = prev[0].Raises
+			if err := withdrawRaised(ctx, tx, old, now); err != nil {
+				return false, err
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE questions SET state = 'withdrawn', reason = ?, closed_at = ?, updated_at = ?,
 				`+cancelCallSet+` WHERE id = ?`, replacedBy+q.ID, now, now, old); err != nil {
 				return false, err
@@ -360,22 +380,44 @@ func (r *Repo) insertQuestion(ctx context.Context, old string, q Question) (Ques
 				return false, err
 			}
 		}
-		open, err := r.queryQuestions(ctx, tx, "session_id = ? AND state = 'open'", q.SessionID)
+		open, err := r.queryQuestions(ctx, tx, "session_id = ? AND state = 'open' ORDER BY asked_at, rowid", q.SessionID)
 		if err != nil {
 			return false, err
 		}
-		if len(open) > 0 {
+		if len(open) >= max(opts.MaxOpen, 1) {
 			return false, &ErrQuestionOpen{ID: open[0].ID}
+		}
+		if opts.Raises != "" && opts.Raises != q.Raises {
+			if q.Raises != "" {
+				return false, invalid("question %s already raises %s", opts.Replaces, q.Raises)
+			}
+			if err := r.raise(ctx, tx, opts.Raises, opts.OwnerID, now); err != nil {
+				return false, err
+			}
+			q.Raises = opts.Raises
+		}
+		if q.Raises != "" && q.RequiresTap {
+			// What only the user may decide cannot be settled behind it either.
+			if _, err := tx.ExecContext(ctx, `UPDATE questions SET requires_tap = 1, updated_at = ? WHERE id = ? AND state = 'open'`, now, q.Raises); err != nil {
+				return false, err
+			}
+		}
+		q.OwnerAt = 0
+		if q.OwnerState != OwnerHeld || q.OwnerID == "" || q.RequiresTap {
+			q.OwnerID, q.OwnerState = "", OwnerNone
+		} else {
+			q.OwnerAt = now + OwnerHold.Milliseconds()
 		}
 		var callDue any
 		if q.CallDueAt > 0 {
 			callDue, q.CallState = q.CallDueAt, CallPending
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO questions(id, session_id, origin_msg_id, origin_tool_call_id,
-			origin_tool, questions_json, requires_tap, state, ack_json, asked_at, updated_at, call_due_at, call_state)
-			VALUES (?,?,?,?,?,?,?,'open',?,?,?,?,?)`,
+			origin_tool, questions_json, requires_tap, state, ack_json, asked_at, updated_at, call_due_at, call_state,
+			owner_id, owner_state, owner_at, raises)
+			VALUES (?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?)`,
 			q.ID, q.SessionID, q.OriginMsgID, q.OriginToolCallID, q.OriginTool, string(qsJSON), boolInt(q.RequiresTap),
-			string(ackJSON), now, now, callDue, string(q.CallState)); err != nil {
+			string(ackJSON), now, now, callDue, string(q.CallState), q.OwnerID, string(q.OwnerState), q.OwnerAt, q.Raises); err != nil {
 			return false, err
 		}
 		q.State, q.AskedAt, q.UpdatedAt = QuestionOpen, now, now
@@ -404,8 +446,10 @@ type QuestionAnswerResult struct {
 }
 
 // RenderAnswer turns an accepted answer into the title and the text the
-// session will read. It runs inside the answer's transaction.
-type RenderAnswer func(q Question) (title, text string)
+// session will read. It runs inside the answer's transaction. through is the
+// question the answer was given to when it is not q itself but the one that
+// raised it, nil otherwise.
+type RenderAnswer func(q Question, through *Question) (title, text string)
 
 // sameResponder compares who answered, ignoring the evidence text a voice
 // responder carries.
@@ -418,6 +462,10 @@ func sameResponder(a, b askuser.Responder) bool {
 // outbox, or neither happens. A requires_tap question accepts only a human
 // (ResponderUser) and is left untouched otherwise. The same responder
 // repeating the same answers is a Duplicate and writes nothing.
+//
+// Two questions tied by Raises end together. The answer to the one that
+// raises also answers the original, whose session gets its own notice; an
+// answer to the original withdraws the one that raises it.
 func (r *Repo) AnswerQuestion(ctx context.Context, sessionID, id string, answers []string, responder askuser.Responder, render RenderAnswer) (QuestionAnswerResult, error) {
 	var res QuestionAnswerResult
 	err := r.write(ctx, func(tx *sql.Tx) (bool, error) {
@@ -446,40 +494,31 @@ func (r *Repo) AnswerQuestion(ctx context.Context, sessionID, id string, answers
 		if q.RequiresTap && responder.Kind != askuser.ResponderUser {
 			return false, askuser.ErrRequiresTap
 		}
+		if q.Raises != "" && responder.Kind == askuser.ResponderOwner {
+			return false, ErrRaisedToUser
+		}
 		if len(answers) != len(q.Questions) {
 			return false, fmt.Errorf("%w: expected %d answers, got %d", ErrAnswerCount, len(q.Questions), len(answers))
 		}
 		now := r.now().UnixMilli()
-		eventID := newNoticeID()
-		q.State, q.Answers, q.Responder, q.ClosedAt, q.UpdatedAt = QuestionAnswered, answers, responder, now, now
-		q.EventID, q.Work = eventID, WorkDue
-		title, text := render(q)
-		if r.hookBeforeQuestionEvent != nil {
-			if err := r.hookBeforeQuestionEvent(); err != nil {
+		if q.OwnerState == OwnerRaised {
+			if err := withdrawRaised(ctx, tx, q.ID, now); err != nil {
 				return false, err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_notifications(id, task_id, kind, recipient_session_id, deliver,
-			method, title, body, state, reason, created_at, updated_at) VALUES (?,0,?,?,?,?,?,?,?,'',?,?)`,
-			eventID, string(NoticeQuestionAnswer), sessionID, DeliverWake, MethodRun, title, text, NoticePending, now, now); err != nil {
+		if q, err = r.acceptAnswer(ctx, tx, q, answers, responder, nil, render, now); err != nil {
 			return false, err
 		}
-		ansJSON, err := json.Marshal(answers)
-		if err != nil {
-			return false, err
-		}
-		respJSON, err := json.Marshal(responder)
-		if err != nil {
-			return false, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE questions SET state = 'answered', answers_json = ?, responder_json = ?,
-			event_id = ?, work = 'due', closed_at = ?, updated_at = ?, `+cancelCallSet+` WHERE id = ? AND state = 'open'`,
-			string(ansJSON), string(respJSON), eventID, now, now, id); err != nil {
-			return false, err
-		}
-		q.CallState = cancelledCall(q.CallState)
 		res = QuestionAnswerResult{Question: q}
-		return true, nil
+		if q.Raises == "" {
+			return true, nil
+		}
+		original, err := r.queryQuestions(ctx, tx, "id = ? AND state = 'open'", q.Raises)
+		if err != nil || len(original) == 0 {
+			return err == nil, err
+		}
+		_, err = r.acceptAnswer(ctx, tx, original[0], answers, responder, &q, render, now)
+		return err == nil, err
 	})
 	if err != nil {
 		return QuestionAnswerResult{}, err
@@ -487,10 +526,51 @@ func (r *Repo) AnswerQuestion(ctx context.Context, sessionID, id string, answers
 	return res, nil
 }
 
+// acceptAnswer closes the open question q as answered and writes the notice
+// that carries the answer to its session.
+func (r *Repo) acceptAnswer(ctx context.Context, tx *sql.Tx, q Question, answers []string, responder askuser.Responder, through *Question, render RenderAnswer, now int64) (Question, error) {
+	eventID := newNoticeID()
+	q.State, q.Answers, q.Responder, q.ClosedAt, q.UpdatedAt = QuestionAnswered, answers, responder, now, now
+	q.EventID, q.Work = eventID, WorkDue
+	if through != nil {
+		q.Reason = answeredThrough + through.ID
+	}
+	title, text := render(q, through)
+	if r.hookBeforeQuestionEvent != nil {
+		if err := r.hookBeforeQuestionEvent(); err != nil {
+			return q, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO task_notifications(id, task_id, kind, recipient_session_id, deliver,
+		method, title, body, state, reason, created_at, updated_at) VALUES (?,0,?,?,?,?,?,?,?,'',?,?)`,
+		eventID, string(NoticeQuestionAnswer), q.SessionID, DeliverWake, MethodRun, title, text, NoticePending, now, now); err != nil {
+		return q, err
+	}
+	ansJSON, err := json.Marshal(answers)
+	if err != nil {
+		return q, err
+	}
+	respJSON, err := json.Marshal(responder)
+	if err != nil {
+		return q, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE questions SET state = 'answered', reason = ?, answers_json = ?, responder_json = ?,
+		event_id = ?, work = 'due', closed_at = ?, updated_at = ?, `+cancelCallSet+` WHERE id = ? AND state = 'open'`,
+		q.Reason, string(ansJSON), string(respJSON), eventID, now, now, q.ID); err != nil {
+		return q, err
+	}
+	q.CallState = cancelledCall(q.CallState)
+	return q, nil
+}
+
 // CloseQuestion ends an open question without an answer: to is withdrawn,
 // dismissed or invalidated. Closing it again the same way is a no-op that
 // reports changed=false; a question closed any other way, answered included,
 // is a *ErrQuestionConflict and stays as it was.
+//
+// Closing a question withdraws the one that raises it. Closing the one that
+// raises gives the original back (releaseRaised), except that the user's
+// Dismiss dismisses both: they told both that no answer is coming.
 func (r *Repo) CloseQuestion(ctx context.Context, sessionID, id string, to QuestionState, reason string) (Question, bool, error) {
 	if to != QuestionWithdrawn && to != QuestionDismissed && to != QuestionInvalidated {
 		return Question{}, false, invalid("a question cannot close as %q", to)
@@ -527,6 +607,17 @@ func (r *Repo) CloseQuestion(ctx context.Context, sessionID, id string, to Quest
 		if err := cancelQuestionMessages(ctx, tx, id, now); err != nil {
 			return false, err
 		}
+		if out.OwnerState == OwnerRaised {
+			err = withdrawRaised(ctx, tx, id, now)
+		} else if out.Raises != "" && to == QuestionDismissed {
+			_, err = tx.ExecContext(ctx, `UPDATE questions SET state = 'dismissed', closed_at = ?, updated_at = ?
+				WHERE id = ? AND state = 'open'`, now, now, out.Raises)
+		} else if out.Raises != "" {
+			err = releaseRaised(ctx, tx, "id = ?", now, out.Raises)
+		}
+		if err != nil {
+			return false, err
+		}
 		out.State, out.Reason, out.ClosedAt, out.UpdatedAt = to, reason, now, now
 		out.CallState = cancelledCall(out.CallState)
 		changed = true
@@ -557,6 +648,19 @@ func settleDeletedQuestions(ctx context.Context, tx *sql.Tx, sessionID string, n
 		n, _ := res.RowsAffected()
 		changed = changed || n > 0
 		return nil
+	}
+	// What its questions were tied to in other sessions goes first: it is
+	// found through the rows that are still open.
+	if err := run(`UPDATE questions SET state = 'withdrawn', reason = ?, closed_at = ?, updated_at = ?, `+cancelCallSet+`
+		WHERE state = 'open' AND raises IN (SELECT id FROM questions WHERE session_id = ? AND state = 'open')`,
+		ReasonOriginalClosed, now, now, sessionID); err != nil {
+		return false, err
+	}
+	if err := run(`UPDATE questions SET owner_state = 'passed', owner_at = ?, owner_reason = ?, updated_at = ?
+		WHERE state = 'open' AND owner_state = 'raised'
+		AND id IN (SELECT raises FROM questions WHERE session_id = ? AND state = 'open' AND raises <> '')`,
+		now, OwnerGone, now, sessionID); err != nil {
+		return false, err
 	}
 	if err := run(`UPDATE questions SET state = 'invalidated', reason = ?, closed_at = ?, updated_at = ?, `+cancelCallSet+`
 		WHERE session_id = ? AND state = 'open'`, ReasonSessionDeleted, now, now, sessionID); err != nil {
