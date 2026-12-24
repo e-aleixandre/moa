@@ -249,7 +249,7 @@ func TestMCPImageModelVariantStoreAndInline(t *testing.T) {
 				t.Fatal(err)
 			}
 			orig, err := io.ReadAll(f)
-			f.Close()
+			_ = f.Close()
 			if err != nil || !bytes.Equal(orig, raw) || d.Mime != "image/jpeg" {
 				t.Fatal("stored original changed")
 			}

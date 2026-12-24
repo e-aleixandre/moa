@@ -45,7 +45,7 @@ func TestReadImageModelVariantStoreAndInline(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.Close()
+			_ = f.Close()
 			if d.ModelSHA256 == "" {
 				t.Fatal("no model blob")
 			}

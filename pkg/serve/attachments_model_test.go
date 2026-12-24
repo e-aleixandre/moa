@@ -39,7 +39,7 @@ func TestAttachmentModelVariantAndOriginalDownload(t *testing.T) {
 			server := httptest.NewServer(NewServer(mgr))
 			resp := apiReq(t, server, http.MethodGet, "/api/sessions/"+sid+"/attachments/"+d.ID, "")
 			data, err := io.ReadAll(resp.Body)
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			server.Close()
 			if err != nil || resp.StatusCode != 200 || !bytes.Equal(data, original) || resp.Header.Get("Content-Type") != "image/png" {
 				t.Fatal("download changed")

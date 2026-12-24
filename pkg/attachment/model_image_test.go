@@ -45,7 +45,7 @@ func TestModelVariantPersistsSeparatelyAndCleansUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	original, err := io.ReadAll(reader)
-	reader.Close()
+	_ = reader.Close()
 	if err != nil || !bytes.Equal(original, raw.Bytes()) || desc.Size != int64(raw.Len()) || desc.Mime != meta.Mime {
 		t.Fatal("original bytes or metadata changed")
 	}
