@@ -2,49 +2,55 @@ package core
 
 // DropUnansweredToolCalls returns msgs without the assistant tool_calls that
 // have no tool_result in the run of tool_result messages right after them,
-// and without any later tool_result for a call it removed (a restored session
-// appends such a late synthetic result at the end). Providers reject both
+// and without results that have no matching call in that batch (including
+// late synthetic results and results exposed by a fold). Providers reject both
 // halves for good (Anthropic: "tool_use ids were found without tool_result
 // blocks immediately after", "unexpected tool_use_id"), so a session that once
 // persisted an unanswered call would never recover. It only shapes a request:
 // the input slice and the persisted history are left untouched, and when
 // there is nothing to drop msgs is returned as-is.
 func DropUnansweredToolCalls(msgs []Message) []Message {
-	dropped := map[string]bool{}
+	// Match by batch, not globally: a later call may reuse an ID.
+	missing := map[int]map[string]bool{}
+	orphan := map[int]bool{}
+	var pending map[string]bool
+	start := -1
 	for i, m := range msgs {
-		if m.Role != "assistant" {
+		if m.Role == "tool_result" {
+			if !pending[m.ToolCallID] {
+				orphan[i] = true
+			}
+			delete(pending, m.ToolCallID)
 			continue
 		}
-		var answered map[string]bool
-		for _, c := range m.Content {
-			if c.Type != "tool_call" {
-				continue
-			}
-			if answered == nil {
-				answered = map[string]bool{}
-				for _, n := range msgs[i+1:] {
-					if n.Role != "tool_result" {
-						break
+		if len(pending) > 0 {
+			missing[start] = pending
+		}
+		pending = nil
+		if m.Role == "assistant" {
+			start = i
+			for _, c := range m.Content {
+				if c.Type == "tool_call" {
+					if pending == nil {
+						pending = map[string]bool{}
 					}
-					answered[n.ToolCallID] = true
+					pending[c.ToolCallID] = true
 				}
-			}
-			if !answered[c.ToolCallID] {
-				dropped[c.ToolCallID] = true
 			}
 		}
 	}
-	if len(dropped) == 0 {
+	if len(pending) > 0 {
+		missing[start] = pending
+	}
+	if len(missing) == 0 && len(orphan) == 0 {
 		return msgs
 	}
 	out := make([]Message, 0, len(msgs))
-	for _, m := range msgs {
-		switch m.Role {
-		case "tool_result":
-			if dropped[m.ToolCallID] {
-				continue
-			}
-		case "assistant":
+	for i, m := range msgs {
+		if orphan[i] {
+			continue
+		}
+		if dropped := missing[i]; dropped != nil {
 			kept := make([]Content, 0, len(m.Content))
 			for _, c := range m.Content {
 				if c.Type == "tool_call" && dropped[c.ToolCallID] {
