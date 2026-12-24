@@ -83,8 +83,12 @@ func Validate(msgs []core.AgentMessage, us []Unit, a ApplyArgs, v Variant, texts
 			fail("bad_range", fmt.Sprintf("fold %d: bad range %s..%s", fi, f.From, f.To))
 			continue
 		}
+		label := f.Range
+		if label == "" {
+			label = fmt.Sprintf("fold %d", fi)
+		}
 		if strings.TrimSpace(f.Note) == "" {
-			fail("empty_note", fmt.Sprintf("fold %d: empty note", fi))
+			fail("empty_note", label+": add a nonblank note (at least 1 character)")
 		}
 		nUnits, foldTok := e-s+1, 0
 		for k := s; k <= e; k++ {
@@ -114,11 +118,11 @@ func Validate(msgs []core.AgentMessage, us []Unit, a ApplyArgs, v Variant, texts
 			fail("max_fold", fmt.Sprintf("fold %d (%s..%s) folds ~%s tokens; the maximum per note is %s — split it", fi, f.From, f.To, fmtK(foldTok), fmtK(v.MaxFoldTokens)))
 		}
 		if need := minNoteChars(foldTok, v); need > 0 {
-			if len([]rune(f.Note)) < need {
-				fail("min_chars", fmt.Sprintf("fold %d (%s..%s) folds ~%s tokens into a %d-character note; it needs at least %d characters (keep the facts, ids, figures and changes)", fi, f.From, f.To, fmtK(foldTok), len([]rune(f.Note)), need))
+			if got := len([]rune(f.Note)); got < need {
+				fail("min_chars", fmt.Sprintf("%s: %d/%d characters; add %d (facts, IDs, figures)", label, got, need, need-got))
 			}
 		}
-		prefix := fmt.Sprintf("fold %d: ", fi)
+		prefix := label + ": "
 		failAll(prefix, checkUserRefs(f.Note, texts, v.UserRefPolicy))
 		if userStateEcho(v) {
 			failAll(prefix, checkUserStateEcho(f.Note, adjUserText(us, s, e, texts)))
@@ -223,13 +227,10 @@ func Validate(msgs []core.AgentMessage, us []Unit, a ApplyArgs, v Variant, texts
 		after += len(n) / 4
 	}
 	if len(errs) == 0 && float64(after) > float64(before)*v.MaxKeepRatio {
-		fail("ratio", fmt.Sprintf("the result would keep ~%s of ~%s tokens (%.0f%%); the goal is at most %.0f%%. Prune more.", fmtK(after), fmtK(before), 100*float64(after)/float64(before), v.MaxKeepRatio*100))
+		fail("ratio", fmt.Sprintf("hard limit: %.0f%% of the conversation; free at least %d more tokens", v.MaxKeepRatio*100, after-int(float64(before)*v.MaxKeepRatio)))
 	}
 	if len(errs) == 0 && v.MinKeepRatio > 0 && float64(after) < float64(before)*v.MinKeepRatio {
 		fail("min_ratio", fmt.Sprintf("the result would keep only ~%s of ~%s tokens (%.0f%%); keep at least %.0f%%. Prune less, or write fuller notes.", fmtK(after), fmtK(before), 100*float64(after)/float64(before), v.MinKeepRatio*100))
-	}
-	if c := Ceiling(us, v); len(errs) == 0 && c > 0 && after > c {
-		fail("ceiling", fmt.Sprintf("remaining conversation is ~%s tokens, above the ceiling (%s); fold more closed spans or elide heavy tool outputs.", fmtK(after), fmtK(c)))
 	}
 	res := Result{InFold: inFold, Drop: drop, Elide: elide, After: after}
 	if len(errs) == 0 {

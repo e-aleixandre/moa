@@ -132,7 +132,7 @@ func (cfg *loopConfig) preparePrune(ctx context.Context, captured []core.AgentMe
 	// The best any valid prune can do is keep the floor plus its notes. When
 	// even that frees less than a trim must, or there are fewer foldable
 	// ranges than a valid call needs, a call would only be paid to fail.
-	// MaxKeepOverFloor is the room the ceiling always grants over the floor.
+	// MaxKeepOverFloor is the minimum margin in the v15 target.
 	floor := prune.Floor(us, v)
 	best := estimate.OverheadTokens + floor + v.MaxKeepOverFloor
 	// Validate rejects any result above MaxKeepRatio of the units' tokens.
@@ -191,7 +191,11 @@ func runPruneTurn(ctx context.Context, in *pruneInput, charge func(*core.Usage))
 		logPrune(in.log, out.tel, out.predicted)
 		return out
 	}
-	reject := func(code string) { out.tel.Rejections = append(out.tel.Rejections, code) }
+	out.tel.TargetTokens = prune.Target(in.units, v)
+	record := func(after int, codes ...string) {
+		out.tel.AttemptDetails = append(out.tel.AttemptDetails, core.PruneAttempt{TokensAfterEst: after, Rejections: codes})
+		out.tel.Rejections = append(out.tel.Rejections, codes...)
+	}
 	req := in.req
 	req.Messages = slices.Clip(req.Messages)
 	answer := func(tc core.Content, text string, isErr bool) {
@@ -226,7 +230,7 @@ func runPruneTurn(ctx context.Context, in *pruneInput, charge func(*core.Usage))
 		if len(calls) == 0 {
 			attempt++
 			out.tel.Attempts++
-			reject("no_tool_call")
+			record(0, "no_tool_call")
 			req.Messages = append(req.Messages, core.NewUserMessage(`<system-reminder>[harness] Call prune with action "apply" now.</system-reminder>`))
 			continue
 		}
@@ -239,12 +243,12 @@ func runPruneTurn(ctx context.Context, in *pruneInput, charge func(*core.Usage))
 		case tc.ToolName != prune.ToolName:
 			attempt++
 			out.tel.Attempts++
-			reject("other_tool")
+			record(0, "other_tool")
 			text = `This tool is unavailable while pruning. Call prune with action "apply".`
 		case perr != nil:
 			attempt++
 			out.tel.Attempts++
-			reject("bad_args")
+			record(0, "bad_args")
 			text = "Invalid arguments: " + perr.Error()
 		case a.Action == "outline" && free < pruneMaxOutlines:
 			free++
@@ -253,30 +257,38 @@ func runPruneTurn(ctx context.Context, in *pruneInput, charge func(*core.Usage))
 		case a.Action != "apply":
 			attempt++
 			out.tel.Attempts++
-			reject("bad_action")
+			record(0, "bad_action")
 			text = fmt.Sprintf("action %q is not available now; call prune with action \"apply\".", a.Action)
 		default:
 			attempt++
 			out.tel.Attempts++
+			freeFix := prune.FreeRetry(v, out.tel.FreeRetries)
 			res, codes, verr := validatePrune(in, &a)
-			if verr == nil {
-				out.id = core.NewMsgID()
-				spec := prune.Plan(in.msgs, in.units, a, res, out.id, in.history)
-				out.predicted = in.overhead + res.After
-				out.tel.TokensAfterEst = out.predicted
-				// The same guard as a trim: a prune that does not buy the
-				// room a trim must is not worth the cold cache it costs.
-				if !core.AcceptTrim(in.estimate, in.estimate-out.predicted, in.window, in.settings) {
+			if verr != nil {
+				record(res.After, codes...)
+				text = verr.Error()
+			} else {
+				predicted := in.overhead + res.After
+				if core.AcceptTrim(in.estimate, in.estimate-predicted, in.window, in.settings) {
+					record(res.After)
+					out.predicted, out.tel.TokensAfterEst = predicted, predicted
+					out.id = core.NewMsgID()
+					spec := prune.Plan(in.msgs, in.units, a, res, out.id, in.history)
+					out.spec = &spec
+					return finish("")
+				}
+				// Keep no_gain out of the legacy list of validation errors.
+				out.tel.AttemptDetails = append(out.tel.AttemptDetails, core.PruneAttempt{TokensAfterEst: res.After, Rejections: []string{core.PruneFallbackNoGain}})
+				if res.After <= out.tel.TargetTokens || (attempt > v.Attempts && !freeFix) {
+					out.predicted, out.tel.TokensAfterEst = predicted, predicted
 					return finish(core.PruneFallbackNoGain)
 				}
-				out.spec = &spec
-				return finish("")
+				// AcceptTrim requires the same margin below both the starting
+				// size and the effective window. Use the existing retry budget.
+				limit := min(in.estimate, in.window-in.settings.ReserveTokens) - core.TrimMinGain(in.window, in.settings)
+				text = fmt.Sprintf("prune rejected: free at least %d more tokens; fold more ranges or elide heavy outputs.", predicted-limit)
 			}
-			for _, c := range codes {
-				reject(c)
-			}
-			text = verr.Error()
-			if prune.FreeRetry(v, out.tel.FreeRetries) {
+			if freeFix {
 				out.tel.FreeRetries++
 				out.tel.Attempts--
 				attempt--

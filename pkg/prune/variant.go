@@ -2,10 +2,8 @@
 // into units, tells the session's own model which spans may be folded, checks
 // the model's prune call against hard rules and turns it into a core.PruneSpec.
 //
-// The rules are a port of the offline experiment "poda v15"; behaviour, prompt
-// texts and error messages are meant to stay byte-identical to it (the golden
-// tests compare against the experiment's own output). Everything here is pure:
-// no I/O, no provider calls.
+// Based on the offline v15 experiment. Everything here is pure: no I/O,
+// no provider calls.
 package prune
 
 import (
@@ -18,8 +16,8 @@ import (
 type Variant struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	// Intro, Rules and NoteGuidance may use {{TOKENS}}, {{TARGET_MAX}},
-	// {{TARGET_AIM}}, {{FLOOR}}, {{TARGET_MIN}}, {{KEEP_RECENT}}, {{MAX_FOLD}},
+	// Intro, Rules and NoteGuidance may use {{TOKENS}}, {{TARGET}},
+	// {{RATIO}}, {{FLOOR}}, {{TARGET_MIN}}, {{KEEP_RECENT}}, {{MAX_FOLD}},
 	// {{MIN_FOLD_UNITS}} and {{MAX_FOLD_UNITS}}.
 	Intro        string  `json:"intro"`
 	Rules        string  `json:"rules"`
@@ -41,7 +39,7 @@ type Variant struct {
 	AllowDropUser             bool `json:"allow_drop_user"`
 	ForbidFoldAcrossUser      bool `json:"forbid_fold_across_user"`
 	// MaxKeepTokens / MaxKeepOverFloor / MaxKeepAdditiveFloor /
-	// MaxKeepFoldablePct define the ceiling of the remaining conversation (see Ceiling).
+	// MaxKeepFoldablePct define the conversation target (see Ceiling).
 	MaxKeepTokens        int `json:"max_keep_tokens"`
 	MaxKeepOverFloor     int `json:"max_keep_over_floor"`
 	MaxKeepAdditiveFloor int `json:"max_keep_additive_floor"`
@@ -49,8 +47,6 @@ type Variant struct {
 	// FoldByRange: folds name a precomputed range id instead of from/to.
 	FoldByRange bool `json:"fold_by_range"`
 	AllowCheck  bool `json:"allow_check"`
-	// TargetAimPct is the percentage of the ceiling announced as the aim (default 85).
-	TargetAimPct int `json:"target_aim_pct"`
 	// UserRefPolicy: "", "quote_only" or "forbid_all".
 	UserRefPolicy      string `json:"user_ref_policy"`
 	AllowElideOpenTurn bool   `json:"allow_elide_open_turn"`
