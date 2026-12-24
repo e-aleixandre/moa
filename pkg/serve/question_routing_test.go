@@ -482,7 +482,7 @@ func TestOnlyTheUsersQuestionsOfAChildPush(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f1Isolate(t)
 			e := f1NewEnv(t, t.TempDir(), t.TempDir(), &f1Provider{script: f1Script(tap)})
-			hits := withPushEndpoint(t, e.mgr)
+			probe := probePush(e.mgr, "")
 			if _, err := e.mgr.CreateOwner(CreateOwnerOpts{Root: e.root, Name: "Winerim"}); err != nil {
 				t.Fatal(err)
 			}
@@ -490,16 +490,20 @@ func TestOnlyTheUsersQuestionsOfAChildPush(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e.mgr.subscribePush(child)
 			e.send(child, "F1-TRIGGER please ask")
 			waitPendingAsk(t, child)
 			f1Settle(t, child)
 			child.runtime.Bus.Drain(5 * time.Second)
 			e.mgr.planner.syncPass()
-			if tap && !f1Eventually(f1Guard, func() bool { return hits.Load() > 0 }) {
-				t.Fatal("the user's question did not push")
+			// Only the child's: the scripted owner finds the trigger in its
+			// report and asks the user something itself.
+			got := 0
+			for _, sent := range probe.delivered() {
+				if sent.SessionID == child.ID {
+					got++
+				}
 			}
-			if got := hits.Load(); (got > 0) != tap {
+			if want := map[bool]int{true: 1, false: 0}[tap]; got != want {
 				t.Fatalf("requires_tap=%v pushed %d", tap, got)
 			}
 		})
