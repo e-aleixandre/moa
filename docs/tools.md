@@ -349,6 +349,7 @@ and print-only `sed -n` searches as reads. Options that can run helpers or
 write files, shell pipelines and here-documents don't get this exception.
 Use `grep` or `read` to inspect files and `write` to save literal text without
 shell interpretation. This check is a heuristic, not a sandbox.
+It cannot detect helper programs configured in the repository itself.
 
 ## Subagents
 

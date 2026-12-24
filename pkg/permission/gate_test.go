@@ -395,6 +395,11 @@ func TestDangerous_LiteralReadsInYolo(t *testing.T) {
 		`sed -n 'p' "bin/moa-update"`,
 		`sed -n '/moa-update/p' notes`,
 		`sed -n '/service moa restart/p' notes`,
+		// A title prefix or a directory component isn't a command name.
+		`git commit -m "fix moa-update: retry"`,
+		`gh pr create --title "moa-update: x"`,
+		`cd scripts/moa-update/`,
+		`go test ./cmd/moa-update/...`,
 	} {
 		if d := gate.Check(context.Background(), "bash", map[string]any{"command": cmd}); d != nil && d.Block {
 			t.Errorf("unexpected prompt for %q: %s", cmd, d.Reason)

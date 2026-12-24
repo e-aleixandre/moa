@@ -43,7 +43,13 @@ var moaRestartPatterns = []*regexp.Regexp{
 // not part of another name such as .moa-update.lock or moa-update-notes.
 // Include punctuation in aliases and sed programs, and attached Git options
 // such as -O<command> and -S<string>, even in short-option clusters.
-var moaUpdateWord = regexp.MustCompile(`(?:^|[^\w.-]|-[a-zA-Z]*[OS])moa-update(?:$|[^\w.-])`)
+// A trailing colon or slash usually marks a title prefix or a directory.
+var moaUpdateWord = regexp.MustCompile(`(?:^|[^\w.-]|-[a-zA-Z]*[OS])moa-update(?:$|[^\w.:/-])`)
+
+// In sed or Perl substitutions either character can delimit executable text.
+// Check the whole input: the program can arrive via stdin or span segments.
+var substitutionTool = regexp.MustCompile(`\b(?:g?sed|perl)\b`)
+var moaUpdateDelimited = regexp.MustCompile(`moa-update[:/]`)
 
 // moaUpdateSubstitution matches a command substitution naming moa-update. Its
 // output may become a command ("$(which moa-update)"), so even a reader inside
@@ -70,6 +76,9 @@ var readOnlyCommands = map[string]bool{
 // (grep, cat, which, command -v, bash -n …). A false positive costs a prompt.
 func runsMoaUpdate(cmd string) bool {
 	if moaUpdateSubstitution.MatchString(cmd) {
+		return true
+	}
+	if moaUpdateDelimited.MatchString(cmd) && substitutionTool.MatchString(cmd) {
 		return true
 	}
 	for _, seg := range shellSegmentSep.Split(cmd, -1) {
