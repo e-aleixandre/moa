@@ -546,7 +546,9 @@ cache rewrite when the batch policy changes.
 
 Send as usual to keep the full context. Or tap **Drop old tool work** to stop
 sending older tool calls and results. Your messages, replies, reports, events
-and the recent part a compaction would keep all stay in context. This is not a
+and the recent part a compaction would keep all stay in context. Older
+reasoning, superseded For you snapshots and obsolete internal compaction
+notices no longer take up space. User attachments stay intact. This is not a
 summary: no model runs. Where the tools ran, the model gets short pointers to
 both sides of each exchange in `history`. Questions and answers, assignments
 and task receipts that might otherwise be lost are preserved. The transcript
@@ -554,9 +556,9 @@ still shows the original work, plus a line marking the change. Rewind to before
 the line to restore the earlier context.
 
 The button appears only while idle and only for an estimated saving of at
-least half. Prices estimate **input** at the model's catalog rate, including
+least **25% and $0.25**. Prices estimate **input** at the model's catalog rate, including
 cache writes where applicable, not the reply or any follow-up calls. Without a
-known rate the prices are omitted and the threshold uses tokens. The action is
+known rate the prices are omitted and the threshold is 25% and 30,000 tokens. The action is
 manual, works in either context mode, and does not apply to agents that manage
 their own context. Expiry alone never changes what a message or event sends.
 

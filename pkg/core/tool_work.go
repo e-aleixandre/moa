@@ -8,15 +8,41 @@ import (
 )
 
 // PlanToolWork visits only the prefix before the normal compaction cut. A
-// batch is indivisible, even when its results arrived out of order.
-func PlanToolWork(old []AgentMessage) PruneSpec {
+// batch is indivisible, even when its results arrived out of order. Resolve
+// obsolete state here, not during replay when more turns may have arrived.
+func PlanToolWork(msgs []AgentMessage, cut int) PruneSpec {
 	work := make(map[string]string)
+	latest := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if IsForYouSnapshot(msgs[i]) {
+			latest = i
+			break
+		}
+	}
+	explained := false
+	old := msgs[:cut]
 	for i, m := range old {
-		if m.Role != "assistant" || m.MsgID == "" {
+		if m.MsgID == "" {
+			continue
+		}
+		if i != latest && stalePrompt(m) {
+			work[m.MsgID] = ""
+			continue
+		}
+		if m.Role != "assistant" {
 			continue
 		}
 		results := toolBatch(old[i:])
 		if len(results) == 0 {
+			// Don't change reasoning attached to a call straddling the cut.
+			thinking, call := false, false
+			for _, c := range m.Content {
+				thinking = thinking || c.Type == "thinking"
+				call = call || c.Type == "tool_call"
+			}
+			if thinking && !call {
+				work[m.MsgID] = ""
+			}
 			continue
 		}
 		var lines []string
@@ -25,14 +51,21 @@ func PlanToolWork(old []AgentMessage) PruneSpec {
 				continue
 			}
 			r := results[c.ToolCallID]
-			lines = append(lines, fmt.Sprintf("[history read: call=%s result=%s] %s", m.MsgID, r.MsgID, toolTrace(c, r)))
+			lines = append(lines, fmt.Sprintf("[%s/%s] %s", m.MsgID, r.MsgID, toolTrace(c, r)))
 		}
-		if len(work) == 0 {
-			lines = append([]string{"[moa] Old tool work removed. To recover a call or its result use history action=read id=<id>."}, lines...)
+		if !explained {
+			explained = true
+			lines = append([]string{"[moa] Old tool work removed. For [call/result] use history action=read id=<either id>."}, lines...)
 		}
 		work[m.MsgID] = strings.Join(lines, "\n")
 	}
 	return PruneSpec{ToolWork: work}
+}
+
+// A new epoch makes the old compaction warning inapplicable. Never use
+// text matching: even a verbatim copy in a user's message must survive.
+func stalePrompt(m AgentMessage) bool {
+	return IsForYouSnapshot(m) || (m.Role == "user" && m.Custom["source"] == "compaction_notice" && m.Custom["internal"] == true)
 }
 
 // Check the pairings on replay too: a partial or malformed batch must never
@@ -74,7 +107,24 @@ func applyToolWork(msgs []AgentMessage, work map[string]string) []AgentMessage {
 	out := make([]AgentMessage, 0, len(msgs))
 	for i := 0; i < len(msgs); i++ {
 		m := msgs[i]
-		if text := work[m.MsgID]; m.Role == "assistant" && text != "" {
+		text, edit := work[m.MsgID]
+		if edit && text == "" {
+			if stalePrompt(m) {
+				continue
+			}
+			if m.Role == "assistant" {
+				m.Content = nil
+				for _, c := range msgs[i].Content {
+					if c.Type != "thinking" {
+						m.Content = append(m.Content, c)
+					}
+				}
+				if len(m.Content) == 0 {
+					continue
+				}
+			}
+		}
+		if m.Role == "assistant" && text != "" {
 			if n := len(toolBatch(msgs[i:])); n > 0 {
 				m.Content = nil
 				for _, c := range msgs[i].Content {
@@ -124,11 +174,19 @@ func toolTrace(c Content, r Message) string {
 		}
 	}
 	if keep {
-		args, _ := json.Marshal(c.Arguments)
+		// Optional tool parameters often arrive as empty placeholders. Keep
+		// explicit booleans, numbers and nested values (e.g. answer options).
+		argsMap := maps.Clone(c.Arguments)
+		for k, v := range argsMap {
+			if v == nil || v == "" {
+				delete(argsMap, k)
+			}
+		}
+		args, _ := json.Marshal(argsMap)
 		text := c.ToolName + " " + string(args)
 		for _, b := range r.Content {
 			if b.Type == "text" {
-				text += "\n" + c.ToolName + " result: " + b.Text
+				text += " → " + b.Text
 			}
 		}
 		return text
@@ -139,9 +197,9 @@ func toolTrace(c Content, r Message) string {
 		if v == nil || v == "" {
 			continue
 		}
-		limit := 60
+		limit := 40
 		if key == "command" || key == "title" {
-			limit = 90
+			limit = 60
 		}
 		s := strings.Join(strings.Fields(fmt.Sprint(v)), " ")
 		if chars := []rune(s); len(chars) > limit {
@@ -149,7 +207,10 @@ func toolTrace(c Content, r Message) string {
 		}
 		fields = append(fields, s)
 	}
-	trace := c.ToolName + "(" + strings.Join(fields, ", ") + ")"
+	trace := c.ToolName
+	if len(fields) > 0 {
+		trace += " " + strings.Join(fields, " ")
+	}
 	if c.ToolName == "sessions" && (action == "new" || action == "send" || action == "close" || action == "stop") {
 		for _, b := range r.Content {
 			if b.Type == "text" {

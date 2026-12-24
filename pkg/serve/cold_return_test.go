@@ -144,8 +144,8 @@ func (e *crEnv) drop() {
 	e.t.Helper()
 	before := e.requests()
 	offer := e.look()
-	if !offer.CanDrop || offer.BeforeUSD <= 0 || offer.AfterUSD <= 0 || offer.AfterUSD > offer.BeforeUSD/2 {
-		e.t.Fatalf("offer = %+v, want one that saves at least half", offer)
+	if !offer.CanDrop || offer.BeforeUSD <= 0 || offer.AfterUSD <= 0 || offer.AfterUSD > offer.BeforeUSD*.75 || offer.BeforeUSD-offer.AfterUSD < .25 {
+		e.t.Fatalf("offer = %+v, want at least 25%% and $0.25 saved", offer)
 	}
 	if _, err := e.sess.coldReturn(true); err != nil {
 		e.t.Fatalf("coldReturn(true): %v", err)
@@ -438,12 +438,13 @@ func TestColdReturn_DropsOldToolWorkAcrossRestartAndRewind(t *testing.T) {
 		e.sess.runtime.Context().VisitTranscript(visit)
 		return nil
 	})
+	readPair := false
 	for _, m := range e.context() {
-		_, line, found := strings.Cut(rsText(&m), "[history read: call=")
+		_, line, found := strings.Cut(rsText(&m), "\n[")
 		if !found {
 			continue
 		}
-		call, right, _ := strings.Cut(line, " result=")
+		call, right, _ := strings.Cut(line, "/")
 		result, _, _ := strings.Cut(right, "]")
 		for id, want := range map[string]string{call: tags[0] + ".txt", result: crOutput(tags[0])} {
 			got, err := tool.Execute(t.Context(), map[string]any{"action": "read", "id": id}, nil)
@@ -451,7 +452,11 @@ func TestColdReturn_DropsOldToolWorkAcrossRestartAndRewind(t *testing.T) {
 				t.Fatalf("history read %s did not recover %s: %v", id, want, err)
 			}
 		}
+		readPair = true
 		break
+	}
+	if !readPair {
+		t.Fatal("no reference to read")
 	}
 	e.goCold()
 	if e.look().CanDrop {
@@ -600,7 +605,7 @@ func (e *crEnv) refused(why string) {
 func TestColdReturn_OnlyWhenColdAndWorthIt(t *testing.T) {
 	t.Run("warm, then cold, openai", func(t *testing.T) {
 		e := newCREnv(t, "gpt-6-sol")
-		e.work(crFirstTurns()...)
+		e.work(append(crFirstTurns(), "work-i", "work-j", "work-k", "work-l")...)
 		e.refused("just answered")
 		e.idleFor(25 * time.Minute)
 		e.refused("inside OpenAI's 30 minutes")
@@ -623,7 +628,7 @@ func TestColdReturn_OnlyWhenColdAndWorthIt(t *testing.T) {
 		if q := e.look(); q.AfterUSD <= 0 || q.AfterUSD >= q.BeforeUSD {
 			t.Fatalf("harness: %+v, want something to drop that is not worth it", q)
 		}
-		e.refused("saves less than half")
+		e.refused("saves less than a quarter")
 	})
 	t.Run("nothing said yet", func(t *testing.T) {
 		e := newCREnv(t, "claude-opus-5-6")
