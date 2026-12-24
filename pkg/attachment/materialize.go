@@ -67,7 +67,9 @@ func (s *Store) MaterializeMessages(sessionID string, msgs []core.Message) ([]co
 				return nil, err
 			}
 			content.Data = base64.StdEncoding.EncodeToString(data)
-			if content.MimeType == "" {
+			if descriptor.ModelSHA256 != "" {
+				content.MimeType = descriptor.ModelMime
+			} else if content.MimeType == "" {
 				content.MimeType = descriptor.Mime
 			}
 			if content.Filename == "" {
@@ -97,7 +99,7 @@ func isAttachmentReference(content core.Content) bool {
 }
 
 func (s *Store) readAttachment(sessionID, attachmentID string) ([]byte, Descriptor, error) {
-	reader, descriptor, err := s.Open(sessionID, attachmentID)
+	reader, descriptor, err := s.open(sessionID, attachmentID, true)
 	if err != nil {
 		return nil, Descriptor{}, fmt.Errorf("materialize attachment %q for session %q: %w", attachmentID, sessionID, err)
 	}

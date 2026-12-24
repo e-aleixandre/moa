@@ -18,7 +18,9 @@ const (
 	CacheMissCompaction = "compaction"
 	// CacheMissContextCut: the context shrank (start fresh or trimmed tool
 	// results), so the prefix no longer matches.
-	CacheMissContextCut = "context_cut"
+	CacheMissContextCut    = "context_cut"
+	CacheMissEffortChanged = "effort_changed"
+	CacheMissImages        = "images"
 	// CacheMissUnknown: nothing the transcript records explains it. A gap
 	// inside the window lands here on purpose: a cause is only named when it
 	// is demonstrated.
@@ -64,7 +66,9 @@ type cacheMissTracker struct {
 	epoch   int
 	// window1h remembers the TTL of the last request that wrote the Anthropic
 	// cache: a pure read does not say which window the entry lives in.
-	window1h bool
+	window1h      bool
+	topLevel      string
+	sent, retired int
 }
 
 // observe folds one valid assistant turn, in transcript order, and returns the
@@ -74,6 +78,7 @@ func (t *cacheMissTracker) observe(m *AgentMessage) *CacheMiss {
 	ctx := u.Input + u.CacheRead + u.CacheWrite
 	epoch := customInt(m.Custom, "compaction_epoch")
 	prev := *t
+	t.topLevel, t.sent, t.retired = m.TopLevelEffort, m.ImagesSent, m.ImagesRetired
 	if u.CacheWrite > 0 {
 		t.window1h = u.CacheWrite1h > 0
 	}
@@ -101,6 +106,12 @@ func (t *cacheMissTracker) observe(m *AgentMessage) *CacheMiss {
 		miss.Cause = CacheMissCompaction
 	case m.Provider != prev.provider || !sameServedModel(m.Model, prev.model) || m.AccessProgram != prev.program:
 		miss.Cause = CacheMissModelChanged
+	// Retiring a batch can itself shrink the context by more than 10%.
+	// An unchanged set of notes or a first image batch proves nothing.
+	case m.Provider == "anthropic" && prev.sent > 0 && t.retired > prev.retired && t.sent+t.retired >= prev.sent+prev.retired:
+		miss.Cause = CacheMissImages
+	case m.Provider == "anthropic" && prev.topLevel != "" && t.topLevel != "" && t.topLevel != prev.topLevel:
+		miss.Cause = CacheMissEffortChanged
 	case float64(ctx) < cutShrinkShare*float64(prev.ctx):
 		miss.Cause = CacheMissContextCut
 	case window > 0 && time.Duration(miss.GapSeconds)*time.Second > window:

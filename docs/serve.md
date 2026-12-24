@@ -516,8 +516,29 @@ on other providers. The warning survives a reload or a restart.
 The **Usage** page of the session panel says how often the cache missed: the
 number of misses, what re-caching cost over a cache read, and the latest miss
 with its probable cause (idle past the provider's window, a model change, a
-compaction, a context cut). A cause is named only when the transcript shows it;
-otherwise the miss is left as unknown.
+compaction or a context cut). On Anthropic, **effort changed** means the
+request-level setting changed, not just the selector. **images** means an
+additional batch of previously visible images was retired. A cause is named
+only when the transcript shows it; otherwise the miss is left as unknown.
+
+On Claude models that support per-message effort, moa keeps the initial
+adaptive effort fixed and sends later changes at the next user input. A tool
+result alone continues at the previous level; a steer counts as new input.
+Each response records the effective level so replay and keep-alive reproduce
+the same changes. Switching models, turning thinking off where supported, or
+using a model without this capability still uses the request-level setting.
+Older sessions start recording effort on their next response; changing it
+before that first response can still cause a cold write.
+
+Images from uploads, `read` and MCP keep their originals for viewing and
+downloading. New inline PNG, JPEG and GIF images larger than 2,000 pixels on
+either side get a separate, proportionally scaled model copy (first frame
+for GIF). Existing input limits still apply. Anthropic requests keep up to 40
+images and 28 MiB of encoded image data. When a limit is crossed, the oldest
+20 are replaced by notes, or fewer if necessary to keep the newest image.
+If any remaining image exceeds 2,000 pixels per side or has unknown dimensions
+(for example an older attachment or an unsupported WebP), at most 20 images
+are sent.
 
 Next to it, **Start fresh** stops sending the older part of the conversation
 to the model without summarizing it: the model keeps exactly the recent

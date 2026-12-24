@@ -256,7 +256,7 @@ func buildAttachmentContent(atts []Attachment, sessionID string, pp *tool.PathPo
 				continue
 			}
 			if store == nil {
-				content = append(content, core.ImageContent(a.Data, a.Mime))
+				content = append(content, core.InlineImageContent(decoded, a.Mime))
 			} else {
 				w, h := imageDimensions(decoded)
 				block, err := storeDurable(a, decoded, attachment.PutMeta{

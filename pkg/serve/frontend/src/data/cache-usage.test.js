@@ -133,6 +133,8 @@ describe("cache misses", () => {
     expect(cacheMissCause({ cause: "expired", gapSeconds: 4320 })).toBe("idle 1h 12m");
     expect(cacheMissCause({ cause: "compaction" })).toBe("after compaction");
     expect(cacheMissCause({ cause: "model_changed" })).toBe("model changed");
+    expect(cacheMissCause({ cause: "effort_changed" })).toBe("effort changed");
+    expect(cacheMissCause({ cause: "images" })).toBe("images");
     expect(cacheMissCause({ cause: "context_cut" })).toBe("context cut");
     expect(cacheMissCause({ cause: "unknown" })).toBe("no known cause");
     expect(cacheMissCause({ cause: "something-new" })).toBe("no known cause");

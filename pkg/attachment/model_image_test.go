@@ -1,0 +1,85 @@
+package attachment
+
+import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	"image/png"
+	"io"
+	"os"
+	"testing"
+
+	"github.com/e-aleixandre/moa/pkg/core"
+)
+
+func TestModelVariantPersistsSeparatelyAndCleansUp(t *testing.T) {
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewGray(image.Rect(0, 0, 3000, 60))); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestStore(t)
+	meta := PutMeta{Name: "photo.png", Mime: "image/png", Kind: "image", Width: 3000, Height: 60}
+	d, err := s.PutRef(sessionOne, raw.Bytes(), meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.ModelSHA256 == "" || d.Size != int64(raw.Len()) || d.Width != 3000 || d.Height != 60 {
+		t.Fatalf("bad descriptor: %+v", d)
+	}
+	second, err := s.PutRef(sessionTwo, raw.Bytes(), meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ModelSHA256 != d.ModelSHA256 {
+		t.Fatal("variant not deduplicated")
+	}
+	restarted, err := New(s.baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = restarted.ReconcileExisting(map[string]bool{sessionOne: true, sessionTwo: true}); err != nil {
+		t.Fatal(err)
+	}
+	reader, desc, err := restarted.Open(sessionOne, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil || !bytes.Equal(original, raw.Bytes()) || desc.Size != int64(raw.Len()) || desc.Mime != meta.Mime {
+		t.Fatal("original bytes or metadata changed")
+	}
+	msg := []core.Message{{Role: "user", Content: []core.Content{{Type: "image", AttachmentID: d.ID, MimeType: meta.Mime, AttachmentSize: d.Size}}}}
+	out, err := restarted.MaterializeMessages(sessionOne, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	variant, err := base64.StdEncoding.DecodeString(out[0].Content[0].Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, h := core.ImageDimensions(variant); w != 2000 || h != 40 {
+		t.Fatalf("model dimensions %dx%d", w, h)
+	}
+	again, err := restarted.MaterializeMessages(sessionOne, msg)
+	if err != nil || again[0].Content[0].Data != out[0].Content[0].Data {
+		t.Fatal("restart/replay not deterministic")
+	}
+	if msg[0].Content[0].Data != "" {
+		t.Fatal("input mutated")
+	}
+	if err = restarted.RemoveRef(sessionOne, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(restarted.blobPath(d.ModelSHA256)); err != nil {
+		t.Fatal("shared variant removed")
+	}
+	if err = restarted.ReleaseSession(sessionTwo); err != nil {
+		t.Fatal(err)
+	}
+	for _, sha := range []string{d.SHA256, d.ModelSHA256} {
+		if _, err = os.Stat(restarted.blobPath(sha)); !os.IsNotExist(err) {
+			t.Fatalf("blob %s still exists: %v", sha, err)
+		}
+	}
+}

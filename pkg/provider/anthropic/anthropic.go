@@ -156,7 +156,8 @@ func (a *Anthropic) Stream(ctx context.Context, req core.Request) (<-chan core.A
 	}
 
 	profileOAuth := oauthMode || req.Options.AnthropicWireProfile == "oauth"
-	body, err := buildRequestBodyWith(req, profileOAuth, oauthMode, nil)
+	var facts requestFacts
+	body, err := buildRequestBodyWith(req, profileOAuth, oauthMode, func(ar *anthropicRequest) { facts = ar.facts })
 	if err != nil {
 		return nil, fmt.Errorf("anthropic: building request: %w", err)
 	}
@@ -185,7 +186,7 @@ func (a *Anthropic) Stream(ctx context.Context, req core.Request) (<-chan core.A
 		if err != nil {
 			return nil, err
 		}
-		a.setHeaders(r, requestKey, req.Model.ID, oauthMode, profileOAuth, fastMode)
+		a.setHeaders(r, requestKey, req.Model.ID, oauthMode, profileOAuth, fastMode, facts.perMessage)
 		return r, nil
 	}
 
@@ -305,14 +306,14 @@ func (a *Anthropic) Stream(ctx context.Context, req core.Request) (<-chan core.A
 			ch <- core.AssistantEvent{Type: core.ProviderEventRateLimit, RateLimit: rl, Provider: "anthropic"}
 		}
 		body := io.Reader(sseutil.NewIdleTimeoutReader(resp.Body, 5*time.Minute))
-		a.consumeStream(ctx, body, ch, tools, profileOAuth, onSource, rl)
+		a.consumeStream(ctx, body, ch, tools, profileOAuth, onSource, rl, facts)
 	}()
 
 	return ch, nil
 }
 
 // setHeaders sets the auth and beta headers shared by Stream and Prewarm.
-func (a *Anthropic) setHeaders(r *http.Request, requestKey, modelID string, oauthMode, profileOAuth, fastMode bool) {
+func (a *Anthropic) setHeaders(r *http.Request, requestKey, modelID string, oauthMode, profileOAuth, fastMode, perMessage bool) {
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("anthropic-version", "2023-06-01")
 	if oauthMode {
@@ -320,6 +321,9 @@ func (a *Anthropic) setHeaders(r *http.Request, requestKey, modelID string, oaut
 		betas := "claude-code-20250219,oauth-2025-04-20,fine-grained-tool-streaming-2025-05-14,interleaved-thinking-2025-05-14"
 		if bindsThinkingPrefix(modelID) {
 			betas += "," + thinkingBindingBeta
+		}
+		if perMessage {
+			betas += "," + perMessageEffortBeta
 		}
 		if fastMode {
 			betas += "," + fastModeBeta
@@ -336,6 +340,9 @@ func (a *Anthropic) setHeaders(r *http.Request, requestKey, modelID string, oaut
 		if bindsThinkingPrefix(modelID) {
 			betas = append(betas, thinkingBindingBeta)
 		}
+		if perMessage {
+			betas = append(betas, perMessageEffortBeta)
+		}
 		if fastMode {
 			betas = append(betas, fastModeBeta)
 		}
@@ -347,11 +354,9 @@ func (a *Anthropic) setHeaders(r *http.Request, requestKey, modelID string, oaut
 
 // consumeStream parses SSE frames and emits normalized events.
 // Guarantees exactly one terminal event ("done" or "error") before returning.
-func (a *Anthropic) consumeStream(ctx context.Context, body io.Reader, ch chan<- core.AssistantEvent, tools []core.ToolSpec, oauthMode bool, onSource func(core.WebSource), quota ...*core.RateLimit) {
+func (a *Anthropic) consumeStream(ctx context.Context, body io.Reader, ch chan<- core.AssistantEvent, tools []core.ToolSpec, oauthMode bool, onSource func(core.WebSource), quota *core.RateLimit, facts requestFacts) {
 	state := &streamState{requestTools: tools, isOAuth: oauthMode, onWebSource: onSource}
-	if len(quota) > 0 {
-		state.rateLimit = quota[0]
-	}
+	state.rateLimit, state.facts = quota, facts
 	sentTerminal := false
 
 	defer func() {
@@ -406,6 +411,7 @@ func (a *Anthropic) consumeStream(ctx context.Context, body io.Reader, ch chan<-
 
 // streamState tracks the evolving message across SSE events.
 type streamState struct {
+	facts           requestFacts
 	usageStartKnown bool
 	// rateLimit is the quota the response headers reported, stamped on the
 	// message so it is persisted with it.
@@ -532,11 +538,15 @@ func (a *Anthropic) handleMessageStart(data string, state *streamState) *core.As
 	}
 
 	state.message = core.Message{
-		Role:      "assistant",
-		Provider:  "anthropic",
-		Model:     payload.Message.Model,
-		Usage:     usage,
-		Timestamp: time.Now().Unix(),
+		Effort:         state.facts.effort,
+		TopLevelEffort: state.facts.topLevel,
+		ImagesRetired:  state.facts.retired,
+		ImagesSent:     state.facts.sent,
+		Role:           "assistant",
+		Provider:       "anthropic",
+		Model:          payload.Message.Model,
+		Usage:          usage,
+		Timestamp:      time.Now().Unix(),
 	}
 	if state.rateLimit != nil {
 		rl := *state.rateLimit
@@ -894,8 +904,10 @@ func (a *Anthropic) Prewarm(ctx context.Context, req core.Request) (core.Usage, 
 		oauthMode = isOAuthToken(apiKey)
 	}
 	profileOAuth := oauthMode || req.Options.AnthropicWireProfile == "oauth"
+	var facts requestFacts
 	manualThinking := false
 	body, err := buildRequestBodyWith(req, profileOAuth, oauthMode, func(ar *anthropicRequest) {
+		facts = ar.facts
 		ar.Stream = false
 		// resolveMaxTokens turns 0 into the model default, so it is set here,
 		// after the builder.
@@ -925,7 +937,7 @@ func (a *Anthropic) Prewarm(ctx context.Context, req core.Request) (core.Usage, 
 		return core.Usage{}, err
 	}
 	fastMode := req.Options.Fast && core.SupportsFast(req.Model.ID)
-	a.setHeaders(r, apiKey, req.Model.ID, oauthMode, profileOAuth, fastMode)
+	a.setHeaders(r, apiKey, req.Model.ID, oauthMode, profileOAuth, fastMode, facts.perMessage)
 	resp, err := a.client.Do(r)
 	if err != nil {
 		return core.Usage{}, fmt.Errorf("anthropic: %w", err)

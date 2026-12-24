@@ -595,6 +595,8 @@ func (cfg *loopConfig) llmMessages(ctx context.Context, messages []core.AgentMes
 		llmMessages = materialized
 	}
 
+	llmMessages = core.ModelImageMessages(llmMessages)
+
 	// Last barrier before the provider: an image/document block that still
 	// carries only an AttachmentID has no bytes behind it. AttachmentID is
 	// a moa-internal identifier no provider can resolve, so letting it

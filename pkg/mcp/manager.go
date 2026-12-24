@@ -1474,5 +1474,5 @@ func mcpImageContent(scope *attachment.Scope, v *sdkmcp.ImageContent) core.Conte
 		}
 		slog.Warn("mcp: could not externalize image, falling back to inline", "error", err)
 	}
-	return core.ImageContent(base64.StdEncoding.EncodeToString(v.Data), v.MIMEType)
+	return core.InlineImageContent(v.Data, v.MIMEType)
 }

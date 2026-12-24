@@ -195,9 +195,8 @@ func readImage(ctx context.Context, path, mimeType string) (core.Result, error) 
 		}
 	}
 
-	encoded := base64.StdEncoding.EncodeToString(data)
 	return core.Result{
-		Content: []core.Content{core.ImageContent(encoded, mimeType)},
+		Content: []core.Content{core.InlineImageContent(data, mimeType)},
 	}, nil
 }
 

@@ -167,3 +167,39 @@ func TestCacheMiss_ShrunkContextCountsOnlyTokensNotRead(t *testing.T) {
 		t.Fatalf("cost = %v, want %v", m.CostUSD, want)
 	}
 }
+
+func TestCacheMissAnthropicRequestEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after                  string
+		sent, retired, nextSent, nextRetired int
+		cause                                string
+	}{
+		{"per-message", "medium", "medium", 0, 0, 0, 0, CacheMissUnknown},
+		{"legacy", "", "high", 0, 0, 0, 0, CacheMissUnknown},
+		{"global", "low", "high", 0, 0, 0, 0, CacheMissEffortChanged},
+		{"disabled", "high", "off", 0, 0, 0, 0, CacheMissEffortChanged},
+		{"first batch all new", "medium", "medium", 0, 0, 21, 20, CacheMissUnknown},
+		{"unchanged notes", "medium", "medium", 21, 20, 22, 20, CacheMissUnknown},
+		{"crossing", "medium", "medium", 40, 0, 21, 20, CacheMissImages},
+		{"later crossing", "medium", "medium", 40, 20, 21, 40, CacheMissImages},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := missTurn("anthropic", "claude-opus-5", 1000, 10, 0, 100000, 0, nil)
+			b := missTurn("anthropic", "claude-opus-5", 1001, 10, 0, 100000, 0, nil)
+			a.Effort, b.Effort = "low", "high"
+			a.TopLevelEffort, b.TopLevelEffort = tc.before, tc.after
+			a.ImagesSent, a.ImagesRetired = tc.sent, tc.retired
+			b.ImagesSent, b.ImagesRetired = tc.nextSent, tc.nextRetired
+			if tc.cause == CacheMissImages {
+				b.Usage.CacheWrite = 60000
+			}
+			if got := lastMiss(t, a, b).LastMiss; got == nil || got.Cause != tc.cause {
+				t.Fatalf("got %+v, want %s", got, tc.cause)
+			}
+			b.Custom = map[string]any{"compaction_epoch": 1}
+			if got := lastMiss(t, a, b).LastMiss; got.Cause != CacheMissCompaction {
+				t.Fatal(got)
+			}
+		})
+	}
+}

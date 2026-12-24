@@ -468,6 +468,8 @@ func ThinkingLevelOptions() string {
 //	Sonnet 5    adaptive, on        off low … xhigh        high
 //	Haiku 4.5   extended (budget)   off low medium high    — (no effort)
 type AnthropicThinking struct {
+	// PerMessageEffort allows adaptive effort overrides inside messages.
+	PerMessageEffort bool
 	// Adaptive models take output_config.effort; the rest take budget_tokens.
 	Adaptive bool
 	// AlwaysOn models reject thinking disabled: off is not a real setting.
@@ -493,18 +495,20 @@ var anthropicThinking = []struct {
 	ids  []string
 	spec AnthropicThinking
 }{
-	{[]string{"fable-5-2", "fable-5.2"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
-	{[]string{"fable-5-1", "fable-5.1"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
+	{[]string{"fable-5-2", "fable-5.2"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
+	{[]string{"mythos-5-2", "mythos-5.2"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
+	{[]string{"fable-5-1", "fable-5.1"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
+	{[]string{"mythos-5-1", "mythos-5.1"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
 	{[]string{"fable-5"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "high", XHigh: true}},
-	{[]string{"opus-5-6", "opus-5.6"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "medium", XHigh: true}},
-	{[]string{"opus-5-5", "opus-5.5"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "medium", XHigh: true}},
-	{[]string{"opus-5"}, AnthropicThinking{Adaptive: true, OnByDefault: true, DefaultEffort: "high", XHigh: true}},
+	{[]string{"opus-5-6", "opus-5.6"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, AlwaysOn: true, DefaultEffort: "medium", XHigh: true}},
+	{[]string{"opus-5-5", "opus-5.5"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, AlwaysOn: true, DefaultEffort: "medium", XHigh: true}},
+	{[]string{"opus-5"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, OnByDefault: true, DefaultEffort: "high", XHigh: true}},
 	{[]string{"opus-4-8", "opus-4.8"}, AnthropicThinking{Adaptive: true, DefaultEffort: "high", XHigh: true}},
 	// Sonnet 5.6 rejects thinking.type="between_tools" and defaults to medium effort.
-	{[]string{"sonnet-5-6", "sonnet-5.6"}, AnthropicThinking{Adaptive: true, AlwaysOn: true, DefaultEffort: "medium", XHigh: true}},
-	{[]string{"sonnet-5-5", "sonnet-5.5"}, AnthropicThinking{Adaptive: true, OnByDefault: true, OffType: "between_tools", DefaultEffort: "high", XHigh: true}},
+	{[]string{"sonnet-5-6", "sonnet-5.6"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, AlwaysOn: true, DefaultEffort: "medium", XHigh: true}},
+	{[]string{"sonnet-5-5", "sonnet-5.5"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, OnByDefault: true, OffType: "between_tools", DefaultEffort: "high", XHigh: true}},
 	{[]string{"sonnet-5"}, AnthropicThinking{Adaptive: true, OnByDefault: true, DefaultEffort: "high", XHigh: true}},
-	{[]string{"haiku-5-5", "haiku-5.5"}, AnthropicThinking{Adaptive: true, OnByDefault: true, DefaultEffort: "medium", XHigh: true}},
+	{[]string{"haiku-5-5", "haiku-5.5"}, AnthropicThinking{Adaptive: true, PerMessageEffort: true, OnByDefault: true, DefaultEffort: "medium", XHigh: true}},
 	{[]string{"haiku-4-5", "haiku-4.5"}, AnthropicThinking{}},
 }
 
@@ -518,7 +522,13 @@ func AnthropicThinkingFor(model Model) (AnthropicThinking, bool) {
 	for _, entry := range anthropicThinking {
 		for _, sub := range entry.ids {
 			if strings.Contains(id, sub) {
-				return entry.spec, true
+				spec := entry.spec
+				// Substring matching preserves the existing thinking defaults for
+				// custom IDs, but must not opt unknown revisions into a gated beta.
+				if spec.PerMessageEffort && id != sub && id != "claude-"+sub {
+					spec.PerMessageEffort = false
+				}
+				return spec, true
 			}
 		}
 	}
