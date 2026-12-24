@@ -375,6 +375,33 @@ func TestNonHeadless_StillBlocks(t *testing.T) {
 	}
 }
 
+// Exercise the actual yolo gate without launching any of the command strings.
+// Headless yolo denies a call precisely when it would have needed a person.
+func TestDangerous_LiteralReadsInYolo(t *testing.T) {
+	gate := New(ModeYolo, Config{Headless: true})
+	for _, cmd := range []string{
+		// Search a tree, inspect a versioned script, trace a string through
+		// history, or print a line range from the installed script.
+		`git -C ~/repo grep -n 'moa-update' origin/main -- docs/`,
+		`git show origin/main:bin/moa-update`,
+		`git log --oneline -S'moa-update' -- docs/`,
+		`sed -n '1,120p' ~/bin/moa-update`,
+		`git grep moa-update`,
+		`git grep -inE 'moa-update|systemctl restart moa'`,
+		`git --no-pager show HEAD -- scripts/moa-update`,
+		`git log -S "systemctl --user restart moa.service"`,
+		`git log -Smoa-update --all`,
+		`sed -n 4p /usr/local/bin/moa-update`,
+		`sed -n 'p' "bin/moa-update"`,
+		`sed -n '/moa-update/p' notes`,
+		`sed -n '/service moa restart/p' notes`,
+	} {
+		if d := gate.Check(context.Background(), "bash", map[string]any{"command": cmd}); d != nil && d.Block {
+			t.Errorf("unexpected prompt for %q: %s", cmd, d.Reason)
+		}
+	}
+}
+
 // Restarting moa cuts every session it serves, so it waits for a person's tap
 // in every mode, an allow-listed command included, and never runs headless.
 func TestDangerous_MoaRestartNeedsHumanTapInEveryMode(t *testing.T) {

