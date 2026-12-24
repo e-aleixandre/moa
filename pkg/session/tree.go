@@ -1354,7 +1354,7 @@ func PruneTokensRemoved(t core.PruneTelemetry) int {
 // TrimMarkerText.
 func PruneMarkerText(t core.PruneTelemetry) string {
 	if t.Manual {
-		return fmt.Sprintf("✂ Old tool work dropped · ~%dK tokens freed", PruneTokensRemoved(t)/1000)
+		return "Old tool output cleared"
 	}
 	return fmt.Sprintf("✂ ~%dK tokens freed from model context — pruned by the model", PruneTokensRemoved(t)/1000)
 }

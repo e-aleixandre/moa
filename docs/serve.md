@@ -506,12 +506,24 @@ The REST form is `POST /api/sessions/{id}/branch` with `{"entry_id", "before"}`;
 
 ## Prompt cache expiry and Start fresh
 
-When the prompt cache of a conversation has expired, the composer shows
-**Cache expired**: your next message re-sends the current context at the
-uncached price. Moa warns only where the provider documents a cache lifetime:
-on Anthropic after the configured [`cache_ttl`](./configuration.md#features) (1 hour by
-default, or 5 minutes), on OpenAI 30 minutes after the last request, and never
-on other providers. The warning survives a reload or a restart.
+After the prompt cache expires, a line at the end of the conversation says
+**Old tool output clears when you send** if there is enough to save. Your
+next typed or voice message clears that work from the model's context by
+default. Choose **Keep it** to send everything once. The choice is shared by
+your devices, survives a restart and can be undone until you send.
+
+The server checks again when accepting the message, even on clients without
+the line. If the cache is warm again or the edit cannot be applied, the
+message goes through with the existing context. Events, scheduled tasks,
+answers to questions, other owners and slash commands do not trigger this edit.
+A message queued during a run never cuts the context of that run.
+
+The cache window is the configured [`cache_ttl`](./configuration.md#features)
+on Anthropic (1 hour by default, or 5 minutes), and 30 minutes on OpenAI.
+Other providers and backends that manage their own context are unaffected.
+The threshold is an estimated saving of **both 25% and $0.25** of the cold
+input cost, or 25% and 30,000 tokens if the price is unknown. This works
+in either context mode.
 
 The **Usage** page of the session panel says how often the cache missed: the
 number of misses, what re-caching cost over a cache read, and the latest miss
@@ -544,8 +556,8 @@ If any remaining image exceeds 2,000 pixels per side or has unknown dimensions
 are sent. Older conversations with more than 20 images can incur a one-time
 cache rewrite when the batch policy changes.
 
-Send as usual to keep the full context. Or tap **Drop old tool work** to stop
-sending older tool calls and results. Your messages, replies, reports, events
+Only older tool calls and results are removed from the request.
+Your messages, replies, reports, events
 and the recent part a compaction would keep all stay in context. Older
 reasoning, superseded For you snapshots and obsolete internal compaction
 notices no longer take up space. User attachments stay intact. This is not a
@@ -556,13 +568,6 @@ read the original file again if it is still available. Questions and answers, as
 and task receipts that might otherwise be lost are preserved. The transcript
 still shows the original work, plus a line marking the change. Rewind to before
 the line to restore the earlier context.
-
-The button appears only while idle and only for an estimated saving of at
-least **25% and $0.25**. Prices estimate **input** at the model's catalog rate, including
-cache writes where applicable, not the reply or any follow-up calls. Without a
-known rate the prices are omitted and the threshold is 25% and 30,000 tokens. The action is
-manual, works in either context mode, and does not apply to agents that manage
-their own context. Expiry alone never changes what a message or event sends.
 
 For a larger cut, type `/start-fresh` even before expiry. The model keeps
 only the recent messages a compaction would keep verbatim, without a summary.

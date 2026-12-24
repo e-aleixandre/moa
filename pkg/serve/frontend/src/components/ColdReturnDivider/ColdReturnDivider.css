@@ -1,0 +1,15 @@
+/* The unread divider's line in neutral: nothing here is unread. The height
+   holds both states, so Undo stays under the finger that tapped Keep it. */
+.crd { min-height: 48px; }
+.crd .ud-line::before,
+.crd .ud-line::after { background: var(--zl-line-2); opacity: 1; }
+.crd .ud-label { flex: 0 1 auto; line-height: 1.3; text-align: center; color: var(--zl-t2); }
+.crd .ud-action { color: var(--zl-accent); }
+.crd .ud-action:disabled { opacity: 0.5; cursor: default; }
+.crd-note {
+  margin: 2px 0 0;
+  color: var(--zl-t4);
+  font-size: var(--zl-fs-meta);
+  line-height: 18px;
+  text-align: center;
+}

@@ -1,32 +1,56 @@
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../data/api.js";
+import { loadColdReturn, saveKeepToolWork } from "../data/cold-return.js";
 import { addToast } from "../data/notifications.js";
 
-// Mount only for an expired cache. A new conversation, branch or marker gets
-// its own quote; a late response from another session cannot offer a cut.
-export function useColdReturn(sessionId, dropped) {
-  const path = `/api/sessions/${sessionId}/cold-return`;
+const TICK_MS = 15000;
+
+// useColdReturn — whether the next message will clear old tool output, and the
+// choice to keep it. The server is asked only once the cache has expired, and
+// its answer holds for that expiry, model and last message alone.
+export function useColdReturn(session) {
+  const { id, state, model, fast, messages, cacheExpiresAt = 0, keepToolWork: keep = false } = session || {};
+  const [now, setNow] = useState(() => Date.now());
   const [quote, setQuote] = useState(null);
   const [pending, setPending] = useState(false);
-  const [done, setDone] = useState(dropped);
-  useEffect(() => {
-    // A missed estimate must never prevent sending or imply a free message.
-    api("GET", path).then(setQuote).catch(() => {});
-  }, [path]);
 
-  async function drop() {
+  const idle = (state === "idle" || state === "error") && cacheExpiresAt > 0;
+  useEffect(() => {
+    if (!idle) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(timer);
+  }, [id, cacheExpiresAt, idle]);
+
+  const key = idle && now >= cacheExpiresAt
+    ? [id, cacheExpiresAt, model, fast, messages?.at(-1)?._msg_id].join(":")
+    : "";
+  useEffect(() => {
+    setQuote(null);
+    if (!key) return undefined;
+    let live = true;
+    let timer;
+    // Sending clears whether or not this answer arrived, so a phone that wakes
+    // without network has to ask again.
+    const load = () => loadColdReturn(id).then(
+      (canDrop) => { if (live) setQuote({ key, canDrop }); },
+      () => { if (live) timer = setTimeout(load, TICK_MS); },
+    );
+    load();
+    return () => { live = false; clearTimeout(timer); };
+  }, [key]);
+
+  async function toggle() {
     if (pending) return;
     setPending(true);
     try {
-      const saved = await api("POST", path, {});
-      setQuote({ before_usd: saved.after_usd });
-      setDone(true);
+      const canDrop = await saveKeepToolWork(id, !keep);
+      setQuote((q) => (q?.key === key ? { key, canDrop } : q));
     } catch (e) {
-      addToast({ title: "Context update failed", detail: e.message, type: "error" });
+      addToast({ title: "Could not save your choice", detail: e.message, type: "error" });
     } finally {
       setPending(false);
     }
   }
 
-  return { beforeUSD: quote?.before_usd, afterUSD: quote?.after_usd, canDrop: !!quote?.can_drop, pending, done, drop };
+  return { visible: !!key && quote?.key === key && quote.canDrop, keep, pending, toggle };
 }

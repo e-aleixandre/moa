@@ -10,7 +10,6 @@ import {
   startVoiceCall, hangupVoiceCall, showVoiceCallScreen, voiceCallSupported, voiceCallStream,
 } from "../../data/voice-call-session.js";
 import { VoiceCallBar } from "../../components/VoiceCall/VoiceCall.jsx";
-import { CacheWarning } from "./CacheWarning.jsx";
 import { ComposerAurora } from "./ComposerAurora.jsx";
 import { DictationStrip, prepareDictationMeter } from "./DictationStrip.jsx";
 import { useStore } from "../../hooks/useStore.js";
@@ -1418,24 +1417,6 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     compositionRef.current = compositionEnded(compositionRef.current);
   }, []);
 
-  // Cache-expiry warning: the prompt cache goes cold `cacheExpiresAt` ms after
-  // the last run. We tick a clock while idle so the warning appears on its own
-  // once the cache has expired (writing then pays a fresh cache-write). Only
-  // relevant when the backend reported an expiry (Anthropic and OpenAI; see
-  // cacheWindow in pkg/serve/cacheclock.go). Ported from InputBar; the
-  // original SPA's copy is in Spanish — this one is in English per the
-  // project's UI-text convention.
-  const cacheExpiresAt = session?.cacheExpiresAt || 0;
-  const [nowTick, setNowTick] = useState(() => Date.now());
-  useEffect(() => {
-    if (!cacheExpiresAt || busy) return;
-    setNowTick(Date.now());
-    const t = setInterval(() => setNowTick(Date.now()), 15000);
-    return () => clearInterval(t);
-  }, [cacheExpiresAt, busy]);
-  const cacheExpired = cacheExpiresAt > 0 && !busy && nowTick >= cacheExpiresAt;
-  const last = session?.messages?.at(-1);
-
   const short = compact || shortPlaceholder;
   // "Message moa" everywhere. The keyboard hints used to be printed here — 71
   // characters of instructions inside the field, which is the noisiest place in
@@ -1506,12 +1487,6 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
           {later && <SendLater phone sessionId={sessionId} text={later.text} onClose={() => setLater(null)} onScheduled={clearScheduled} />}
         </MobileSheet>,
         textareaRef.current.closest(".mconv"),
-      )}
-      {cacheExpired && !steer && (
-        <CacheWarning
-          key={[sessionId, cacheExpiresAt, session.model, session.fast, last?._msg_id].join(":")}
-          sessionId={sessionId} dropped={last?.coldReturn}
-        />
       )}
       {/* The call is a flat row inside this slab, not a card: the input stays
           reachable during a call on purpose. */}

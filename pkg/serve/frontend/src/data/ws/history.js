@@ -178,7 +178,6 @@ export function normalizeHistory(raw, liveSubagents = [], unanswered = 'unknown'
         _msg_id: msg.msg_id,
         timestamp: msg.timestamp,
         systemType: 'trim_marker',
-        coldReturn: msg.custom.kind === 'cold_return',
         text: (msg.content || []).filter(x => x.type === 'text').map(x => x.text).join(''),
       });
     } else if (msg.role === 'session_event' && msg.custom?.type === 'fresh_marker') {

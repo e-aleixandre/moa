@@ -7,6 +7,7 @@ import { resetOlderHistory } from '../history-paging.js';
 import { closeHistoryWindow } from '../history-window.js';
 import { normalizeHistory } from './history.js';
 import { placeFreshMarker } from '../start-fresh.js';
+import { placeColdMarker, setKeepToolWork } from '../cold-return.js';
 import { parseCacheUsage } from '../cache-usage.js';
 import { nextRunEpoch } from './init.js';
 import { normalizeBackgroundCompaction } from './shared.js';
@@ -320,7 +321,14 @@ export function handleWsCommand(id, data) {
       if (fresh.length > 0) updateSession(id, { messages: [...sess.messages, ...fresh] });
     }
   } else if (data.command === 'cold-return') {
-    appendCompactionMarker(id, data.messages?.[0]);
+    const sess = store.get().sessions[id];
+    const [marker] = normalizeHistory(data.messages || []);
+    if (sess && marker) {
+      const next = placeColdMarker(sess.messages, marker);
+      if (next !== sess.messages) updateSession(id, { messages: next });
+    }
+  } else if (data.command === 'cold-return-keep' || data.command === 'cold-return-undo') {
+    setKeepToolWork(id, data.command === 'cold-return-keep');
   } else if (data.command === 'start-fresh') {
     // The transcript is untouched; only the marker is new, and it belongs at
     // the cut rather than at the end.

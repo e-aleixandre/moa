@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -8,45 +10,91 @@ import (
 	"github.com/e-aleixandre/moa/pkg/core"
 )
 
-func (s *ManagedSession) coldReturn(apply bool) (core.ColdReturn, error) {
+func (s *ManagedSession) coldProvider() string {
 	s.mu.Lock()
-	last, provider, ttl := s.lastRunAt, s.lastRunProvider, s.cacheTTL
-	s.mu.Unlock()
-	window := cacheWindow(provider, ttl)
-	if window == 0 || last.IsZero() || time.Now().Before(last.Add(window)) || s.runtime.State.Current() != bus.StateIdle {
-		return core.ColdReturn{}, bus.ErrSessionBusy
+	defer s.mu.Unlock()
+	window := cacheWindow(s.lastRunProvider, s.cacheTTL)
+	if window == 0 || s.lastRunAt.IsZero() || time.Now().Before(s.lastRunAt.Add(window)) {
+		return ""
 	}
-	// A manual cut invalidates the usage anchor. Use its saved estimate
-	// until another message arrives, including after a reconnect.
-	ctx := s.runtime.Context()
-	if tree := ctx.Tree; !apply && tree != nil {
-		if leaf, ok := tree.Entry(tree.LeafID()); ok && leaf.Prune.Telemetry.Manual {
-			a := ctx.Agent
-			return core.ColdReturn{BeforeUSD: core.ColdInputCost(a.Model(), a.Fast(), ttl == time.Hour, leaf.Prune.Telemetry.TokensAfterEst)}, nil
+	return s.lastRunProvider
+}
+
+func (s *ManagedSession) keepingToolWork() bool {
+	return s.persister != nil && s.persister.keepToolWork.Load()
+}
+
+// Only a directly admitted human prompt spends the opt-out. Recheck the
+// clock here even if a client saw an offer: another device, a task or a
+// keep-alive may have warmed the prompt since then.
+func (s *ManagedSession) onHumanAdmission() {
+	defer func() {
+		if recover() != nil {
+			slog.Warn("cold return skipped at prompt admission", "session", s.ID)
 		}
+	}()
+	if s.persister == nil || s.persister.keepToolWork.Swap(false) {
+		return
 	}
-	return s.runtime.ColdReturn(provider, apply)
+	if provider := s.coldProvider(); provider != "" {
+		_, _ = s.runtime.ColdReturn(provider, true)
+	}
+}
+
+func (s *ManagedSession) coldQuote() (core.ColdReturn, error) {
+	state := s.runtime.State.Current()
+	if provider := s.coldProvider(); provider != "" && (state == bus.StateIdle || state == bus.StateError) {
+		return s.runtime.ColdReturn(provider, false)
+	}
+	return core.ColdReturn{}, bus.ErrSessionBusy
 }
 
 func handleColdReturn(mgr *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		sess, ok := mgr.Get(r.PathValue("id"))
+		s, ok := mgr.Get(r.PathValue("id"))
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
-		sess.lifecycle.RLock()
-		defer sess.lifecycle.RUnlock()
-		if sess.closing.Load() {
+		s.lifecycle.RLock()
+		defer s.lifecycle.RUnlock()
+		if s.closing.Load() {
 			http.NotFound(w, r)
 			return
 		}
-		q, err := sess.coldReturn(r.Method == http.MethodPost)
+		q, err := s.coldQuote()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
-		writeJSON(w, http.StatusOK, q)
+		if r.Method == http.MethodPost {
+			var body struct {
+				Keep *bool `json:"keep"`
+			}
+			limitBody(w, r, 1024)
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Keep == nil {
+				http.Error(w, "keep required", http.StatusBadRequest)
+				return
+			}
+			// The state lock orders the choice against reserveRunSlot, not just
+			// against other taps. A send that got there first owns this turn.
+			if !q.CanDrop || s.persister == nil || !s.runtime.State.DoIfIdle(func() {
+				s.persister.keepToolWork.Store(*body.Keep)
+				cmd := "cold-return-undo"
+				if *body.Keep {
+					cmd = "cold-return-keep"
+				}
+				s.runtime.Bus.Publish(bus.CommandExecuted{SessionID: s.ID, Command: cmd})
+			}) {
+				http.Error(w, "conversation changed", http.StatusConflict)
+				return
+			}
+			if err := s.runtime.Flush(); err != nil {
+				http.Error(w, "Choice applied, but not saved to disk", http.StatusInternalServerError)
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"can_drop": q.CanDrop, "keep": s.keepingToolWork()})
 	}
 }

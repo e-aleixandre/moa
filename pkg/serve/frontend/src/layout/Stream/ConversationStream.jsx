@@ -63,6 +63,7 @@ import { closeHistoryWindow, newSinceWindow } from "../../data/history-window.js
 import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
 import "./search-hit.css";
+import { ColdReturnDivider } from "../../components/ColdReturnDivider/ColdReturnDivider.jsx";
 import { UnreadDivider } from "../../components/UnreadDivider/UnreadDivider.jsx";
 // The queue lives at the end of the thread: what the owner already said, with
 // the one gesture that brings it back to the input.
@@ -568,6 +569,7 @@ export function ConversationStream({
             <div class="zl-sys zl-past-newer" aria-hidden="true">{pastWindow.loadingNewer ? "Loading newer messages…" : "Newer messages…"}</div>
           ) : (
             <>
+              <ColdReturnDivider session={session} />
               <ProviderErrorAction session={session} />
               {tail}
               <QueuedTail

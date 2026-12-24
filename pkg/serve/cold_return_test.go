@@ -132,7 +132,7 @@ func (e *crEnv) idleFor(d time.Duration) {
 
 func (e *crEnv) look() core.ColdReturn {
 	e.t.Helper()
-	res, err := e.sess.coldReturn(false)
+	res, err := e.sess.coldQuote()
 	if err != nil {
 		e.t.Fatalf("coldReturn(false): %v", err)
 	}
@@ -147,7 +147,7 @@ func (e *crEnv) drop() {
 	if !offer.CanDrop || offer.BeforeUSD <= 0 || offer.AfterUSD <= 0 || offer.AfterUSD > offer.BeforeUSD*.75 || offer.BeforeUSD-offer.AfterUSD < .25 {
 		e.t.Fatalf("offer = %+v, want at least 25%% and $0.25 saved", offer)
 	}
-	if _, err := e.sess.coldReturn(true); err != nil {
+	if _, err := e.applyForProjectionTest(); err != nil {
 		e.t.Fatalf("coldReturn(true): %v", err)
 	}
 	e.sess.runtime.Bus.Drain(2 * time.Second)
@@ -437,7 +437,7 @@ func TestColdReturn_DropsOldToolWorkAcrossRestartAndRewind(t *testing.T) {
 	if e.look().CanDrop {
 		t.Fatal("still offered right after dropping")
 	}
-	_, _ = e.sess.coldReturn(true)
+	_, _ = e.applyForProjectionTest()
 	e.sess.runtime.Bus.Drain(2 * time.Second)
 	checkTranscript("after dropping twice")
 
@@ -597,10 +597,10 @@ func TestColdReturn_CompactionOnTopOfADrop(t *testing.T) {
 func (e *crEnv) refused(why string) {
 	e.t.Helper()
 	ctxBefore, calls := crJSON(e.t, e.context()), e.requests()
-	if res, err := e.sess.coldReturn(false); err == nil && res.CanDrop {
+	if res, err := e.sess.coldQuote(); err == nil && res.CanDrop {
 		e.t.Fatalf("%s: offered %+v", why, res)
 	}
-	if res, err := e.sess.coldReturn(true); err == nil && res.CanDrop {
+	if res, err := e.applyForProjectionTest(); err == nil && res.CanDrop {
 		e.t.Fatalf("%s: applied %+v", why, res)
 	}
 	e.sess.runtime.Bus.Drain(2 * time.Second)
@@ -707,4 +707,15 @@ func TestColdReturn_OpenQuestion(t *testing.T) {
 	}
 	pollUntil(t, 10*time.Second, "answer in next request", func() bool { return strings.Contains(f1LastUser(e.lastRequest()), "only blue") })
 	f1Settle(t, e.sess)
+}
+
+// Exercise the projection alone, at the same admission boundary as a human
+// send but without adding another turn to the fixtures.
+func (e *crEnv) applyForProjectionTest() (core.ColdReturn, error) {
+	q, err := e.sess.coldQuote()
+	if err != nil || !q.CanDrop {
+		return q, err
+	}
+	e.sess.onHumanAdmission()
+	return q, e.sess.runtime.Flush()
 }

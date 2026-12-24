@@ -79,7 +79,7 @@ function samePolledSession(existing, next) {
 // normalizeSessionInfo is the single SessionInfo-to-frontend-session mapping. Both
 // roster snapshots and successful creates pass through it so their defaults,
 // snake_case fields, and retained local/WS state stay identical.
-function normalizeSessionInfo(info, existing, visible) {
+function normalizeSessionInfo(info, existing, visible, requested = existing) {
   const cursorTransition = attentionNamespaceTransition(existing, info.attention_namespace || '');
   const staleCursorRoster = !!existing && !!info.attention_namespace && !cursorTransition.accepted;
   const sameCursorNamespace = !!existing && !!info.attention_namespace && !cursorTransition.reset
@@ -130,6 +130,11 @@ function normalizeSessionInfo(info, existing, visible) {
     created: info.created ? Date.parse(info.created) : (existing ? existing.created : 0),
     updated: info.updated ? Date.parse(info.updated) : (existing ? existing.updated : 0),
     cacheExpiresAt: cacheExpiresAtMs(info.cache_expires_at),
+    // Polled even with a socket open, since init does not carry it; a live
+    // change during this request is newer than the answer (cold-return.js).
+    keepToolWork: existing && existing.keepToolWorkRev !== requested?.keepToolWorkRev
+      ? existing.keepToolWork : !!info.keep_tool_work,
+    keepToolWorkRev: existing?.keepToolWorkRev,
     // Cache keep-alive, apart from the rest of the spend (already inside it).
     keepAlivePings: Number(info.keepalive?.pings) || 0,
     keepAliveCostUSD: Number(info.keepalive?.cost_usd) || 0,
@@ -318,6 +323,7 @@ function normalizeSessionInfo(info, existing, visible) {
 
 export async function loadSessions() {
   const request = ++nextRosterRequest;
+  const requested = store.get().sessions;
   try {
     // WITH the owners: an owner's conversation is a session you open, stream
     // and read like any other, so the store has to hold it. What no list shows
@@ -341,7 +347,7 @@ export async function loadSessions() {
 	let sessionsChanged = Object.keys(prev).length !== list.length;
     for (const info of list) {
       const existing = prev[info.id];
-      const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible);
+      const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
       if (samePolledSession(existing, next)) {
 			sessions[info.id] = existing;
 		} else {

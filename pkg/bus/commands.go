@@ -64,9 +64,11 @@ var ErrSessionQuestion = errors.New("session is waiting for an answer")
 // SendPrompt starts an agent run with a text prompt.
 // If Custom is non-nil, SendWithCustom is used instead of Send.
 type SendPrompt struct {
-	SessionID string
-	Text      string
-	Custom    map[string]any
+	// OnHumanAdmission runs after accepting a new turn, never for a steer.
+	OnHumanAdmission func() `json:"-"`
+	SessionID        string
+	Text             string
+	Custom           map[string]any
 	// Redirect applies when the strict-order gate turns this prompt into a
 	// queued steer: it then withdraws the run's unstarted calls (see
 	// SteerAgent.Redirect). A prompt that starts a run ignores it.
@@ -134,8 +136,10 @@ type ContinueRun struct {
 
 // SendPromptWithContent starts an agent run with structured content (e.g. images).
 type SendPromptWithContent struct {
-	SessionID string
-	Content   []core.Content
+	// OnHumanAdmission runs after accepting a new turn, never for a steer.
+	OnHumanAdmission func() `json:"-"`
+	SessionID        string
+	Content          []core.Content
 	// Redirect mirrors SendPrompt.Redirect.
 	Redirect bool
 	// MsgID, when set, is used as the user message's stable identifier instead

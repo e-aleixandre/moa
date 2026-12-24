@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
@@ -17,7 +18,8 @@ import (
 // Thread-safe. Writes are serialized by the bus persistence reactor's mutex,
 // but markDeleted/titleState may be called from any goroutine.
 type servePersister struct {
-	mu sync.Mutex
+	keepToolWork atomic.Bool
+	mu           sync.Mutex
 	// persisted is the header of the last saved file, without its entries
 	// or v1 messages: those are the live tree's, and a deep copy kept here
 	// doubled a large session's memory. What the persister needs from the
@@ -81,6 +83,7 @@ func newServePersister(persisted *session.Session, store *session.FileStore, tit
 		titleState: titleState,
 		preserved:  session.PreservedMetadata(persisted.Metadata),
 	}
+	sp.keepToolWork.Store(persisted.Metadata["keep_tool_work"] == true)
 	sp.recordSavedLocked(persisted)
 	return sp
 }
@@ -172,7 +175,7 @@ func (sp *servePersister) snapshot(messages []core.AgentMessage, epoch int, meta
 	if prompt != nil {
 		snapshot.PromptContext = prompt
 	}
-	snapshot.Metadata = session.ApplyPreservedMetadata(metadata, sp.preserved)
+	snapshot.Metadata = sp.withColdChoice(session.ApplyPreservedMetadata(metadata, sp.preserved))
 
 	store := sp.store
 	// Save under the lock so it serializes with saveTitle: otherwise a
@@ -370,7 +373,7 @@ func (sp *servePersister) treeSnapshotLocked(entries []session.Entry, leafID str
 	if prompt != nil {
 		snapshot.PromptContext = prompt
 	}
-	snapshot.Metadata = session.ApplyPreservedMetadata(metadata, sp.preserved)
+	snapshot.Metadata = sp.withColdChoice(session.ApplyPreservedMetadata(metadata, sp.preserved))
 	// Clear v1 fields
 	snapshot.Messages = nil
 	snapshot.CompactionEpoch = 0
@@ -840,3 +843,15 @@ func (sp *servePersister) sessionDir() string {
 // JournalsAcknowledgedSaves implements bus.JournalPersister: an acknowledged
 // save of a session that only grew appends to its journal (journalLocked).
 func (sp *servePersister) JournalsAcknowledgedSaves() {}
+
+func (sp *servePersister) withColdChoice(meta map[string]any) map[string]any {
+	if sp.keepToolWork.Load() {
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["keep_tool_work"] = true
+	} else {
+		delete(meta, "keep_tool_work")
+	}
+	return meta
+}
