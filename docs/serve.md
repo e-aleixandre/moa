@@ -525,20 +525,24 @@ On Claude models that support per-message effort, moa keeps the initial
 adaptive effort fixed and sends later changes at the next user input. A tool
 result alone continues at the previous level; a steer counts as new input.
 Each response records the effective level so replay and keep-alive reproduce
-the same changes. Switching models, turning thinking off where supported, or
+the same changes. Changing between adaptive levels while idle keeps the last
+request warm. Switching models, turning thinking off where supported, or
 using a model without this capability still uses the request-level setting.
 Older sessions start recording effort on their next response; changing it
 before that first response can still cause a cold write.
 
 Images from uploads, `read` and MCP keep their originals for viewing and
-downloading. New inline PNG, JPEG and GIF images larger than 2,000 pixels on
-either side get a separate, proportionally scaled model copy (first frame
-for GIF). Existing input limits still apply. Anthropic requests keep up to 40
+downloading. Only Anthropic uses the separate, proportionally scaled copy
+of new PNG and JPEG images above 2,000 pixels on either side. Other providers
+receive the original. Images above 25 megapixels, failed or oversized conversions,
+and missing copies after a rollback fall back to the original. Existing input
+limits still apply. Anthropic requests keep up to 40
 images and 28 MiB of encoded image data. When a limit is crossed, the oldest
 20 are replaced by notes, or fewer if necessary to keep the newest image.
 If any remaining image exceeds 2,000 pixels per side or has unknown dimensions
 (for example an older attachment or an unsupported WebP), at most 20 images
-are sent.
+are sent. Older conversations with more than 20 images can incur a one-time
+cache rewrite when the batch policy changes.
 
 Next to it, **Start fresh** stops sending the older part of the conversation
 to the model without summarizing it: the model keeps exactly the recent

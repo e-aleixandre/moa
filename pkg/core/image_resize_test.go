@@ -2,14 +2,15 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/color"
-	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"testing"
+	"time"
 )
 
 func TestModelImageVariantFormatsAndGuards(t *testing.T) {
@@ -25,7 +26,6 @@ func TestModelImageVariantFormatsAndGuards(t *testing.T) {
 	}{
 		{"png", "image/png", func(b *bytes.Buffer) error { return png.Encode(b, img) }},
 		{"jpeg", "image/jpeg", func(b *bytes.Buffer) error { return jpeg.Encode(b, img, nil) }},
-		{"gif", "image/png", func(b *bytes.Buffer) error { return gif.Encode(b, img, nil) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var source bytes.Buffer
@@ -33,7 +33,7 @@ func TestModelImageVariantFormatsAndGuards(t *testing.T) {
 				t.Fatal(err)
 			}
 			original := bytes.Clone(source.Bytes())
-			got, mime := ModelImageVariant(original)
+			got, mime := ModelImageVariant(t.Context(), original)
 			if mime != tc.mime || len(got) == 0 {
 				t.Fatalf("variant MIME=%q bytes=%d", mime, len(got))
 			}
@@ -44,11 +44,11 @@ func TestModelImageVariantFormatsAndGuards(t *testing.T) {
 			if !bytes.Equal(original, source.Bytes()) {
 				t.Fatal("source modified")
 			}
-			again, _ := ModelImageVariant(original)
+			again, _ := ModelImageVariant(t.Context(), original)
 			if !bytes.Equal(got, again) {
 				t.Fatal("not deterministic")
 			}
-			c := InlineImageContent(original, ImageMimeFromBytes(original))
+			c := InlineImageContent(t.Context(), original, ImageMimeFromBytes(original))
 			persisted, err := json.Marshal(c)
 			if err != nil {
 				t.Fatal(err)
@@ -72,7 +72,7 @@ func TestModelImageVariantFormatsAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range [][]byte{small.Bytes(), []byte("invalid"), buildWebP("VP8 ", 3000, 50), jpegOfSize(t, MaxImageDimension+1, 2)} {
-		if got, _ := ModelImageVariant(b); got != nil {
+		if got, _ := ModelImageVariant(t.Context(), b); got != nil {
 			t.Fatal("unexpected variant for guarded input")
 		}
 	}
@@ -85,7 +85,7 @@ func TestModelVariantKeepsJPEGOrientation(t *testing.T) {
 	if jpegOrientation(original) != 6 {
 		t.Fatal("fixture has no EXIF orientation")
 	}
-	variant, mime := ModelImageVariant(original)
+	variant, mime := ModelImageVariant(t.Context(), original)
 	if mime != "image/jpeg" || jpegOrientation(variant) != 6 {
 		t.Fatalf("orientation lost: MIME %q, orientation %d", mime, jpegOrientation(variant))
 	}
@@ -94,63 +94,33 @@ func TestModelVariantKeepsJPEGOrientation(t *testing.T) {
 	}
 }
 
-func TestModelVariantStaysWithinPayloadLimitForComplexPalette(t *testing.T) {
-	colors := make(color.Palette, 256)
-	for i := range colors {
-		colors[i] = color.RGBA{R: uint8(i), G: uint8(i * 73), B: uint8(i * 131), A: 255}
+func TestModelVariantResizeAdmission(t *testing.T) {
+	// Keep the worker occupied. The pixel guard must reject a large image
+	// before it queues; an eligible image must stop waiting on cancellation.
+	imageResizeSlot <- struct{}{}
+	defer func() { <-imageResizeSlot }()
+	big := jpegOfSize(t, 5001, 2)
+	// Change the frame height without allocating a 25 MP test image.
+	i := bytes.Index(big, []byte{0xff, 0xc0})
+	if i < 0 {
+		t.Fatal("missing JPEG frame")
 	}
-	img := image.NewPaletted(image.Rect(0, 0, 2001, 2001), colors)
-	var state uint32 = 1
-	for i := range img.Pix {
-		state ^= state << 13
-		state ^= state >> 17
-		state ^= state << 5
-		img.Pix[i] = byte(state)
+	big[i+5], big[i+6] = 0x13, 0x88
+	if w, h := ImageDimensions(big); w != 5001 || h != 5000 {
+		t.Fatalf("bad fixture %dx%d", w, h)
 	}
-	var source bytes.Buffer
-	if err := png.Encode(&source, img); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if got, _ := ModelImageVariant(ctx, big); got != nil || ctx.Err() != nil {
+		t.Fatal("over-budget image waited for a decoder")
 	}
-	if base64.StdEncoding.EncodedLen(source.Len()) > MaxImageBase64Bytes {
-		t.Fatal("fixture exceeds ingress limit")
-	}
-	got, mime := ModelImageVariant(source.Bytes())
-	if len(got) == 0 || mime != "image/png" {
-		t.Fatalf("missing bounded variant, mime %q bytes %d", mime, len(got))
-	}
-	if base64.StdEncoding.EncodedLen(len(got)) > MaxImageBase64Bytes {
-		t.Fatal("variant exceeds payload limit")
-	}
-	if w, h := ImageDimensions(got); w != 2000 || h != 2000 {
-		t.Fatalf("dimensions %dx%d", w, h)
-	}
-}
-
-func TestModelVariantGIFUsesFirstFrameAndCanvas(t *testing.T) {
-	pal := color.Palette{color.Transparent, color.RGBA{R: 255, A: 255}}
-	frame := image.NewPaletted(image.Rect(1000, 10, 2000, 50), pal)
-	for i := range frame.Pix {
-		frame.Pix[i] = 1
-	}
-	var source bytes.Buffer
-	if err := gif.EncodeAll(&source, &gif.GIF{Image: []*image.Paletted{frame}, Delay: []int{0}, Config: image.Config{ColorModel: pal, Width: 3000, Height: 60}}); err != nil {
-		t.Fatal(err)
-	}
-	variant, mime := ModelImageVariant(source.Bytes())
-	if mime != "image/png" {
-		t.Fatalf("MIME %q", mime)
-	}
-	result, _, err := image.Decode(bytes.NewReader(variant))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Bounds() != image.Rect(0, 0, 2000, 40) {
-		t.Fatalf("bounds %v", result.Bounds())
-	}
-	if _, _, _, a := result.At(10, 10).RGBA(); a != 0 {
-		t.Fatal("outside frame must be transparent")
-	}
-	if r, _, _, a := result.At(800, 20).RGBA(); r == 0 || a == 0 {
-		t.Fatal("first frame missing")
+	small := jpegOfSize(t, 2400, 10)
+	done := make(chan struct{})
+	go func() { defer close(done); ModelImageVariant(ctx, small) }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled resize still queued")
 	}
 }

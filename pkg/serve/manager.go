@@ -1680,7 +1680,7 @@ retryAfterTerminalRun:
 		// is atomic against concurrent /send requests (see the idle path below).
 		sess.attachMu.Lock()
 		priorNativeDoc := priorNativeDocBytes(sess)
-		content, writtenFiles, descriptors, err := buildAttachmentContent(atts, sessionID, sess.pathPolicy, priorNativeDoc, m.attachStore)
+		content, writtenFiles, descriptors, err := buildAttachmentContentContext(sess.infra.sessionCtx, atts, sessionID, sess.pathPolicy, priorNativeDoc, m.attachStore)
 		if err != nil {
 			sess.attachMu.Unlock()
 			return "", "", nil, err
@@ -1767,7 +1767,7 @@ retryAfterTerminalRun:
 	// requests each observe the same previous total.
 	sess.attachMu.Lock()
 	priorNativeDoc := priorNativeDocBytes(sess)
-	content, writtenFiles, descriptors, err := buildAttachmentContent(atts, sessionID, sess.pathPolicy, priorNativeDoc, m.attachStore)
+	content, writtenFiles, descriptors, err := buildAttachmentContentContext(sess.infra.sessionCtx, atts, sessionID, sess.pathPolicy, priorNativeDoc, m.attachStore)
 	if err != nil {
 		sess.attachMu.Unlock()
 		return "", "", nil, err

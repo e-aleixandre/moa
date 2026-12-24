@@ -26,6 +26,10 @@ type effortHistory struct {
 }
 
 func (h *effortHistory) observe(index int, m core.Message) {
+	// A local interruption marker is not a response from another model.
+	if m.Model == "" {
+		return
+	}
 	if (m.Provider != "" && m.Provider != "anthropic") || m.Effort == "off" || (m.Model != h.model && !core.SameModelIdentity(h.model, m.Model)) {
 		h.anchor, h.responses = "", nil
 		return

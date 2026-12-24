@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"image"
@@ -11,35 +12,37 @@ import (
 )
 
 const ModelImageDimension = 2000
+const maxResizePixels = 25_000_000
 
-// Limit concurrent full-image decodes: the existing 8000-pixel side guard
+// Limit concurrent full-image decodes: the pixel budget
 // bounds one decode, but several large screenshots can arrive at once.
 var imageResizeSlot = make(chan struct{}, 1)
 
 // ModelImageVariant prepares a model-only image at ingress. A nil result means
 // the original should be used (small, unsupported, oversized, or invalid).
-// GIFs use their first frame, on the original logical canvas, encoded as PNG.
-func ModelImageVariant(data []byte) ([]byte, string) {
+func ModelImageVariant(ctx context.Context, data []byte) ([]byte, string) {
 	if base64.StdEncoding.EncodedLen(len(data)) > MaxImageBase64Bytes {
 		return nil, ""
 	}
 	mime := ImageMimeFromBytes(data)
-	if mime != "image/png" && mime != "image/jpeg" && mime != "image/gif" {
+	if mime != "image/png" && mime != "image/jpeg" {
 		return nil, ""
 	}
 	w, h := ImageDimensions(data)
-	if w <= 0 || h <= 0 || w > MaxImageDimension || h > MaxImageDimension || (w <= ModelImageDimension && h <= ModelImageDimension) {
+	if w <= 0 || h <= 0 || int64(w)*int64(h) > maxResizePixels || w > MaxImageDimension || h > MaxImageDimension || (w <= ModelImageDimension && h <= ModelImageDimension) {
 		return nil, ""
 	}
-	imageResizeSlot <- struct{}{}
+	select {
+	case imageResizeSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ""
+	}
 	defer func() { <-imageResizeSlot }()
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
+	if ctx.Err() != nil {
 		return nil, ""
 	}
-	// Verify the decoder's geometry before sampling it; GIF frame bounds may be
-	// smaller than the logical screen, but never extend beyond it.
-	if !src.Bounds().In(image.Rect(0, 0, w, h)) {
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil || src.Bounds() != image.Rect(0, 0, w, h) {
 		return nil, ""
 	}
 	var nw, nh int
@@ -54,16 +57,16 @@ func ModelImageVariant(data []byte) ([]byte, string) {
 	// Area averages retain more screenshot detail than point sampling while
 	// keeping work bounded by the source pixel count.
 	for y := 0; y < nh; y++ {
+		if ctx.Err() != nil {
+			return nil, ""
+		}
 		y0, y1 := y*h/nh, (y+1)*h/nh
 		for x := 0; x < nw; x++ {
 			x0, x1 := x*w/nw, (x+1)*w/nw
 			var r, g, b, a uint64
 			for sy := y0; sy < y1; sy++ {
 				for sx := x0; sx < x1; sx++ {
-					var pr, pg, pb, pa uint32
-					if image.Pt(sx, sy).In(src.Bounds()) {
-						pr, pg, pb, pa = src.At(sx, sy).RGBA()
-					}
+					pr, pg, pb, pa := src.At(sx, sy).RGBA()
 					r += uint64(pr)
 					g += uint64(pg)
 					b += uint64(pb)
@@ -97,45 +100,16 @@ func ModelImageVariant(data []byte) ([]byte, string) {
 		}
 	}
 	if base64.StdEncoding.EncodedLen(out.Len()) > MaxImageBase64Bytes {
-		// A resized true-colour PNG can exceed the provider's limit even when
-		// the source used a compact palette. Quantize only in that case.
-		colors := make(color.Palette, 0, 217)
-		for r := 0; r < 6; r++ {
-			for g := 0; g < 6; g++ {
-				for b := 0; b < 6; b++ {
-					colors = append(colors, color.RGBA{R: uint8(r * 51), G: uint8(g * 51), B: uint8(b * 51), A: 255})
-				}
-			}
-		}
-		colors = append(colors, color.Transparent)
-		indexed := image.NewPaletted(dst.Bounds(), colors)
-		for y := 0; y < nh; y++ {
-			for x := 0; x < nw; x++ {
-				p := dst.RGBAAt(x, y)
-				if p.A < 128 {
-					indexed.SetColorIndex(x, y, 216)
-					continue
-				}
-				r := (int(p.R)*255/int(p.A)*5 + 127) / 255
-				g := (int(p.G)*255/int(p.A)*5 + 127) / 255
-				b := (int(p.B)*255/int(p.A)*5 + 127) / 255
-				indexed.SetColorIndex(x, y, uint8(r*36+g*6+b))
-			}
-		}
-		out.Reset()
-		if err := png.Encode(&out, indexed); err != nil || base64.StdEncoding.EncodedLen(out.Len()) > MaxImageBase64Bytes {
-			return nil, ""
-		}
-		mime = "image/png"
+		return nil, ""
 	}
 	return out.Bytes(), mime
 }
 
 // InlineImageContent keeps original bytes for presentation and a separate,
 // persistent model copy when resizing is possible.
-func InlineImageContent(data []byte, mime string) Content {
+func InlineImageContent(ctx context.Context, data []byte, mime string) Content {
 	c := ImageContent(base64.StdEncoding.EncodeToString(data), mime)
-	if variant, variantMime := ModelImageVariant(data); variant != nil {
+	if variant, variantMime := ModelImageVariant(ctx, data); variant != nil {
 		c.ModelData = base64.StdEncoding.EncodeToString(variant)
 		c.ModelMimeType = variantMime
 	}

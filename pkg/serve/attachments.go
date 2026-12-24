@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -107,6 +108,10 @@ func bytesLookLikePDF(data []byte) bool {
 // document descriptor. Without a store, non-images retain the legacy temporary
 // disk-path behavior so a degraded server remains usable.
 func buildAttachmentContent(atts []Attachment, sessionID string, pp *tool.PathPolicy, priorNativeDocBytes int64, store *attachment.Store) (result []core.Content, writtenFiles []string, descriptors []attachment.Descriptor, retErr error) {
+	return buildAttachmentContentContext(context.Background(), atts, sessionID, pp, priorNativeDocBytes, store)
+}
+
+func buildAttachmentContentContext(ctx context.Context, atts []Attachment, sessionID string, pp *tool.PathPolicy, priorNativeDocBytes int64, store *attachment.Store) (result []core.Content, writtenFiles []string, descriptors []attachment.Descriptor, retErr error) {
 	if len(atts) > maxAttachments {
 		return nil, nil, nil, fmt.Errorf("%w: too many attachments (max %d)", ErrBadAttachment, maxAttachments)
 	}
@@ -186,7 +191,7 @@ func buildAttachmentContent(atts []Attachment, sessionID string, pp *tool.PathPo
 	}
 
 	storeDurable := func(a Attachment, decoded []byte, meta attachment.PutMeta) (core.Content, error) {
-		d, err := store.PutRef(sessionID, decoded, meta)
+		d, err := store.PutRefContext(ctx, sessionID, decoded, meta)
 		if err != nil {
 			return core.Content{}, fmt.Errorf("%w: attachment %q: could not store attachment: %v", ErrBadAttachment, a.Name, err)
 		}
@@ -256,7 +261,7 @@ func buildAttachmentContent(atts []Attachment, sessionID string, pp *tool.PathPo
 				continue
 			}
 			if store == nil {
-				content = append(content, core.InlineImageContent(decoded, a.Mime))
+				content = append(content, core.InlineImageContent(ctx, decoded, a.Mime))
 			} else {
 				w, h := imageDimensions(decoded)
 				block, err := storeDurable(a, decoded, attachment.PutMeta{

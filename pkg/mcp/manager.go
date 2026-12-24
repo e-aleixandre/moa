@@ -1422,7 +1422,7 @@ func convertMCPResult(ctx context.Context, r *sdkmcp.CallToolResult) core.Result
 		case *sdkmcp.TextContent:
 			content = append(content, core.TextContent(v.Text))
 		case *sdkmcp.ImageContent:
-			content = append(content, mcpImageContent(scope, v))
+			content = append(content, mcpImageContent(ctx, scope, v))
 		default:
 			// Unknown content type (audio, resource, etc.) — JSON fallback.
 			if data, err := json.Marshal(c); err == nil {
@@ -1447,7 +1447,7 @@ func convertMCPResult(ctx context.Context, r *sdkmcp.CallToolResult) core.Result
 // to inline instead of surfacing an error, because a valid image must never
 // become a user-visible failure, and a reference with no blob behind it would
 // reach the provider as an empty image.
-func mcpImageContent(scope *attachment.Scope, v *sdkmcp.ImageContent) core.Content {
+func mcpImageContent(ctx context.Context, scope *attachment.Scope, v *sdkmcp.ImageContent) core.Content {
 	encodedSize := base64.StdEncoding.EncodedLen(len(v.Data))
 	if encodedSize > core.MaxImageBase64Bytes {
 		return core.TextContent(fmt.Sprintf("MCP image too large after base64 encoding (%d MB, max %d MB); return a smaller image.", encodedSize/(1024*1024), core.MaxImageBase64Bytes/(1024*1024)))
@@ -1458,7 +1458,7 @@ func mcpImageContent(scope *attachment.Scope, v *sdkmcp.ImageContent) core.Conte
 			mimeType = actual
 		}
 		width, height := core.ImageDimensions(v.Data)
-		descriptor, err := scope.Put(v.Data, attachment.PutMeta{
+		descriptor, err := scope.PutContext(ctx, v.Data, attachment.PutMeta{
 			Mime:   mimeType,
 			Kind:   "image",
 			Width:  width,
@@ -1474,5 +1474,5 @@ func mcpImageContent(scope *attachment.Scope, v *sdkmcp.ImageContent) core.Conte
 		}
 		slog.Warn("mcp: could not externalize image, falling back to inline", "error", err)
 	}
-	return core.InlineImageContent(v.Data, v.MIMEType)
+	return core.InlineImageContent(ctx, v.Data, v.MIMEType)
 }

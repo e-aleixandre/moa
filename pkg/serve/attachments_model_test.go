@@ -44,7 +44,7 @@ func TestAttachmentModelVariantAndOriginalDownload(t *testing.T) {
 			if err != nil || resp.StatusCode != 200 || !bytes.Equal(data, original) || resp.Header.Get("Content-Type") != "image/png" {
 				t.Fatal("download changed")
 			}
-			msgs, err = store.MaterializeMessages(sid, []core.Message{{Content: content}})
+			msgs, err = store.MaterializeForProvider(sid, []core.Message{{Content: content}}, "anthropic")
 			if err != nil {
 				t.Fatal(err)
 			}

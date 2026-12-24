@@ -64,6 +64,11 @@ func (s *Scope) SessionID() string {
 // single locked operation (see Store.PutRef). The owner is baked in: callers
 // cannot pass a different one.
 func (s *Scope) Put(data []byte, meta PutMeta) (Descriptor, error) {
+	return s.PutContext(context.Background(), data, meta)
+}
+
+// PutContext is Put with a cancellable wait for the image decoder.
+func (s *Scope) PutContext(ctx context.Context, data []byte, meta PutMeta) (Descriptor, error) {
 	if s == nil {
 		return Descriptor{}, ErrNoScope
 	}
@@ -72,7 +77,7 @@ func (s *Scope) Put(data []byte, meta PutMeta) (Descriptor, error) {
 	if s.revoked {
 		return Descriptor{}, ErrScopeRevoked
 	}
-	return s.store.PutRef(s.sessionID, data, meta)
+	return s.store.PutRefContext(ctx, s.sessionID, data, meta)
 }
 
 // Revoke prevents a deleted session's in-flight tools from recreating its
@@ -84,6 +89,14 @@ func (s *Scope) Revoke() {
 	s.mu.Lock()
 	s.revoked = true
 	s.mu.Unlock()
+}
+
+// MaterializeForProvider resolves this session's references for one request.
+func (s *Scope) MaterializeForProvider(msgs []core.Message, provider string) ([]core.Message, error) {
+	if s == nil {
+		return nil, ErrNoScope
+	}
+	return s.store.MaterializeForProvider(s.sessionID, msgs, provider)
 }
 
 // Materializer returns the consumer half: the hook that expands references

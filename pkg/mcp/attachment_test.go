@@ -190,7 +190,7 @@ func TestMCPImageFallsBackToInlineWhenStoringFails(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(stagingDir, 0o700) })
 
 	raw := testJPEG(t)
-	got := mcpImageContent(scope, &sdkmcp.ImageContent{Data: raw, MIMEType: "image/jpeg"})
+	got := mcpImageContent(t.Context(), scope, &sdkmcp.ImageContent{Data: raw, MIMEType: "image/jpeg"})
 	if got.AttachmentID != "" {
 		t.Errorf("a failed Put produced a descriptor (%q) with no blob behind it", got.AttachmentID)
 	}
@@ -211,7 +211,7 @@ func TestMCPImageFallsBackToInlineWhenStoringFails(t *testing.T) {
 
 func TestMCPImageExceedingBase64PayloadLimitIsNotReturned(t *testing.T) {
 	image := &sdkmcp.ImageContent{Data: make([]byte, 9_902_807), MIMEType: "image/png"}
-	got := mcpImageContent(nil, image)
+	got := mcpImageContent(t.Context(), nil, image)
 	if got.Type != "text" {
 		t.Fatalf("expected an explanatory text block, got %+v", got)
 	}
@@ -236,7 +236,7 @@ func TestMCPImageModelVariantStoreAndInline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sc := range []*attachment.Scope{nil, scope} {
-		block := mcpImageContent(sc, &sdkmcp.ImageContent{Data: raw, MIMEType: "image/jpeg"})
+		block := mcpImageContent(t.Context(), sc, &sdkmcp.ImageContent{Data: raw, MIMEType: "image/jpeg"})
 		var msgs []core.Message
 		if sc == nil {
 			if block.Data != base64.StdEncoding.EncodeToString(raw) {
@@ -253,7 +253,7 @@ func TestMCPImageModelVariantStoreAndInline(t *testing.T) {
 			if err != nil || !bytes.Equal(orig, raw) || d.Mime != "image/jpeg" {
 				t.Fatal("stored original changed")
 			}
-			msgs, err = store.MaterializeMessages(mcpTestSession, []core.Message{{Content: []core.Content{block}}})
+			msgs, err = store.MaterializeForProvider(mcpTestSession, []core.Message{{Content: []core.Content{block}}}, "anthropic")
 			if err != nil {
 				t.Fatal(err)
 			}

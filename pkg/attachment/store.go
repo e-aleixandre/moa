@@ -4,6 +4,7 @@ package attachment
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -122,29 +123,37 @@ func DefaultBaseDir() (string, error) {
 // Put stores raw bytes, deduplicating by their SHA-256 hash. It creates an
 // occurrence descriptor but does not attach that occurrence to a session.
 func (s *Store) Put(data []byte, meta PutMeta) (Descriptor, error) {
-	return s.put("", data, meta)
+	return s.put(context.Background(), "", data, meta)
 }
 
 // PutRef publishes and references both original and model blobs atomically.
 func (s *Store) PutRef(sessionID string, data []byte, meta PutMeta) (Descriptor, error) {
+	return s.PutRefContext(context.Background(), sessionID, data, meta)
+}
+
+// PutRefContext allows the caller to cancel a queued resize.
+func (s *Store) PutRefContext(ctx context.Context, sessionID string, data []byte, meta PutMeta) (Descriptor, error) {
 	if err := validateSessionID(sessionID); err != nil {
 		return Descriptor{}, err
 	}
-	return s.put(sessionID, data, meta)
+	return s.put(ctx, sessionID, data, meta)
 }
 
-func (s *Store) put(sessionID string, data []byte, meta PutMeta) (Descriptor, error) {
+func (s *Store) put(ctx context.Context, sessionID string, data []byte, meta PutMeta) (Descriptor, error) {
 	stageName, d, err := s.stage(data, meta)
 	if err != nil {
 		return Descriptor{}, err
 	}
 	defer func() { _ = os.Remove(stageName) }()
-	variantStage, err := s.stageVariant(data, meta, &d)
+	variantStage, err := s.stageVariant(ctx, data, meta, &d)
 	if err != nil {
 		return Descriptor{}, err
 	}
 	if variantStage != "" {
 		defer func() { _ = os.Remove(variantStage) }()
+	}
+	if err := ctx.Err(); err != nil {
+		return Descriptor{}, err
 	}
 	if err := s.withLock(func() error {
 		if variantStage != "" {
@@ -165,11 +174,11 @@ func (s *Store) put(sessionID string, data []byte, meta PutMeta) (Descriptor, er
 	return d, nil
 }
 
-func (s *Store) stageVariant(data []byte, meta PutMeta, d *Descriptor) (string, error) {
+func (s *Store) stageVariant(ctx context.Context, data []byte, meta PutMeta, d *Descriptor) (string, error) {
 	if meta.Kind != "image" {
 		return "", nil
 	}
-	variant, mime := core.ModelImageVariant(data)
+	variant, mime := core.ModelImageVariant(ctx, data)
 	if variant == nil {
 		return "", nil
 	}
@@ -347,6 +356,13 @@ func (s *Store) open(sessionID, attID string, model bool) (io.ReadCloser, Descri
 			sha, size = d.ModelSHA256, d.ModelSize
 		}
 		file, err = openBlobReadOnly(s.blobPath(sha))
+		// An older binary can collect the optional variant as an orphan while
+		// retaining the session index. Only the original is required to replay.
+		if model && d.ModelSHA256 != "" && errors.Is(err, fs.ErrNotExist) {
+			d.ModelSHA256, d.ModelSize, d.ModelMime = "", 0, ""
+			size = d.Size
+			file, err = openBlobReadOnly(s.blobPath(d.SHA256))
+		}
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return notFound(attID)
@@ -727,7 +743,11 @@ func (s *Store) verifyModelBlob(d Descriptor) error {
 	if d.ModelSHA256 == "" {
 		return nil
 	}
-	return s.verifyBlob(Descriptor{SHA256: d.ModelSHA256, Size: d.ModelSize})
+	err := s.verifyBlob(Descriptor{SHA256: d.ModelSHA256, Size: d.ModelSize})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func descriptorHashes(d Descriptor) []string {

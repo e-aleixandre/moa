@@ -49,7 +49,7 @@ func TestReadImageModelVariantStoreAndInline(t *testing.T) {
 			if d.ModelSHA256 == "" {
 				t.Fatal("no model blob")
 			}
-			model, err = store.MaterializeMessages("test-session", []core.Message{{Content: []core.Content{block}}})
+			model, err = store.MaterializeForProvider("test-session", []core.Message{{Content: []core.Content{block}}}, "anthropic")
 			if err != nil {
 				t.Fatal(err)
 			}

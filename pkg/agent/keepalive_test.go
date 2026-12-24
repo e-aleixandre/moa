@@ -99,9 +99,10 @@ type kaProvider struct {
 	streamFor time.Duration // the clock moves this much while a stream runs
 	// streamGate, when set, holds every stream until closed; streamStarted
 	// is told when one is waiting.
-	streamGate    chan struct{}
-	streamStarted chan struct{}
-	toolCalls     []string // the next responses call these tools, one per response
+	streamGate     chan struct{}
+	streamStarted  chan struct{}
+	toolCalls      []string // the next responses call these tools, one per response
+	responseEffort bool     // record Anthropic effort metadata in responses
 }
 
 func newKAProvider(clock *kaClock, contextTokens int) *kaProvider {
@@ -120,7 +121,7 @@ func (p *kaProvider) Stream(ctx context.Context, req core.Request) (<-chan core.
 	if len(p.toolCalls) > 0 {
 		tool, p.toolCalls = p.toolCalls[0], p.toolCalls[1:]
 	}
-	usage, src, d, gate, started := p.usage, p.source, p.streamFor, p.streamGate, p.streamStarted
+	usage, src, d, gate, started, effort := p.usage, p.source, p.streamFor, p.streamGate, p.streamStarted, p.responseEffort
 	p.mu.Unlock()
 	if gate != nil {
 		started <- struct{}{}
@@ -132,6 +133,10 @@ func (p *kaProvider) Stream(ctx context.Context, req core.Request) (<-chan core.
 		p.clock.mu.Unlock()
 	}
 	msg := core.Message{Role: "assistant", Content: []core.Content{core.TextContent("ok")}, StopReason: "end_turn", Usage: &usage, ProviderSource: src}
+	if effort {
+		msg.Provider, msg.Model = "anthropic", req.Model.ID
+		msg.Effort, msg.TopLevelEffort = req.Options.ThinkingLevel, req.Options.ThinkingLevel
+	}
 	if tool != "" {
 		msg.Content = append(msg.Content, core.ToolCallContent("call-"+tool, tool, map[string]any{}))
 		msg.StopReason = "tool_use"

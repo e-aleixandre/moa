@@ -378,7 +378,7 @@ type loopConfig struct {
 	// Custom conversion (nil = default)
 	convertToLLM func([]core.AgentMessage) []core.Message
 	// Materialize attachment descriptors for a provider request (nil = no-op).
-	materializeContent func(context.Context, []core.Message) ([]core.Message, error)
+	materializeContent func(context.Context, []core.Message, string) ([]core.Message, error)
 
 	// Permission check (nil = all approved)
 	permissionCheck func(ctx context.Context, name string, args map[string]any) *core.ToolCallDecision
@@ -588,14 +588,16 @@ func (cfg *loopConfig) llmMessages(ctx context.Context, messages []core.AgentMes
 		llmMessages = defaultConvertToLLM(messages)
 	}
 	if cfg.materializeContent != nil {
-		materialized, err := cfg.materializeContent(ctx, llmMessages)
+		materialized, err := cfg.materializeContent(ctx, llmMessages, cfg.model.Provider)
 		if err != nil {
 			return nil, fmt.Errorf("materialize content: %w", err)
 		}
 		llmMessages = materialized
 	}
 
-	llmMessages = core.ModelImageMessages(llmMessages)
+	if cfg.model.Provider == "anthropic" {
+		llmMessages = core.ModelImageMessages(llmMessages)
+	}
 
 	// Last barrier before the provider: an image/document block that still
 	// carries only an AttachmentID has no bytes behind it. AttachmentID is
@@ -1043,6 +1045,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 
 		// Build request
 		baseMessages := llmMessages
+		materializedFor := cfg.model.Provider
 		var repairPartial *core.Message
 		var assistantMsg *core.Message
 		var streamErr error
@@ -1088,6 +1091,16 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 				requestCompaction = next.compaction
 			}
 			bound := justPaused || repairPartial != nil
+			// A provider switch can land during materialization or retry. Never
+			// carry one provider's image choice into the other one's request.
+			if (materializedFor == "anthropic") != (cfg.model.Provider == "anthropic") {
+				baseMessages, err = cfg.llmMessages(ctx, messages)
+				if err != nil {
+					loopErr = err
+					return loopErr
+				}
+				materializedFor = cfg.model.Provider
+			}
 			reqMessages := baseMessages
 			if repairPartial != nil {
 				reqMessages = append(append([]core.Message{}, reqMessages...), *repairPartial, streamContinueHint())
@@ -2286,7 +2299,7 @@ func attachmentResolver(ctx context.Context, cfg *loopConfig) func([]core.Conten
 		return nil
 	}
 	return func(blocks []core.Content) []core.Content {
-		out, err := cfg.materializeContent(ctx, []core.Message{{Role: "user", Content: blocks}})
+		out, err := cfg.materializeContent(ctx, []core.Message{{Role: "user", Content: blocks}}, "")
 		if err != nil || len(out) != 1 {
 			return blocks
 		}

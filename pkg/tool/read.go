@@ -170,7 +170,7 @@ func readImage(ctx context.Context, path, mimeType string) (core.Result, error) 
 	// subagents reuse the parent's `read`), so a captured scope would make an
 	// agent that must not externalize write references into the parent's index.
 	if scope := attachment.ScopeFromContext(ctx); scope != nil {
-		descriptor, err := scope.Put(data, attachment.PutMeta{
+		descriptor, err := scope.PutContext(ctx, data, attachment.PutMeta{
 			Name:   filepath.Base(path),
 			Mime:   mimeType,
 			Kind:   "image",
@@ -196,7 +196,7 @@ func readImage(ctx context.Context, path, mimeType string) (core.Result, error) 
 	}
 
 	return core.Result{
-		Content: []core.Content{core.InlineImageContent(data, mimeType)},
+		Content: []core.Content{core.InlineImageContent(ctx, data, mimeType)},
 	}, nil
 }
 

@@ -247,3 +247,15 @@ func TestEffortTreeReplay(t *testing.T) {
 		t.Fatal("rewind changed request")
 	}
 }
+
+func TestEffortAcrossInterruptionMarker(t *testing.T) {
+	const model = "claude-opus-5-6"
+	r := core.Request{Model: core.Model{ID: model}, Options: core.StreamOptions{ThinkingLevel: "low"}, Messages: []core.Message{
+		core.NewUserMessage("first"), effortReply(model, "medium"), core.NewUserMessage("second"), effortReply(model, "low"), core.NewUserMessage("cancelled"),
+	}}
+	before := effortBody(t, r, "medium", "low", "low")
+	r.Messages = append(r.Messages, core.Message{Role: "assistant", Content: []core.Content{core.TextContent("(interrupted by user)")}}, core.NewUserMessage("resume"))
+	checkWirePrefix(t, before, effortBody(t, r, "medium", "low", "low"))
+	r.Options.ThinkingLevel = "high"
+	checkWirePrefix(t, before, effortBody(t, r, "medium", "high", "low", "high"))
+}

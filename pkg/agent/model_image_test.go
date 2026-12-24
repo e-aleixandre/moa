@@ -8,7 +8,7 @@ import (
 )
 
 func TestLLMMessagesUsesInlineImageVariantWithoutScope(t *testing.T) {
-	cfg := loopConfig{}
+	cfg := loopConfig{model: core.Model{Provider: "anthropic"}}
 	c := core.Content{Type: "image", Data: "original", MimeType: "image/gif", ModelData: "variant", ModelMimeType: "image/png"}
 	input := []core.AgentMessage{{Message: core.Message{Role: "user", Content: []core.Content{c}}}}
 	out, err := cfg.llmMessages(context.Background(), input)
@@ -17,6 +17,11 @@ func TestLLMMessagesUsesInlineImageVariantWithoutScope(t *testing.T) {
 	}
 	if out[0].Content[0].Data != "variant" || out[0].Content[0].MimeType != "image/png" || out[0].Content[0].ModelData != "" {
 		t.Fatalf("wrong model block: %+v", out[0].Content[0])
+	}
+	cfg.model.Provider = "openai"
+	original, err := cfg.llmMessages(t.Context(), input)
+	if err != nil || original[0].Content[0].Data != "original" {
+		t.Fatal("wrong image after provider switch")
 	}
 	if input[0].Content[0].Data != "original" || input[0].Content[0].ModelData != "variant" {
 		t.Fatal("history mutated")
@@ -32,7 +37,7 @@ func TestAgentInlineImageVariantReachesProvider(t *testing.T) {
 		}
 		return simpleTextResponse("done")(req)
 	})
-	ag, err := New(AgentConfig{Provider: provider, Model: core.Model{ID: "test-model", Provider: "mock"}})
+	ag, err := New(AgentConfig{Provider: provider, Model: core.Model{ID: "test-model", Provider: "anthropic"}})
 	if err != nil {
 		t.Fatal(err)
 	}

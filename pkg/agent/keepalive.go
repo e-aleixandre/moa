@@ -215,6 +215,26 @@ func (g *KeepAliveGroup) Stop(stop func(role string) bool) {
 	}
 }
 
+// A settled, stamped reply anchors the next request at the same top-level
+// effort. Keep pinging the original bytes, not the new selector setting.
+// Called with the agent and keep-alive locks held.
+func (a *Agent) canKeepEffortLocked(s *keepAliveSnapshot) bool {
+	if s == nil || !s.settled || a.cancel != nil || len(a.state.Messages) <= s.msgCount || a.config.Model.Provider != "anthropic" {
+		return false
+	}
+	spec, _ := core.AnthropicThinkingFor(a.config.Model)
+	if !spec.PerMessageEffort || !a.keepAliveMatchesLocked(s) {
+		return false
+	}
+	m := a.state.Messages[len(a.state.Messages)-1]
+	return m.Role == "assistant" && m.Provider == "anthropic" && core.SameModelIdentity(s.req.Model.ID, m.Model) &&
+		adaptiveEffort(m.Effort) && adaptiveEffort(m.TopLevelEffort)
+}
+
+func adaptiveEffort(level string) bool {
+	return level == "low" || level == "medium" || level == "high" || level == "xhigh"
+}
+
 // keepAliveSuspend drops the snapshot until the next request: whatever was
 // warm is no longer worth keeping (a stop, a rewritten context).
 func (a *Agent) keepAliveSuspend() {

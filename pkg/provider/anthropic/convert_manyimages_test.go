@@ -470,3 +470,34 @@ func TestMixedImageWireCrossings(t *testing.T) {
 		})
 	}
 }
+
+func TestUnscaledOriginalKeepsTwentyImageSafetyLimit(t *testing.T) {
+	// A collected model copy and a >25 MP image both reach the converter
+	// as their original. They are legal on their own, never alongside 20 more.
+	for _, width := range []int{2400, 5001} {
+		raw, err := base64.StdEncoding.DecodeString(jpegB64(t, width, 20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if width == 5001 {
+			i := bytes.Index(raw, []byte{0xff, 0xc0})
+			if i < 0 {
+				t.Fatal("missing JPEG frame")
+			}
+			raw[i+5], raw[i+6] = 0x13, 0x88
+		}
+		c := core.InlineImageContent(t.Context(), raw, "image/jpeg")
+		if (width == 5001) != (c.ModelData == "") {
+			t.Fatalf("unexpected variant for width %d", width)
+		}
+		msgs := imageTurns(t, smallImages(t, 20))
+		msgs = append(msgs, core.Message{Role: "user", Content: []core.Content{core.ImageContent(c.Data, c.MimeType)}})
+		body, err := buildRequestBody(core.Request{Model: core.Model{ID: "claude-opus-5-6"}, Messages: msgs}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Count(body, []byte(`"type":"image"`)) != 1 || !bytes.Contains(body, []byte(c.Data)) {
+			t.Fatalf("unsafe or missing original for width %d", width)
+		}
+	}
+}
