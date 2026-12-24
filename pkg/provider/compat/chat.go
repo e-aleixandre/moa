@@ -33,7 +33,7 @@ func buildChatBody(req core.Request) ([]byte, error) {
 		msgs = append(msgs, map[string]any{"role": "user", "content": parts})
 		pendingImages = nil
 	}
-	for _, m := range req.Messages {
+	for _, m := range core.DropUnansweredToolCalls(req.Messages) {
 		if m.Role != "tool_result" {
 			flush()
 		}

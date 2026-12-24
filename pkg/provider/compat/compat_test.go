@@ -349,3 +349,26 @@ data: [DONE]
 		t.Fatal(last(events))
 	}
 }
+
+// A damaged session may be reopened with an external Chat Completions
+// model. Filter before extracting images, or an orphan can become a user row.
+func TestChatBodyDropsUnpairedTools(t *testing.T) {
+	req := core.Request{Messages: []core.Message{
+		{Role: "tool_result", ToolCallID: "lost", Content: []core.Content{core.TextContent("unpaired"), core.ImageContent("QUJD", "image/png")}},
+		{Role: "assistant", Content: []core.Content{core.ToolCallContent("live", "read", nil), core.ToolCallContent("late", "read", nil)}},
+		{Role: "tool_result", ToolCallID: "live", Content: []core.Content{core.TextContent("kept")}},
+		core.NewUserMessage("continue"),
+		{Role: "tool_result", ToolCallID: "late", Content: []core.Content{core.TextContent("unpaired"), core.ImageContent("QUJD", "image/png")}},
+	}}
+	b, err := buildChatBody(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(b)
+	if strings.Contains(body, "late") || strings.Contains(body, "unpaired") || strings.Contains(body, "image_url") || !strings.Contains(body, `"tool_call_id":"live"`) || !strings.Contains(body, "kept") {
+		t.Fatalf("unexpected chat request: %s", body)
+	}
+	if len(req.Messages[1].Content) != 2 {
+		t.Fatal("mutated history")
+	}
+}
