@@ -465,7 +465,9 @@ test("ownerSignal: wants to talk and blocked children are waiting on you", () =>
   expect(ownerSignal({ session_state: "idle", children: [waiting] }))
     .toEqual({ text: "1 needs you", tone: "yellow" });
   expect(ownerSignal({ session_state: "idle", children: [waiting, child({ id: "w2", state: "error" })] }))
-    .toEqual({ text: "2 need you", tone: "yellow" });
+    .toEqual({ text: "1 needs you · 1 stopped", tone: "yellow" });
+  expect(ownerSignal({ session_state: "idle", children: [child({ id: "w2", state: "error" })] }))
+    .toEqual({ text: "1 stopped", tone: "yellow" });
   const locked = child({ id: "l", state: "permission", lock: true });
   expect(ownerSignal({ session_state: "idle", children: [locked] }))
     .toEqual({ text: "1 needs a password", tone: "yellow" });

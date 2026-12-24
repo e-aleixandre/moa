@@ -17,17 +17,18 @@ test("nothing held is null; a blocking question is not held here, it keeps its c
   expect(sessionPins({ tasks: { requests: [], checklist: [{ id: 1, status: "pending" }], scheduled: [run(1, 5, { schedule_state: "paused" })] } })).toBeNull();
 });
 
-test("amber counts questions and late runs; requests and the next run are counted apart", () => {
+test("amber counts what waits for an answer; late runs, requests and the next run are said apart", () => {
   const all = sessionPins({ waiting: [ask(2), ask()], tasks: { requests: [request(1)], scheduled: [run(1, 49), run(2, 300), run(3, -60, { schedule_state: "late" })] } });
   const tally = pinsTally(all, NOW);
-  expect(tally.waiting).toEqual({ n: 3, word: "waiting", question: true });
+  expect(tally.waiting).toEqual({ n: 2, word: "questions" });
+  expect(tally.late).toEqual({ n: 1, word: "late run" });
   expect(tally.requests).toEqual({ n: 1, word: "request" });
   expect(tally.next).toEqual({ short: "49m", long: "in 49 min" });
-  expect(pinsSpoken(tally)).toEqual(["3 waiting for you", "1 request", "next scheduled run in 49 min"]);
+  expect(pinsSpoken(tally)).toEqual(["2 questions for you", "1 late run for you", "1 request", "next scheduled run in 49 min"]);
 });
 
 test("only questions are called questions, and only what is there is said", () => {
-  expect(pinsTally(sessionPins({ waiting: [ask()] }), NOW)).toEqual({ waiting: { n: 1, word: "question", question: true }, held: null, requests: null, next: null });
+  expect(pinsTally(sessionPins({ waiting: [ask()] }), NOW)).toEqual({ waiting: { n: 1, word: "question" }, late: null, held: null, requests: null, next: null });
   expect(pinsTally(sessionPins({ waiting: [ask(3), ask()] }), NOW).waiting.word).toBe("questions");
   expect(pinsSpoken(pinsTally(sessionPins({ waiting: [ask(3), ask()] }), NOW))).toEqual(["2 questions for you"]);
   expect(pinsTally(sessionPins({ tasks: { scheduled: [run(1, 49)] } }), NOW).waiting).toBeNull();
@@ -36,7 +37,7 @@ test("only questions are called questions, and only what is there is said", () =
 
 test("late runs on their own are called what they are", () => {
   const late = sessionPins({ tasks: { scheduled: [run(3, -60, { schedule_state: "late" })] } });
-  expect(pinsTally(late, NOW).waiting).toEqual({ n: 1, word: "late run", question: false });
+  expect(pinsTally(late, NOW)).toMatchObject({ waiting: null, late: { n: 1, word: "late run" } });
   expect(pinsSpoken(pinsTally(late, NOW))).toEqual(["1 late run for you"]);
 });
 
@@ -74,7 +75,7 @@ test("an owner's bar says For you's number for its whole team, and which session
   const waiting = waitingOn({ session: { id: "own" }, ...team });
   expect(waiting.map((it) => it.id).sort()).toEqual(["a", "b", "p"]);
   expect(waiting.find((it) => it.id === "p").from).toBe("Billing export");
-  expect(pinsTally(sessionPins({ waiting }), NOW).waiting).toEqual({ n: 3, word: "waiting", question: true });
+  expect(pinsTally(sessionPins({ waiting }), NOW).waiting).toEqual({ n: 3, word: "waiting" });
   const row = ownerRows(team.owners, {
     own: { id: "own", kind: "owner", state: "idle", questionIds: ["a", "b"] },
     kid: { id: "kid", ownerId: "o1", state: "permission" },

@@ -51,20 +51,20 @@ export function untilShort(ms, now) {
   return `${Math.round(m / 1440)}d`;
 }
 
-// pinsTally — the tally's own words. `waiting` is amber (a question or a run
-// that needs an OK); `requests` and `next` are not: nothing waits on them.
+// pinsTally — the tally's own words. `waiting` is For you's number. A run that
+// needs an OK is amber too, but apart and by its name, so the number stays the
+// same in both; nothing waits on `requests` and `next`.
 export function pinsTally(pins, now) {
   if (!pins) return null;
   const questions = pins.waiting.filter((it) => it.kind === 'question').length;
-  const waiting = pins.waiting.length + pins.late.length;
+  const waiting = pins.waiting.length;
   const next = pins.upcoming[0];
   return {
     waiting: waiting ? {
       n: waiting,
-      word: questions === waiting ? `question${waiting === 1 ? '' : 's'}`
-        : pins.late.length === waiting ? `late run${waiting === 1 ? '' : 's'}` : 'waiting',
-      question: questions > 0,
+      word: questions === waiting ? `question${waiting === 1 ? '' : 's'}` : 'waiting',
     } : null,
+    late: pins.late.length ? { n: pins.late.length, word: `late run${pins.late.length === 1 ? '' : 's'}` } : null,
     held: pins.held ? { owner: pins.held.with_owner } : null,
     requests: pins.requests.length ? { n: pins.requests.length, word: pins.requests.length === 1 ? 'request' : 'requests' } : null,
     next: next ? { short: untilShort(next.next, now), long: inWords(next.next, now) } : null,
@@ -74,9 +74,10 @@ export function pinsTally(pins, now) {
 // pinsSpoken — the same, as the tally's accessible name says it.
 export function pinsSpoken(tally) {
   if (!tally) return [];
-  const { waiting, held, requests, next } = tally;
+  const { waiting, late, held, requests, next } = tally;
   return [
     waiting && `${waiting.n} ${waiting.word} for you`,
+    late && `${late.n} ${late.word} for you`,
     held && `a question with ${held.owner}`,
     requests && plural(requests.n, 'request'),
     next && `next scheduled run ${next.long}`,

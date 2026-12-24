@@ -84,7 +84,8 @@ replacing such a question keeps the mark.
 
 An owner may have **five** questions open for you, each with its own answer. Its
 live bar and sidebar row show the same number as For you: its questions and
-whatever its sessions ask of you.
+whatever its sessions ask of you. Late runs and sessions stopped with an error
+are said beside that number.
 
 If `owner.json` says `"answer_asks": false`, its sessions' questions go to you.
 

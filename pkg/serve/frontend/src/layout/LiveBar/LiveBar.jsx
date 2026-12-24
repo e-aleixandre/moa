@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { AlertTriangle, Clock3, Inbox, LoaderCircle, Lock, MessageCircleQuestionMark, Square } from "lucide-preact";
+import { AlertTriangle, ClockAlert, Clock3, Inbox, LoaderCircle, Lock, MessageCircleQuestionMark, Square } from "lucide-preact";
 import { activityPhase, activityText, backgroundSummarizing, formatElapsed } from "../../data/util/activity.js";
 import { StateDot } from "../../primitives/StateDot/StateDot.jsx";
 import { PendingReports } from "../../components/Owners/PendingReports.jsx";
@@ -138,10 +138,14 @@ export function liveBarModel(session, agents, nowMs, pins = null) {
   }
   if (!sentence) return null;
 
+  // A session with an error is said apart: it asks nothing, so it is not in
+  // For you's number either.
+  const stopped = list.filter((a) => a.kind === "session" && a.state === "error").length;
   const tally = list.length || pins
     ? {
-      count: list.length,
-      waiting: list.some((a) => a.kind === "session" && waitsOnYou(a.state)),
+      count: list.length - stopped,
+      stopped,
+      waiting: list.some((a) => a.kind === "session" && a.state !== "error" && waitsOnYou(a.state)),
       ...(pins ? { pins: pinsTally(pins, nowMs) } : {}),
     }
     : null;
@@ -334,13 +338,13 @@ export function LiveBar({
   const waiting = sentence.waiting;
   const summary = backgroundSummary(list);
   const held = tally?.pins;
-  const asked = waits.length + (pins ? pins.late.length + pins.requests.length : 0);
+  const asked = waits.length + (pins ? pins.requests.length : 0);
   // The phone says the chip in words while they fit: at rest, with two things
   // or fewer in it. With three, a running sentence needs Stop's word too.
-  const things = held ? [held.waiting, held.held, held.requests, held.next, tally.count].filter(Boolean).length : 0;
+  const things = held ? [held.waiting, held.late, held.held, held.requests, held.next, tally.stopped, tally.count].filter(Boolean).length : 0;
   const crowded = things > 2;
   const roomy = things > 0 && !crowded && (sentence.kind === "ended" || sentence.kind === "quiet");
-  const spoken = [...pinsSpoken(held), tally?.count > 0 && `${tally.count} in the background`, tally?.waiting && "something waits on you"].filter(Boolean).join(", ");
+  const spoken = [...pinsSpoken(held), tally?.stopped > 0 && `${tally.stopped} stopped with an error`, tally?.count > 0 && `${tally.count} in the background`, tally?.waiting && "something waits on you"].filter(Boolean).join(", ");
 
   return (
     <div class={`zl-live${dense ? " is-dense" : ""}${openPanel ? " is-open" : ""}${sentence.kind === "ended" ? " is-ended" : ""}${held ? " has-pins" : ""}${crowded ? " is-crowded" : ""}${roomy ? " is-roomy" : ""}${notice.on || next ? " is-announcing" : ""}`}>
@@ -355,8 +359,12 @@ export function LiveBar({
           {asked > 0 && (
             <PinGroup title="Asked of you" n={asked}>
               {waits.map((it) => <WaitingRow key={`${it.session_id}/${it.id}`} item={it} onAnswer={() => answer(it)} />)}
-              {pins.late.map((t) => <ScheduledRow key={t.id} t={t} now={nowMs} late onOpenTask={onOpenTask} />)}
               <FoldedRows rows={pins.requests} row={(t) => <RequestRow key={t.id} task={t} onDone={phone ? setCompleting : undefined} onOpenTask={onOpenTask} />} />
+            </PinGroup>
+          )}
+          {pins?.late.length > 0 && (
+            <PinGroup title="Late runs" n={pins.late.length}>
+              {pins.late.map((t) => <ScheduledRow key={t.id} t={t} now={nowMs} late onOpenTask={onOpenTask} />)}
             </PinGroup>
           )}
           {pins?.held && (
@@ -438,7 +446,7 @@ export function LiveBar({
         {tally && (
           <button
             type="button"
-            class={`zl-live-tally${tally.waiting || held?.waiting ? " is-waiting" : ""}`}
+            class={`zl-live-tally${tally.waiting || tally.stopped > 0 || held?.waiting || held?.late ? " is-waiting" : ""}`}
             onClick={toggle}
             aria-expanded={openPanel}
             aria-controls={openPanel ? panelId : undefined}
@@ -446,9 +454,23 @@ export function LiveBar({
           >
             {held?.waiting && (
               <span class="zl-live-seg is-wait">
-                {held.waiting.question ? <MessageCircleQuestionMark size={14} aria-hidden="true" /> : <AlertTriangle size={13} aria-hidden="true" />}
+                <MessageCircleQuestionMark size={14} aria-hidden="true" />
                 <span class="zl-data">{held.waiting.n}</span>
                 <span class="zl-live-word">{held.waiting.word}</span>
+              </span>
+            )}
+            {held?.late && (
+              <span class="zl-live-seg is-wait">
+                <ClockAlert size={13} aria-hidden="true" />
+                <span class="zl-data">{held.late.n}</span>
+                <span class="zl-live-word is-extra">{held.late.word}</span>
+              </span>
+            )}
+            {tally.stopped > 0 && (
+              <span class="zl-live-seg is-wait">
+                <AlertTriangle size={13} aria-hidden="true" />
+                <span class="zl-data">{tally.stopped}</span>
+                <span class="zl-live-word is-extra">stopped</span>
               </span>
             )}
             {held?.held && (

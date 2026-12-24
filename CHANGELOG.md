@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the permissions its sessions wait for.
 - **Permissions and tap-only questions of an owner's sessions** now send a
   notification.
+- **Sessions with an error and late runs** are said beside that number, by name,
+  instead of being added to it.
 
 ## [0.54.0] - 2026-12-23
 

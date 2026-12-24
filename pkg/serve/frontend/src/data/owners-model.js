@@ -68,8 +68,10 @@ export function childrenSummary(children = []) {
   // A child idle with live background jobs counts too: the LiveBar tally lists it.
   const working = children.filter((c) => childGroup(c) === "working");
   const locked = waiting.filter((c) => c.lock);
+  const failed = waiting.filter((c) => c.state === "error");
   return {
     locked: locked.length,
+    failed: failed.length,
     live: live.length,
     working: working.length,
     waiting: waiting.length,
@@ -187,13 +189,16 @@ export function ownerSignal(owner) {
   const total = owner?.waitingCount || 0;
   // More than one thing across its team: the number For you and the owner's
   // own bar give. One alone still says which.
-  if (total > 1 && summary.locked !== total) return { text: `${total} need you`, tone: "yellow" };
+  // A session with an error is beside that number, in its own word.
+  const failed = summary.failed > 0 ? ` · ${summary.failed} stopped` : "";
+  if (total > 1 && summary.locked !== total) return { text: `${total} need you${failed}`, tone: "yellow" };
   if (state === "asks") return { text: owner?.ownReason || "Asks you", tone: "yellow" };
   if (owner?.wantsToTalk) return { text: "wants to talk", tone: "yellow" };
   if (summary.waiting > 0) {
-    const n = summary.waiting;
+    const n = summary.waiting - summary.failed;
+    if (n === 0) return { text: failed.slice(3), tone: "yellow" };
     if (summary.locked === n) return { text: n === 1 ? "1 needs a password" : `${n} need a password`, tone: "yellow" };
-    return { text: n === 1 ? "1 needs you" : `${n} need you`, tone: "yellow" };
+    return { text: `${n === 1 ? "1 needs you" : `${n} need you`}${failed}`, tone: "yellow" };
   }
   if (state === "unread") return { text: "Finished · unread", tone: "mauve" };
   // Same count as ownerLine's "N working": running children plus idle ones
@@ -332,7 +337,7 @@ export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToT
     if (!sess?.ownerId) continue;
     if (!byOwner.has(sess.ownerId)) byOwner.set(sess.ownerId, []);
     byOwner.get(sess.ownerId).push(ownerChildRow(sess, now));
-    childrenWaiting.set(sess.ownerId, (childrenWaiting.get(sess.ownerId) || 0) + waitingItems(sess) + (sess.state === "error" ? 1 : 0));
+    childrenWaiting.set(sess.ownerId, (childrenWaiting.get(sess.ownerId) || 0) + waitingItems(sess));
   }
   for (const list of byOwner.values()) list.sort((a, b) => b.updated - a.updated);
   return owners.map((own) => {

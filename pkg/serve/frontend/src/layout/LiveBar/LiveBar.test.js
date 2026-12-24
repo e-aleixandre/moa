@@ -126,24 +126,24 @@ const RUNNING_CHILD = { id: 's1', kind: 'session', name: 'Deploy notes', state: 
 const WAITING_CHILD = { id: 's2', kind: 'session', name: 'Push pairing', state: 'permission', action: 'Waiting for permission' };
 
 test('the tally is amber only when a child session waits on you', () => {
-  expect(liveBarModel(IDLE, AGENTS, 13000).tally).toEqual({ count: 2, waiting: false });
-  expect(liveBarModel(IDLE, [...AGENTS, RUNNING_CHILD], 13000).tally).toEqual({ count: 3, waiting: false });
-  expect(liveBarModel(IDLE, [...AGENTS, RUNNING_CHILD, WAITING_CHILD], 13000).tally).toEqual({ count: 4, waiting: true });
+  expect(liveBarModel(IDLE, AGENTS, 13000).tally).toEqual({ count: 2, stopped: 0, waiting: false });
+  expect(liveBarModel(IDLE, [...AGENTS, RUNNING_CHILD], 13000).tally).toEqual({ count: 3, stopped: 0, waiting: false });
+  expect(liveBarModel(IDLE, [...AGENTS, RUNNING_CHILD, WAITING_CHILD], 13000).tally).toEqual({ count: 4, stopped: 0, waiting: true });
   // A subagent or a command carries no waiting state of its own.
   expect(liveBarModel(IDLE, [{ ...AGENTS[0], state: 'permission' }], 13000).tally.waiting).toBe(false);
 });
 
-// A child that stopped with an error waits on you exactly as one asking for
-// permission does: the owner row already says so, and the tally must agree.
-test('an errored child session is counted and turns the tally amber', () => {
+// A child that stopped with an error asks nothing, so it is not in the number:
+// it is said apart, like the owner row does.
+test('an errored child session is said apart from the count', () => {
   const ownerSession = { id: 'owner-session', messages: [], subagents: {} };
   const sessions = {
     run: { id: 'run', ownerId: 'o1', title: 'Deploy notes', state: 'running' },
     bad: { id: 'bad', ownerId: 'o1', title: 'Migrate stock', state: 'error' },
   };
   const agents = liveTrayAgents(ownerSession, sessions, [{ id: 'o1', session_id: 'owner-session' }]);
-  expect(liveBarModel(IDLE, agents, 13000).tally).toEqual({ count: 2, waiting: true });
-  expect(liveBarModel(IDLE, agents.filter((a) => a.id !== 'bad'), 13000).tally).toEqual({ count: 1, waiting: false });
+  expect(liveBarModel(IDLE, agents, 13000).tally).toEqual({ count: 1, stopped: 1, waiting: false });
+  expect(liveBarModel(IDLE, agents.filter((a) => a.id !== 'bad'), 13000).tally).toEqual({ count: 1, stopped: 0, waiting: false });
 });
 
 test('the tally chip draws the number and no mark per item', () => {
