@@ -1,4 +1,6 @@
 import { focusedSessionId } from "../../data/selectors.js";
+import { forYouSlice } from "../../data/for-you.js";
+import { waitingByOwner } from "../../data/for-you-session.js";
 import { sessionDisplayDotState, sessionTitle, shortPath } from "../../data/util/format.js";
 import { attentionKind, ordinarySessions } from "../../data/util/project-sessions.js";
 import { wantsToTalkIds } from "../../data/call-requests-model.js";
@@ -182,13 +184,13 @@ function desktopChromeEqual(a, b) {
 // so it is recomputed only when a roster, the owners, the calls asking to
 // talk, the events, the grid's panes or the wall-clock bucket (the rows print
 // ages) change; a stream token changes none of them.
-const desktopRoster = memoRefs((roster, paneTree, ownersList, callList, events) => {
+const desktopRoster = memoRefs((roster, paneTree, ownersList, callList, events, items) => {
   const { active, saved } = spineSessions(roster, paneTree ? paneBadges(paneTree) : undefined);
   // The owners, joined with their children out of the roster this same
   // snapshot holds: one projection, so the dossier, the list and the inbox's
   // "send to the owner" destination can never disagree about which session
   // is waiting.
-  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList));
+  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList), waitingByOwner(items, roster, ownersList));
   const inbox = inboxCards(roster, events, owners); // wake-on-event
   return { active, saved, owners, inbox, inboxPending: inboxPendingCount(inbox) };
 });
@@ -199,7 +201,7 @@ const desktopRoster = memoRefs((roster, paneTree, ownersList, callList, events) 
 export function selectDesktopChrome(state) {
   const inGrid = state.view === "grid";
   const { active, saved, owners, inbox, inboxPending } = desktopRoster(
-    rosterSessions(state.sessions), inGrid ? state.tileTree : null, ownersSlice(state).list, state.callRequests?.list, state.events, clockBucket(),
+    rosterSessions(state.sessions), inGrid ? state.tileTree : null, ownersSlice(state).list, state.callRequests?.list, state.events, forYouSlice(state).items, clockBucket(),
   );
   const next = {
     active,

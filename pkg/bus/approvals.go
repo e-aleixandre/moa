@@ -494,15 +494,6 @@ func (am *ApprovalManager) openAsks(asyncOnly bool) []PendingAskInfo {
 	return out
 }
 
-// AskedOfUser is AskPending for a question the user is asked: false while a
-// project owner has it.
-func (am *ApprovalManager) AskedOfUser(id string) bool {
-	am.mu.Lock()
-	defer am.mu.Unlock()
-	a, ok := am.asks[id]
-	return ok && !a.resolved && a.WithOwner == ""
-}
-
 // HasOpenAsync reports whether an asynchronous question is open.
 func (am *ApprovalManager) HasOpenAsync() bool {
 	am.mu.Lock()

@@ -23,6 +23,16 @@ export function forYouScopeIds(sessionId, sessions = {}, owners = []) {
   return ids;
 }
 
+// waitingByOwner — how many things wait for the user in each owner's team, by
+// owner id: the same scope and items as its own conversation's bar and header.
+export function waitingByOwner(items, sessions, owners = []) {
+  const waiting = items.filter(isWaitingItem);
+  return new Map(waiting.length === 0 ? [] : owners.map((o) => {
+    const ids = forYouScopeIds(o.session_id, sessions, owners);
+    return [o.id, waiting.filter((it) => ids.has(it.session_id)).length];
+  }));
+}
+
 // forYouForSession — the header button's numbers and the sheet's lists. The
 // news keep the read ones (the server keeps them 7 days): the sheet is also
 // where a read News is found again.

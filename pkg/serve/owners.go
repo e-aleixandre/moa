@@ -439,7 +439,8 @@ func (m *Manager) DeleteOwner(id string) error {
 	}
 	m.invalidateOwnerRefs()
 	m.forgetTaskRecipient(store, own.ID)
-	m.questions.ownerDeleted(own.ID)
+	// Once its conversation is gone too: that gives back what it had raised.
+	defer m.questions.passOwned(own.ID, tasks.OwnerGone)
 	if own.SessionID == "" {
 		return nil
 	}

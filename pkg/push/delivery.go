@@ -120,6 +120,9 @@ func (d *deliverer) work(urgentOnly bool) {
 		d.mu.Unlock()
 		if j.valid == nil || j.valid() {
 			d.sender.Notify(d.ctx, j.n)
+			if j.n.Sent != nil && d.ctx.Err() == nil {
+				j.n.Sent()
+			}
 		}
 		d.mu.Lock()
 		delete(d.busy, key)

@@ -106,6 +106,7 @@ func askingSession(t *testing.T) (*ManagedSession, *pushProbe, func() bus.AskUse
 		}
 		select {
 		case e := <-asks:
+			mgr.planner.syncPass() // announces what the store holds
 			return e
 		case <-time.After(5 * time.Second):
 			t.Fatal("timed out waiting for ask_user")

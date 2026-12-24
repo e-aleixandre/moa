@@ -108,6 +108,8 @@ type Question struct {
 	OwnerAt     int64
 	OwnerReason string
 	Raises      string
+	// AlertDue: the question became the user's and no notification has said so.
+	AlertDue bool
 }
 
 // QuestionAck is the tool result of a post: text for the model, metadata for
@@ -149,21 +151,21 @@ func NewQuestionID() string {
 
 const questionCols = `id, session_id, origin_msg_id, origin_tool_call_id, origin_tool, questions_json, requires_tap,
 	state, reason, ack_json, answers_json, responder_json, event_id, work, asked_at, closed_at, updated_at,
-	call_due_at, call_state, call_attempt, owner_id, owner_state, owner_at, owner_reason, raises`
+	call_due_at, call_state, call_attempt, owner_id, owner_state, owner_at, owner_reason, raises, alert`
 
 func scanQuestion(sc interface{ Scan(...any) error }) (Question, error) {
 	var q Question
 	var qsJSON, ackJSON, ansJSON, respJSON, state string
 	var tap int
 	var closed, callDue sql.NullInt64
-	var callState, ownerState string
+	var callState, ownerState, alert string
 	if err := sc.Scan(&q.ID, &q.SessionID, &q.OriginMsgID, &q.OriginToolCallID, &q.OriginTool, &qsJSON, &tap,
 		&state, &q.Reason, &ackJSON, &ansJSON, &respJSON, &q.EventID, &q.Work, &q.AskedAt, &closed, &q.UpdatedAt,
-		&callDue, &callState, &q.CallAttempt, &q.OwnerID, &ownerState, &q.OwnerAt, &q.OwnerReason, &q.Raises); err != nil {
+		&callDue, &callState, &q.CallAttempt, &q.OwnerID, &ownerState, &q.OwnerAt, &q.OwnerReason, &q.Raises, &alert); err != nil {
 		return Question{}, err
 	}
 	q.CallDueAt, q.CallState = callDue.Int64, CallState(callState)
-	q.State, q.OwnerState = QuestionState(state), OwnerState(ownerState)
+	q.State, q.OwnerState, q.AlertDue = QuestionState(state), OwnerState(ownerState), alert == alertDue
 	q.RequiresTap = tap != 0
 	q.ClosedAt = closed.Int64
 	if err := json.Unmarshal([]byte(qsJSON), &q.Questions); err != nil {
@@ -313,8 +315,9 @@ type PostOptions struct {
 	// question it raises. An old question already closed is a
 	// *ErrQuestionConflict and nothing is posted.
 	Replaces string
-	// Raises is the open question of one of OwnerID's sessions that this one
-	// takes to the user (question_owner.go).
+	// Raises is the open question that this one, of the owner OwnerID, takes to
+	// the user (question_owner.go). The caller checks that its session is that
+	// owner's now.
 	Raises, OwnerID string
 	// MaxOpen bounds the session's open questions; 0 is one.
 	MaxOpen int
@@ -396,15 +399,10 @@ func (r *Repo) PostQuestion(ctx context.Context, q Question, opts PostOptions) (
 			}
 			q.Raises = opts.Raises
 		}
-		if q.Raises != "" && q.RequiresTap {
-			// What only the user may decide cannot be settled behind it either.
-			if _, err := tx.ExecContext(ctx, `UPDATE questions SET requires_tap = 1, updated_at = ? WHERE id = ? AND state = 'open'`, now, q.Raises); err != nil {
-				return false, err
-			}
-		}
 		q.OwnerAt = 0
+		alert := ""
 		if q.OwnerState != OwnerHeld || q.OwnerID == "" || q.RequiresTap {
-			q.OwnerID, q.OwnerState = "", OwnerNone
+			q.OwnerID, q.OwnerState, q.AlertDue, alert = "", OwnerNone, true, alertDue
 		} else {
 			q.OwnerAt = now + OwnerHold.Milliseconds()
 		}
@@ -414,10 +412,10 @@ func (r *Repo) PostQuestion(ctx context.Context, q Question, opts PostOptions) (
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO questions(id, session_id, origin_msg_id, origin_tool_call_id,
 			origin_tool, questions_json, requires_tap, state, ack_json, asked_at, updated_at, call_due_at, call_state,
-			owner_id, owner_state, owner_at, raises)
-			VALUES (?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?)`,
+			owner_id, owner_state, owner_at, raises, alert)
+			VALUES (?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?,?)`,
 			q.ID, q.SessionID, q.OriginMsgID, q.OriginToolCallID, q.OriginTool, string(qsJSON), boolInt(q.RequiresTap),
-			string(ackJSON), now, now, callDue, string(q.CallState), q.OwnerID, string(q.OwnerState), q.OwnerAt, q.Raises); err != nil {
+			string(ackJSON), now, now, callDue, string(q.CallState), q.OwnerID, string(q.OwnerState), q.OwnerAt, q.Raises, alert); err != nil {
 			return false, err
 		}
 		q.State, q.AskedAt, q.UpdatedAt = QuestionOpen, now, now
@@ -463,9 +461,8 @@ func sameResponder(a, b askuser.Responder) bool {
 // (ResponderUser) and is left untouched otherwise. The same responder
 // repeating the same answers is a Duplicate and writes nothing.
 //
-// Two questions tied by Raises end together. The answer to the one that
-// raises also answers the original, whose session gets its own notice; an
-// answer to the original withdraws the one that raises it.
+// A raised question is the user's to answer, through either half of the pair:
+// an owner gets ErrRaisedToUser. The other half ends with it (settlePair).
 func (r *Repo) AnswerQuestion(ctx context.Context, sessionID, id string, answers []string, responder askuser.Responder, render RenderAnswer) (QuestionAnswerResult, error) {
 	var res QuestionAnswerResult
 	err := r.write(ctx, func(tx *sql.Tx) (bool, error) {
@@ -494,30 +491,19 @@ func (r *Repo) AnswerQuestion(ctx context.Context, sessionID, id string, answers
 		if q.RequiresTap && responder.Kind != askuser.ResponderUser {
 			return false, askuser.ErrRequiresTap
 		}
-		if q.Raises != "" && responder.Kind == askuser.ResponderOwner {
+		if q.Raises != "" && responder.Kind == askuser.ResponderOwner ||
+			q.OwnerState == OwnerRaised && responder.Kind != askuser.ResponderUser {
 			return false, ErrRaisedToUser
 		}
 		if len(answers) != len(q.Questions) {
 			return false, fmt.Errorf("%w: expected %d answers, got %d", ErrAnswerCount, len(q.Questions), len(answers))
 		}
 		now := r.now().UnixMilli()
-		if q.OwnerState == OwnerRaised {
-			if err := withdrawRaised(ctx, tx, q.ID, now); err != nil {
-				return false, err
-			}
-		}
 		if q, err = r.acceptAnswer(ctx, tx, q, answers, responder, nil, render, now); err != nil {
 			return false, err
 		}
 		res = QuestionAnswerResult{Question: q}
-		if q.Raises == "" {
-			return true, nil
-		}
-		original, err := r.queryQuestions(ctx, tx, "id = ? AND state = 'open'", q.Raises)
-		if err != nil || len(original) == 0 {
-			return err == nil, err
-		}
-		_, err = r.acceptAnswer(ctx, tx, original[0], answers, responder, &q, render, now)
+		err = r.settlePair(ctx, tx, q, render, now)
 		return err == nil, err
 	})
 	if err != nil {
@@ -532,9 +518,6 @@ func (r *Repo) acceptAnswer(ctx context.Context, tx *sql.Tx, q Question, answers
 	eventID := newNoticeID()
 	q.State, q.Answers, q.Responder, q.ClosedAt, q.UpdatedAt = QuestionAnswered, answers, responder, now, now
 	q.EventID, q.Work = eventID, WorkDue
-	if through != nil {
-		q.Reason = answeredThrough + through.ID
-	}
 	title, text := render(q, through)
 	if r.hookBeforeQuestionEvent != nil {
 		if err := r.hookBeforeQuestionEvent(); err != nil {
@@ -554,9 +537,9 @@ func (r *Repo) acceptAnswer(ctx context.Context, tx *sql.Tx, q Question, answers
 	if err != nil {
 		return q, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE questions SET state = 'answered', reason = ?, answers_json = ?, responder_json = ?,
+	if _, err := tx.ExecContext(ctx, `UPDATE questions SET state = 'answered', answers_json = ?, responder_json = ?,
 		event_id = ?, work = 'due', closed_at = ?, updated_at = ?, `+cancelCallSet+` WHERE id = ? AND state = 'open'`,
-		q.Reason, string(ansJSON), string(respJSON), eventID, now, now, q.ID); err != nil {
+		string(ansJSON), string(respJSON), eventID, now, now, q.ID); err != nil {
 		return q, err
 	}
 	q.CallState = cancelledCall(q.CallState)
@@ -568,9 +551,7 @@ func (r *Repo) acceptAnswer(ctx context.Context, tx *sql.Tx, q Question, answers
 // reports changed=false; a question closed any other way, answered included,
 // is a *ErrQuestionConflict and stays as it was.
 //
-// Closing a question withdraws the one that raises it. Closing the one that
-// raises gives the original back (releaseRaised), except that the user's
-// Dismiss dismisses both: they told both that no answer is coming.
+// The other half of a raised question ends or changes hands with it (settlePair).
 func (r *Repo) CloseQuestion(ctx context.Context, sessionID, id string, to QuestionState, reason string) (Question, bool, error) {
 	if to != QuestionWithdrawn && to != QuestionDismissed && to != QuestionInvalidated {
 		return Question{}, false, invalid("a question cannot close as %q", to)
@@ -607,19 +588,11 @@ func (r *Repo) CloseQuestion(ctx context.Context, sessionID, id string, to Quest
 		if err := cancelQuestionMessages(ctx, tx, id, now); err != nil {
 			return false, err
 		}
-		if out.OwnerState == OwnerRaised {
-			err = withdrawRaised(ctx, tx, id, now)
-		} else if out.Raises != "" && to == QuestionDismissed {
-			_, err = tx.ExecContext(ctx, `UPDATE questions SET state = 'dismissed', closed_at = ?, updated_at = ?
-				WHERE id = ? AND state = 'open'`, now, now, out.Raises)
-		} else if out.Raises != "" {
-			err = releaseRaised(ctx, tx, "id = ?", now, out.Raises)
-		}
-		if err != nil {
-			return false, err
-		}
 		out.State, out.Reason, out.ClosedAt, out.UpdatedAt = to, reason, now, now
 		out.CallState = cancelledCall(out.CallState)
+		if err := r.settlePair(ctx, tx, out, nil, now); err != nil {
+			return false, err
+		}
 		changed = true
 		return true, nil
 	})
@@ -631,14 +604,14 @@ func (r *Repo) CloseQuestion(ctx context.Context, sessionID, id string, to Quest
 // session can be in flight, for a question committed after the first pass.
 func (r *Repo) SettleDeletedSessionQuestions(ctx context.Context, sessionID string) error {
 	return r.write(ctx, func(tx *sql.Tx) (bool, error) {
-		return settleDeletedQuestions(ctx, tx, sessionID, r.now().UnixMilli())
+		return r.settleDeletedQuestions(ctx, tx, sessionID, r.now().UnixMilli())
 	})
 }
 
 // settleDeletedQuestions is the question half of SettleSessionDeleted: the
 // session is gone, so its open questions can never be answered, the answers
 // not yet admitted can never be delivered, and no continuation is owed.
-func settleDeletedQuestions(ctx context.Context, tx *sql.Tx, sessionID string, now int64) (bool, error) {
+func (r *Repo) settleDeletedQuestions(ctx context.Context, tx *sql.Tx, sessionID string, now int64) (bool, error) {
 	changed := false
 	run := func(query string, args ...any) error {
 		res, err := tx.ExecContext(ctx, query, args...)
@@ -649,22 +622,19 @@ func settleDeletedQuestions(ctx context.Context, tx *sql.Tx, sessionID string, n
 		changed = changed || n > 0
 		return nil
 	}
-	// What its questions were tied to in other sessions goes first: it is
-	// found through the rows that are still open.
-	if err := run(`UPDATE questions SET state = 'withdrawn', reason = ?, closed_at = ?, updated_at = ?, `+cancelCallSet+`
-		WHERE state = 'open' AND raises IN (SELECT id FROM questions WHERE session_id = ? AND state = 'open')`,
-		ReasonOriginalClosed, now, now, sessionID); err != nil {
-		return false, err
-	}
-	if err := run(`UPDATE questions SET owner_state = 'passed', owner_at = ?, owner_reason = ?, updated_at = ?
-		WHERE state = 'open' AND owner_state = 'raised'
-		AND id IN (SELECT raises FROM questions WHERE session_id = ? AND state = 'open' AND raises <> '')`,
-		now, OwnerGone, now, sessionID); err != nil {
+	open, err := r.queryQuestions(ctx, tx, "session_id = ? AND state = 'open'", sessionID)
+	if err != nil {
 		return false, err
 	}
 	if err := run(`UPDATE questions SET state = 'invalidated', reason = ?, closed_at = ?, updated_at = ?, `+cancelCallSet+`
 		WHERE session_id = ? AND state = 'open'`, ReasonSessionDeleted, now, now, sessionID); err != nil {
 		return false, err
+	}
+	for _, q := range open {
+		q.State = QuestionInvalidated
+		if err := r.settlePair(ctx, tx, q, nil, now); err != nil {
+			return false, err
+		}
 	}
 	if err := run(`UPDATE task_notifications SET state = 'failed', reason = ?, updated_at = ?
 		WHERE kind IN ('question_answer','question_message') AND recipient_session_id = ? AND state IN ('pending','held','sent')`,

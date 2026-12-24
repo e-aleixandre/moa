@@ -1,3 +1,5 @@
+import { forYouSlice } from "../../../data/for-you.js";
+import { waitingByOwner } from "../../../data/for-you-session.js";
 import { focusedSessionId } from "../../../data/selectors.js";
 import { shortPath, sessionDisplayDotState, sessionTitle } from "../../../data/util/format.js";
 import { sessionRowReason } from "../../Sidebar/sessions.js";
@@ -204,8 +206,8 @@ export function mobileChromeEqual(a, b) {
 // session, so it is recomputed only when a roster, its owners, the calls
 // asking to talk, the events, the session on screen or the wall-clock bucket
 // (the lists print ages) change; a stream token changes none of them.
-const mobileRoster = memoRefs((roster, activeId, ownersList, callList, events) => {
-  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList));
+const mobileRoster = memoRefs((roster, activeId, ownersList, callList, events, items) => {
+  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList), waitingByOwner(items, roster, ownersList));
   return {
     lists: drawerSessions(roster, activeId),
     owners,
@@ -224,7 +226,7 @@ export function selectMobileChrome(state, forceMobile = false) {
   const activeId = forceMobile ? (state.activeSession || null) : focusedSessionId(state);
   const session = activeId ? state.sessions[activeId] : null;
   const { lists, owners, attention, inbox, projects, recentSaved, recentOwners: faces } = mobileRoster(
-    rosterSessions(state.sessions), activeId, ownersSlice(state).list, state.callRequests?.list, state.events, clockBucket(),
+    rosterSessions(state.sessions), activeId, ownersSlice(state).list, state.callRequests?.list, state.events, forYouSlice(state).items, clockBucket(),
   );
   const next = {
     activeId,

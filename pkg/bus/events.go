@@ -877,11 +877,10 @@ type AskUserRequested struct {
 	CallAt    time.Time
 	CallState string
 	// AskOwner is who handles the question first. Update repeats a question
-	// already announced because that changed; JustPassed means it became the
-	// user's with it. Additive.
+	// already announced because that changed: without WithOwner, it just became
+	// the user's. Additive.
 	AskOwner
-	Update     bool
-	JustPassed bool
+	Update bool
 }
 
 // AskOwner says where a question of a session a project owner started is.

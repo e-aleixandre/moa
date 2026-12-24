@@ -809,37 +809,46 @@ func ownerAnsweredText(askID, id string) string {
 		"A report it wrote before this answer may still arrive: do not resend the answer.", askID, id)
 }
 
+// ownerHandles says whether the questions of session id are own's to answer or
+// to take to the user: it started the session, still follows it, and may
+// answer on this project.
+func (m *Manager) ownerHandles(own owner.Owner, id string) error {
+	if !own.AnswerAsks {
+		return errors.New("you are not allowed to answer questions for the user on this project")
+	}
+	info, err := m.ownerSession(own, id)
+	if err != nil {
+		return err
+	}
+	if info.Origin != "owner" {
+		return errors.New("This session is the user's: do not answer for them, and do not ask it again with ask_user: it already reached the user. At most, say in your message what you would answer, citing the session id.") //nolint:staticcheck,revive // it is a message to the model
+	}
+	return nil
+}
+
 // ownerAnswerAsk answers a child's ask_user. It is gated on the owner's
 // answer_asks flag, and never touches permissions: answering a question the
 // book already answers is delegation, approving an action is not.
 func (m *Manager) ownerAnswerAsk(own owner.Owner, id, askID string, answers []string) core.Result {
-	if !own.AnswerAsks {
-		return core.ErrorResult("you are not allowed to answer questions for the user on this project")
-	}
 	if askID == "" {
 		return core.ErrorResult("ask_id is required")
 	}
-	info, err := m.ownerSession(own, id)
-	if err != nil {
+	if err := m.ownerHandles(own, id); err != nil {
 		return core.ErrorResult(err.Error())
 	}
-	const notTheirs = "This session is the user's: do not answer for them, and do not ask it again with ask_user: it already reached the user. At most, say in your message what you would answer, citing the session id."
 	sess, ok := m.Get(id)
-	if ok && sess.Origin != "owner" {
-		return core.ErrorResult(notTheirs)
-	}
 	if !ok {
 		// A saved session cannot be blocked, but it can hold a durable question:
 		// the store accepts the answer and the session is woken from there.
 		if !m.questions.engaged() {
 			return core.ErrorResult(fmt.Sprintf("session %s is not loaded; it cannot be waiting on a question", id))
 		}
-		if info.Origin != "owner" {
-			return core.ErrorResult(notTheirs)
-		}
 		if err := m.questions.Answer(m.baseCtx, id, askID, answers, ownerResponder(own)); err != nil {
 			if errors.Is(err, tasks.ErrQuestionNotFound) {
 				return core.ErrorResult(fmt.Sprintf("session %s is not loaded and has no question %s", id, askID))
+			}
+			if errors.Is(err, tasks.ErrRaisedToUser) {
+				return core.ErrorResult(fmt.Sprintf("cannot answer %s: %v", askID, err))
 			}
 			if errors.Is(err, errFenceBarred) {
 				return core.ErrorResult(fmt.Sprintf("cannot answer %s yet: the last Stop of session %s is not saved; try again in a moment", askID, id))
@@ -851,6 +860,9 @@ func (m *Manager) ownerAnswerAsk(own owner.Owner, id, askID string, answers []st
 	if err := sess.runtime.Bus.Execute(bus.ResolveAskUser{AskID: askID, Answers: answers, Responder: ownerResponder(own)}); err != nil {
 		if errors.Is(err, errFenceBarred) {
 			return core.ErrorResult(fmt.Sprintf("cannot answer %s yet: the last Stop of session %s is not saved; try again in a moment", askID, id))
+		}
+		if errors.Is(err, tasks.ErrRaisedToUser) {
+			return core.ErrorResult(fmt.Sprintf("cannot answer %s: %v", askID, err))
 		}
 		if errors.Is(err, askuser.ErrRequiresTap) {
 			return core.ErrorResult(fmt.Sprintf("cannot answer %s: it needs a confirmation that only the user can give by tap or typed confirmation%s. It already reached the user, who answers it in session %s (do not ask it again with ask_user; in their chat, or with request_call if it is urgent: a call only reaches the user, it never authorizes anything); do not resend.", askID, askQuestionsSuffix(sess), id))

@@ -462,21 +462,21 @@ test("ownerSignal says an owner's own question first, in amber", () => {
 test("ownerSignal: wants to talk and blocked children are waiting on you", () => {
   expect(ownerSignal({ session_state: "idle", wantsToTalk: true, children: [] }))
     .toEqual({ text: "wants to talk", tone: "yellow" });
-  expect(ownerSignal({ session_state: "idle", children: [waiting] }))
+  expect(ownerSignal({ session_state: "idle", waitingCount: 1, children: [waiting] }))
     .toEqual({ text: "1 needs you", tone: "yellow" });
-  expect(ownerSignal({ session_state: "idle", children: [waiting, child({ id: "w2", state: "error" })] }))
+  expect(ownerSignal({ session_state: "idle", waitingCount: 1, children: [waiting, child({ id: "w2", state: "error" })] }))
     .toEqual({ text: "1 needs you · 1 stopped", tone: "yellow" });
   expect(ownerSignal({ session_state: "idle", children: [child({ id: "w2", state: "error" })] }))
     .toEqual({ text: "1 stopped", tone: "yellow" });
   const locked = child({ id: "l", state: "permission", lock: true });
-  expect(ownerSignal({ session_state: "idle", children: [locked] }))
+  expect(ownerSignal({ session_state: "idle", waitingCount: 1, children: [locked] }))
     .toEqual({ text: "1 needs a password", tone: "yellow" });
-  expect(ownerSignal({ session_state: "idle", children: [locked, { ...locked, id: "l2" }] }))
+  expect(ownerSignal({ session_state: "idle", waitingCount: 2, children: [locked, { ...locked, id: "l2" }] }))
     .toEqual({ text: "2 need a password", tone: "yellow" });
 });
 
 test("ownerSignal: waiting beats unread and working", () => {
-  expect(ownerSignal({ session_state: "idle", unseen: true, children: [waiting, running] }).tone).toBe("yellow");
+  expect(ownerSignal({ session_state: "idle", unseen: true, waitingCount: 1, children: [waiting, running] }).tone).toBe("yellow");
 });
 
 test("ownerSignal: an unread owner is mauve and beats working", () => {

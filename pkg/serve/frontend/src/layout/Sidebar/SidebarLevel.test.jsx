@@ -77,7 +77,7 @@ test("a saved session with an open question stays in the list", () => {
 
 test("a closed owner with a session that needs you says so on the door, and comes first", async () => {
   const child = { id: "k", state: "permission", updated: 1 };
-  show({ owners: [owner("bodega", { updated: 9 }), owner("cocina", { children: [child] })] });
+  show({ owners: [owner("bodega", { updated: 9 }), owner("cocina", { children: [child], waitingCount: 1 })] });
   expect(doors()).toEqual(["Closed owners, 2, 1 needs you"]);
   await open("Closed owners, 2, 1 needs you");
   expect(rows("sl-level")[0]).toBe("Owner cocina, project owner, closed, 1 needs you");

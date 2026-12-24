@@ -711,14 +711,14 @@ CREATE INDEX task_notifications_open ON task_notifications(state, created_at);`,
 	// owner was handling is the user's again at once, and one that was raised
 	// shows beside the one raising it; answering either leaves the other open.
 	// It still refuses a second question in a session that has any. Back on
-	// this migration, RouteQuestions releases an original left with nothing
-	// raising it.
+	// this migration, SettleHalfPairs ends the half it left open.
 	`ALTER TABLE questions ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE questions ADD COLUMN owner_state TEXT NOT NULL DEFAULT ''
   CHECK(owner_state IN ('','held','raised','passed'));
 ALTER TABLE questions ADD COLUMN owner_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE questions ADD COLUMN owner_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE questions ADD COLUMN raises TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN alert TEXT NOT NULL DEFAULT '' CHECK(alert IN ('','due'));
 DROP INDEX questions_one_open;
 CREATE INDEX questions_open ON questions(session_id) WHERE state = 'open';
 CREATE INDEX questions_raises ON questions(raises) WHERE raises <> '';`,
@@ -991,7 +991,7 @@ func missingCompatTables(ctx context.Context, conn driver.Conn) (string, error) 
 			return "", err
 		}
 		if !routed {
-			b.WriteString("CREATE TEMP VIEW questions AS SELECT rowid AS rowid, *, '' AS owner_id, '' AS owner_state, 0 AS owner_at, '' AS owner_reason, '' AS raises FROM main.questions;\n")
+			b.WriteString("CREATE TEMP VIEW questions AS SELECT rowid AS rowid, *, '' AS owner_id, '' AS owner_state, 0 AS owner_at, '' AS owner_reason, '' AS raises, '' AS alert FROM main.questions;\n")
 		}
 	}
 	if b.Len() == 0 {

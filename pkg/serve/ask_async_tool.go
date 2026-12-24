@@ -182,7 +182,21 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 	}
 	msgID := core.ToolCallMessageIDFromContext(ctx)
 
-	unlock := q.lock(sess.ID)
+	// A new version of a question that raises another raises it too.
+	raises := post.raises
+	if raises == "" && replaces != "" {
+		if old, err := q.repo.GetQuestion(ctx, replaces); err == nil && old.SessionID == sess.ID {
+			raises = old.Raises
+		}
+	}
+	original, err := tasks.Question{}, error(nil)
+	if raises != "" {
+		if original, err = q.repo.GetQuestion(ctx, raises); err != nil {
+			res, _ := raiseError(raises, tasks.ErrQuestionNotFound)
+			return res
+		}
+	}
+	unlock := q.lockBoth(sess.ID, original.SessionID)
 	defer unlock()
 
 	// A retry of the same invocation gets the same acknowledgement.
@@ -203,6 +217,18 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 	if _, gone := q.gone.Load(sess.ID); gone {
 		return core.ErrorResult("The session was deleted, so the question was not posted.")
 	}
+	// Under the lock a detach takes, so it cannot come between this and the post.
+	var raisedBy string
+	if raises != "" {
+		own, err := q.m.callingOwner(sess.ID)
+		if err == nil {
+			err = q.m.ownerHandles(own, original.SessionID)
+		}
+		if err != nil {
+			return core.ErrorResult(fmt.Sprintf("Not posted: question %s is not yours to take to the user (%v).", raises, err))
+		}
+		raisedBy = own.ID
+	}
 	// What cannot be posted copies nothing. The insert below decides for real.
 	if open, err := q.Open(ctx, sess.ID); err == nil && len(open) >= max(post.maxOpen, 1) &&
 		!slices.ContainsFunc(open, func(o tasks.Question) bool { return o.ID == replaces }) {
@@ -217,11 +243,9 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 		ID: id, SessionID: sess.ID, OriginMsgID: msgID, OriginToolCallID: callID, OriginTool: post.tool,
 		Questions: questions, RequiresTap: post.requiresTap, Ack: post.ack(id), CallDueAt: post.callDue,
 	}
-	opts := tasks.PostOptions{Replaces: replaces, Raises: post.raises, MaxOpen: post.maxOpen}
+	opts := tasks.PostOptions{Replaces: replaces, Raises: raises, OwnerID: raisedBy, MaxOpen: post.maxOpen}
 	if own, ok := q.m.questionHandler(sess); ok {
 		question.OwnerID, question.OwnerState = own.ID, tasks.OwnerHeld
-	} else if post.raises != "" {
-		opts.OwnerID = q.m.ownerRefFor(sess.codebaseKey, sess.CWD).id
 	}
 	stored, existed, err := q.repo.PostQuestion(ctx, question, opts)
 	if err != nil || existed {
@@ -258,17 +282,13 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 			// Its call, if ringing, is about a version nobody can answer now.
 			if old, err := q.repo.GetQuestion(ctx, replaces); err == nil {
 				q.m.withdrawQuestionCall(old)
-				q.touchTied(ctx, old)
 			}
 			q.retire(sess.ID, replaces)
 		}
 		q.project(sess, stored, true)
-		q.touchTied(ctx, stored)
-		if stored.CallState == tasks.CallPending || stored.OwnerState == tasks.OwnerHeld {
-			// The planner sleeps until its earliest due time; this one may be
-			// earlier.
-			q.m.planner.nudge()
-		}
+		// It announces the question, shows the other half of a pair and sleeps
+		// no longer than this one may wait.
+		q.m.planner.nudge()
 	}
 	return ackResult(stored.Ack)
 }
@@ -283,9 +303,17 @@ func (q *questionService) tooManyOpen(open []tasks.Question) core.Result {
 	fmt.Fprintf(&b, "Not posted: you already have %d questions open, the most the user is asked at once. Withdraw one that no longer matters, or put this one in its place with replaces:", len(open))
 	for _, question := range open {
 		age := q.m.clock.Now().Sub(time.UnixMilli(question.AskedAt)).Round(time.Minute)
-		fmt.Fprintf(&b, "\n- %s (open for %s): %s", question.ID, strings.TrimSuffix(age.String(), "0s"), cutText(oneLineTitle(strings.Join(questionTexts(question), " ")), 400))
+		fmt.Fprintf(&b, "\n- %s (open for %s): %s", question.ID, ageText(age), cutText(oneLineTitle(strings.Join(questionTexts(question), " ")), 400))
 	}
 	return core.ErrorResult(b.String())
+}
+
+// ageText is an age rounded to the minute, in words.
+func ageText(age time.Duration) string {
+	if age < time.Minute {
+		return "less than a minute"
+	}
+	return strings.TrimSuffix(age.String(), "0s")
 }
 
 func ackResult(ack tasks.QuestionAck) core.Result {

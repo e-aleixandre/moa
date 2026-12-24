@@ -23,10 +23,11 @@ import (
 // cannot handle its questions, and telling the clients and the phone when one
 // becomes the user's.
 //
-// Everything that moves a question between the two happens on the task
-// scheduler's pass, which already sleeps until the next thing due: the time
-// that is up, an owner that failed, and the session at the other end of a
-// question that just closed. The rest only marks it and nudges the pass.
+// It all happens on the task scheduler's pass (route), from what the database
+// says: what is due passes to the user, the loaded sessions show what is stored
+// and what nobody has announced is announced. Whoever changes a question only
+// nudges the pass, so it matters neither who did it nor what was loaded, and a
+// restart resumes it.
 
 // maxOwnerQuestions is how many questions an owner may have open for the user.
 const maxOwnerQuestions = 5
@@ -95,7 +96,7 @@ func (q *questionService) watchOwner(sess *ManagedSession) {
 		switch e := event.(type) {
 		case bus.StateChanged:
 			if e.State == string(bus.StateError) && sess.Kind == session.KindOwner {
-				q.ownerFailed(q.m.ownerRefFor(sess.codebaseKey, sess.CWD).id)
+				q.passOwned(q.m.ownerRefFor(sess.codebaseKey, sess.CWD).id, tasks.OwnerFailed)
 			}
 		case bus.ProviderExecutionChanged:
 			if e.State.Phase == "provider_wait" && sess.Kind == session.KindOwner {
@@ -105,90 +106,48 @@ func (q *questionService) watchOwner(sess *ManagedSession) {
 	}))
 }
 
-// ownerFailed records that an owner cannot handle what it holds now.
-func (q *questionService) ownerFailed(ownerID string) {
-	if q == nil || ownerID == "" {
+// passOwned passes to the user what an owner holds and cannot handle.
+func (q *questionService) passOwned(ownerID, reason string) {
+	if ownerID == "" || !q.engaged() {
 		return
 	}
-	q.failedOwners.Store(ownerID, struct{}{})
-	q.m.planner.nudge()
-}
-
-// touchTied marks the session at the other end of a question that just closed
-// or changed hands, so the pass brings what it shows up to date. It may be
-// called under the question's session lock: it takes no other.
-func (q *questionService) touchTied(ctx context.Context, question tasks.Question) {
-	if question.Raises == "" && question.OwnerState != tasks.OwnerRaised {
-		return
-	}
-	other, ok, err := q.repo.TiedQuestion(ctx, question)
-	if err != nil {
-		slog.Warn("questions: reading the other half of a raised question failed", "question", question.ID, "error", err)
-	}
-	if ok {
-		q.stale.Store(other.SessionID, struct{}{})
-		q.m.planner.nudge()
-	}
-}
-
-// touchAll is touchTied after a session was deleted, which settles its
-// questions in bulk: any loaded session may have been at the other end.
-func (q *questionService) touchAll() {
-	if !q.engaged() {
-		return
-	}
-	for _, sess := range q.m.liveSessionsExcept("") {
-		if sess.runtime.Context().Approvals.HasOpenAsync() {
-			q.stale.Store(sess.ID, struct{}{})
-		}
+	if _, err := q.repo.PassOwnerQuestions(q.m.baseCtx, ownerID, reason); err != nil {
+		// The time each question already has still passes it to the user.
+		slog.Warn("questions: passing an owner's questions failed", "owner", ownerID, "reason", reason, "error", err)
 	}
 	q.m.planner.nudge()
 }
 
-// detached is the user taking a session away from its owner.
+// detached is the user taking a session away from its owner. Under the
+// session's lock, so a raise checked before it is committed before it.
 func (q *questionService) detached(sessionID string) {
 	if !q.engaged() {
 		return
 	}
-	passed, err := q.repo.DetachQuestions(q.m.baseCtx, sessionID)
-	if err != nil {
-		// The time each question already has still passes it to the user.
+	defer q.lock(sessionID)()
+	if err := q.repo.DetachQuestions(q.m.baseCtx, sessionID); err != nil {
 		slog.Warn("questions: passing a detached session's questions failed", "session", sessionID, "error", err)
 	}
-	q.announce(passed)
+	q.m.planner.nudge()
 }
 
-// ownerDeleted passes what a deleted owner held.
-func (q *questionService) ownerDeleted(ownerID string) {
-	if !q.engaged() {
-		return
-	}
-	passed, err := q.repo.PassOwnerQuestions(q.m.baseCtx, ownerID, tasks.OwnerGone)
-	if err != nil {
-		slog.Warn("questions: passing a deleted owner's questions failed", "owner", ownerID, "error", err)
-	}
-	q.announce(passed)
-}
-
-// route is the scheduler's part: it passes to the user what no owner is going
-// to handle.
+// route is the scheduler's part.
 func (q *questionService) route(ctx context.Context) {
 	if !q.engaged() {
 		return
 	}
-	q.stale.Range(func(key, _ any) bool {
-		q.stale.Delete(key)
-		q.refresh(ctx, key.(string))
-		return true
-	})
-	held, err := q.repo.HeldQuestions(ctx, "")
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("questions: reading what the owners hold failed", "error", err)
+	failed := func(what string, err error) {
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("questions: "+what+" failed", "error", err)
 		}
-		return
 	}
-	var passed []tasks.Question
+	settled, err := q.repo.SettleHalfPairs(ctx, renderQuestionAnswer)
+	failed("settling the pairs an older version left", err)
+	if settled > 0 {
+		q.m.notices.nudge()
+	}
+	held, err := q.repo.HeldQuestions(ctx, "")
+	failed("reading what the owners hold", err)
 	seen := map[string]bool{}
 	for _, question := range held {
 		id := question.OwnerID
@@ -196,104 +155,94 @@ func (q *questionService) route(ctx context.Context) {
 			continue
 		}
 		seen[id] = true
-		reason := ""
-		if _, failed := q.failedOwners.Load(id); failed {
-			reason = tasks.OwnerFailed
-		} else if ref := q.m.ownerSessionOf(id); ref != "" && q.m.ownerWaitsForQuota(ref) {
-			reason = tasks.OwnerNoQuota
-		}
-		if reason == "" {
-			continue
-		}
-		got, err := q.repo.PassOwnerQuestions(ctx, id, reason)
-		if err != nil {
-			slog.Warn("questions: passing an owner's questions failed", "owner", id, "reason", reason, "error", err)
-			continue
-		}
-		passed = append(passed, got...)
-	}
-	// A failure is about what was held then: a later question waits for the
-	// owner's next turn, or for its time.
-	q.failedOwners.Range(func(key, _ any) bool { q.failedOwners.Delete(key); return true })
-	due, err := q.repo.RouteQuestions(ctx)
-	if err != nil && ctx.Err() == nil {
-		slog.Warn("questions: passing what is due failed", "error", err)
-	}
-	q.announce(append(passed, due...))
-}
-
-// announce brings the sessions of questions that changed hands up to date and
-// alerts the user of the ones that are theirs now. A loaded session says it on
-// its bus, like any new question; the rest have nobody to say it for them.
-func (q *questionService) announce(changed []tasks.Question) {
-	for _, question := range changed {
-		slog.Info("question changed hands", "question", question.ID, "session", question.SessionID,
-			"owner", question.OwnerID, "state", question.OwnerState, "reason", question.OwnerReason)
-		if _, live := q.m.Get(question.SessionID); live {
-			q.refresh(q.m.baseCtx, question.SessionID)
-			continue
-		}
-		if question.OwnerState == tasks.OwnerPassed {
-			q.pushPassed(question)
+		if ref := q.m.ownerSessionOf(id); ref != "" && q.m.ownerWaitsForQuota(ref) {
+			_, err := q.repo.PassOwnerQuestions(ctx, id, tasks.OwnerNoQuota)
+			failed("passing an owner's questions", err)
 		}
 	}
-	if len(changed) > 0 {
-		q.m.rosterChanged()
+	_, err = q.repo.PassDueQuestions(ctx)
+	failed("passing what is due", err)
+	open, err := q.repo.AllOpenQuestions(ctx)
+	if err != nil {
+		failed("reading what is open", err)
+		return
+	}
+	q.show(ctx, open)
+	due, err := q.repo.DueAlerts(ctx)
+	failed("reading what is not announced", err)
+	for _, question := range due {
+		q.alert(question)
 	}
 }
 
-// pushPassed alerts about a question of a session that is not loaded.
-func (q *questionService) pushPassed(question tasks.Question) {
+// show brings the loaded sessions up to date with the open questions: another
+// session may have closed theirs, or moved them between the owner and the user.
+func (q *questionService) show(ctx context.Context, open []tasks.Question) {
+	stored := make(map[string]tasks.Question, len(open))
+	for _, question := range open {
+		stored[question.ID] = question
+	}
+	for _, sess := range q.m.liveSessionsExcept("") {
+		for _, ask := range sess.runtime.Context().Approvals.AsyncAsks() {
+			if question, ok := stored[ask.ID]; !ok || q.askInfo(question).AskOwner != ask.AskOwner {
+				q.refresh(ctx, sess, ask)
+			}
+		}
+	}
+}
+
+// refresh makes a loaded session show what the store says of a question.
+func (q *questionService) refresh(ctx context.Context, sess *ManagedSession, shown bus.PendingAskInfo) {
+	defer q.lock(sess.ID)()
+	question, err := q.repo.GetQuestion(ctx, shown.ID)
+	switch {
+	case err != nil:
+		if ctx.Err() == nil {
+			slog.Warn("questions: refreshing a question failed", "session", sess.ID, "question", shown.ID, "error", err)
+		}
+	case question.State != tasks.QuestionOpen:
+		q.m.withdrawQuestionCall(question)
+		q.retire(sess.ID, question.ID)
+	default:
+		q.project(sess, question, false)
+		before, now := shown.AskOwner, q.askInfo(question).AskOwner
+		before.Passed, now.Passed = "", ""
+		if before != now {
+			q.publish(sess, question, true)
+		}
+	}
+}
+
+// alert announces a question that is the user's now. It stays due until the
+// notification is out, so one that is dropped on the way goes again on a later
+// pass; handing the policy one it already holds changes nothing.
+func (q *questionService) alert(question tasks.Question) {
 	if q.m.pushPolicy == nil {
 		return
 	}
-	q.m.pushPolicy.Handle(push.Signal{
-		Kind: push.KindAsk, SessionID: question.SessionID, Title: q.m.sessionTitle(question.SessionID), RequestID: question.ID,
+	id := question.ID
+	s := push.Signal{
+		Kind: push.KindAsk, SessionID: question.SessionID, Title: q.m.sessionTitle(question.SessionID), RequestID: id,
 		StillPending: func() bool {
-			cur, err := q.repo.GetQuestion(q.m.baseCtx, question.ID)
-			return err == nil && cur.State == tasks.QuestionOpen && !cur.WithOwner()
+			cur, err := q.repo.GetQuestion(q.m.baseCtx, id)
+			return err == nil && cur.State == tasks.QuestionOpen && cur.AlertDue
 		},
-	})
-}
-
-// refresh makes a loaded session's projection match the store after something
-// outside it closed one of its questions or moved it between the owner and the
-// user.
-func (q *questionService) refresh(ctx context.Context, sessionID string) {
-	sess, ok := q.m.Get(sessionID)
-	if !ok {
-		return
 	}
-	unlock := q.lock(sessionID)
-	defer unlock()
-	open, err := q.Open(ctx, sessionID)
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("questions: refreshing a session's questions failed", "session", sessionID, "error", err)
+	sess, live := q.m.Get(question.SessionID)
+	if live {
+		s.Watched, s.Headline = sess.presence.watched(), sess.missedCallHeadline(id)
+	}
+	s.Sent = func() {
+		if err := q.repo.AlertSent(q.m.baseCtx, id); err != nil {
+			slog.Warn("questions: recording a notification failed", "question", id, "error", err)
+			return
 		}
-		return
-	}
-	shown := map[string]bus.PendingAskInfo{}
-	for _, ask := range sess.runtime.Context().Approvals.AsyncAsks() {
-		shown[ask.ID] = ask
-	}
-	for _, question := range open {
-		before, known := shown[question.ID]
-		delete(shown, question.ID)
-		if !known {
-			continue // the session is still loading what it had open (seed)
+		if s.Headline != "" {
+			sess.missedCallFrom.Store(nil)
 		}
-		if now := q.askInfo(question); now.AskOwner != before.AskOwner {
-			q.project(sess, question, false)
-			q.publish(sess, question, true, now.Passed != "" && before.Passed == "")
-		}
+		q.m.planner.nudge() // one of the same session may have waited behind it
 	}
-	for id := range shown {
-		if question, err := q.repo.GetQuestion(ctx, id); err == nil {
-			q.m.withdrawQuestionCall(question)
-		}
-		q.retire(sessionID, id)
-	}
+	q.m.pushPolicy.Handle(s)
 }
 
 // ownerSection is the part of an owner's For you snapshot that lists what it

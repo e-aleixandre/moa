@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -111,16 +112,22 @@ func TestHeldQuestionPassesToTheUserWhenItsTimeIsUp(t *testing.T) {
 		t.Fatalf("due = %d", due)
 	}
 	move(OwnerHold - time.Second)
-	if passed, err := r.RouteQuestions(bg); err != nil || len(passed) != 0 {
-		t.Fatalf("passed early: %+v, %v", passed, err)
+	if n, err := r.PassDueQuestions(bg); err != nil || n != 0 {
+		t.Fatalf("passed early: %d, %v", n, err)
 	}
 	move(time.Second)
-	passed, err := r.RouteQuestions(bg)
-	if err != nil || len(passed) != 1 || passed[0].OwnerState != OwnerPassed || passed[0].OwnerReason != OwnerTimeout {
-		t.Fatalf("passed = %+v, %v", passed, err)
+	n, err := r.PassDueQuestions(bg)
+	if got := reread(t, r, q.ID); err != nil || n != 1 || got.OwnerState != OwnerPassed || got.OwnerReason != OwnerTimeout || !got.AlertDue {
+		t.Fatalf("passed %d, %v: %+v", n, err, got)
 	}
-	if again, err := r.RouteQuestions(bg); err != nil || len(again) != 0 {
-		t.Fatalf("passed twice: %+v, %v", again, err)
+	if err := r.AlertSent(bg, q.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.PassDueQuestions(bg); err != nil || n != 0 {
+		t.Fatalf("passed twice: %d, %v", n, err)
+	}
+	if due, err := r.DueAlerts(bg); err != nil || len(due) != 0 {
+		t.Fatalf("alerts still due = %+v, %v", due, err)
 	}
 	// Late is still allowed: the first answer wins.
 	if _, err := r.AnswerQuestion(bg, "child", q.ID, []string{"yes"}, moaOwner, renderTest); err != nil {
@@ -128,26 +135,75 @@ func TestHeldQuestionPassesToTheUserWhenItsTimeIsUp(t *testing.T) {
 	}
 }
 
-func TestAnsweringTheRaisedQuestionAnswersTheOriginalOnce(t *testing.T) {
+// deployConsent is the query of the deploy guard (~/.config/moa/hooks): which
+// closed questions count as the user's own tap.
+func deployConsent(t *testing.T, r *Repo) (ids []string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", dsn(r.Path(), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.Query(`SELECT id, responder_json FROM questions WHERE state = 'answered' AND requires_tap = 1 AND closed_at >= 0 ORDER BY closed_at DESC LIMIT 10`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, responder string
+		if err := rows.Scan(&id, &responder); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(responder, `"kind":"user"`) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// The user consented to the words they read, once. The original ends with
+// their answer relayed, which is nobody's consent to its own words.
+func TestAnsweringTheRaisedQuestionRelaysItOnce(t *testing.T) {
+	for _, tap := range []bool{false, true} {
+		r := newRepo(t)
+		original := held(t, r, "child", "tc1")
+		raised := raiseOf(t, r, original, "tc2", tap)
+		if got := reread(t, r, original.ID); got.OwnerState != OwnerRaised || got.State != QuestionOpen || got.RequiresTap {
+			t.Fatalf("original = %+v", got)
+		}
+		if _, err := r.AnswerQuestion(bg, "owner", raised.ID, []string{"no"}, human, renderTest); err != nil {
+			t.Fatal(err)
+		}
+		got := reread(t, r, original.ID)
+		if got.State != QuestionAnswered || got.AnsweredThrough() != raised.ID || got.RequiresTap || got.Work != WorkDue {
+			t.Fatalf("original = %+v", got)
+		}
+		consent := deployConsent(t, r)
+		if want := map[bool]int{false: 0, true: 1}[tap]; len(consent) != want || tap && consent[0] != raised.ID {
+			t.Fatalf("tap=%v: consent = %v, want only the question the user read", tap, consent)
+		}
+		if a, b := answersTo(t, r, "child"), answersTo(t, r, "owner"); a != 1 || b != 1 {
+			t.Fatalf("answers: child %d, owner %d", a, b)
+		}
+	}
+}
+
+// While the user is being asked, neither half is the owner's to answer.
+func TestOwnerAnswersNeitherHalfOfARaisedPair(t *testing.T) {
 	r := newRepo(t)
 	original := held(t, r, "child", "tc1")
 	raised := raiseOf(t, r, original, "tc2", false)
-	if got := reread(t, r, original.ID); got.OwnerState != OwnerRaised || got.State != QuestionOpen {
-		t.Fatalf("original = %+v", got)
+	if _, err := r.AnswerQuestion(bg, "child", original.ID, []string{"yes"}, moaOwner, renderTest); !errors.Is(err, ErrRaisedToUser) {
+		t.Fatalf("original = %v", err)
 	}
-	if _, err := r.AnswerQuestion(bg, "owner", raised.ID, []string{"no"}, human, renderTest); err != nil {
+	if _, err := r.AnswerQuestion(bg, "owner", raised.ID, []string{"yes"}, moaOwner, renderTest); !errors.Is(err, ErrRaisedToUser) {
+		t.Fatalf("raised = %v", err)
+	}
+	if _, _, err := r.CloseQuestion(bg, "owner", raised.ID, QuestionWithdrawn, ""); err != nil {
 		t.Fatal(err)
 	}
-	got := reread(t, r, original.ID)
-	if got.State != QuestionAnswered || got.AnsweredThrough() != raised.ID || got.Responder != human || got.Work != WorkDue {
-		t.Fatalf("original = %+v", got)
-	}
-	var conflict *ErrQuestionConflict
-	if _, err := r.AnswerQuestion(bg, "child", original.ID, []string{"yes"}, moaOwner, renderTest); !errors.As(err, &conflict) {
-		t.Fatalf("second answer = %v", err)
-	}
-	if a, b := answersTo(t, r, "child"), answersTo(t, r, "owner"); a != 1 || b != 1 {
-		t.Fatalf("answers: child %d, owner %d", a, b)
+	if _, err := r.AnswerQuestion(bg, "child", original.ID, []string{"yes"}, moaOwner, renderTest); err != nil {
+		t.Fatalf("after withdrawing = %v", err)
 	}
 }
 
@@ -157,10 +213,6 @@ func TestEndingTheOriginalWithdrawsTheRaisedQuestion(t *testing.T) {
 	ends := map[string]func(*Repo, Question) error{
 		"answered in the session": func(r *Repo, q Question) error {
 			_, err := r.AnswerQuestion(bg, "child", q.ID, []string{"yes"}, human, renderTest)
-			return err
-		},
-		"answered by the owner": func(r *Repo, q Question) error {
-			_, err := r.AnswerQuestion(bg, "child", q.ID, []string{"yes"}, moaOwner, renderTest)
 			return err
 		},
 		"withdrawn": func(r *Repo, q Question) error {
@@ -212,7 +264,7 @@ func TestEndingTheRaisedQuestionGivesTheOriginalBack(t *testing.T) {
 			return err
 		}, QuestionDismissed, OwnerRaised, ""},
 		{"detached, then withdrawn", func(r *Repo, o, q Question) error {
-			if _, err := r.DetachQuestions(bg, o.SessionID); err != nil {
+			if err := r.DetachQuestions(bg, o.SessionID); err != nil {
 				return err
 			}
 			if got, err := r.GetQuestion(bg, q.ID); err != nil || got.State != QuestionOpen {
@@ -221,7 +273,7 @@ func TestEndingTheRaisedQuestionGivesTheOriginalBack(t *testing.T) {
 			_, _, err := r.CloseQuestion(bg, "owner", q.ID, QuestionWithdrawn, "")
 			return err
 		}, QuestionOpen, OwnerPassed, OwnerDetached},
-		{"owner deleted", func(r *Repo, _, _ Question) error { return r.SettleDeletedSessionQuestions(bg, "owner") }, QuestionOpen, OwnerPassed, OwnerGone},
+		{"owner's conversation deleted", func(r *Repo, _, _ Question) error { return r.SettleDeletedSessionQuestions(bg, "owner") }, QuestionOpen, OwnerHeld, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -236,6 +288,9 @@ func TestEndingTheRaisedQuestionGivesTheOriginalBack(t *testing.T) {
 			got := reread(t, r, original.ID)
 			if got.State != c.state || got.OwnerState != c.owner || got.OwnerReason != c.reason {
 				t.Fatalf("original = %+v", got)
+			}
+			if got.AlertDue != (c.owner == OwnerPassed) {
+				t.Fatalf("alert due = %v", got.AlertDue)
 			}
 			if c.owner == OwnerHeld && got.OwnerAt != r.now().Add(OwnerHold).UnixMilli() {
 				t.Fatalf("the owner did not get a new wait: %d", got.OwnerAt)
@@ -279,34 +334,20 @@ func TestOwnerCannotGetAroundTheUsersTap(t *testing.T) {
 	if _, err := r.AnswerQuestion(bg, "owner", raised.ID, []string{"yes"}, moaOwner, renderTest); !errors.Is(err, ErrRaisedToUser) {
 		t.Fatalf("answering its own = %v", err)
 	}
-	// Raised as one that needs the tap: neither the original nor a rewording
-	// lets the owner decide it any more, not even after withdrawing.
+	// Reworded, a raise that needs the tap still does.
 	original = held(t, r, "child3", "tc1")
 	raised = raiseOf(t, r, original, "tc5", true)
-	if _, err := r.AnswerQuestion(bg, "child3", original.ID, []string{"yes"}, moaOwner, renderTest); !errors.Is(err, askuser.ErrRequiresTap) {
-		t.Fatalf("answering behind the tap = %v", err)
-	}
 	opts = raising
 	opts.Replaces = raised.ID
 	reworded, _, err := r.PostQuestion(bg, newQuestion("owner", "tc6"), opts)
 	if err != nil || !reworded.RequiresTap || reworded.Raises != original.ID {
 		t.Fatalf("reworded raise = %+v, %v", reworded, err)
 	}
-	if _, _, err := r.CloseQuestion(bg, "owner", reworded.ID, QuestionWithdrawn, ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := reread(t, r, original.ID); got.OwnerState != OwnerPassed || got.OwnerReason != OwnerNeedsTap {
-		t.Fatalf("a question that needs the tap went back to the owner: %+v", got)
-	}
 }
 
-func TestOnlyItsOwnerRaisesAQuestionAndOnlyOnce(t *testing.T) {
+func TestAQuestionIsRaisedOnlyOnce(t *testing.T) {
 	r := newRepo(t)
 	original := held(t, r, "child", "tc1")
-	other := PostOptions{Raises: original.ID, OwnerID: "own_other", MaxOpen: 5}
-	if _, _, err := r.PostQuestion(bg, newQuestion("owner2", "tc1"), other); !errors.Is(err, ErrQuestionNotFound) {
-		t.Fatalf("another owner = %v", err)
-	}
 	raised := raiseOf(t, r, original, "tc2", false)
 	opts := raising
 	opts.Raises = original.ID
@@ -325,15 +366,15 @@ func TestPassOwnerQuestionsLeavesOtherOwnersAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	passed, err := r.PassOwnerQuestions(bg, moaOwner.ID, OwnerNoQuota)
-	if err != nil || len(passed) != 1 || passed[0].ID != mine.ID || passed[0].OwnerReason != OwnerNoQuota {
-		t.Fatalf("passed = %+v, %v", passed, err)
+	if got := reread(t, r, mine.ID); err != nil || passed != 1 || got.OwnerReason != OwnerNoQuota {
+		t.Fatalf("passed = %d, %v: %+v", passed, err, got)
 	}
 	if left, _ := r.HeldQuestions(bg, ""); len(left) != 1 || left[0].ID != theirs.ID {
 		t.Fatalf("held = %+v", left)
 	}
 }
 
-// The user and the owner answer at once, through either question: one answer
+// The user answers from two devices at once, through either question: one answer
 // is kept and each session hears at most once.
 func TestSimultaneousAnswersKeepOne(t *testing.T) {
 	for i := range 10 {
@@ -345,7 +386,7 @@ func TestSimultaneousAnswersKeepOne(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Go(func() { _, errs[0] = r.AnswerQuestion(bg, "owner", raised.ID, []string{"no"}, human, renderTest) })
 		wg.Go(func() {
-			_, errs[1] = other.AnswerQuestion(bg, "child", original.ID, []string{"yes"}, moaOwner, renderTest)
+			_, errs[1] = other.AnswerQuestion(bg, "child", original.ID, []string{"yes"}, human, renderTest)
 		})
 		wg.Wait()
 		if (errs[0] == nil) == (errs[1] == nil) {
@@ -357,22 +398,71 @@ func TestSimultaneousAnswersKeepOne(t *testing.T) {
 	}
 }
 
-// A binary from before this migration writes the table without its columns:
-// what it posts is the user's, and an original it left with nothing raising
-// it is not lost.
-func TestOlderBinaryQuestionsAreRoutedOnReturn(t *testing.T) {
-	r := newRepo(t)
-	original := held(t, r, "child", "tc1")
-	raised := raiseOf(t, r, original, "tc2", false)
-	oldExec(t, r, `UPDATE questions SET state='answered', closed_at=2, updated_at=2 WHERE id=?`, raised.ID)
-	oldExec(t, r, `INSERT INTO questions(id, session_id, origin_msg_id, origin_tool_call_id, origin_tool, questions_json, requires_tap, state,
-		ack_json, asked_at, updated_at, call_due_at, call_state) VALUES ('q_old','s1','m','tc','ask_user','[{"question":"x"}]',0,'open','',1,1,NULL,'')`)
-	if got := reread(t, r, "q_old"); got.OwnerState != OwnerNone || got.WithOwner() {
-		t.Fatalf("old question = %+v", got)
+// A binary from before this migration closes one half of a pair and knows
+// nothing of the other. Coming back ends the other half as if it had known.
+func TestHalfPairsOfAnOlderBinaryAreSettled(t *testing.T) {
+	const answered = `UPDATE questions SET state='answered', answers_json='["no"]', responder_json='{"kind":"user"}', closed_at=2, updated_at=2 WHERE id=?`
+	const reposted = `INSERT INTO questions(id, session_id, origin_msg_id, origin_tool_call_id, origin_tool, questions_json, requires_tap, state,
+		ack_json, asked_at, updated_at, call_due_at, call_state) VALUES ('q_new','owner','m','tc','ask_user','[{"question":"x"}]',0,?,'',3,3,NULL,'')`
+	replace := func(t *testing.T, r *Repo, raised Question, state string) {
+		oldExec(t, r, `UPDATE questions SET state='withdrawn', reason='replaced:q_new', closed_at=2, updated_at=2 WHERE id=?`, raised.ID)
+		oldExec(t, r, reposted, state)
 	}
-	back, err := r.RouteQuestions(bg)
-	if err != nil || len(back) != 1 || back[0].ID != original.ID || back[0].OwnerState != OwnerHeld {
-		t.Fatalf("released = %+v, %v", back, err)
+	cases := []struct {
+		name          string
+		old           func(t *testing.T, r *Repo, original, raised Question)
+		original      QuestionState
+		owner         OwnerState
+		raised        QuestionState
+		childAnswers  int
+		answerThrough string
+	}{
+		{"the raised one was answered", func(t *testing.T, r *Repo, _, q Question) { oldExec(t, r, answered, q.ID) },
+			QuestionAnswered, OwnerRaised, QuestionAnswered, 1, "raised"},
+		{"the original was answered", func(t *testing.T, r *Repo, o, _ Question) { oldExec(t, r, answered, o.ID) },
+			QuestionAnswered, OwnerRaised, QuestionWithdrawn, 0, ""},
+		{"the raised one was dismissed", func(t *testing.T, r *Repo, _, q Question) {
+			oldExec(t, r, `UPDATE questions SET state='dismissed', closed_at=2, updated_at=2 WHERE id=?`, q.ID)
+		}, QuestionDismissed, OwnerRaised, QuestionDismissed, 0, ""},
+		{"the raised one was withdrawn", func(t *testing.T, r *Repo, _, q Question) {
+			oldExec(t, r, `UPDATE questions SET state='withdrawn', closed_at=2, updated_at=2 WHERE id=?`, q.ID)
+		}, QuestionOpen, OwnerHeld, QuestionWithdrawn, 0, ""},
+		{"the raised one was reworded", func(t *testing.T, r *Repo, _, q Question) { replace(t, r, q, "open") },
+			QuestionOpen, OwnerRaised, QuestionWithdrawn, 0, ""},
+		{"the raised one was reworded and answered", func(t *testing.T, r *Repo, _, q Question) {
+			replace(t, r, q, "open")
+			oldExec(t, r, answered, "q_new")
+		}, QuestionAnswered, OwnerRaised, QuestionWithdrawn, 1, "q_new"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			original := held(t, r, "child", "tc1")
+			raised := raiseOf(t, r, original, "tc2", false)
+			c.old(t, r, original, raised)
+			for range 2 { // settling twice changes nothing
+				if _, err := r.SettleHalfPairs(bg, renderTest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := reread(t, r, original.ID)
+			if got.State != c.original || got.OwnerState != c.owner {
+				t.Fatalf("original = %+v", got)
+			}
+			if q := reread(t, r, raised.ID); q.State != c.raised {
+				t.Fatalf("raised = %+v", q)
+			}
+			if n := answersTo(t, r, "child"); n != c.childAnswers {
+				t.Fatalf("the session got %d answers, want %d", n, c.childAnswers)
+			}
+			through := c.answerThrough
+			if through == "raised" {
+				through = raised.ID
+			}
+			if got.State == QuestionAnswered && got.AnsweredThrough() != through {
+				t.Fatalf("answered through %q, want %q", got.AnsweredThrough(), through)
+			}
+		})
 	}
 }
 

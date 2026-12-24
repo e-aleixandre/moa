@@ -84,9 +84,7 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 		s := signal(kind)
 		s.RequestID = id
 		if kind == push.KindAsk {
-			if mc := sess.missedCallFrom.Load(); mc != nil && (mc.askID == "" || mc.askID == id) && sess.missedCallFrom.CompareAndSwap(mc, nil) {
-				s.Headline = "Missed call from " + mc.from
-			}
+			s.Headline = sess.missedCallHeadline(id)
 		}
 		s.StillPending = func() bool {
 			if !allowed(kind) {
@@ -94,7 +92,7 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 			}
 			switch kind {
 			case push.KindAsk:
-				return approvals.AskedOfUser(id)
+				return approvals.AskPending(id)
 			case push.KindSecret:
 				broker := sess.runtime.Context().SecretBroker
 				return broker != nil && broker.IsPending(id)
@@ -128,15 +126,10 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 		b.SubscribeAll(func(event any) {
 			switch e := event.(type) {
 			case bus.AskUserRequested:
-				if e.WithOwner != "" {
-					// Nothing is asked of the user, or not any more.
-					pol.Resolved(push.KindAsk, sess.ID, e.ID)
-					return
+				if e.Async {
+					return // it is in the store, and announced from there (question_routing.go)
 				}
-				if e.Update && !e.JustPassed {
-					return
-				}
-				if !e.Async && !e.RequiresTap && !allowed(push.KindDone) {
+				if !e.RequiresTap && !allowed(push.KindDone) {
 					return // a blocking question its owner may answer
 				}
 				request(push.KindAsk, e.ID)
@@ -179,6 +172,15 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 			}
 		}),
 	)
+}
+
+// missedCallHeadline is the headline of the question that follows a call the
+// user missed, "" for any other.
+func (s *ManagedSession) missedCallHeadline(askID string) string {
+	if mc := s.missedCallFrom.Load(); mc != nil && (mc.askID == "" || mc.askID == askID) {
+		return "Missed call from " + mc.from
+	}
+	return ""
 }
 
 // handlePushVAPIDKey returns the server's VAPID public key so the browser can

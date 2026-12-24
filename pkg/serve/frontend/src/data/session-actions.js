@@ -209,9 +209,11 @@ function normalizeSessionInfo(info, existing, visible) {
     compactAt: wsOwns ? existing.compactAt : (info.compact_at || (existing ? existing.compactAt : 0)),
     compactAtMin: wsOwns ? existing.compactAtMin : (info.compact_at_min || (existing ? existing.compactAtMin : 0)),
     permissionMode: wsOwns ? existing.permissionMode : (info.permission_mode || (existing ? existing.permissionMode : 'yolo')),
-    pendingPerm: existing ? existing.pendingPerm : null,
-    pendingAsk: existing ? existing.pendingAsk : null,
-    pendingSecrets: existing ? existing.pendingSecrets : null,
+    // Only its socket says when a prompt ends. Without one, the roster's own
+    // state and ids say what waits.
+    pendingPerm: wsOwns ? existing.pendingPerm : null,
+    pendingAsk: wsOwns ? existing.pendingAsk : null,
+    pendingSecrets: wsOwns ? existing.pendingSecrets : null,
     // A resolution leaves a client-only transcript-tail notice. The roster
     // does not carry this display state, so polling must not
     // erase it before the user can read it.

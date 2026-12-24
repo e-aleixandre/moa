@@ -103,6 +103,8 @@ type Signal struct {
 	// StillPending is asked when the grace period ends; false drops the
 	// notification (answered, cancelled, session gone). Nil means yes.
 	StillPending func() bool
+	// Sent is Notification.Sent.
+	Sent func()
 }
 
 // PolicyConfig tunes a Policy.
@@ -210,6 +212,7 @@ func (p *Policy) decide(s Signal) decision {
 		Body:      s.Title,
 		SessionID: s.SessionID,
 		Inbox:     s.Inbox,
+		Sent:      s.Sent,
 	}
 	setTitle := func(def string) {
 		if n.Title == "" {
@@ -397,6 +400,9 @@ func (p *Policy) emit(n Notification, valid func() bool) {
 		return
 	}
 	p.sender.Notify(context.Background(), n)
+	if n.Sent != nil {
+		n.Sent()
+	}
 }
 
 // Close stops every timer, drops what waits for delivery, cancels what is being

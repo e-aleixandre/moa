@@ -1,3 +1,4 @@
+import { waitingByOwner } from "./for-you-session.js";
 import { sessionRowReason } from "../layout/Sidebar/sessions.js";
 import { ownerRows, ownerSignal } from "./owners-model.js";
 import { originOf } from "./question-origin.js";
@@ -76,10 +77,10 @@ test("an owner's bar says For you's number for its whole team, and which session
   expect(waiting.map((it) => it.id).sort()).toEqual(["a", "b", "p"]);
   expect(waiting.find((it) => it.id === "p").from).toBe("Billing export");
   expect(pinsTally(sessionPins({ waiting }), NOW).waiting).toEqual({ n: 3, word: "waiting" });
-  const row = ownerRows(team.owners, {
-    own: { id: "own", kind: "owner", state: "idle", questionIds: ["a", "b"] },
-    kid: { id: "kid", ownerId: "o1", state: "permission" },
-  })[0];
+  // This client still remembers a permission another device answered: only For
+  // you's list counts.
+  const sessions = { ...team.sessions, gone: { id: "gone", ownerId: "o1", state: "idle", pendingPerm: { id: "old" } } };
+  const row = ownerRows(team.owners, sessions, NOW, null, waitingByOwner(team.items, sessions, team.owners))[0];
   expect(row.waitingCount).toBe(3);
   expect(ownerSignal(row)).toEqual({ text: "3 need you", tone: "yellow" });
 });
@@ -111,4 +112,10 @@ test("a question that reached the user says why; a raised one quotes the origina
     lead: "Atlas did not answer in time. The session wrote this for Atlas, not for you.", work: "Working on: #42 Monthly export" });
   expect(originOf({ original: { session_id: "kid", title: "Billing export", questions: ["Truncate?"] } })).toMatchObject({ sessionId: "kid", link: "Billing export", quote: "Truncate?" });
   expect(originOf({})).toBeNull();
+});
+
+test("a session that failed with a question for the user open waits for the user", () => {
+  const sessions = { own: { id: "own", kind: "owner", state: "idle" }, kid: { id: "kid", ownerId: "o1", state: "error", questionIds: ["q"] } };
+  const items = [{ id: "q", kind: "question", async: true, session_id: "kid", questions: [{ question: "Q?" }] }];
+  expect(ownerSignal(ownerRows(team.owners, sessions, NOW, null, waitingByOwner(items, sessions, team.owners))[0])).toEqual({ text: "1 needs you", tone: "yellow" });
 });

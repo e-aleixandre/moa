@@ -76,6 +76,10 @@ const (
 	ResponderOwner      = "owner"      // a project owner agent, on the user's behalf
 	ResponderAutomation = "automation" // a caller of the Automation API
 	ResponderVoice      = "voice"      // the voice relay, set only by the server's call bridge
+	// ResponderRelayed: nobody answered this question. Its owner asked the user
+	// another one for it, ID, and that answer was passed on. It is never the
+	// user's consent to this question's own words.
+	ResponderRelayed = "relayed"
 )
 
 // ErrRequiresTap is returned when a voice responder tries to resolve a

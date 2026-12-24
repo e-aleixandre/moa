@@ -34,6 +34,9 @@ type Notification struct {
 	// Call makes this an incoming call invitation. It is only ever sent to
 	// VoIP destinations, never through the notification policy.
 	Call *CallInvite `json:"-"`
+	// Sent is called once the transport has taken it. One replaced or dropped
+	// before that never calls it.
+	Sent func() `json:"-"`
 }
 
 // CallInvite names the invitation a VoIP push rings for: its ID is the

@@ -3,11 +3,13 @@ package serve
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/push"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 )
 
@@ -132,7 +134,7 @@ func TestRaisedQuestionReachesTheUserAndAnswersBoth(t *testing.T) {
 	}
 	msg := f1Answers(child.History())[0]
 	text := msg.Content[0].Text
-	for _, want := range []string{f1Question, "Shall we publish today?", "Tomorrow", `by="user"`, "it goes to the project owner"} {
+	for _, want := range []string{f1Question, "Shall we publish today?", "Tomorrow", "answered by: user", `by="relayed"`, "it goes to the project owner"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the session's answer lacks %q:\n%s", want, text)
 		}
@@ -144,21 +146,10 @@ func TestRaisedQuestionReachesTheUserAndAnswersBoth(t *testing.T) {
 
 func TestUnhandledQuestionReachesTheUserWithItsOrigin(t *testing.T) {
 	e, _, ownerSess, child, qid := ownerChildWithQuestion(t, false, "owner")
-	hits := withPushEndpoint(t, e.mgr)
-	e.mgr.subscribePush(child)
 	expire(t, e)
-	child.runtime.Bus.Drain(5 * time.Second)
 	it := forYouItem(e, qid)
 	if it == nil || it.Missed == nil || it.Missed.Owner != "Winerim" || it.Missed.Reason != tasks.OwnerTimeout {
 		t.Fatalf("item = %+v", it)
-	}
-	if got := hits.Load(); got != 1 {
-		t.Fatalf("pushes = %d, want 1", got)
-	}
-	e.mgr.planner.syncPass()
-	child.runtime.Bus.Drain(5 * time.Second)
-	if got := hits.Load(); got != 1 {
-		t.Fatalf("pushed again: %d", got)
 	}
 	if ask := f1Pending(child); ask == nil || ask.WithOwner != "" || ask.Passed != tasks.OwnerTimeout {
 		t.Fatalf("in the session = %+v", ask)
@@ -169,14 +160,198 @@ func TestUnhandledQuestionReachesTheUserWithItsOrigin(t *testing.T) {
 	}
 }
 
-// A session nobody has loaded has no bus to announce its question on.
-func TestUnhandledQuestionOfASavedSessionPushes(t *testing.T) {
-	e, _, _, child, qid := ownerChildWithQuestion(t, false, "owner")
-	hits := withPushEndpoint(t, e.mgr)
-	f1Unload(t, e, child.ID)
-	expire(t, e)
-	if forYouItem(e, qid) == nil || hits.Load() != 1 {
-		t.Fatalf("item = %+v, pushes = %d", forYouItem(e, qid), hits.Load())
+// alertEnv is an owner whose session has asked, with the push transport under
+// control.
+type alertEnv struct {
+	*f1Env
+	base  string
+	probe *pushProbe
+	own   *ManagedSession
+	child *ManagedSession
+	qid   string
+}
+
+func newAlertEnv(t *testing.T) *alertEnv {
+	t.Helper()
+	f1Isolate(t)
+	a := &alertEnv{base: t.TempDir()}
+	a.f1Env = f1NewEnv(t, a.base, t.TempDir(), &f1Provider{script: f1Script(false)})
+	a.probe = probePush(a.mgr, "")
+	info, err := a.mgr.CreateOwner(CreateOwnerOpts{Root: a.root, Name: "Winerim"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.own, _ = a.mgr.Get(info.SessionID)
+	if a.child, err = a.mgr.CreateSession(CreateOpts{CWD: a.root, Origin: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	a.send(a.child, "F1-TRIGGER please ask")
+	a.qid = waitPendingAsk(t, a.child).ID
+	f1Settle(t, a.child)
+	return a
+}
+
+func (a *alertEnv) raise(t *testing.T) string {
+	t.Helper()
+	id, res := ownerAsks(t, a.own, "Publish?", map[string]any{"for_question": a.qid})
+	if id == "" {
+		t.Fatal(toolText(res))
+	}
+	return id
+}
+
+// alerts counts what reached the transport about the child's question.
+func (a *alertEnv) alerts(probe *pushProbe) (n int) {
+	for _, sent := range probe.delivered() {
+		if sent.Kind == push.KindAsk && sent.SessionID == a.child.ID {
+			n++
+		}
+	}
+	return n
+}
+
+// However a question becomes the user's, and whatever is loaded then, it is
+// announced once.
+func TestQuestionThatBecomesTheUsersIsAnnouncedOnce(t *testing.T) {
+	unload := func(t *testing.T, a *alertEnv) { f1Unload(t, a.f1Env, a.child.ID) }
+	due := func(a *alertEnv) {
+		a.mgr.tasks.SetClock(func() time.Time { return time.Now().Add(tasks.OwnerHold + time.Second) })
+	}
+	cases := map[string]func(t *testing.T, a *alertEnv){
+		"time is up, loaded": func(t *testing.T, a *alertEnv) { due(a) },
+		"time is up, saved":  func(t *testing.T, a *alertEnv) { unload(t, a); due(a) },
+		"owner fails": func(t *testing.T, a *alertEnv) {
+			a.own.runtime.Bus.Publish(bus.StateChanged{SessionID: a.own.ID, State: string(bus.StateError)})
+			a.own.runtime.Bus.Drain(5 * time.Second)
+		},
+		"detached": func(t *testing.T, a *alertEnv) {
+			if _, err := a.mgr.SetOwnerDetached(a.child.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"raised, saved, detached, raise withdrawn": func(t *testing.T, a *alertEnv) {
+			raised := a.raise(t)
+			unload(t, a)
+			if _, err := a.mgr.SetOwnerDetached(a.child.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			runAskTool(t, a.own, map[string]any{"action": "withdraw", "question_id": raised})
+		},
+		"raised, saved, owner deleted": func(t *testing.T, a *alertEnv) {
+			a.raise(t)
+			unload(t, a)
+			own, err := a.mgr.callingOwner(a.own.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.mgr.DeleteOwner(own.ID); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"loaded between the change and its announcement": func(t *testing.T, a *alertEnv) {
+			unload(t, a)
+			due(a)
+			if n, err := a.mgr.tasks.PassDueQuestions(context.Background()); err != nil || n != 1 {
+				t.Fatalf("passed %d, %v", n, err)
+			}
+			if _, err := a.mgr.ResumeSession(a.child.ID); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := newAlertEnv(t)
+			change(t, a)
+			for range 3 {
+				a.mgr.planner.syncPass()
+			}
+			if n := a.alerts(a.probe); n != 1 {
+				t.Fatalf("announced %d times, want 1; question %+v", n, f1QuestionState(t, a.f1Env, a.qid))
+			}
+		})
+	}
+}
+
+// Being looked at delays the notification; closing the session, or the
+// server, while it waits does not lose it.
+func TestAnnouncementOutlivesItsGrace(t *testing.T) {
+	watch := func(t *testing.T) *alertEnv {
+		a := newAlertEnv(t)
+		a.child.presence.join().apply([]byte(`{"type":"presence","visible":true}`))
+		expire(t, a.f1Env)
+		if n := a.alerts(a.probe); n != 0 {
+			t.Fatalf("announced %d times while looked at", n)
+		}
+		return a
+	}
+	t.Run("saved", func(t *testing.T) {
+		a := watch(t)
+		f1Unload(t, a.f1Env, a.child.ID)
+		a.mgr.planner.syncPass()
+		if n := a.alerts(a.probe); n != 1 {
+			t.Fatalf("announced %d times", n)
+		}
+	})
+	t.Run("restart", func(t *testing.T) {
+		a := watch(t)
+		a.halt()
+		probe := &pushProbe{}
+		var after *f1Env
+		var ready atomic.Bool
+		after = f1NewEnv(t, a.base, a.root, &f1Provider{script: f1Script(false)}, taskSchedulerHooks{beforePass: func(context.Context) {
+			if ready.CompareAndSwap(true, false) {
+				after.mgr.pushPolicy = push.NewPolicy(probe, push.PolicyConfig{Inline: true})
+			}
+		}})
+		after.mgr.planner.syncPass() // no transport yet: still owed
+		ready.Store(true)
+		after.mgr.planner.syncPass()
+		if n := a.alerts(probe); n != 1 {
+			t.Fatalf("announced %d times", n)
+		}
+	})
+}
+
+// A raise is checked against the session's owner now, like an answer.
+func TestOwnerCannotRaiseWhatIsNotItsOwn(t *testing.T) {
+	for name, passed := range map[string]bool{"held": false, "passed": true} {
+		t.Run(name, func(t *testing.T) {
+			e, _, ownerSess, child, qid := ownerChildWithQuestion(t, false, "owner")
+			if passed {
+				expire(t, e)
+			}
+			if _, err := e.mgr.SetOwnerDetached(child.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			if id, res := ownerAsks(t, ownerSess, "Mine?", map[string]any{"for_question": qid}); id != "" || !strings.Contains(toolText(res), "detached") {
+				t.Fatalf("raise = %q %s", id, toolText(res))
+			}
+			if text, isErr := f1OwnerAnswers(t, ownerSess, child.ID, qid); !isErr {
+				t.Fatalf("answered: %s", text)
+			}
+			if forYouItem(e, qid) == nil {
+				t.Fatal("the user lost the question")
+			}
+		})
+	}
+}
+
+func TestOwnerCannotAnswerWhatItRaised(t *testing.T) {
+	for name, saved := range map[string]bool{"loaded": false, "saved": true} {
+		t.Run(name, func(t *testing.T) {
+			e, _, ownerSess, child, qid := ownerChildWithQuestion(t, false, "owner")
+			raised, _ := ownerAsks(t, ownerSess, "Publish?", map[string]any{"for_question": qid})
+			if saved {
+				f1Unload(t, e, child.ID)
+			}
+			if text, isErr := f1OwnerAnswers(t, ownerSess, child.ID, qid); !isErr || !strings.Contains(text, "withdraw") {
+				t.Fatalf("answer = %v %s", isErr, text)
+			}
+			if forYouItem(e, raised) == nil {
+				t.Fatal("the user lost the question")
+			}
+		})
 	}
 }
 
@@ -313,6 +488,10 @@ func TestOnlyTheUsersQuestionsOfAChildPush(t *testing.T) {
 		waitPendingAsk(t, child)
 		f1Settle(t, child)
 		child.runtime.Bus.Drain(5 * time.Second)
+		e.mgr.planner.syncPass()
+		if tap && !f1Eventually(f1Guard, func() bool { return hits.Load() > 0 }) {
+			t.Fatal("the user's question did not push")
+		}
 		if got := hits.Load(); (got > 0) != tap {
 			t.Fatalf("requires_tap=%v pushed %d", tap, got)
 		}

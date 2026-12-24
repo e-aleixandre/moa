@@ -68,11 +68,6 @@ type questionService struct {
 	// gone marks the sessions Delete has settled for the last time; a post
 	// for one of them refuses to commit. Written under the session's lock.
 	gone sync.Map
-	// stale names the sessions whose projection has to follow a question that
-	// something outside them changed, and failedOwners the owners that cannot
-	// handle what they hold; the scheduler's pass empties both
-	// (question_routing.go).
-	stale, failedOwners sync.Map
 }
 
 // questionHooks are seams for tests to stop the service at the boundaries the
@@ -133,7 +128,6 @@ func (q *questionService) Answer(ctx context.Context, sessionID, id string, answ
 		if err := q.checkOrigin(ctx, original.SessionID, original.ID); err != nil {
 			// The session that asked left the question behind, which withdrew
 			// this one too.
-			q.stale.Store(sessionID, struct{}{})
 			q.m.planner.nudge()
 			return err
 		}
@@ -153,9 +147,8 @@ func (q *questionService) Answer(ctx context.Context, sessionID, id string, answ
 	q.retire(sessionID, id)
 	if original.ID != "" {
 		q.retire(original.SessionID, original.ID)
-	} else {
-		q.touchTied(ctx, res.Question)
 	}
+	q.m.planner.nudge() // the other half of a pair, in its own session
 	q.m.notices.nudge()
 	return nil
 }
@@ -207,7 +200,7 @@ func (q *questionService) close(ctx context.Context, sessionID, id string, to ta
 		q.m.withdrawQuestionCall(question)
 		q.retire(sessionID, id)
 		q.unqueueMessages(ctx, sessionID, id)
-		q.touchTied(ctx, question)
+		q.m.planner.nudge()
 	}
 	return question, nil
 }
@@ -351,7 +344,7 @@ func (q *questionService) reconcileLocked(ctx context.Context, sessionID string,
 			} else if changed {
 				q.m.withdrawQuestionCall(closed)
 				q.retire(sessionID, question.ID)
-				q.touchTied(ctx, closed)
+				q.m.planner.nudge()
 			}
 		case tasks.QuestionAnswered:
 			// Whatever a Stop decided about its run, an answer that was never
@@ -427,8 +420,7 @@ func (q *questionService) deleted(sess *ManagedSession) {
 	if err := q.repo.SettleDeletedSessionQuestions(q.m.baseCtx, sessionID); err != nil {
 		slog.Warn("questions: settling a deleted session's questions failed", "session", sessionID, "error", err)
 	}
-	// Tied questions of other sessions changed with them.
-	q.touchAll()
+	q.m.planner.nudge() // the other halves of its pairs, in other sessions
 	// Their escalations were cancelled with them: one ringing stops.
 	q.m.callRequests().withdrawEscalations(sessionID)
 }
@@ -442,7 +434,7 @@ func (q *questionService) deletedSaved(sessionID string) {
 	unlock := q.lock(sessionID)
 	defer unlock()
 	q.forgetFenceLocked(sessionID)
-	q.touchAll()
+	q.m.planner.nudge()
 }
 
 // forgetFenceLocked drops what a deleted session's unsaved Stop left behind:
@@ -681,7 +673,7 @@ func (q *questionService) admittedEvents(ctx context.Context, sessionID string) 
 func (q *questionService) project(sess *ManagedSession, question tasks.Question, announce bool) {
 	sess.runtime.Context().Approvals.AddAsync(q.askInfo(question))
 	if announce {
-		q.publish(sess, question, false, false)
+		q.publish(sess, question, false)
 	}
 }
 
@@ -703,11 +695,11 @@ func (q *questionService) askInfo(question tasks.Question) bus.PendingAskInfo {
 	return info
 }
 
-func (q *questionService) publish(sess *ManagedSession, question tasks.Question, update, justPassed bool) {
+func (q *questionService) publish(sess *ManagedSession, question tasks.Question, update bool) {
 	info := q.askInfo(question)
 	sess.runtime.Bus.Publish(bus.AskUserRequested{
 		SessionID: sess.ID, ID: question.ID, Questions: info.Questions, RequiresTap: question.RequiresTap, Async: true,
-		CallAt: info.CallAt, CallState: info.CallState, AskOwner: info.AskOwner, Update: update, JustPassed: justPassed,
+		CallAt: info.CallAt, CallState: info.CallState, AskOwner: info.AskOwner, Update: update,
 	})
 }
 
@@ -980,6 +972,8 @@ func responderLabel(r askuser.Responder) string {
 		return "automation"
 	case askuser.ResponderVoice:
 		return "voice"
+	case askuser.ResponderRelayed:
+		return "relayed"
 	}
 	return "unknown"
 }
@@ -995,7 +989,9 @@ func renderQuestionAnswer(q tasks.Question, through *tasks.Question) (title, tex
 	fmt.Fprintf(&b, "<question_answer id=\"%s\" asked_at=\"%s\" answered_at=\"%s\" by=\"%s\">\n",
 		xmlAttr(q.ID), time.UnixMilli(q.AskedAt).UTC().Format(time.RFC3339),
 		time.UnixMilli(q.ClosedAt).UTC().Format(time.RFC3339), xmlAttr(responderLabel(q.Responder)))
-	if line := q.Responder.Attribution(); line != "" {
+	if through != nil {
+		b.WriteString("[Nobody answered this question itself: this is not the user's authorization for its words]\n")
+	} else if line := q.Responder.Attribution(); line != "" {
 		b.WriteString(xmlText(line) + "\n")
 	} else if q.Responder.Kind != askuser.ResponderUser {
 		b.WriteString("[The responder is not identified; this is not the user's authorization]\n")
@@ -1006,7 +1002,7 @@ func renderQuestionAnswer(q tasks.Question, through *tasks.Question) (title, tex
 		for _, question := range q.Questions {
 			fmt.Fprintf(&b, "- %s\n", xmlText(question.Text))
 		}
-		b.WriteString("The project owner took it to the user in its own words. What was asked and answered:\n")
+		fmt.Fprintf(&b, "The project owner took it to the user in its own words. What was asked, and answered by: %s\n", xmlText(responderLabel(through.Responder)))
 		asked = through.Questions
 	}
 	for i, question := range asked {

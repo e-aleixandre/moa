@@ -291,6 +291,8 @@ func responderLabel(m *core.AgentMessage) string {
 		return fmt.Sprintf("ask_user answer, answered by the owner agent %q", short(r.Name, nameBytes))
 	case askuser.ResponderAutomation:
 		return "ask_user answer, answered by an automation"
+	case askuser.ResponderRelayed:
+		return "ask_user answer, answered by the user to the project owner's wording of it"
 	case askuser.ResponderVoice:
 		return "ask_user answer, answered by voice relay (not a tap or typed confirmation)"
 	}

@@ -23,7 +23,7 @@ for (const select of [selectDesktopChrome, selectMobileChrome]) {
 test("an incoming report keeps working counts, but never displaces a stronger signal", () => {
   const row = { pendingReports: batch, session_state: "idle", children: [{ state: "running" }] };
   expect(ownerSignal(row)).toEqual({ text: "1 working", tone: "blue", reports: batch });
-  for (const extra of [{ unseen: true }, { session_state: "running" }, { children: [{ state: "permission" }] }]) {
+  for (const extra of [{ unseen: true }, { session_state: "running" }, { waitingCount: 1, children: [{ state: "permission" }] }]) {
     expect(ownerSignal({ ...row, ...extra }).reports).toBeUndefined();
   }
 });

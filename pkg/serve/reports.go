@@ -22,6 +22,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/owner"
 	"github.com/e-aleixandre/moa/pkg/session"
+	"github.com/e-aleixandre/moa/pkg/tasks"
 )
 
 // reportSource is the custom envelope every delivered batch carries. The
@@ -964,7 +965,7 @@ func (m *Manager) deliverReportsIfIdle(own owner.Owner, pending []owner.Report) 
 		resumed, err := m.ResumeSession(own.SessionID)
 		if err != nil {
 			if !errors.Is(err, ErrBusy) {
-				m.questions.ownerFailed(own.ID)
+				m.questions.passOwned(own.ID, tasks.OwnerFailed)
 			}
 			return fmt.Errorf("resume owner session: %w", err)
 		}

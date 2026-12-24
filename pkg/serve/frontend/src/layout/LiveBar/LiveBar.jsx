@@ -180,7 +180,7 @@ export function LiveBar({
 }) {
   const waits = pins?.waiting || NOTHING;
   // A session stopped for the user is listed by what it asks, not twice.
-  const list = (Array.isArray(agents) ? agents : []).filter((a) => a.state !== "permission" || !waits.some((it) => it.session_id === a.id));
+  const list = (Array.isArray(agents) ? agents : []).filter((a) => !waitsOnYou(a.state) || !waits.some((it) => it.session_id === a.id));
   const ask = pins?.ask || null;
   const listed = list.length + waits.length + (pins?.held ? 1 : 0) + (pins ? pins.requests.length + pins.late.length + pins.upcoming.length : 0);
   const panelRows = list.map((agent) => `${agent.kind}:${agent.id}`).join(",") + `|${listed}`;

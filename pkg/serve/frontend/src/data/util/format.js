@@ -625,22 +625,10 @@ export function asksUser(ask) {
   return !!ask && !ask.with_owner;
 }
 
-// waitingItems — how many things of this session wait for the user: the same
-// ones For you lists, counted from the roster.
-export function waitingItems(sess) {
-  if (!sess) return 0;
-  const secrets = Math.max(sess.secretIds?.length || 0, sess.pendingSecrets?.length || 0);
-  const questions = Math.max(sess.questionIds?.length || 0, sess.pendingAsk?.async && asksUser(sess.pendingAsk) ? 1 : 0);
-  // What blocks a session and is not a password is one permission or one
-  // blocking question.
-  const blocked = sess.pendingPerm || (sess.pendingAsk && !sess.pendingAsk.async) || (sess.state === 'permission' && !secrets);
-  return secrets + questions + (blocked ? 1 : 0);
-}
-
 export function sessionDisplayDotState(sess, unseen = sess?.unseen) {
   if (!sess) return 'idle';
-  if (sess.state === 'error') return 'error';
   if (waitsForYou(sess)) return 'permission';
+  if (sess.state === 'error') return 'error';
 
   const state = sessionDotState(sess);
   if (unseen && (state === 'idle' || state === 'running')) return 'unseen';

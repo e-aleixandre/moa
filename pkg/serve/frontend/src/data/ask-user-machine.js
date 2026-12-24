@@ -195,6 +195,8 @@ export function answererLabel(recorded) {
     case 'owner': return recorded.name ? `${recorded.name} (owner)` : 'the owner';
     case 'automation': return 'an automation';
     case 'voice': return 'a voice call';
+    // The user answered the project owner's wording of it, shown with the answer.
+    case 'relayed':
     case 'user': case undefined: case '': case null: return 'you';
     default: return 'an unidentified responder';
   }
