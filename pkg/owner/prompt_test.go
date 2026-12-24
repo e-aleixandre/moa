@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-func TestRolePromptForbidsReaskingSessionQuestions(t *testing.T) {
+func TestRolePromptSaysWhoHandlesSessionQuestions(t *testing.T) {
 	p := strings.Join(strings.Fields(RolePrompt("Winerim", "master", "")), " ")
 	for _, want := range []string{
-		"asking it again with ask_user would ask them twice",
+		"come to you, not to the user",
 		"when the book or your instructions let you decide it",
-		"leave it open for the user",
+		"ask_user and for_question, in your own words",
 		"citing the session id",
 	} {
 		if !strings.Contains(p, want) {

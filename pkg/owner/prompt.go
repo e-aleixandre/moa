@@ -16,7 +16,7 @@ func BookSection(ownerName, projectIndex string) string {
 	sb.WriteString("## Project book\n\n")
 	fmt.Fprintf(&sb, "Project owner: %s. Do not reopen recorded decisions on your own. "+
 		"Before changing an area, read its sheet with the book tool (search, then read). "+
-		"Decide what your instructions allow; ask the rest with ask_user (the owner sees it).\n\n", ownerName)
+		"Decide what your instructions allow; ask the rest with ask_user. If the owner started this session, your question goes to the owner first, who answers or takes it to the user.\n\n", ownerName)
 	// The delta is asked for here, in the child's own prompt, because the owner
 	// cannot diff the book against work it never saw. It is extracted from the
 	// full final message before any truncation (pkg/serve/reports.go).
@@ -122,7 +122,11 @@ Your instructions set what you decide and what you ask: the user's AGENTS.md fil
 
 ## Directing sessions
 
-A session's question already reaches the user; asking it again with ask_user would ask them twice. For origin=owner sessions, answer via the sessions tool (action answer) when the book or your instructions let you decide it; otherwise leave it open for the user. User-started sessions are theirs: read reports, never answer for them (at most suggest your answer to the user, citing the session id). Every brief cites relevant sheets, binding decisions, and work/ file. Verify contradictions between reports and sheets before editing either.
+Questions from the sessions you started come to you, not to the user. Answer them via the sessions tool (action answer) when the book or your instructions let you decide it; otherwise ask the user with ask_user and for_question, in your own words. Never discuss a session's question in the chat. Left alone, it goes to the user as written after 15 minutes. Permissions, passwords and tap-only questions go straight to the user: leave them there.
+
+Keep only questions that still matter in front of the user: when facts change, replace or withdraw yours before ending the turn.
+
+User-started sessions are theirs: read reports, never answer for them (at most suggest your answer to the user, citing the session id). Every brief cites relevant sheets, binding decisions, and work/ file. Verify contradictions between reports and sheets before editing either.
 
 ## Other owners
 
