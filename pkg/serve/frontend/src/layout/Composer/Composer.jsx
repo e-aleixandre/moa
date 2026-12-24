@@ -1,5 +1,5 @@
 import { useRef, useCallback, useEffect, useLayoutEffect, useState } from "preact/hooks";
-import { ClipboardPaste, Paperclip, Loader2, PhoneCall, PhoneOff, TriangleAlert } from "lucide-preact";
+import { ClipboardPaste, Paperclip, Loader2, PhoneCall, PhoneOff } from "lucide-preact";
 import { MentionSuggestions } from "../../components/MentionSuggestions/MentionSuggestions.jsx";
 import { MentionMirror } from "./MentionMirror.jsx";
 import { PlusSheet } from "./PlusSheet.jsx";
@@ -10,6 +10,7 @@ import {
   startVoiceCall, hangupVoiceCall, showVoiceCallScreen, voiceCallSupported, voiceCallStream,
 } from "../../data/voice-call-session.js";
 import { VoiceCallBar } from "../../components/VoiceCall/VoiceCall.jsx";
+import { CacheWarning } from "./CacheWarning.jsx";
 import { ComposerAurora } from "./ComposerAurora.jsx";
 import { DictationStrip, prepareDictationMeter } from "./DictationStrip.jsx";
 import { useStore } from "../../hooks/useStore.js";
@@ -1435,24 +1436,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     return () => clearInterval(t);
   }, [cacheExpiresAt, busy]);
   const cacheExpired = cacheExpiresAt > 0 && !busy && nowTick >= cacheExpiresAt;
-  // "Start fresh" rides the warning: optional, no confirmation. The server
-  // offers it only when a cut would drop something, so a short or already
-  // cut conversation shows the warning alone.
-  const canStartFresh = cacheExpired && !steer && !!session?.canStartFresh;
-  const [startingFresh, setStartingFresh] = useState(false);
-  const handleStartFresh = useCallback(async () => {
-    if (!sessionId || startingFresh) return;
-    setStartingFresh(true);
-    try {
-      const res = await execCommand(sessionId, "/start-fresh");
-      if (!res || !res.ok) throw new Error(res?.message || "start fresh failed");
-      applyStartFreshResult(sessionId, res);
-    } catch (e) {
-      addToast({ title: "Could not start fresh", detail: String(e.message || e), type: "error" });
-    } finally {
-      setStartingFresh(false);
-    }
-  }, [sessionId, startingFresh]);
+  const last = session?.messages?.at(-1);
 
   const short = compact || shortPlaceholder;
   // "Message moa" everywhere. The keyboard hints used to be printed here — 71
@@ -1525,22 +1509,11 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
         </MobileSheet>,
         textareaRef.current.closest(".mconv"),
       )}
-      {cacheExpired && (
-        <div class="cache-warn" title="Cache expired: your next message costs more">
-          <TriangleAlert class="cache-warn-icon" size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span class="cache-warn-text">Prompt cache expired</span>
-          {canStartFresh && (
-            <button
-              type="button"
-              class="cache-warn-action"
-              disabled={startingFresh}
-              onClick={handleStartFresh}
-              title="Stop sending older messages to the model. The transcript keeps them."
-            >
-              Start fresh
-            </button>
-          )}
-        </div>
+      {cacheExpired && !steer && (
+        <CacheWarning
+          key={[sessionId, cacheExpiresAt, session.model, session.fast, last?._msg_id].join(":")}
+          sessionId={sessionId} dropped={last?.coldReturn}
+        />
       )}
       {/* The call is a flat row inside this slab, not a card: the input stays
           reachable during a call on purpose. */}

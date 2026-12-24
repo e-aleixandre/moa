@@ -507,7 +507,7 @@ The REST form is `POST /api/sessions/{id}/branch` with `{"entry_id", "before"}`;
 ## Prompt cache expiry and Start fresh
 
 When the prompt cache of a conversation has expired, the composer shows
-**Prompt cache expired**: your next message re-sends the whole context at the
+**Cache expired**: your next message re-sends the current context at the
 uncached price. Moa warns only where the provider documents a cache lifetime:
 on Anthropic after the configured [`cache_ttl`](./configuration.md#features) (1 hour by
 default, or 5 minutes), on OpenAI 30 minutes after the last request, and never
@@ -544,13 +544,27 @@ If any remaining image exceeds 2,000 pixels per side or has unknown dimensions
 are sent. Older conversations with more than 20 images can incur a one-time
 cache rewrite when the batch policy changes.
 
-Next to it, **Start fresh** stops sending the older part of the conversation
-to the model without summarizing it: the model keeps exactly the recent
-messages a compaction would keep verbatim, no model is called, and the
-transcript keeps everything. It appears only when the agent is idle and a cut
-would actually drop something, and at most once per expiry. You can also type
-`/start-fresh` without waiting for expiry. If the conversation is already
-short, the command tells you so and leaves it unchanged.
+Send as usual to keep the full context. Or tap **Drop old tool work** to stop
+sending older tool calls and results. Your messages, replies, reports, events
+and the recent part a compaction would keep all stay in context. This is not a
+summary: no model runs. Where the tools ran, the model gets short pointers to
+both sides of each exchange in `history`. Questions and answers, assignments
+and task receipts that might otherwise be lost are preserved. The transcript
+still shows the original work, plus a line marking the change. Rewind to before
+the line to restore the earlier context.
+
+The button appears only while idle and only for an estimated saving of at
+least half. Prices estimate **input** at the model's catalog rate, including
+cache writes where applicable, not the reply or any follow-up calls. Without a
+known rate the prices are omitted and the threshold uses tokens. The action is
+manual, works in either context mode, and does not apply to agents that manage
+their own context. Expiry alone never changes what a message or event sends.
+
+For a larger cut, type `/start-fresh` even before expiry. The model keeps
+only the recent messages a compaction would keep verbatim, without a summary.
+No model is called and the transcript keeps everything. If the conversation
+is already short, the command tells you so and leaves it unchanged.
+
 - A session ID written by the agent becomes a chip showing that session's name
   and state; tap it to open the session.
 

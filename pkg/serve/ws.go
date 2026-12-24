@@ -587,6 +587,9 @@ func projectWSMessageCustom(custom map[string]any) map[string]any {
 	// only counters: the elided content itself never crosses.
 	if marker, _ := custom["type"].(string); marker == "trim_marker" {
 		projected := map[string]any{"type": marker}
+		if custom["kind"] == "cold_return" {
+			projected["kind"] = "cold_return"
+		}
 		for _, key := range []string{"results", "tokens_removed"} {
 			if n, ok := custom[key].(int); ok {
 				projected[key] = n

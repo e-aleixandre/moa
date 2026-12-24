@@ -1327,13 +1327,17 @@ func pruneMarker(e Entry) core.AgentMessage {
 // PruneMarker builds the prune row under id. Shared by the live event and the
 // durable entry.
 func PruneMarker(id string, spec core.PruneSpec, tel core.PruneTelemetry) core.AgentMessage {
+	kind := "prune"
+	if tel.Manual {
+		kind = "cold_return"
+	}
 	return core.AgentMessage{
 		Message: core.Message{
 			Role:    "session_event",
 			MsgID:   id,
 			Content: []core.Content{core.TextContent(PruneMarkerText(tel))},
 		},
-		Custom: map[string]any{"type": "trim_marker", "kind": "prune", "folds": len(spec.Folds), "elides": len(spec.Elides), "tokens_removed": PruneTokensRemoved(tel)},
+		Custom: map[string]any{"type": "trim_marker", "kind": kind, "folds": len(spec.Folds), "elides": len(spec.Elides), "tokens_removed": PruneTokensRemoved(tel)},
 	}
 }
 
@@ -1349,6 +1353,9 @@ func PruneTokensRemoved(t core.PruneTelemetry) int {
 // its context. Shared by the live event and the durable entry, like
 // TrimMarkerText.
 func PruneMarkerText(t core.PruneTelemetry) string {
+	if t.Manual {
+		return fmt.Sprintf("✂ Old tool work dropped · ~%dK tokens freed", PruneTokensRemoved(t)/1000)
+	}
 	return fmt.Sprintf("✂ ~%dK tokens freed from model context — pruned by the model", PruneTokensRemoved(t)/1000)
 }
 

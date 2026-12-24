@@ -140,6 +140,8 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("PATCH /api/cache-keepalive", handleCacheKeepAlive(manager))
 	mux.HandleFunc("GET /api/compact-strategy", handleCompactStrategy(manager))
 	mux.HandleFunc("PATCH /api/compact-strategy", handleCompactStrategy(manager))
+	mux.HandleFunc("GET /api/sessions/{id}/cold-return", handleColdReturn(manager))
+	mux.HandleFunc("POST /api/sessions/{id}/cold-return", handleColdReturn(manager))
 	mux.HandleFunc("GET /api/sessions/{id}/fast", handleSessionFast(manager))
 	mux.HandleFunc("PATCH /api/sessions/{id}/fast", handleSessionFast(manager))
 	mux.HandleFunc("GET /api/sessions/{id}/daybreak", handleSessionDaybreak(manager))

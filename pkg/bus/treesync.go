@@ -613,6 +613,10 @@ func (ts *TreeSyncer) handlePrune(e ContextTrimmed) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 
+	ts.recordPruneLocked(e)
+}
+
+func (ts *TreeSyncer) recordPruneLocked(e ContextTrimmed) {
 	ts.appendOriginalsLocked(e.Originals)
 
 	marker := core.AgentMessage{}

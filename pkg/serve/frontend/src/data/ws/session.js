@@ -319,6 +319,8 @@ export function handleWsCommand(id, data) {
       const fresh = markers.filter(marker => marker._msg_id && !known.has(marker._msg_id));
       if (fresh.length > 0) updateSession(id, { messages: [...sess.messages, ...fresh] });
     }
+  } else if (data.command === 'cold-return') {
+    appendCompactionMarker(id, data.messages?.[0]);
   } else if (data.command === 'start-fresh') {
     // The transcript is untouched; only the marker is new, and it belongs at
     // the cut rather than at the end.

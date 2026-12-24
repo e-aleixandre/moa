@@ -1,5 +1,7 @@
 package core
 
+import "maps"
+
 // Context pruning (context_mode = "prune") lets the session's own model fold
 // closed spans of its context into notes and elide heavy tool outputs, instead
 // of handing the whole conversation to a summarizer. Like a trim, a prune is a
@@ -42,20 +44,27 @@ type PruneElide struct {
 
 // PruneSpec is everything a prune substitutes, in the order it was applied.
 type PruneSpec struct {
-	Folds  []PruneFold  `json:"folds,omitempty"`
-	Elides []PruneElide `json:"elides,omitempty"`
+	// ToolWork maps message IDs to frozen history pointers. An empty
+	// value drops an obsolete internal prompt or strips assistant thinking.
+	// No edit replaces dialogue or changes its role or ID.
+	ToolWork map[string]string `json:"tool_work,omitempty"`
+	Folds    []PruneFold       `json:"folds,omitempty"`
+	Elides   []PruneElide      `json:"elides,omitempty"`
 }
 
 // IsEmpty reports a spec that changes nothing. An empty prune entry is what an
 // older build leaves behind when it rewrites a session it does not understand;
 // it is ignored.
-func (s PruneSpec) IsEmpty() bool { return len(s.Folds) == 0 && len(s.Elides) == 0 }
+func (s PruneSpec) IsEmpty() bool {
+	return len(s.Folds) == 0 && len(s.Elides) == 0 && len(s.ToolWork) == 0
+}
 
 // Clone returns a deep copy.
 func (s PruneSpec) Clone() PruneSpec {
 	return PruneSpec{
-		Folds:  append([]PruneFold(nil), s.Folds...),
-		Elides: append([]PruneElide(nil), s.Elides...),
+		ToolWork: maps.Clone(s.ToolWork),
+		Folds:    append([]PruneFold(nil), s.Folds...),
+		Elides:   append([]PruneElide(nil), s.Elides...),
 	}
 }
 
@@ -117,6 +126,9 @@ func RebuiltOnReload(m AgentMessage) bool {
 func ApplyPrune(msgs []AgentMessage, spec PruneSpec) []AgentMessage {
 	if len(msgs) == 0 || spec.IsEmpty() {
 		return msgs
+	}
+	if len(spec.ToolWork) > 0 {
+		return applyToolWork(msgs, spec.ToolWork)
 	}
 	out := make([]AgentMessage, len(msgs))
 	copy(out, msgs)
@@ -248,6 +260,9 @@ type PruneTelemetry struct {
 	DurationMS     int64          `json:"duration_ms,omitempty"`
 	// Reason is set when the prune was not applied (PruneFallback*).
 	Reason string `json:"reason,omitempty"`
+
+	// Manual distinguishes a cold return from an automatic model prune.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // Clone returns a deep copy.
