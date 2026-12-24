@@ -1210,6 +1210,10 @@ func TestProjectLiveCustomExposesOnlyFrontendFields(t *testing.T) {
 	if _, ok := got["internal_only"]; ok {
 		t.Fatalf("internal Custom field was exposed: %#v", got)
 	}
+	relayed := projectLiveCustom(map[string]any{"source": "question_answer", "questions": []string{"Publish?"}, "asked_as": []string{"Deploy?"}})
+	if asked, _ := relayed["asked_as"].([]string); len(asked) != 1 || asked[0] != "Deploy?" {
+		t.Fatalf("asked_as = %#v", relayed)
+	}
 	ordinary := projectLiveCustom(map[string]any{"source": "auto_verify", "private_id": "private"})
 	if len(ordinary) != 1 || ordinary["source"] != "auto_verify" {
 		t.Fatalf("ordinary source projection = %#v", ordinary)

@@ -962,6 +962,7 @@ type Manager struct {
 	pushStore                   *push.Store              // nil when Web Push is unavailable
 	pushDispatcher              *push.Dispatcher         // nil when Web Push is unavailable
 	pushPolicy                  *push.Policy             // decides what reaches the transports; nil without any
+	pushReady                   atomic.Bool              // NewServer connected the transports; before it a send reaches nobody
 	pushNative                  *push.NativeSender       // nil when native push is unavailable
 	pushVoIP                    *push.NativeSender       // incoming-call destinations; never in the notification policy
 	// wake-on-event: the external event inbox and the file backing it. events is
@@ -1423,6 +1424,7 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 		// Before anything can admit or continue an answer: a Stop the last
 		// process could not fence is applied first.
 		m.questions.replayJournal()
+		m.questions.settleHalfPairs()
 		m.notices = newNoticeDispatcher(m)
 		m.planner = newTaskScheduler(m, m.clock, cfg.schedulerHooks)
 		m.recoverScheduledTasks(tasksCtx)

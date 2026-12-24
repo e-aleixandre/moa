@@ -94,8 +94,10 @@ const CustomKey = "ask_responder"
 // that resolved the prompt, never parsed from the answer text.
 type Responder struct {
 	Kind string `json:"kind"`
-	// ID and Name identify an owner.
+	// ID and Name identify an owner. For a relayed answer, ID is the question
+	// that was really answered and By the kind of who answered it.
 	ID   string `json:"id,omitempty"`
+	By   string `json:"by,omitempty"`
 	Name string `json:"name,omitempty"`
 	// Via is the authenticated channel of a user answer (device:<id>,
 	// network, token or mcp:<remote client name>), as the server audits it.
@@ -114,10 +116,25 @@ func ResponderFromCustom(v any) (Responder, bool) {
 		return r, r.Kind != ""
 	case map[string]any:
 		get := func(k string) string { s, _ := r[k].(string); return s }
-		out := Responder{Kind: get("kind"), ID: get("id"), Name: get("name"), Via: get("via"), CallID: get("call_id"), Quote: get("quote")}
+		out := Responder{Kind: get("kind"), ID: get("id"), By: get("by"), Name: get("name"), Via: get("via"), CallID: get("call_id"), Quote: get("quote")}
 		return out, out.Kind != ""
 	}
 	return Responder{}, false
+}
+
+// RelayedLabel says whose words a relayed answer is and which question they
+// answer, for whoever reads the conversation later.
+func (r Responder) RelayedLabel() string {
+	who := "an unidentified responder"
+	switch r.By {
+	case ResponderUser:
+		who = "the user"
+	case ResponderVoice:
+		who = "a voice relay (not a tap or typed confirmation)"
+	case ResponderAutomation:
+		who = "an automation"
+	}
+	return "nobody answered this question itself: " + who + " answered another one, " + r.ID + ", that the project owner asked for it"
 }
 
 // Attribution is the line prepended to an answer the user did not give, so

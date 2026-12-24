@@ -298,4 +298,9 @@ func TestSearchTreatsAsyncQuestionAnswersAsAskUser(t *testing.T) {
 	if !strings.Contains(out, "id=qa1") || !strings.Contains(out, `answered by the owner agent "Serena"`) || strings.Contains(out, "id=u1") {
 		t.Fatalf("async answer not found as ask_user:\n%s", out)
 	}
+	answer.Custom[askuser.CustomKey] = askuser.Responder{Kind: askuser.ResponderRelayed, ID: "q_raised", By: askuser.ResponderVoice}
+	out, _ = run(t, msgs, map[string]any{"action": "search", "role": "ask_user"})
+	if strings.Contains(out, "answered by the user") || !strings.Contains(out, "nobody answered this question itself: a voice relay") || !strings.Contains(out, "q_raised") {
+		t.Fatalf("relayed answer:\n%s", out)
+	}
 }

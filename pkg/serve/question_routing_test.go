@@ -2,11 +2,17 @@ package serve
 
 import (
 	"context"
+	"database/sql"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/e-aleixandre/moa/pkg/askuser"
 	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/push"
@@ -497,5 +503,102 @@ func TestOnlyTheUsersQuestionsOfAChildPush(t *testing.T) {
 				t.Fatalf("requires_tap=%v pushed %d", tap, got)
 			}
 		})
+	}
+}
+
+// The scheduler runs from NewManager; the devices are connected by NewServer.
+// A question that became the user's before the restart waits for them.
+func TestAnnouncementWaitsForTheDevices(t *testing.T) {
+	f1Isolate(t)
+	f := newNativeFixture(t, newMockProvider(simpleResponseHandler("ok")))
+	phone := pairedDevice(t, f.handler, f.owner, "phone")
+	if rec := pairingRequest(f.handler, http.MethodPost, "/api/push/native", f.registration(f.relayURL), nil, phone.Credential); rec.Code/100 != 2 {
+		t.Fatalf("register = %d %s", rec.Code, rec.Body)
+	}
+	f.mgr.Shutdown()
+
+	e, _, _, child, qid := ownerChildWithQuestion(t, false, "owner") // no transport: it stays due
+	expire(t, e)
+	base := e.mgr.sessionBaseDir
+	e.halt()
+
+	// The first server's process would have released its lock on the devices.
+	devices := filepath.Join(t.TempDir(), "devices.json")
+	if saved, err := os.ReadFile(f.devices); err != nil || os.WriteFile(devices, saved, 0o600) != nil {
+		t.Fatal("copying the devices", err)
+	}
+	store, err := push.NewNativeStore(f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := core.MoaConfig{DisableSandbox: true, AutoTitleModel: "off", SessionBriefModel: "off"}
+	mgr := NewManager(ctx, ManagerConfig{
+		ProviderFactory: func(core.Model) (core.Provider, error) { return &f1Provider{script: f1Script(false)}, nil },
+		DefaultModel:    core.Model{ID: "claude-haiku-4-5-20251001", Provider: "anthropic", MaxInput: 200_000},
+		WorkspaceRoot:   e.root, MoaCfg: cfg, ConfigLoader: isolatedTestConfigLoader(t, cfg),
+		SessionBaseDir: base, SchedulePath: filepath.Join(t.TempDir(), "schedules.json"),
+		PushNative: push.NewNativeSender(store, f.relayURL),
+	})
+	defer mgr.Shutdown()
+	mgr.planner.syncPass()
+	time.Sleep(200 * time.Millisecond) // a send would be on its way
+	if q, err := mgr.tasks.GetQuestion(ctx, qid); err != nil || !q.AlertDue {
+		t.Fatalf("taken as sent with no device connected: %+v, %v", q, err)
+	}
+	NewServer(mgr, WithAuthToken("owner", false), WithDeviceStorePath(devices))
+	reached := func() (n int) {
+		got, _ := f.relay.delivered()
+		for _, c := range got {
+			if c.Sess == child.ID {
+				n++
+			}
+		}
+		return n
+	}
+	if !f1Eventually(f1Guard, func() bool { return reached() == 1 }) {
+		t.Fatalf("the phone got %d notifications", reached())
+	}
+	mgr.planner.syncPass()
+	if n := reached(); n != 1 {
+		t.Fatalf("the phone got %d notifications", n)
+	}
+}
+
+// What an older version left half closed is settled by starting.
+func TestStartingSettlesHalfPairs(t *testing.T) {
+	a := newAlertEnv(t)
+	raised := a.raise(t)
+	root := a.root
+	a.halt()
+	db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(a.base), tasks.DatabaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE questions SET state='answered', answers_json='["Tomorrow"]', responder_json='{"kind":"user"}', closed_at=2, updated_at=2 WHERE id=?`, raised); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	after := f1NewEnv(t, a.base, root, &f1Provider{script: f1Script(false)})
+	q, err := after.mgr.tasks.GetQuestion(context.Background(), a.qid)
+	if err != nil || q.State != tasks.QuestionAnswered || q.AnsweredThrough() != raised {
+		t.Fatalf("original = %+v, %v", q, err)
+	}
+}
+
+// What a client reads of a relayed answer, live or reloaded, keeps both
+// questions apart and who answered.
+func TestRelayedAnswerKeepsWhatWasAsked(t *testing.T) {
+	r := askuser.Responder{Kind: askuser.ResponderRelayed, ID: "q_raised", By: askuser.ResponderVoice}
+	for name, custom := range map[string]map[string]any{
+		"live": {"source": "question_answer", "questions": []string{"Publish?"}, "asked_as": []string{"Deploy?"}, askuser.CustomKey: r},
+		"reloaded": {"source": "question_answer", "questions": []any{"Publish?"}, "asked_as": []any{"Deploy?"},
+			askuser.CustomKey: map[string]any{"kind": "relayed", "id": "q_raised", "by": "voice"}},
+	} {
+		got := projectWSMessageCustom(custom)
+		if !reflect.DeepEqual(got["asked_as"], []string{"Deploy?"}) || !reflect.DeepEqual(got["questions"], []string{"Publish?"}) || got[askuser.CustomKey] != r {
+			t.Errorf("%s = %+v", name, got)
+		}
 	}
 }

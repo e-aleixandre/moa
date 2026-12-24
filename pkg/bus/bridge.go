@@ -1896,7 +1896,7 @@ func projectLiveCustom(custom map[string]any) map[string]any {
 				projected[key] = value
 			}
 		}
-		for _, key := range []string{"answers", "questions"} {
+		for _, key := range []string{"answers", "questions", "asked_as"} {
 			if list, ok := custom[key].([]string); ok {
 				projected[key] = append([]string(nil), list...)
 			}

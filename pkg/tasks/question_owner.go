@@ -151,7 +151,8 @@ func (r *Repo) settlePair(ctx context.Context, tx *sql.Tx, closed Question, rend
 	original := found[0]
 	switch {
 	case closed.State == QuestionAnswered:
-		_, err = r.acceptAnswer(ctx, tx, original, closed.Answers, askuser.Responder{Kind: askuser.ResponderRelayed, ID: closed.ID}, &closed, render, now)
+		_, err = r.acceptAnswer(ctx, tx, original, closed.Answers,
+			askuser.Responder{Kind: askuser.ResponderRelayed, ID: closed.ID, By: closed.Responder.Kind}, &closed, render, now)
 	case closed.State == QuestionDismissed:
 		_, err = tx.ExecContext(ctx, `UPDATE questions SET state = 'dismissed', closed_at = ?, updated_at = ? WHERE id = ?`, now, now, original.ID)
 	case original.OwnerReason == OwnerDetached:
@@ -164,7 +165,8 @@ func (r *Repo) settlePair(ctx context.Context, tx *sql.Tx, closed Question, rend
 
 // SettleHalfPairs settles the pairs an older binary left with one half closed:
 // it knows nothing of Raises. The other half ends as it would have here, its
-// answer delivered included. It reports how many it settled.
+// answer delivered included. It reports how many it settled. Known limit: a
+// raise that binary replaced twice before answering the original stays open.
 func (r *Repo) SettleHalfPairs(ctx context.Context, render RenderAnswer) (int, error) {
 	// The half that closed: an original whose raising question is still open,
 	// or the last question that raised an original still marked as raised.

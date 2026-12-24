@@ -35,6 +35,8 @@ func (m *Manager) attachNativePush(devices *deviceStore) {
 	if m.pushVoIP != nil && devices != nil {
 		devices.setVoiceKey(voiceKeyChecker(m.pushVoIP))
 	}
+	m.pushReady.Store(true)
+	m.planner.nudge() // what became the user's before now is still to announce
 }
 
 // voiceKeyChecker accepts a Moa-Voice key derived from the device's current

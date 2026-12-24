@@ -74,6 +74,7 @@ type nativeFixture struct {
 	relayURL string
 	secret   []byte
 	store    string
+	devices  string
 }
 
 // newNativeFixture wires native push the way serve does: a sender to the
@@ -110,8 +111,9 @@ func newNativeFixture(t *testing.T, provider core.Provider) *nativeFixture {
 	// Decided at construction: the voip routes need it before NewServer.
 	mgr.pushVoIP = push.NewNativeSender(voipStore, relayURL)
 	mgr.pushPolicy = push.NewPolicy(mgr.pushNative, push.PolicyConfig{Inline: true})
-	handler := NewServer(mgr, WithAuthToken("owner", false), WithDeviceStorePath(filepath.Join(t.TempDir(), "devices.json")))
-	return &nativeFixture{mgr: mgr, handler: handler, owner: &http.Cookie{Name: authCookieName, Value: "owner"}, relay: relay, relayURL: relayURL, secret: secret, store: storePath}
+	devices := filepath.Join(t.TempDir(), "devices.json")
+	handler := NewServer(mgr, WithAuthToken("owner", false), WithDeviceStorePath(devices))
+	return &nativeFixture{devices: devices, mgr: mgr, handler: handler, owner: &http.Cookie{Name: authCookieName, Value: "owner"}, relay: relay, relayURL: relayURL, secret: secret, store: storePath}
 }
 
 func (f *nativeFixture) registration(relayURL string) string {

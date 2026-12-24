@@ -814,7 +814,7 @@ func projectWSMessageCustom(custom map[string]any) map[string]any {
 // projectQuestionAnswer copies the recorded answers and responder of a
 // question_answer message; they are []string live and []any after a reload.
 func projectQuestionAnswer(custom, projected map[string]any) {
-	for _, key := range []string{"answers", "questions"} {
+	for _, key := range []string{"answers", "questions", "asked_as"} {
 		switch list := custom[key].(type) {
 		case []string:
 			projected[key] = append([]string(nil), list...)

@@ -131,6 +131,17 @@ func (q *questionService) detached(sessionID string) {
 	q.m.planner.nudge()
 }
 
+// settleHalfPairs runs once, at startup: only an older version that ran since
+// leaves a pair half closed.
+func (q *questionService) settleHalfPairs() {
+	if !q.engaged() {
+		return
+	}
+	if _, err := q.repo.SettleHalfPairs(q.m.baseCtx, renderQuestionAnswer); err != nil {
+		slog.Warn("questions: settling the pairs an older version left failed", "error", err)
+	}
+}
+
 // route is the scheduler's part.
 func (q *questionService) route(ctx context.Context) {
 	if !q.engaged() {
@@ -140,11 +151,6 @@ func (q *questionService) route(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("questions: "+what+" failed", "error", err)
 		}
-	}
-	settled, err := q.repo.SettleHalfPairs(ctx, renderQuestionAnswer)
-	failed("settling the pairs an older version left", err)
-	if settled > 0 {
-		q.m.notices.nudge()
 	}
 	held, err := q.repo.HeldQuestions(ctx, "")
 	failed("reading what the owners hold", err)
@@ -168,6 +174,9 @@ func (q *questionService) route(ctx context.Context) {
 		return
 	}
 	q.show(ctx, open)
+	if !q.m.pushReady.Load() {
+		return
+	}
 	due, err := q.repo.DueAlerts(ctx)
 	failed("reading what is not announced", err)
 	for _, question := range due {

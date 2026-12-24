@@ -418,3 +418,14 @@ func TestAskUser_UnknownResponderLeavesNoRecord(t *testing.T) {
 		t.Fatalf("text=%q custom=%#v", text, custom)
 	}
 }
+
+// A relayed answer names the question that was answered and who did, and never
+// reads as the user answering this one.
+func TestRelayedLabel(t *testing.T) {
+	for by, who := range map[string]string{ResponderUser: "the user answered another one", ResponderVoice: "a voice relay (not a tap", "": "an unidentified responder"} {
+		got := Responder{Kind: ResponderRelayed, ID: "q_raised", By: by}.RelayedLabel()
+		if !strings.HasPrefix(got, "nobody answered this question itself") || !strings.Contains(got, who) || !strings.Contains(got, "q_raised") {
+			t.Errorf("by %q = %q", by, got)
+		}
+	}
+}

@@ -266,7 +266,7 @@ func responderLabel(custom map[string]any) string {
 	case askuser.ResponderAutomation:
 		return "ask_user answer, answered by an automation"
 	case askuser.ResponderRelayed:
-		return "ask_user answer, answered by the user to the project owner's wording of it"
+		return "ask_user answer; " + r.RelayedLabel()
 	case askuser.ResponderVoice:
 		return "ask_user answer, answered by voice relay"
 	}

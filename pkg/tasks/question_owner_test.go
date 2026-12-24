@@ -175,7 +175,7 @@ func TestAnsweringTheRaisedQuestionRelaysItOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := reread(t, r, original.ID)
-		if got.State != QuestionAnswered || got.AnsweredThrough() != raised.ID || got.RequiresTap || got.Work != WorkDue {
+		if got.State != QuestionAnswered || got.AnsweredThrough() != raised.ID || got.Responder.By != askuser.ResponderUser || got.RequiresTap || got.Work != WorkDue {
 			t.Fatalf("original = %+v", got)
 		}
 		consent := deployConsent(t, r)

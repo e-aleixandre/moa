@@ -85,6 +85,17 @@ test('who answered comes from the record; none recorded means the user', () => {
   expect(answererLabel({ kind: 'weird' })).toBe('an unidentified responder');
 });
 
+test('an answer to another question never reads as a direct one', () => {
+  expect(answererLabel({ kind: 'relayed', by: 'user' })).toBe('you, to another question');
+  expect(answererLabel({ kind: 'relayed', by: 'voice' })).toBe('a voice call, to another question');
+  expect(answererLabel({ kind: 'relayed' })).toBe('an unidentified responder, to another question');
+  const relayed = answer({ kind: 'relayed', by: 'user' });
+  Object.assign(relayed.custom, { questions: ['Publish today?'], asked_as: ['Deploy now?'] });
+  const ev = projectStream({ messages: normalizeHistory([relayed]) }).flatMap((b) => (b.kind ? [b] : b.blocks || [])).find((b) => b.kind === 'event');
+  expect(ev.title).toBe('Answered by you, to another question: Yes');
+  expect(ev.body).toBe('Publish today?\n→ Yes\n\nThis session had asked: Deploy now?');
+});
+
 test('an answer through a remote MCP client is the user\'s, named with the client', () => {
   const via = { kind: 'user', via: 'mcp:Grok Bot' };
   expect(answererLabel(via)).toBe('you via Grok Bot');

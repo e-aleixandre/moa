@@ -74,6 +74,7 @@ func (p *pushProbe) armed() int {
 func probePush(mgr *Manager, summaries push.Summaries) *pushProbe {
 	probe := &pushProbe{}
 	mgr.pushPolicy = push.NewPolicy(probe, push.PolicyConfig{Summaries: summaries, After: probe.after, Inline: true})
+	mgr.pushReady.Store(true)
 	return probe
 }
 
