@@ -174,11 +174,17 @@ func outlineUnits(us []Unit) string {
 	return sb.String()
 }
 
-func aimPct(v Variant) int {
-	if v.TargetAimPct > 0 {
-		return v.TargetAimPct
+// Target is the soft conversation budget, never higher than the hard ratio.
+func Target(us []Unit, v Variant) int {
+	var total int
+	for _, u := range us {
+		total += u.Tok
 	}
-	return 85
+	limit := int(float64(total) * v.MaxKeepRatio)
+	if c := Ceiling(us, v); c > 0 {
+		return min(c, limit)
+	}
+	return limit
 }
 
 // Trigger is the final user message of the prune turn. tokensBefore is the
@@ -186,17 +192,11 @@ func aimPct(v Variant) int {
 func Trigger(us []Unit, tokensBefore int, v Variant) string {
 	var sb strings.Builder
 	sb.WriteString("<system-reminder>\n")
-	// The prompt target must be the binding one: the ceiling, when lower than
-	// the ratio, is what validation enforces.
-	target := int(float64(tokensBefore) * v.MaxKeepRatio)
-	if c := Ceiling(us, v); c > 0 && c < target {
-		target = c
-	}
 	floor := Floor(us, v)
 	kv := map[string]string{
 		"TOKENS":         fmtK(tokensBefore),
-		"TARGET_MAX":     fmtK(target),
-		"TARGET_AIM":     fmtK(target * aimPct(v) / 100),
+		"TARGET":         fmtK(Target(us, v)),
+		"RATIO":          fmt.Sprintf("%.0f", 100*v.MaxKeepRatio),
 		"FLOOR":          fmtK(floor),
 		"TARGET_MIN":     fmtK(int(float64(tokensBefore) * v.MinKeepRatio)),
 		"KEEP_RECENT":    fmt.Sprint(v.KeepRecentUser),
@@ -230,9 +230,8 @@ func Floor(us []Unit, v Variant) int {
 	return f
 }
 
-// Ceiling is the largest remaining conversation validation accepts (0 = no
-// ceiling). The caller can compare it with the context size to see whether a
-// prune is feasible at all.
+// Ceiling computes the original v15 size goal before clipping to the ratio.
+// This is a prompt budget, not a validation rule.
 func Ceiling(us []Unit, v Variant) int {
 	if v.MaxKeepAdditiveFloor > 0 {
 		floor := Floor(us, v)

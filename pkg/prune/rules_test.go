@@ -175,7 +175,7 @@ func TestQuotes(t *testing.T) {
 func TestEveryRejectionHasACode(t *testing.T) {
 	g := loadGolden(t)
 	known := map[string]bool{}
-	for _, c := range []string{"cross_user", "user_ref", "q_id", "choice", "passive", "attrib", "quote", "state_echo", "decision_label", "ceiling", "ratio", "min_chars", "max_fold", "min_folds", "drop_user", "elide", "overlap", "protected", "bad_range", "empty_note", "unbalanced"} {
+	for _, c := range []string{"cross_user", "user_ref", "q_id", "choice", "passive", "attrib", "quote", "state_echo", "decision_label", "ratio", "min_chars", "max_fold", "min_folds", "drop_user", "elide", "overlap", "protected", "bad_range", "empty_note", "unbalanced"} {
 		known[c] = true
 	}
 	v := V15()
@@ -233,4 +233,27 @@ func countStr(ss []string, s string) int {
 		}
 	}
 	return n
+}
+
+func TestNoteFeedbackAndUserBoundary(t *testing.T) {
+	v := V15()
+	c := loadGolden(t).Cases[0]
+	us := BuildUnits(c.Msgs, c.ConvTokens, c.Keep)
+	a := ApplyArgs{Folds: []Fold{{Range: "R2", Note: "  "}, {Range: "R1", Note: "éé"}}}
+	if errs := ResolveRanges(us, &a, v); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	texts := Texts(c.Msgs, us)
+	_, err := Validate(c.Msgs, us, a, v, texts)
+	if err == nil || !strings.Contains(err.Error(), "R2: add a nonblank note") || !strings.Contains(err.Error(), "R1: 2/386 characters; add 384") {
+		t.Fatalf("feedback: %v", err)
+	}
+	// Even a forged resolved span cannot swallow a user message.
+	a.Folds[0].From = us[0].ID
+	a.Folds[0].Note = strings.Repeat("x", 1000)
+	a.Folds[1].Note = strings.Repeat("y", 1000)
+	res, err := Validate(c.Msgs, us, a, v, texts)
+	if err == nil || !hasStr(res.Codes, "cross_user") {
+		t.Fatalf("expected cross_user: %v", err)
+	}
 }

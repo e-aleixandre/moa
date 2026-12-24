@@ -41,7 +41,15 @@ var moaRestartPatterns = []*regexp.Regexp{
 
 // moaUpdateWord is moa-update as a word of its own (also by path or quoted),
 // not part of another name such as .moa-update.lock or moa-update-notes.
-var moaUpdateWord = regexp.MustCompile(`(?:^|[\s/'"=])moa-update(?:$|[\s'"<>])`)
+// Include punctuation in aliases and sed programs, and attached Git options
+// such as -O<command> and -S<string>, even in short-option clusters.
+// A trailing colon or slash usually marks a title prefix or a directory.
+var moaUpdateWord = regexp.MustCompile(`(?:^|[^\w.-]|-[a-zA-Z]*[OS])moa-update(?:$|[^\w.:/-])`)
+
+// In sed or Perl substitutions either character can delimit executable text.
+// Check the whole input: the program can arrive via stdin or span segments.
+var substitutionTool = regexp.MustCompile(`\b(?:g?sed|perl)\b`)
+var moaUpdateDelimited = regexp.MustCompile(`moa-update[:/]`)
 
 // moaUpdateSubstitution matches a command substitution naming moa-update. Its
 // output may become a command ("$(which moa-update)"), so even a reader inside
@@ -68,6 +76,9 @@ var readOnlyCommands = map[string]bool{
 // (grep, cat, which, command -v, bash -n …). A false positive costs a prompt.
 func runsMoaUpdate(cmd string) bool {
 	if moaUpdateSubstitution.MatchString(cmd) {
+		return true
+	}
+	if moaUpdateDelimited.MatchString(cmd) && substitutionTool.MatchString(cmd) {
 		return true
 	}
 	for _, seg := range shellSegmentSep.Split(cmd, -1) {
@@ -115,6 +126,30 @@ func onlyReads(words []string) bool {
 	return false
 }
 
+// Match the entire input, never a segment from shellSegmentSep: a reader's
+// output could feed a shell, or the apparent command could be quoted inside
+// another one. Only simple operands (no leading dash, substitutions, escapes
+// or quote concatenation) and explicit options qualify. In particular Git can
+// launch helpers, and sed can execute or write even with -n.
+const (
+	bareArg         = `(?:~/)?[a-zA-Z0-9_./:][a-zA-Z0-9_./:~@+-]*`
+	quotedArg       = `[a-zA-Z0-9_./:~][a-zA-Z0-9_./:~@+ |*-]*`
+	literalArg      = `(?:` + bareArg + `|'` + quotedArg + `'|"` + quotedArg + `")`
+	gitPrefix       = `^git[ \t]+(?:--no-pager[ \t]+)?(?:-C[ \t]+` + literalArg + `[ \t]+)?`
+	gitHistoryFlags = `--oneline|--all|--stat|--name-only|--no-patch|-p|-n|-[0-9]+|--`
+
+	linePrint   = `(?:[0-9]+(?:,[0-9]+)?)?p`
+	quotedPrint = `(?:` + linePrint + `|/[a-zA-Z0-9_.: +*-]+/p)`
+	sedPrint    = `(?:` + linePrint + `|'` + quotedPrint + `'|"` + quotedPrint + `")`
+)
+
+var literalMoaReads = []*regexp.Regexp{
+	regexp.MustCompile(gitPrefix + `grep(?:[ \t]+(?:-[inEFwIl]+|-e|--|` + literalArg + `))+$`),
+	regexp.MustCompile(gitPrefix + `show(?:[ \t]+(?:` + gitHistoryFlags + `|` + literalArg + `))+$`),
+	regexp.MustCompile(gitPrefix + `log(?:[ \t]+(?:` + gitHistoryFlags + `|(?:-S[ \t]*)?` + literalArg + `))+$`),
+	regexp.MustCompile(`^sed[ \t]+-n[ \t]+` + sedPrint + `(?:[ \t]+` + literalArg + `)*$`),
+}
+
 // IsDangerousCommand reports whether cmd downloads and executes remote code
 // or redeploys or restarts the moa service. See dangerousPatterns,
 // moaRestartPatterns and runsMoaUpdate for the exact shapes and the
@@ -123,6 +158,12 @@ func IsDangerousCommand(cmd string) bool {
 	for _, re := range dangerousPatterns {
 		if re.MatchString(cmd) {
 			return true
+		}
+	}
+	trimmed := strings.Trim(cmd, " \t\n")
+	for _, re := range literalMoaReads {
+		if re.MatchString(trimmed) {
+			return false
 		}
 	}
 	for _, re := range moaRestartPatterns {

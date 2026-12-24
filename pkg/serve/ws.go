@@ -1705,6 +1705,8 @@ func sanitizeHistoryMessage(msg core.AgentMessage) (core.AgentMessage, int) {
 	}
 	for i := range copyMsg.Content {
 		content := &copyMsg.Content[i]
+		content.ModelData = ""
+		content.ModelMimeType = ""
 		// Provider round-trip signatures are opaque metadata the browser never
 		// reads (0 references in the frontend) and can be large. Clear them on
 		// THIS COPY only: the transcript kept in memory, persisted to disk and

@@ -57,6 +57,7 @@ func fromClaudeCodeName(name string, specs []core.ToolSpec) string {
 
 // anthropicRequest is the JSON body for POST /v1/messages.
 type anthropicRequest struct {
+	facts        requestFacts
 	Model        string           `json:"model"`
 	System       any              `json:"system,omitempty"`
 	Messages     []map[string]any `json:"messages"`
@@ -134,7 +135,9 @@ func buildRequestBodyWith(req core.Request, profileOAuth, oauthIdentity bool, mu
 	}
 
 	// Messages — merge consecutive same-role messages (Anthropic requires alternation)
-	ar.Messages = convertMessagesFor(req.Messages, profileOAuth, newToolIndex(req.Tools))
+	spec, known := core.AnthropicThinkingFor(req.Model)
+	history := effortHistory{model: req.Model.ID}
+	ar.Messages = convertMessagesFor(req.Messages, profileOAuth, newToolIndex(req.Tools), &history, &ar.facts)
 
 	// Tools — remap names for OAuth
 	if len(req.Tools) > 0 {
@@ -142,7 +145,6 @@ func buildRequestBodyWith(req core.Request, profileOAuth, oauthIdentity bool, mu
 	}
 
 	// Thinking
-	spec, known := core.AnthropicThinkingFor(req.Model)
 	if known && spec.Adaptive {
 		effort := resolveEffort(req.Options.ThinkingLevel, spec)
 		switch {
@@ -180,6 +182,8 @@ func buildRequestBodyWith(req core.Request, profileOAuth, oauthIdentity bool, mu
 		}
 	}
 
+	ar.applyEffort(req, spec, history)
+
 	// Ask the API to drop thinking blocks whose prefix no longer matches
 	// rather than reject the request. Only meaningful once a thinking config
 	// survived the branches above: with no config there are no blocks to bind.
@@ -213,90 +217,69 @@ func buildRequestBodyWith(req core.Request, profileOAuth, oauthIdentity bool, mu
 	return json.Marshal(ar)
 }
 
-// manyImageThreshold is the number of image blocks in a single request above
-// which Anthropic drops the per-side size cap from MaxImageDimension to 2000
-// px. Requests at or below it may carry full-size images.
-const manyImageThreshold = 20
+const (
+	// 40 is our cache policy. The provider's stricter size limit still
+	// starts at 21, including for histories predating model variants.
+	manyImageThreshold = 40
+	fullSizeImageLimit = 20
+	imageRetireBatch   = 20
+	// Leave 4 MiB for text, tools and the rest of the JSON envelope.
+	maxRequestImageBase64Bytes = 28 * 1024 * 1024
+)
 
-// maxRequestImageBase64Bytes leaves 4 MiB of Anthropic's 32 MiB request cap
-// for the JSON envelope, system prompt, tools, and text content.
-const maxRequestImageBase64Bytes = 28 * 1024 * 1024
-
-// imageRetireBatch is how many images are retired at a time. Retiring exactly
-// the overflow would change the retired set on every new image and invalidate
-// the prompt cache each turn; rounding up to a batch keeps the request bytes
-// stable until the count or payload crosses the next boundary, and history is
-// append-only, so between crossings the cached prefix survives.
-const imageRetireBatch = 8
-
-// imageRetirer tracks how many of the oldest image blocks still have to be
-// swapped for a text note. Conversion walks messages in chronological order, so
-// "the next image encountered" is always the oldest one left.
-//
-// A nil retirer retires nothing, which is the <= manyImageThreshold case.
 type imageRetirer struct {
-	remaining int
+	remaining, sent int
 }
 
-// newImageRetirer counts the image blocks and base64 payload bytes the request
-// would put on the wire and decides how many of the oldest to retire.
-//
-// Anthropic applies a stricter 2000 px per-side cap once a request carries more
-// than 20 images, and rejects the whole request with a 400 when any image
-// breaches it. It also rejects requests above 32 MiB, so image payloads leave
-// room for the rest of the JSON body. History is replayed every turn, so one
-// 1170x2532 screenshot in a long session poisons every following turn
-// permanently. Retiring the oldest images brings the count back to the
-// threshold and keeps the base64 payload below the request budget; it also
-// un-poisons a conversation that is already stuck, on its next turn, with no
-// user action.
-//
-// Only images count here. Documents do not count toward Anthropic's image
-// threshold on the direct API, which is the only one moa talks to; Bedrock and
-// Vertex do count them, so this is the place to adjust if either is ever
-// supported.
-func newImageRetirer(msgs []core.Message) *imageRetirer {
-	var imageBytes []int
-	totalBytes := 0
+// Replay the crossings in order: a batch retired for a legacy image or a
+// size spike must not reappear when a later batch clears that condition.
+// Only the unretired suffix has to satisfy the provider's 20-image rule.
+func newImageRetirer(msgs []core.Message, tools toolIndex) *imageRetirer {
+	var sizes []int
+	retired, total, lastUnsafe := 0, 0, 0
 	for _, msg := range msgs {
-		// Assistant content never carries images (convertAssistantContent
-		// drops them), and unknown roles are skipped entirely.
-		if msg.Role != "user" && msg.Role != "tool_result" {
+		blocks := msg.Content
+		switch msg.Role {
+		case "user":
+		case "tool_result":
+			// A resolved deferred reference replaces all other result blocks.
+			if len(tools.deferred) > 0 {
+				blocks = toolResultContent(blocks, tools, false)
+			}
+		default:
 			continue
 		}
-		for _, b := range msg.Content {
-			if b.Type != "image" {
+		for _, b := range blocks {
+			if b.Type != "image" || len(b.Data) > core.MaxImageBase64Bytes {
 				continue
 			}
-			if len(b.Data) > core.MaxImageBase64Bytes {
+			w, h, tooBig := core.ImageExceedsMaxDimension(b.Data)
+			if tooBig {
 				continue
 			}
-			// Images above MaxImageDimension are replaced by a note further
-			// down, so they never reach the wire as image blocks and must not
-			// inflate the count.
-			if _, _, tooBig := core.ImageExceedsMaxDimension(b.Data); tooBig {
-				continue
+			sizes = append(sizes, len(b.Data))
+			total += len(b.Data)
+			limit := manyImageThreshold
+			if w == 0 || h == 0 || w > core.ModelImageDimension || h > core.ModelImageDimension {
+				lastUnsafe = len(sizes)
 			}
-			imageBytes = append(imageBytes, len(b.Data))
-			totalBytes += len(b.Data)
+			if lastUnsafe > retired {
+				limit = fullSizeImageLimit
+			}
+			for len(sizes)-retired > limit || total > maxRequestImageBase64Bytes {
+				// Even a handful of large payloads can exceed the budget. Never
+				// round a batch up past the newest image the model needs to see.
+				end := min(retired+imageRetireBatch, len(sizes)-1)
+				for ; retired < end; retired++ {
+					total -= sizes[retired]
+				}
+				if retired >= lastUnsafe {
+					limit = manyImageThreshold
+				}
+			}
 		}
 	}
-	retire := 0
-	if count := len(imageBytes); count > manyImageThreshold {
-		retire = count - manyImageThreshold
-		for i := 0; i < retire; i++ {
-			totalBytes -= imageBytes[i]
-		}
-	}
-	for totalBytes > maxRequestImageBase64Bytes && retire < len(imageBytes) {
-		totalBytes -= imageBytes[retire]
-		retire++
-	}
-	if retire == 0 {
-		return nil
-	}
-	batches := (retire + imageRetireBatch - 1) / imageRetireBatch
-	return &imageRetirer{remaining: batches * imageRetireBatch}
+	return &imageRetirer{remaining: retired, sent: len(sizes) - retired}
 }
 
 // takeOldest reports whether the image block being converted is one of the
@@ -319,7 +302,7 @@ func (r *imageRetirer) takeOldest() bool {
 //
 // Consecutive messages with the same Anthropic role are merged into one.
 func convertMessages(msgs []core.Message, isOAuth bool) []map[string]any {
-	return convertMessagesFor(msgs, isOAuth, toolIndex{})
+	return convertMessagesFor(msgs, isOAuth, toolIndex{}, nil, nil)
 }
 
 // toolIndex is what a request's tool list says about the tool_reference
@@ -381,7 +364,7 @@ func toolResultContent(blocks []core.Content, idx toolIndex, isOAuth bool) []cor
 	return rest
 }
 
-func convertMessagesFor(msgs []core.Message, isOAuth bool, tools toolIndex) []map[string]any {
+func convertMessagesFor(msgs []core.Message, isOAuth bool, tools toolIndex, history *effortHistory, facts *requestFacts) []map[string]any {
 	var result []map[string]any
 
 	// A call with no result right after it would 400 every future request.
@@ -389,7 +372,10 @@ func convertMessagesFor(msgs []core.Message, isOAuth bool, tools toolIndex) []ma
 
 	// Message order is chronological, so conversion order is age order: the
 	// retirer hands out its slots to the oldest images first.
-	retire := newImageRetirer(msgs)
+	retire := newImageRetirer(msgs, tools)
+	if facts != nil {
+		facts.retired, facts.sent = retire.remaining, retire.sent
+	}
 
 	for _, msg := range msgs {
 		apiMsg := convertMessage(msg, isOAuth, retire, tools)
@@ -408,6 +394,9 @@ func convertMessagesFor(msgs []core.Message, isOAuth bool, tools toolIndex) []ma
 			}
 		}
 
+		if history != nil && msg.Role == "assistant" {
+			history.observe(len(result), msg)
+		}
 		result = append(result, apiMsg)
 	}
 

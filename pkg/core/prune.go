@@ -224,19 +224,28 @@ type PrunePayload struct {
 	PruneTelemetry
 }
 
+// PruneAttempt records only rule codes and estimated conversation tokens
+// (excluding system and tools). No estimate is available for malformed calls.
+type PruneAttempt struct {
+	Rejections     []string `json:"rejections,omitempty"`
+	TokensAfterEst int      `json:"tokens_after_est,omitempty"`
+}
+
 // PruneTelemetry describes one prune turn, accepted or not. It reconstructs
 // nothing; it is what lets the prune be compared with compaction.
 type PruneTelemetry struct {
-	Model          string   `json:"model,omitempty"`
-	TokensBefore   int      `json:"tokens_before,omitempty"`
-	TokensAfterEst int      `json:"tokens_after_est,omitempty"`
-	Attempts       int      `json:"attempts,omitempty"`
-	FreeRetries    int      `json:"free_retries,omitempty"`
-	Outlines       int      `json:"outlines,omitempty"`
-	Calls          int      `json:"calls,omitempty"`
-	Rejections     []string `json:"rejections,omitempty"` // rule codes, one per rejection
-	Usage          *Usage   `json:"usage,omitempty"`
-	DurationMS     int64    `json:"duration_ms,omitempty"`
+	Model          string         `json:"model,omitempty"`
+	TokensBefore   int            `json:"tokens_before,omitempty"`
+	TokensAfterEst int            `json:"tokens_after_est,omitempty"`
+	Attempts       int            `json:"attempts,omitempty"`
+	TargetTokens   int            `json:"target_tokens,omitempty"`   // conversation only, shared by all attempts
+	AttemptDetails []PruneAttempt `json:"attempt_details,omitempty"` // includes the free correction
+	FreeRetries    int            `json:"free_retries,omitempty"`
+	Outlines       int            `json:"outlines,omitempty"`
+	Calls          int            `json:"calls,omitempty"`
+	Rejections     []string       `json:"rejections,omitempty"` // rule codes, one per rejection
+	Usage          *Usage         `json:"usage,omitempty"`
+	DurationMS     int64          `json:"duration_ms,omitempty"`
 	// Reason is set when the prune was not applied (PruneFallback*).
 	Reason string `json:"reason,omitempty"`
 }
@@ -245,6 +254,10 @@ type PruneTelemetry struct {
 func (t PruneTelemetry) Clone() PruneTelemetry {
 	c := t
 	c.Rejections = append([]string(nil), t.Rejections...)
+	c.AttemptDetails = append([]PruneAttempt(nil), t.AttemptDetails...)
+	for i, a := range t.AttemptDetails {
+		c.AttemptDetails[i].Rejections = append([]string(nil), a.Rejections...)
+	}
 	if t.Usage != nil {
 		u := *t.Usage
 		c.Usage = &u

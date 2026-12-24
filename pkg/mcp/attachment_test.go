@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/jpeg"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -189,7 +190,7 @@ func TestMCPImageFallsBackToInlineWhenStoringFails(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(stagingDir, 0o700) })
 
 	raw := testJPEG(t)
-	got := mcpImageContent(scope, &sdkmcp.ImageContent{Data: raw, MIMEType: "image/jpeg"})
+	got := mcpImageContent(t.Context(), scope, &sdkmcp.ImageContent{Data: raw, MIMEType: "image/jpeg"})
 	if got.AttachmentID != "" {
 		t.Errorf("a failed Put produced a descriptor (%q) with no blob behind it", got.AttachmentID)
 	}
@@ -210,11 +211,59 @@ func TestMCPImageFallsBackToInlineWhenStoringFails(t *testing.T) {
 
 func TestMCPImageExceedingBase64PayloadLimitIsNotReturned(t *testing.T) {
 	image := &sdkmcp.ImageContent{Data: make([]byte, 9_902_807), MIMEType: "image/png"}
-	got := mcpImageContent(nil, image)
+	got := mcpImageContent(t.Context(), nil, image)
 	if got.Type != "text" {
 		t.Fatalf("expected an explanatory text block, got %+v", got)
 	}
 	if want := "MCP image too large after base64 encoding (12 MB, max 10 MB); return a smaller image."; got.Text != want {
 		t.Fatalf("text: got %q, want %q", got.Text, want)
+	}
+}
+
+func TestMCPImageModelVariantStoreAndInline(t *testing.T) {
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, 3000, 60)), nil); err != nil {
+		t.Fatal(err)
+	}
+	raw := b.Bytes()
+	dir := t.TempDir()
+	store, err := attachment.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := attachment.NewScope(store, mcpTestSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sc := range []*attachment.Scope{nil, scope} {
+		block := mcpImageContent(t.Context(), sc, &sdkmcp.ImageContent{Data: raw, MIMEType: "image/jpeg"})
+		var msgs []core.Message
+		if sc == nil {
+			if block.Data != base64.StdEncoding.EncodeToString(raw) {
+				t.Fatal("inline original changed")
+			}
+			msgs = core.ModelImageMessages([]core.Message{{Content: []core.Content{block}}})
+		} else {
+			f, d, err := store.Open(mcpTestSession, block.AttachmentID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			orig, err := io.ReadAll(f)
+			_ = f.Close()
+			if err != nil || !bytes.Equal(orig, raw) || d.Mime != "image/jpeg" {
+				t.Fatal("stored original changed")
+			}
+			msgs, err = store.MaterializeForProvider(mcpTestSession, []core.Message{{Content: []core.Content{block}}}, "anthropic")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		model, err := base64.StdEncoding.DecodeString(msgs[0].Content[0].Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w, h := core.ImageDimensions(model); w != 2000 || h != 40 {
+			t.Fatalf("model %dx%d", w, h)
+		}
 	}
 }

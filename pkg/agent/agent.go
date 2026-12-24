@@ -1339,8 +1339,9 @@ func (a *Agent) SetThinkingLevel(level string) error {
 func (a *Agent) SetThinkingWithApplication(level string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	oldLevel := a.config.ThinkingLevel
 	a.config.ThinkingLevel = level
-	a.wakeProviderLocked()
+	a.wakeProviderChangeLocked(adaptiveEffort(oldLevel) && adaptiveEffort(level))
 	return a.configApplicationLocked(), nil
 }
 
@@ -2313,21 +2314,23 @@ func (a *Agent) executeAnnounced(ctx context.Context, prepare, announce func()) 
 // the producer without the resolver is precisely the failure this design
 // forbids, so a configured MaterializeContent may complement other uses but
 // can never REPLACE (and thus disable) the scope's own materializer.
-func (a *Agent) materializeContent() func(context.Context, []core.Message) ([]core.Message, error) {
-	scoped := a.config.AttachmentScope.Materializer()
-	if scoped == nil {
-		return a.config.MaterializeContent
+func (a *Agent) materializeContent() func(context.Context, []core.Message, string) ([]core.Message, error) {
+	scope, extra := a.config.AttachmentScope, a.config.MaterializeContent
+	if scope == nil && extra == nil {
+		return nil
 	}
-	extra := a.config.MaterializeContent
-	if extra == nil {
-		return scoped
-	}
-	return func(ctx context.Context, msgs []core.Message) ([]core.Message, error) {
-		out, err := extra(ctx, msgs)
-		if err != nil {
-			return nil, err
+	return func(ctx context.Context, msgs []core.Message, provider string) ([]core.Message, error) {
+		if extra != nil {
+			var err error
+			msgs, err = extra(ctx, msgs)
+			if err != nil {
+				return nil, err
+			}
 		}
-		return scoped(ctx, out)
+		if scope == nil {
+			return msgs, nil
+		}
+		return scope.MaterializeForProvider(msgs, provider)
 	}
 }
 

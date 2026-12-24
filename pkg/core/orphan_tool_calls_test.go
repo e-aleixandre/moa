@@ -48,3 +48,24 @@ func TestDropUnansweredToolCalls_ParallelPartialWithLateResult(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestDropUnansweredToolCalls_ResultWithoutCall(t *testing.T) {
+	// An older reader may replay a fold ending at a call and leave its result.
+	msgs := []Message{
+		{Role: "user", Content: []Content{TextContent("folded work")}},
+		{Role: "tool_result", ToolCallID: "lost"},
+		{Role: "assistant", Content: []Content{ToolCallContent("a", "read", nil), ToolCallContent("b", "read", nil)}},
+		{Role: "tool_result", ToolCallID: "b"},
+		{Role: "tool_result", ToolCallID: "unknown"},
+		{Role: "tool_result", ToolCallID: "a"},
+		{Role: "user"},
+		{Role: "tool_result", ToolCallID: "b"},
+	}
+	got := DropUnansweredToolCalls(msgs)
+	if len(got) != 5 || got[1].Role != "assistant" || len(got[1].Content) != 2 || got[2].ToolCallID != "b" || got[3].ToolCallID != "a" || got[4].Role != "user" {
+		t.Fatalf("unexpected projection: %+v", got)
+	}
+	if msgs[1].ToolCallID != "lost" || msgs[4].ToolCallID != "unknown" {
+		t.Fatal("mutated history")
+	}
+}

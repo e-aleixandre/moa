@@ -14,6 +14,12 @@ import (
 // session-scoped tool path. Messages/blocks without a reference are passed
 // through unchanged. The input slice and its content are never mutated.
 func (s *Store) MaterializeMessages(sessionID string, msgs []core.Message) ([]core.Message, error) {
+	return s.MaterializeForProvider(sessionID, msgs, "")
+}
+
+// MaterializeForProvider uses the smaller image only on the Anthropic path.
+// All other consumers, including result signatures, see the original.
+func (s *Store) MaterializeForProvider(sessionID string, msgs []core.Message, provider string) ([]core.Message, error) {
 	var out []core.Message
 	for i, msg := range msgs {
 		needsMaterialization := false
@@ -62,12 +68,14 @@ func (s *Store) MaterializeMessages(sessionID string, msgs []core.Message) ([]co
 				continue
 			}
 
-			data, descriptor, err := s.readAttachment(sessionID, content.AttachmentID)
+			data, descriptor, err := s.readAttachment(sessionID, content.AttachmentID, provider == "anthropic")
 			if err != nil {
 				return nil, err
 			}
 			content.Data = base64.StdEncoding.EncodeToString(data)
-			if content.MimeType == "" {
+			if provider == "anthropic" && descriptor.ModelSHA256 != "" {
+				content.MimeType = descriptor.ModelMime
+			} else if content.MimeType == "" {
 				content.MimeType = descriptor.Mime
 			}
 			if content.Filename == "" {
@@ -96,8 +104,8 @@ func isAttachmentReference(content core.Content) bool {
 		content.AttachmentID != "" && content.Data == ""
 }
 
-func (s *Store) readAttachment(sessionID, attachmentID string) ([]byte, Descriptor, error) {
-	reader, descriptor, err := s.Open(sessionID, attachmentID)
+func (s *Store) readAttachment(sessionID, attachmentID string, variant bool) ([]byte, Descriptor, error) {
+	reader, descriptor, err := s.open(sessionID, attachmentID, variant)
 	if err != nil {
 		return nil, Descriptor{}, fmt.Errorf("materialize attachment %q for session %q: %w", attachmentID, sessionID, err)
 	}

@@ -48,14 +48,20 @@ func (a *Agent) ProviderSnapshot() (core.ProviderExecution, core.Model, string) 
 }
 
 func (a *Agent) wakeProviderLocked() {
-	a.configRevision++
-	// The next request's prefix changes: what was kept warm is not it, and a
-	// ping in flight for it is cancelled before the change returns.
+	a.wakeProviderChangeLocked(false)
+}
+
+func (a *Agent) wakeProviderChangeLocked(adaptiveEffortOnly bool) {
 	if ka := a.keepAlive.Load(); ka != nil {
 		ka.mu.Lock()
-		ka.suspendLocked()
+		if adaptiveEffortOnly && !ka.inFlight && a.canKeepEffortLocked(ka.snap) {
+			ka.snap.revision = a.configRevision + 1
+		} else {
+			ka.suspendLocked()
+		}
 		ka.mu.Unlock()
 	}
+	a.configRevision++
 	if a.providerWake != nil {
 		close(a.providerWake)
 		a.providerWake = make(chan struct{})

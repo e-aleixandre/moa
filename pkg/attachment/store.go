@@ -4,6 +4,7 @@ package attachment
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -61,15 +62,18 @@ type PutMeta struct {
 // Descriptor is the persisted, byte-free reference to a stored blob. It is
 // what a message/session carries instead of base64.
 type Descriptor struct {
-	ID        string    `json:"id"`
-	SHA256    string    `json:"sha256"`
-	Name      string    `json:"name"`
-	Mime      string    `json:"mime"`
-	Size      int64     `json:"size"`
-	Kind      string    `json:"kind"`
-	Width     int       `json:"width,omitempty"`
-	Height    int       `json:"height,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          string    `json:"id"`
+	SHA256      string    `json:"sha256"`
+	Name        string    `json:"name"`
+	Mime        string    `json:"mime"`
+	Size        int64     `json:"size"`
+	Kind        string    `json:"kind"`
+	Width       int       `json:"width,omitempty"`
+	Height      int       `json:"height,omitempty"`
+	ModelSHA256 string    `json:"model_sha256,omitempty"`
+	ModelSize   int64     `json:"model_size,omitempty"`
+	ModelMime   string    `json:"model_mime,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type catalogEntry struct {
@@ -119,42 +123,71 @@ func DefaultBaseDir() (string, error) {
 // Put stores raw bytes, deduplicating by their SHA-256 hash. It creates an
 // occurrence descriptor but does not attach that occurrence to a session.
 func (s *Store) Put(data []byte, meta PutMeta) (Descriptor, error) {
+	return s.put(context.Background(), "", data, meta)
+}
+
+// PutRef publishes and references both original and model blobs atomically.
+func (s *Store) PutRef(sessionID string, data []byte, meta PutMeta) (Descriptor, error) {
+	return s.PutRefContext(context.Background(), sessionID, data, meta)
+}
+
+// PutRefContext allows the caller to cancel a queued resize.
+func (s *Store) PutRefContext(ctx context.Context, sessionID string, data []byte, meta PutMeta) (Descriptor, error) {
+	if err := validateSessionID(sessionID); err != nil {
+		return Descriptor{}, err
+	}
+	return s.put(ctx, sessionID, data, meta)
+}
+
+func (s *Store) put(ctx context.Context, sessionID string, data []byte, meta PutMeta) (Descriptor, error) {
 	stageName, d, err := s.stage(data, meta)
 	if err != nil {
 		return Descriptor{}, err
 	}
 	defer func() { _ = os.Remove(stageName) }()
+	variantStage, err := s.stageVariant(ctx, data, meta, &d)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	if variantStage != "" {
+		defer func() { _ = os.Remove(variantStage) }()
+	}
+	if err := ctx.Err(); err != nil {
+		return Descriptor{}, err
+	}
 	if err := s.withLock(func() error {
-		return s.publishLocked(stageName, d.SHA256)
+		if variantStage != "" {
+			if err := s.publishLocked(variantStage, d.ModelSHA256); err != nil {
+				return err
+			}
+		}
+		if err := s.publishLocked(stageName, d.SHA256); err != nil {
+			return err
+		}
+		if sessionID != "" {
+			return s.addRefLocked(sessionID, d)
+		}
+		return nil
 	}); err != nil {
 		return Descriptor{}, err
 	}
 	return d, nil
 }
 
-// PutRef publishes data (deduplicating by hash) AND records a provisional
-// reference from sessionID in ONE locked operation, so the blob can never be
-// garbage-collected between publication and referencing. This is the method
-// callers should use when the owning session is already known (the normal
-// ingestion path). Returns the minted Descriptor (already referenced).
-func (s *Store) PutRef(sessionID string, data []byte, meta PutMeta) (Descriptor, error) {
-	if err := validateSessionID(sessionID); err != nil {
-		return Descriptor{}, err
+func (s *Store) stageVariant(ctx context.Context, data []byte, meta PutMeta, d *Descriptor) (string, error) {
+	if meta.Kind != "image" {
+		return "", nil
 	}
-	stageName, d, err := s.stage(data, meta)
+	variant, mime := core.ModelImageVariant(ctx, data)
+	if variant == nil {
+		return "", nil
+	}
+	stage, vd, err := s.stage(variant, PutMeta{Mime: mime, Kind: "image"})
 	if err != nil {
-		return Descriptor{}, err
+		return "", err
 	}
-	defer func() { _ = os.Remove(stageName) }()
-	if err := s.withLock(func() error {
-		if err := s.publishLocked(stageName, d.SHA256); err != nil {
-			return err
-		}
-		return s.addRefLocked(sessionID, d)
-	}); err != nil {
-		return Descriptor{}, err
-	}
-	return d, nil
+	d.ModelSHA256, d.ModelSize, d.ModelMime = vd.SHA256, vd.Size, mime
+	return stage, nil
 }
 
 func (s *Store) stage(data []byte, meta PutMeta) (string, Descriptor, error) {
@@ -265,6 +298,9 @@ func (s *Store) addRefLocked(sessionID string, d Descriptor) error {
 	if err := s.verifyBlob(d); err != nil {
 		return err
 	}
+	if err := s.verifyModelBlob(d); err != nil {
+		return err
+	}
 	index, err := s.readSessionIndex(sessionID)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -289,6 +325,10 @@ func (s *Store) addRefLocked(sessionID string, d Descriptor) error {
 // Open returns a read-only handle to an attachment only when the requested
 // session owns the occurrence.
 func (s *Store) Open(sessionID, attID string) (io.ReadCloser, Descriptor, error) {
+	return s.open(sessionID, attID, false)
+}
+
+func (s *Store) open(sessionID, attID string, model bool) (io.ReadCloser, Descriptor, error) {
 	if err := validateSessionID(sessionID); err != nil {
 		return nil, Descriptor{}, err
 	}
@@ -311,7 +351,18 @@ func (s *Store) Open(sessionID, attID string) (io.ReadCloser, Descriptor, error)
 		if err := validateDescriptor(d); err != nil {
 			return notFound(attID)
 		}
-		file, err = openBlobReadOnly(s.blobPath(d.SHA256))
+		sha, size := d.SHA256, d.Size
+		if model && d.ModelSHA256 != "" {
+			sha, size = d.ModelSHA256, d.ModelSize
+		}
+		file, err = openBlobReadOnly(s.blobPath(sha))
+		// An older binary can collect the optional variant as an orphan while
+		// retaining the session index. Only the original is required to replay.
+		if model && d.ModelSHA256 != "" && errors.Is(err, fs.ErrNotExist) {
+			d.ModelSHA256, d.ModelSize, d.ModelMime = "", 0, ""
+			size = d.Size
+			file, err = openBlobReadOnly(s.blobPath(d.SHA256))
+		}
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return notFound(attID)
@@ -323,7 +374,7 @@ func (s *Store) Open(sessionID, attID string) (io.ReadCloser, Descriptor, error)
 			_ = file.Close()
 			return fmt.Errorf("attachment: stat blob: %w", err)
 		}
-		if !info.Mode().IsRegular() || info.Size() != d.Size {
+		if !info.Mode().IsRegular() || info.Size() != size {
 			_ = file.Close()
 			return notFound(attID)
 		}
@@ -483,14 +534,16 @@ func (s *Store) RemoveRef(sessionID, attID string) error {
 		if err := s.writeCatalog(refs); err != nil {
 			return err
 		}
-		if _, referenced := refs[d.SHA256]; referenced {
-			return nil
-		}
-		if err := os.Remove(s.blobPath(d.SHA256)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("attachment: remove unreferenced blob: %w", err)
-		}
-		if err := syncDir(filepath.Dir(s.blobPath(d.SHA256))); err != nil {
-			return fmt.Errorf("attachment: sync blob directory: %w", err)
+		for _, sha := range descriptorHashes(d) {
+			if _, referenced := refs[sha]; referenced {
+				continue
+			}
+			if err := os.Remove(s.blobPath(sha)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("attachment: remove unreferenced blob: %w", err)
+			}
+			if err := syncDir(filepath.Dir(s.blobPath(sha))); err != nil {
+				return fmt.Errorf("attachment: sync blob directory: %w", err)
+			}
 		}
 		return nil
 	})
@@ -527,17 +580,19 @@ func (s *Store) releaseSessionLocked(sessionID string) error {
 	}
 	removedDirs := make(map[string]struct{})
 	for _, d := range index {
-		if _, referenced := refs[d.SHA256]; referenced {
-			continue
-		}
-		path := s.blobPath(d.SHA256)
-		if err := os.Remove(path); err != nil {
-			if !errors.Is(err, fs.ErrNotExist) && first == nil {
-				first = fmt.Errorf("attachment: remove unreferenced blob: %w", err)
+		for _, sha := range descriptorHashes(d) {
+			if _, referenced := refs[sha]; referenced {
+				continue
 			}
-			continue
+			path := s.blobPath(sha)
+			if err := os.Remove(path); err != nil {
+				if !errors.Is(err, fs.ErrNotExist) && first == nil {
+					first = fmt.Errorf("attachment: remove unreferenced blob: %w", err)
+				}
+				continue
+			}
+			removedDirs[filepath.Dir(path)] = struct{}{}
 		}
-		removedDirs[filepath.Dir(path)] = struct{}{}
 	}
 	// Persist blob unlinks only after the session index removal is durable.
 	for dir := range removedDirs {
@@ -562,6 +617,9 @@ func (s *Store) Reconcile(live map[string][]Descriptor) error {
 		for _, descriptors := range live {
 			for _, d := range descriptors {
 				if err := s.verifyBlob(d); err != nil {
+					return err
+				}
+				if err := s.verifyModelBlob(d); err != nil {
 					return err
 				}
 			}
@@ -681,6 +739,24 @@ func (s *Store) verifyBlob(d Descriptor) error {
 	return nil
 }
 
+func (s *Store) verifyModelBlob(d Descriptor) error {
+	if d.ModelSHA256 == "" {
+		return nil
+	}
+	err := s.verifyBlob(Descriptor{SHA256: d.ModelSHA256, Size: d.ModelSize})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func descriptorHashes(d Descriptor) []string {
+	if d.ModelSHA256 != "" && d.ModelSHA256 != d.SHA256 {
+		return []string{d.SHA256, d.ModelSHA256}
+	}
+	return []string{d.SHA256}
+}
+
 func (s *Store) readSessionIndex(sessionID string) (map[string]Descriptor, error) {
 	data, err := os.ReadFile(s.sessionPath(sessionID))
 	if err != nil {
@@ -725,13 +801,19 @@ func (s *Store) catalogFromIndexes() (catalog, error) {
 			return nil, err
 		}
 		for _, d := range index {
-			entry := refs[d.SHA256]
-			if entry.RefCount != 0 && entry.Size != d.Size {
-				return nil, fmt.Errorf("attachment: inconsistent sizes for blob %s", d.SHA256)
+			for _, sha := range descriptorHashes(d) {
+				size := d.Size
+				if sha == d.ModelSHA256 && sha != d.SHA256 {
+					size = d.ModelSize
+				}
+				entry := refs[sha]
+				if entry.RefCount != 0 && entry.Size != size {
+					return nil, fmt.Errorf("attachment: inconsistent sizes for blob %s", sha)
+				}
+				entry.Size = size
+				entry.RefCount++
+				refs[sha] = entry
 			}
-			entry.Size = d.Size
-			entry.RefCount++
-			refs[d.SHA256] = entry
 		}
 	}
 	return refs, nil
@@ -1108,6 +1190,19 @@ func validateDescriptor(d Descriptor) error {
 	}
 	if err := validateSHA256(d.SHA256); err != nil {
 		return err
+	}
+	if d.ModelSHA256 != "" {
+		if err := validateSHA256(d.ModelSHA256); err != nil {
+			return err
+		}
+		if d.Kind != "image" || d.ModelSize <= 0 || (d.ModelMime != "image/png" && d.ModelMime != "image/jpeg") {
+			return errors.New("attachment: invalid model variant")
+		}
+		if d.ModelSHA256 == d.SHA256 && d.ModelSize != d.Size {
+			return errors.New("attachment: inconsistent model variant size")
+		}
+	} else if d.ModelSize != 0 || d.ModelMime != "" {
+		return errors.New("attachment: incomplete model variant")
 	}
 	if d.Size < 0 || d.Width < 0 || d.Height < 0 {
 		return errors.New("attachment: invalid descriptor dimensions or size")

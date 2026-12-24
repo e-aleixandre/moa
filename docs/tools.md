@@ -346,8 +346,15 @@ Override with:
 As a heuristic mitigation against prompt injection, `bash` commands that
 download and immediately execute remote code (the `curl … | sh` shape, and its
 `bash <(curl …)` / `sh -c "$(curl …)"` variants) always require explicit user
-confirmation, even in permissive modes. This is not a sandbox — it only forces
-a prompt — but it stops smuggled remote code from running unattended.
+confirmation, even in permissive modes. Commands that appear to update moa or
+stop or restart its service also require confirmation, even in `yolo`.
+
+The check recognizes simple, standalone `git grep`, `git show`, `git log -S`
+and print-only `sed -n` searches as reads. Options that can run helpers or
+write files, shell pipelines and here-documents don't get this exception.
+Use `grep` or `read` to inspect files and `write` to save literal text without
+shell interpretation. This check is a heuristic, not a sandbox.
+It cannot detect helper programs configured in the repository itself.
 
 ## Subagents
 

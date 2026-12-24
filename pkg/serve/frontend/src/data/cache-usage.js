@@ -82,6 +82,8 @@ const MISS_CAUSE = {
   compaction: 'after compaction',
   model_changed: 'model changed',
   context_cut: 'context cut',
+  effort_changed: 'effort changed',
+  images: 'images',
   unknown: 'no known cause',
 };
 

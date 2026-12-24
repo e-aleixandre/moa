@@ -131,10 +131,10 @@ func TestConvertMessages_TotalImageBudgetRetiresOldestBatch(t *testing.T) {
 
 	outcomes := imageOutcomes(result)
 	images, notes := countImages(outcomes)
-	if images != 12 || notes != imageRetireBatch {
-		t.Fatalf("got %d images and %d notes, want 12 and %d", images, notes, imageRetireBatch)
+	if images != 4 || notes != 16 {
+		t.Fatalf("got %d images and %d notes, want 4 and 16", images, notes)
 	}
-	for i := 0; i < imageRetireBatch; i++ {
+	for i := 0; i < 16; i++ {
 		if outcomes[i] == "image" {
 			t.Fatalf("image %d should be retired", i)
 		}
@@ -170,10 +170,10 @@ func TestConvertMessages_TotalImageBudgetRetirementIsBatched(t *testing.T) {
 	for _, n := range []int{20, 21} {
 		outcomes := imageOutcomes(convertMessages(imageTurns(t, largeImages(t, n, screenshotBytes)), false))
 		images, notes := countImages(outcomes)
-		if images != n-imageRetireBatch || notes != imageRetireBatch {
-			t.Errorf("n=%d: got %d images and %d notes, want %d and %d", n, images, notes, n-imageRetireBatch, imageRetireBatch)
+		if images != n-16 || notes != 16 {
+			t.Errorf("n=%d: got %d images and %d notes, want %d and %d", n, images, notes, n-16, 16)
 		}
-		for i := 0; i < imageRetireBatch; i++ {
+		for i := 0; i < 16; i++ {
 			if outcomes[i] == "image" {
 				t.Errorf("n=%d: image %d should stay retired", n, i)
 			}
@@ -221,18 +221,18 @@ func serializedRequestBytes(t *testing.T, messages []core.Message) int {
 
 // One image over the threshold retires a whole batch of the oldest, regardless
 // of how small those images are: the rule is count and age, not size.
-func TestConvertMessages_TwentyOneRetiresOldestBatch(t *testing.T) {
-	result := convertMessages(imageTurns(t, smallImages(t, 21)), false)
+func TestConvertMessages_FortyOneRetiresOldestBatch(t *testing.T) {
+	result := convertMessages(imageTurns(t, smallImages(t, 41)), false)
 
 	outcomes := imageOutcomes(result)
-	if len(outcomes) != 21 {
-		t.Fatalf("expected 21 image slots, got %d", len(outcomes))
+	if len(outcomes) != 41 {
+		t.Fatalf("expected 41 image slots, got %d", len(outcomes))
 	}
 	for i, o := range outcomes {
-		if i < 8 && o == "image" {
+		if i < 20 && o == "image" {
 			t.Fatalf("image %d should be retired", i)
 		}
-		if i >= 8 && o != "image" {
+		if i >= 20 && o != "image" {
 			t.Fatalf("image %d should survive, got %q", i, o)
 		}
 	}
@@ -256,10 +256,10 @@ func TestConvertMessages_OversizedNewestSurvive(t *testing.T) {
 		t.Fatalf("expected 27 image slots, got %d", len(outcomes))
 	}
 	images27, notes := countImages(outcomes)
-	if images27 != 19 || notes != 8 {
-		t.Fatalf("got %d images and %d notes, want 19 and 8", images27, notes)
+	if images27 != 7 || notes != 20 {
+		t.Fatalf("got %d images and %d notes, want 7 and 20", images27, notes)
 	}
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 20; i++ {
 		if outcomes[i] == "image" {
 			t.Fatalf("image %d should be retired", i)
 		}
@@ -275,7 +275,7 @@ func TestConvertMessages_RetiredSetIsBatched(t *testing.T) {
 	for _, tc := range []struct {
 		n, wantRetired int
 	}{
-		{21, 8}, {22, 8}, {28, 8}, {29, 16}, {36, 16}, {37, 24},
+		{21, 0}, {40, 0}, {41, 20}, {42, 20}, {60, 20}, {61, 40},
 	} {
 		result := convertMessages(imageTurns(t, smallImages(t, tc.n)), false)
 		outcomes := imageOutcomes(result)
@@ -297,33 +297,33 @@ func TestConvertMessages_RetiredSetIsBatched(t *testing.T) {
 // An image above the 8000 px cap is replaced by its own note and never reaches
 // the wire, so it must not count toward the many-image threshold.
 func TestConvertMessages_OversizedImageExcludedFromCount(t *testing.T) {
-	images := smallImages(t, 20)
+	images := smallImages(t, 40)
 	huge := jpegB64(t, 100, core.MaxImageDimension+1)
-	// Oldest is the huge one: if it counted, N would be 21 and a batch would
+	// Oldest is the huge one: if it counted, N would be 41 and a batch would
 	// be retired.
 	msgs := imageTurns(t, append([]string{huge}, images...))
 
 	result := convertMessages(msgs, false)
 
 	outcomes := imageOutcomes(result)
-	if len(outcomes) != 21 {
-		t.Fatalf("expected 21 image slots, got %d", len(outcomes))
+	if len(outcomes) != 41 {
+		t.Fatalf("expected 41 image slots, got %d", len(outcomes))
 	}
 	if !strings.Contains(outcomes[0], "exceeds the 8000 px per-side limit") {
 		t.Fatalf("oversized image should keep its own note: %q", outcomes[0])
 	}
 	kept, notes := countImages(outcomes)
-	if kept != 20 || notes != 1 {
-		t.Fatalf("got %d images and %d notes, want 20 and 1", kept, notes)
+	if kept != 40 || notes != 1 {
+		t.Fatalf("got %d images and %d notes, want 40 and 1", kept, notes)
 	}
 
-	// One more small image tips the countable total to 21 and retires a batch,
+	// One more small image tips the countable total to 41 and retires a batch,
 	// and the oversized one still carries the oversize note.
-	msgs = imageTurns(t, append([]string{huge}, smallImages(t, 21)...))
+	msgs = imageTurns(t, append([]string{huge}, smallImages(t, 41)...))
 	outcomes = imageOutcomes(convertMessages(msgs, false))
 	kept, notes = countImages(outcomes)
-	if kept != 13 || notes != 9 {
-		t.Fatalf("got %d images and %d notes, want 13 and 9", kept, notes)
+	if kept != 21 || notes != 21 {
+		t.Fatalf("got %d images and %d notes, want 21 and 21", kept, notes)
 	}
 	if !strings.Contains(outcomes[0], "exceeds the 8000 px per-side limit") {
 		t.Fatalf("oversized note lost: %q", outcomes[0])
@@ -336,9 +336,9 @@ func TestConvertMessages_OversizedImageExcludedFromCount(t *testing.T) {
 // Images arrive through the read tool far more often than through attachments,
 // so tool_result content has to be counted and retired like any other.
 func TestConvertMessages_ToolResultImagesCountAndRetire(t *testing.T) {
-	img := jpegB64(t, 100, 200)
+	img := jpegB64(t, 100, 400)
 	var msgs []core.Message
-	for i := 0; i < 21; i++ {
+	for i := 0; i < 41; i++ {
 		msgs = append(msgs,
 			core.Message{Role: "user", Content: []core.Content{core.TextContent("read it")}},
 			core.Message{Role: "assistant", Content: []core.Content{
@@ -352,10 +352,10 @@ func TestConvertMessages_ToolResultImagesCountAndRetire(t *testing.T) {
 
 	outcomes := imageOutcomes(convertMessages(msgs, false))
 	images, notes := countImages(outcomes)
-	if images != 13 || notes != 8 {
-		t.Fatalf("got %d images and %d notes, want 13 and 8", images, notes)
+	if images != 21 || notes != 20 {
+		t.Fatalf("got %d images and %d notes, want 21 and 20", images, notes)
 	}
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 20; i++ {
 		if outcomes[i] == "image" {
 			t.Fatalf("tool_result image %d should be retired", i)
 		}
@@ -402,12 +402,102 @@ func TestConvertMessages_UnreadableHeaderCountsAndRetires(t *testing.T) {
 
 	outcomes := imageOutcomes(msgs)
 	imgs, notes := countImages(outcomes)
-	if imgs != 14 || notes != 8 {
-		t.Fatalf("images = %d, notes = %d, want 14 kept and 8 retired", imgs, notes)
+	if imgs != 2 || notes != 20 {
+		t.Fatalf("images = %d, notes = %d, want 2 kept and 20 retired", imgs, notes)
 	}
 	// The unreadable image is the oldest, so it must be among the retired,
 	// with the dimension-less note.
 	if !strings.HasPrefix(outcomes[0], "note:[image omitted: an older image was retired") {
 		t.Fatalf("oldest outcome = %q, want dimension-less retirement note", outcomes[0])
+	}
+}
+
+func TestMixedImageWireCrossings(t *testing.T) {
+	small := jpegB64(t, 100, 200)
+	tall := jpegB64(t, 10, 2001)
+	unknown := base64.StdEncoding.EncodeToString([]byte("unknown dimensions"))
+	for _, tc := range []struct {
+		name, legacy             string
+		at, retired40, retired41 int
+	}{
+		{"new", "", -1, 0, 20},
+		{"oldest tall", tall, 0, 20, 20},
+		{"last of retired batch unreadable", unknown, 19, 20, 20},
+		{"first survivor tall", tall, 20, 20, 40},
+		{"latest unreadable", unknown, 40, 0, 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := core.Request{Model: core.Model{ID: "claude-opus-5-6"}}
+			var prev []byte
+			var previousRetired int
+			for i := 0; i < 42; i++ {
+				data := small
+				if i == tc.at {
+					data = tc.legacy
+				}
+				image := core.ImageContent(data, "image/jpeg")
+				if i%2 == 0 {
+					r.Messages = append(r.Messages, core.Message{Role: "user", Content: []core.Content{image}})
+				} else {
+					r.Messages = append(r.Messages, core.Message{Role: "assistant", Content: []core.Content{core.ToolCallContent("t", "read", nil)}}, core.NewToolResultMessage("t", "read", []core.Content{image}, false))
+				}
+				if i >= 38 {
+					var f requestFacts
+					body, err := buildRequestBodyWith(r, false, false, func(ar *anthropicRequest) { f = ar.facts })
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := tc.retired40
+					if i >= 40 {
+						want = tc.retired41
+					}
+					if f.retired != want || f.sent != i+1-want {
+						t.Fatalf("n=%d %+v want %d retired", i+1, f, want)
+					}
+					if f.sent > 20 && tc.legacy != "" && bytes.Contains(body, []byte(tc.legacy)) {
+						t.Fatal("unsafe legacy payload in >20 image request")
+					}
+					if prev != nil && previousRetired == f.retired {
+						checkWirePrefix(t, prev, body)
+					}
+					if previousRetired != f.retired && prev != nil && bytes.Count(body, []byte("[image omitted:")) != f.retired {
+						t.Fatal("no matching notes on wire")
+					}
+					previousRetired, prev = f.retired, body
+				}
+				r.Messages = append(r.Messages, effortReply(r.Model.ID, "medium"))
+			}
+		})
+	}
+}
+
+func TestUnscaledOriginalKeepsTwentyImageSafetyLimit(t *testing.T) {
+	// A collected model copy and a >25 MP image both reach the converter
+	// as their original. They are legal on their own, never alongside 20 more.
+	for _, width := range []int{2400, 5001} {
+		raw, err := base64.StdEncoding.DecodeString(jpegB64(t, width, 20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if width == 5001 {
+			i := bytes.Index(raw, []byte{0xff, 0xc0})
+			if i < 0 {
+				t.Fatal("missing JPEG frame")
+			}
+			raw[i+5], raw[i+6] = 0x13, 0x88
+		}
+		c := core.InlineImageContent(t.Context(), raw, "image/jpeg")
+		if (width == 5001) != (c.ModelData == "") {
+			t.Fatalf("unexpected variant for width %d", width)
+		}
+		msgs := imageTurns(t, smallImages(t, 20))
+		msgs = append(msgs, core.Message{Role: "user", Content: []core.Content{core.ImageContent(c.Data, c.MimeType)}})
+		body, err := buildRequestBody(core.Request{Model: core.Model{ID: "claude-opus-5-6"}, Messages: msgs}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Count(body, []byte(`"type":"image"`)) != 1 || !bytes.Contains(body, []byte(c.Data)) {
+			t.Fatalf("unsafe or missing original for width %d", width)
+		}
 	}
 }

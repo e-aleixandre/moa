@@ -42,6 +42,9 @@ type Content struct {
 	Data     string `json:"data,omitempty"`
 	MimeType string `json:"mime_type,omitempty"`
 	Filename string `json:"filename,omitempty"`
+	// ModelData is an ingress-prepared variant; Data remains the original.
+	ModelData     string `json:"model_data,omitempty"`
+	ModelMimeType string `json:"model_mime_type,omitempty"`
 	// attachment reference (image/document stored out-of-line in the blob store).
 	// When AttachmentID is set, Data is empty in persisted/in-memory history and is
 	// rehydrated only at request time by the materializer. Size is the decoded byte
@@ -174,6 +177,14 @@ type Message struct {
 	// assistant-only
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// Effort is the effective level for this response, not the current selector.
+	// Empty means unrecorded; "off" is an explicit setting.
+	Effort string `json:"effort,omitempty"`
+	// Request-level effort and the image frontier distinguish prefix rewrites
+	// from in-conversation changes and repeated omissions of the same images.
+	TopLevelEffort string `json:"top_level_effort,omitempty"`
+	ImagesRetired  int    `json:"images_retired,omitempty"`
+	ImagesSent     int    `json:"images_sent,omitempty"`
 	// RequestedModel is the normalized model selected for this response; Model
 	// is the effective model reported by the provider.
 	RequestedModel string `json:"requested_model,omitempty"`
