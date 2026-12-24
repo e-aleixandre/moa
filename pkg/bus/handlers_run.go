@@ -292,7 +292,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		// producers (the goal loop, auto-verify) are exempt: they are the
 		// machinery the queue is waiting on, not new user turns, and steering
 		// them would strip their Custom source.
-		if !isInternalPromptSource(cmd.Custom) && sctx.Agent.QueueLen() > 0 {
+		if !isInternalPromptSource(cmd.Custom) && (sctx.Agent.QueueLen() > 0 || (cmd.AcceptedSteerID != nil && activePromptRun(sctx))) {
 			id := cmd.SteerID
 			if id == "" {
 				id = core.NewSteerID()
@@ -358,7 +358,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 				*cmd.AcceptedMsgID = msgID
 			}
 		}
-		if err := startPromptRun(sctx, cmd.Text, originFromCustom(cmd.Custom), cmd.Custom, func(ctx context.Context) ([]core.AgentMessage, error) {
+		if err := startPromptRun(sctx, cmd.Text, originFromCustom(cmd.Custom), cmd.Custom, cmd.OnHumanAdmission, func(ctx context.Context) ([]core.AgentMessage, error) {
 			if cmd.Custom != nil {
 				if announcedPromptSource(cmd.Custom) {
 					// Announced: these are turns the user did not type, and the
@@ -414,7 +414,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		// Strict-order gate (INV-2): queue behind pending items instead of
 		// jumping ahead. Content sends are always user-initiated, so no source
 		// exemption applies.
-		if sctx.Agent.QueueLen() > 0 {
+		if sctx.Agent.QueueLen() > 0 || (cmd.AcceptedSteerID != nil && activePromptRun(sctx)) {
 			id := cmd.SteerID
 			if id == "" {
 				id = core.NewSteerID()
@@ -460,7 +460,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		if cmd.AcceptedMsgID != nil {
 			*cmd.AcceptedMsgID = msgID
 		}
-		if err := startPromptRun(sctx, label, originFromCustom(cmd.Custom), cmd.Custom, func(ctx context.Context) ([]core.AgentMessage, error) {
+		if err := startPromptRun(sctx, label, originFromCustom(cmd.Custom), cmd.Custom, cmd.OnHumanAdmission, func(ctx context.Context) ([]core.AgentMessage, error) {
 			if custom := promptCustom(cmd.Custom, cmd.HumanMentions); custom != nil {
 				return sctx.Agent.SendWithContentCustomAnnounced(ctx, cmd.Content, msgID, custom)
 			}
@@ -655,11 +655,21 @@ func startRunWithOrigin(sctx *SessionContext, label string, origin RunOrigin, ru
 	return nil
 }
 
+// A send or event that saw an idle session may have lost admission to
+// another device. Recheck under abortMu and use the existing steer path.
+func activePromptRun(sctx *SessionContext) bool {
+	if sctx.State == nil {
+		return false
+	}
+	state := sctx.State.Current()
+	return state == StateRunning || state == StatePermission
+}
+
 // startPromptRun is startRunWithOrigin for a prompt accepted to start a run:
 // the agent is told the prompt was admitted (agent.WorkEntry) with the slot
 // already claimed, so nothing of this session works in between, and before
 // the run is launched, so a refusal leaves nothing behind.
-func startPromptRun(sctx *SessionContext, label string, origin RunOrigin, custom map[string]any, runFn func(ctx context.Context) ([]core.AgentMessage, error)) error {
+func startPromptRun(sctx *SessionContext, label string, origin RunOrigin, custom map[string]any, onAdmission func(), runFn func(ctx context.Context) ([]core.AgentMessage, error)) error {
 	if err := reserveRunSlot(sctx); err != nil {
 		return err
 	}
@@ -670,6 +680,9 @@ func startPromptRun(sctx *SessionContext, label string, origin RunOrigin, custom
 			}
 			return err
 		}
+	}
+	if onAdmission != nil {
+		onAdmission()
 	}
 	sctx.setPendingRunOrigin(origin)
 	// A prompt moa sent on its own after a restart: no request of the run it

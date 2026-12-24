@@ -160,7 +160,7 @@ func num(params map[string]any, key string, def, lo, hi int) int {
 // ---------------------------------------------------------------------------
 
 func hidden(m *core.AgentMessage) bool {
-	return m.Role == "user" && m.Custom != nil && m.Custom["source"] == "prepare_compact"
+	return core.IsHiddenInternalPrompt(*m)
 }
 
 // text is the searchable, readable text of a message: its text blocks, the

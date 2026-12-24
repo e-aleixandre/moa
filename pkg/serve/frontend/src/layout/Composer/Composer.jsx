@@ -1,5 +1,5 @@
 import { useRef, useCallback, useEffect, useLayoutEffect, useState } from "preact/hooks";
-import { ClipboardPaste, Paperclip, Loader2, PhoneCall, PhoneOff, TriangleAlert } from "lucide-preact";
+import { ClipboardPaste, Paperclip, Loader2, PhoneCall, PhoneOff } from "lucide-preact";
 import { MentionSuggestions } from "../../components/MentionSuggestions/MentionSuggestions.jsx";
 import { MentionMirror } from "./MentionMirror.jsx";
 import { PlusSheet } from "./PlusSheet.jsx";
@@ -23,6 +23,7 @@ import { consumeComposerDrop } from "../../data/share.js";
 import { subagentComposerKey, subagentQueue } from "../../data/subagent-queue.js";
 import { appendSharedText } from "../../data/share-target.js";
 import { addToast } from "../../data/notifications.js";
+import { coldOfferVisible } from "../../data/cold-offer.js";
 import { ownQueue, sendMayClear } from "../../data/composer-queue.js";
 import {
   slashSuggestions, findMentionToken, computeMentionInsertion, normalizeDashes,
@@ -125,9 +126,7 @@ const MAX_ATTACHMENTS = 8;
 // and send the owner to scp a file he could have attached.
 const ATTACH_ACCEPT = '*/*';
 
-function applyStartFreshResult(sessionId, res) {
-  // The server says the same on the next poll; until then, stop offering it.
-  updateSession(sessionId, { canStartFresh: false });
+function applyStartFreshResult(res) {
   if (res.message && res.message !== "started fresh") {
     addToast({ title: "Nothing to cut", detail: "This conversation is already short.", type: "info" });
   }
@@ -858,7 +857,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
             type: result.ok ? 'done' : 'error',
           });
         } else if (commandName === 'start-fresh' && result?.ok) {
-          applyStartFreshResult(sessionId, result);
+          applyStartFreshResult(result);
         } else if (text.startsWith('/rename') && result && result.ok) {
           // Reflect the new title immediately; the poll would otherwise lag
           // (up to 15s on mobile). The server has already persisted it.
@@ -921,6 +920,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     // Slash commands and !shell returned above, so only a message to the agent
     // can be a redirect.
     const options = {
+      ...(!transformMessage && coldOfferVisible(el, sessionId) ? { coldReturnVisible: true } : {}),
       ...(sessionIds.length > 0 ? { sessionMentions: sessionIds } : {}),
       ...(redirect ? { redirect: true } : {}),
     };
@@ -1068,6 +1068,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     const atts = attachments;
     const heldMentions = draftMentionsRef.current;
 
+    const coldReturnVisible = anchor?.coldOfferFor === sid;
     writeComposer(el, '');
     inputValueRef.current = '';
     setDraftMentions([]);
@@ -1085,6 +1086,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     try {
       const res = await sendVoiceMessage(sid, {
         audio: blob, filename, before, after, attachments: atts, sessionMentions: sessionIds,
+        ...(coldReturnVisible ? { coldReturnVisible } : {}),
       });
       const said = joinVoiceText(value.slice(0, start), res.text, value.slice(end)).trim();
       if (said) pushHistory(said);
@@ -1127,8 +1129,15 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   // the recording is transcribed into the box instead.
   const handleVoiceSend = useCallback(() => {
     if (/^[/!]/.test((textareaRef.current?.value || '').trim())) voiceHandlers.onClick();
-    else sendVoice();
-  }, [voiceHandlers, sendVoice]);
+    else {
+      // Stopping the recorder is asynchronous. A line appearing in the
+      // meantime was not visible when the person tapped Send.
+      if (voiceAnchorRef.current && !transformMessage && coldOfferVisible(textareaRef.current, sessionId)) {
+        voiceAnchorRef.current.coldOfferFor = sessionId;
+      }
+      sendVoice();
+    }
+  }, [voiceHandlers, sendVoice, sessionId, transformMessage]);
 
   const handleVoiceCancel = useCallback(() => {
     voiceAnchorRef.current = null;
@@ -1419,41 +1428,6 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     compositionRef.current = compositionEnded(compositionRef.current);
   }, []);
 
-  // Cache-expiry warning: the prompt cache goes cold `cacheExpiresAt` ms after
-  // the last run. We tick a clock while idle so the warning appears on its own
-  // once the cache has expired (writing then pays a fresh cache-write). Only
-  // relevant when the backend reported an expiry (Anthropic and OpenAI; see
-  // cacheWindow in pkg/serve/cacheclock.go). Ported from InputBar; the
-  // original SPA's copy is in Spanish — this one is in English per the
-  // project's UI-text convention.
-  const cacheExpiresAt = session?.cacheExpiresAt || 0;
-  const [nowTick, setNowTick] = useState(() => Date.now());
-  useEffect(() => {
-    if (!cacheExpiresAt || busy) return;
-    setNowTick(Date.now());
-    const t = setInterval(() => setNowTick(Date.now()), 15000);
-    return () => clearInterval(t);
-  }, [cacheExpiresAt, busy]);
-  const cacheExpired = cacheExpiresAt > 0 && !busy && nowTick >= cacheExpiresAt;
-  // "Start fresh" rides the warning: optional, no confirmation. The server
-  // offers it only when a cut would drop something, so a short or already
-  // cut conversation shows the warning alone.
-  const canStartFresh = cacheExpired && !steer && !!session?.canStartFresh;
-  const [startingFresh, setStartingFresh] = useState(false);
-  const handleStartFresh = useCallback(async () => {
-    if (!sessionId || startingFresh) return;
-    setStartingFresh(true);
-    try {
-      const res = await execCommand(sessionId, "/start-fresh");
-      if (!res || !res.ok) throw new Error(res?.message || "start fresh failed");
-      applyStartFreshResult(sessionId, res);
-    } catch (e) {
-      addToast({ title: "Could not start fresh", detail: String(e.message || e), type: "error" });
-    } finally {
-      setStartingFresh(false);
-    }
-  }, [sessionId, startingFresh]);
-
   const short = compact || shortPlaceholder;
   // "Message moa" everywhere. The keyboard hints used to be printed here — 71
   // characters of instructions inside the field, which is the noisiest place in
@@ -1524,23 +1498,6 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
           {later && <SendLater phone sessionId={sessionId} text={later.text} onClose={() => setLater(null)} onScheduled={clearScheduled} />}
         </MobileSheet>,
         textareaRef.current.closest(".mconv"),
-      )}
-      {cacheExpired && (
-        <div class="cache-warn" title="Cache expired: your next message costs more">
-          <TriangleAlert class="cache-warn-icon" size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span class="cache-warn-text">Prompt cache expired</span>
-          {canStartFresh && (
-            <button
-              type="button"
-              class="cache-warn-action"
-              disabled={startingFresh}
-              onClick={handleStartFresh}
-              title="Stop sending older messages to the model. The transcript keeps them."
-            >
-              Start fresh
-            </button>
-          )}
-        </div>
       )}
       {/* The call is a flat row inside this slab, not a card: the input stays
           reachable during a call on purpose. */}

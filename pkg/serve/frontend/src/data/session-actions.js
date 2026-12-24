@@ -79,7 +79,7 @@ function samePolledSession(existing, next) {
 // normalizeSessionInfo is the single SessionInfo-to-frontend-session mapping. Both
 // roster snapshots and successful creates pass through it so their defaults,
 // snake_case fields, and retained local/WS state stay identical.
-function normalizeSessionInfo(info, existing, visible) {
+function normalizeSessionInfo(info, existing, visible, requested = existing) {
   const cursorTransition = attentionNamespaceTransition(existing, info.attention_namespace || '');
   const staleCursorRoster = !!existing && !!info.attention_namespace && !cursorTransition.accepted;
   const sameCursorNamespace = !!existing && !!info.attention_namespace && !cursorTransition.reset
@@ -130,12 +130,15 @@ function normalizeSessionInfo(info, existing, visible) {
     created: info.created ? Date.parse(info.created) : (existing ? existing.created : 0),
     updated: info.updated ? Date.parse(info.updated) : (existing ? existing.updated : 0),
     cacheExpiresAt: cacheExpiresAtMs(info.cache_expires_at),
+    // Polled even with a socket open, since init does not carry it; a live
+    // change during this request is newer than the answer (cold-return.js).
+    keepToolWork: existing && existing.keepToolWorkRev !== requested?.keepToolWorkRev
+      ? existing.keepToolWork : !!info.keep_tool_work,
+    keepToolWorkRev: existing?.keepToolWorkRev,
     // Cache keep-alive, apart from the rest of the spend (already inside it).
     keepAlivePings: Number(info.keepalive?.pings) || 0,
     keepAliveCostUSD: Number(info.keepalive?.cost_usd) || 0,
     keepAliveSavedUSD: Number(info.keepalive?.saved_usd) || 0,
-    // Server-decided: a cut would drop something (see SessionInfo.CanStartFresh).
-    canStartFresh: !!info.can_start_fresh,
     error: wsOwns ? existing.error : (info.error || null),
     // The structured form of `error` when it is a credential failure. Owned by
     // the same source as `error`; an equal detail keeps its reference so an
@@ -325,6 +328,7 @@ function normalizeSessionInfo(info, existing, visible) {
 
 export async function loadSessions() {
   const request = ++nextRosterRequest;
+  const requested = store.get().sessions;
   try {
     // WITH the owners: an owner's conversation is a session you open, stream
     // and read like any other, so the store has to hold it. What no list shows
@@ -348,7 +352,7 @@ export async function loadSessions() {
 	let sessionsChanged = Object.keys(prev).length !== list.length;
     for (const info of list) {
       const existing = prev[info.id];
-      const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible);
+      const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
       if (samePolledSession(existing, next)) {
 			sessions[info.id] = existing;
 		} else {
@@ -815,7 +819,7 @@ function adoptSteerRail(id, { optimisticMsg, effSteerId, images, text, sessionMe
 // when the current tool batch ends. It means nothing for an idle session (the
 // message starts a run either way), and the body omits it then and whenever it
 // is false, so a plain send's body is the one it has always been.
-export async function sendMessage(id, text, attachments = [], { sessionMentions = [], redirect = false } = {}) {
+export async function sendMessage(id, text, attachments = [], { sessionMentions = [], redirect = false, coldReturnVisible = false } = {}) {
   const state = store.get();
   const sess = state.sessions[id];
   if (!sess) return;
@@ -881,6 +885,7 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
   try {
     const res = await api('POST', `/api/sessions/${id}/send`, {
       text,
+      ...(coldReturnVisible ? { cold_return_visible: true } : {}),
       attachments: attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
       steer_id: steerId,
       msg_id: msgId,
@@ -1009,13 +1014,14 @@ function pageAwake() {
 // up from the server's broadcast, and the response is adopted the same way as
 // /send's in case it beats the socket. Resolves with { action, text }.
 export async function sendVoiceMessage(id, {
-  audio, filename, before = '', after = '', attachments = [], sessionMentions = [],
+  audio, filename, before = '', after = '', attachments = [], sessionMentions = [], coldReturnVisible = false,
 }, { fetch: doFetch = (...args) => globalThis.fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)), awake = pageAwake } = {}) {
   const steerId = newSteerId();
   const msgId = newSteerId();
   const form = () => {
     const data = new FormData();
     data.append('audio', audio, filename);
+    if (coldReturnVisible) data.append('cold_return_visible', 'true');
     if (before) data.append('before', before);
     if (after) data.append('after', after);
     data.append('steer_id', steerId);

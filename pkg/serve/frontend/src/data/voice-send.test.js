@@ -27,7 +27,7 @@ test('the recording and the composer around it go in one multipart request', asy
     return new Response(JSON.stringify({ action: 'send', msg_id: calls[0].fields.msg_id, text: 'hola', attachments: [] }), { status: 202 });
   };
   const res = await sendVoiceMessage('s1', {
-    audio, filename: 'recording.mp4', before: 'Contexto:', after: '',
+    audio, filename: 'recording.mp4', before: 'Contexto:', after: '', coldReturnVisible: true,
     attachments: [{ name: 'a.png', mime: 'image/png', data: 'AAAA', isImage: true }],
     sessionMentions: ['20261214-aaaaaa'],
   }, { fetch, ...noWait });
@@ -37,6 +37,7 @@ test('the recording and the composer around it go in one multipart request', asy
   expect(calls[0].init.headers['X-Moa-Request']).toBe('1');
   const f = calls[0].fields;
   expect(f.audio).toBe('<900>');
+  expect(f.cold_return_visible).toBe('true');
   expect(f.before).toBe('Contexto:');
   expect(f.after).toBeUndefined();
   expect(f.msg_id).toBeTruthy();

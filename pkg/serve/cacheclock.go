@@ -27,22 +27,13 @@ func (m *Manager) subscribeCacheClock(sess *ManagedSession) {
 	// dropped the response that last warmed the cache.
 	if transcript, err := bus.QueryTyped[bus.GetDisplayMessages, []core.AgentMessage](b, bus.GetDisplayMessages{}); err == nil {
 		at, provider := lastCachedResponse(transcript, sess.cacheTTL)
-		freshAt := lastFreshAt(transcript)
 		sess.mu.Lock()
 		if sess.lastRunAt.IsZero() && !at.IsZero() {
 			sess.lastRunAt, sess.lastRunProvider = at, provider
 		}
-		if sess.startedFreshAt.IsZero() {
-			sess.startedFreshAt = freshAt
-		}
 		sess.mu.Unlock()
 	}
 	sess.pushUnsubs = append(sess.pushUnsubs,
-		b.Subscribe(func(e bus.ContextFreshStarted) {
-			sess.mu.Lock()
-			sess.startedFreshAt = time.Now()
-			sess.mu.Unlock()
-		}),
 		b.Subscribe(func(e bus.RunStarted) {
 			// Anchor the activity-indicator elapsed counter. Recorded server-side
 			// so it survives WebSocket reconnects instead of restarting at zero.
@@ -112,16 +103,4 @@ func lastCachedResponse(msgs []core.AgentMessage, anthropicTTL time.Duration) (t
 		}
 	}
 	return time.Time{}, ""
-}
-
-// lastFreshAt is when the conversation was last cut with start fresh, from the
-// transcript's fresh markers. Zero when it never was.
-func lastFreshAt(msgs []core.AgentMessage) time.Time {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		m := msgs[i]
-		if m.Role == "session_event" && m.Custom["type"] == "fresh_marker" && m.Timestamp > 0 {
-			return time.Unix(m.Timestamp, 0)
-		}
-	}
-	return time.Time{}
 }

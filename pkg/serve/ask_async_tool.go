@@ -83,7 +83,7 @@ const asyncAskCallProperty = `"call_after_minutes": {"type": "integer", "minimum
 // raiseNote and raiseProperty add for_question to an owner's ask_user.
 const raiseNote = `
 
-You may have up to 5 questions open, each about a different matter. for_question (post only) takes a session's question to the user in YOUR words: write it for someone who has not read the brief, without its jargon. Their answer reaches you and that session at once, and closes both: do not relay it.`
+You may have up to 5 questions open, each about a different matter. for_question (post only) takes a session's question to the user in YOUR words: write it for someone who has not read the brief, without its jargon. Their answer reaches you and that session at once, and closes both: do not relay it. Until then you cannot answer either; withdraw yours if the user need not decide.`
 
 const raiseProperty = `"for_question": {"type": "string", "description": "post: ID of your session's question this one takes to the user"},`
 

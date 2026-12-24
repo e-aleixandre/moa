@@ -98,6 +98,10 @@ func FormatTranscript(entries []Entry) string {
 				continue
 			}
 			writeHeading(&b, e, "prune")
+			if e.Prune.Telemetry.Manual {
+				b.WriteString(PruneMarkerText(e.Prune.Telemetry) + "\n")
+				continue
+			}
 			fmt.Fprintf(&b, "The parent's model pruned its own context here (%d spans folded into notes, %d tool outputs elided, ~%d tokens freed). The messages above remain in this file.\n",
 				len(e.Prune.Spec.Folds), len(e.Prune.Spec.Elides), PruneTokensRemoved(e.Prune.Telemetry))
 		case EntryConfig:

@@ -20,7 +20,7 @@ export function capturePrependForSession(currentSessionId, sessionId, el) {
 }
 
 // Shared transcript scroll intent for desktop and mobile. The content element
-// is observed rather than the scroller: async image loads and expanding cards
+// is observed as well as the scroller: async image loads and expanding cards
 // change its height, while the scroller's border box stays the same.
 // requestConversationPin — ask the open transcript of `sessionId` to follow its
 // tail again. Used by actions taken away from the conversation (notes sent from
@@ -196,6 +196,9 @@ export function useStreamScroll({ session, sessionId, pendingPromptKey: promptKe
       if (followTail(scroller)) scrollToBottomNow();
     });
     observer.observe(content);
+    // The keyboard and a growing composer shrink the scroller itself, which
+    // hides the tail without changing the content.
+    observer.observe(el);
     return () => observer.disconnect();
   }, [scrollToBottomNow, followTail]);
 

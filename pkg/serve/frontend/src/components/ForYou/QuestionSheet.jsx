@@ -60,7 +60,7 @@ function OpenQuestion({ open }) {
   const actions = caseActions(known, { age: agoOf, openConversation: (id) => { closeQuestion(); openConversation(id); } });
   // Its row goes before the sheet: closing would give it back the focus, and
   // the row would take the focus with it.
-  const done = () => { forgetCase(known); offerNext(open.from); setTimeout(closeQuestion, 0); };
+  const done = () => { forgetCase(known); offerNext(open.from); queueMicrotask(closeQuestion); };
   return (
     <>
       <CaseHead owner={known.owner} closed={!live} project={known.project}>

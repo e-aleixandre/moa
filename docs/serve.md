@@ -506,12 +506,27 @@ The REST form is `POST /api/sessions/{id}/branch` with `{"entry_id", "before"}`;
 
 ## Prompt cache expiry and Start fresh
 
-When the prompt cache of a conversation has expired, the composer shows
-**Prompt cache expired**: your next message re-sends the whole context at the
-uncached price. Moa warns only where the provider documents a cache lifetime:
-on Anthropic after the configured [`cache_ttl`](./configuration.md#features) (1 hour by
-default, or 5 minutes), on OpenAI 30 minutes after the last request, and never
-on other providers. The warning survives a reload or a restart.
+After the prompt cache expires, a line at the end of the conversation says
+**Old tool output clears when you send** if there is enough to save. Your
+next typed or voice message clears that work from the model's context
+only if this offer is visible when you send. Choose **Keep it** to send everything once. The choice is shared by
+your devices, survives a restart and can be undone until you send.
+
+The composer signals a visible offer with `cold_return_visible: true` on
+`/send` or the corresponding `true` form field on `/voice-send`. If the
+line is offscreen, has not appeared, or the client omits the field (including
+notes sent from a document), the full context stays. The server checks again
+at admission. If the cache is warm again or the edit cannot be applied, the
+message goes through with the existing context. Events, scheduled tasks,
+answers to questions, other owners and slash commands do not trigger this edit.
+A message queued during a run never cuts the context of that run.
+
+The cache window is the configured [`cache_ttl`](./configuration.md#features)
+on Anthropic (1 hour by default, or 5 minutes), and 30 minutes on OpenAI.
+Other providers and backends that manage their own context are unaffected.
+The threshold is an estimated saving of **both 25% and $0.25** of the cold
+input cost, or 25% and 30,000 tokens if the price is unknown. This works
+in either context mode.
 
 The **Usage** page of the session panel says how often the cache missed: the
 number of misses, what re-caching cost over a cache read, and the latest miss
@@ -544,13 +559,24 @@ If any remaining image exceeds 2,000 pixels per side or has unknown dimensions
 are sent. Older conversations with more than 20 images can incur a one-time
 cache rewrite when the batch policy changes.
 
-Next to it, **Start fresh** stops sending the older part of the conversation
-to the model without summarizing it: the model keeps exactly the recent
-messages a compaction would keep verbatim, no model is called, and the
-transcript keeps everything. It appears only when the agent is idle and a cut
-would actually drop something, and at most once per expiry. You can also type
-`/start-fresh` without waiting for expiry. If the conversation is already
-short, the command tells you so and leaves it unchanged.
+Only older tool calls and results are removed from the request.
+Your messages, replies, reports, events
+and the recent part a compaction would keep all stay in context. Older
+reasoning, superseded For you snapshots and obsolete internal compaction
+notices no longer take up space. User attachments stay intact. This is not a
+summary: no model runs. Where the tools ran, the model gets short pointers to
+both sides of each exchange in `history`, grouped as internal notes rather
+than words from either speaker. For images, `history` shows a placeholder;
+read the original file again if it is still available. Questions and answers, assignments
+and task receipts that might otherwise be lost are preserved. The transcript
+still shows the original work, plus a line marking the change. Rewind to before
+the line to restore the earlier context.
+
+For a larger cut, type `/start-fresh` even before expiry. The model keeps
+only the recent messages a compaction would keep verbatim, without a summary.
+No model is called and the transcript keeps everything. If the conversation
+is already short, the command tells you so and leaves it unchanged.
+
 - A session ID written by the agent becomes a chip showing that session's name
   and state; tap it to open the session.
 

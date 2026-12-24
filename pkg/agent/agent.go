@@ -1673,17 +1673,6 @@ func (a *Agent) Compact(ctx context.Context, focus string) (*core.CompactionPayl
 	return a.CompactWithCheckpoint(ctx, "", focus)
 }
 
-// CanStartFresh reports whether StartFresh would drop anything now. Cheap:
-// FindCutPoint walks back only as far as what a cut keeps.
-func (a *Agent) CanStartFresh() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if _, ok := core.AsNativeContext(a.config.Provider); ok {
-		return a.cancel == nil && len(a.state.Messages) > 0
-	}
-	return a.cancel == nil && a.freshCutLocked() > 0
-}
-
 // NativeContextUsage is the context usage a backend that keeps its own
 // context reported (core.NativeContext); ok is false for any other provider
 // and before the first report.

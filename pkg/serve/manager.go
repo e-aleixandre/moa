@@ -144,10 +144,6 @@ type ManagedSession struct {
 	// keepAlive counts this session's cache keep-alive pings and wakes
 	// (keepalive.go). Guarded by mu.
 	keepAlive KeepAliveInfo
-	// startedFreshAt is when the context was last cut with start fresh. Once
-	// no request has warmed the cache since, the action is spent: a second
-	// cut would cut nothing.
-	startedFreshAt time.Time
 	// runStartedAt is when the current run began (set on RunStarted, cleared on
 	// RunEnded). The UI turns this into the elapsed-time counter on the activity
 	// indicator; surfacing it from the server keeps the counter correct across
@@ -355,6 +351,7 @@ type MCPSummary struct {
 
 // SessionInfo is the public representation returned by List/Get endpoints.
 type SessionInfo struct {
+	KeepToolWork      bool                   `json:"keep_tool_work"`
 	ProviderExecution core.ProviderExecution `json:"provider_execution"`
 	ID                string                 `json:"id"`
 	Title             string                 `json:"title"`
@@ -469,11 +466,6 @@ type SessionInfo struct {
 	// KeepAlive is the cache keep-alive activity, apart from the rest of the
 	// usage; omitted while there has been none.
 	KeepAlive *KeepAliveInfo `json:"keepalive,omitempty"`
-	// CanStartFresh reports that "Start fresh" would drop something: the
-	// context was not already cut since the last request warmed the cache and
-	// FindCutPoint finds a cut. Only computed while a cache expiry is known and
-	// the session is idle; the UI shows the action once the expiry has passed.
-	CanStartFresh bool `json:"can_start_fresh,omitempty"`
 	// RunStartedAt is when the in-progress run began; zero/omitted when idle.
 	// The UI anchors the activity-indicator elapsed counter to it so the counter
 	// stays correct across reconnects. Only meaningful while State is running or
@@ -630,7 +622,6 @@ func (s *ManagedSession) info() SessionInfo {
 	lastRun := s.lastRunAt
 	cacheWindow := cacheWindow(s.lastRunProvider, s.cacheTTL)
 	cacheProvider := s.lastRunProvider
-	startedFresh := s.startedFreshAt
 	var pendingSecrets []string
 	if broker := s.runtime.Context().SecretBroker; broker != nil {
 		for _, req := range broker.Pending() {
@@ -638,6 +629,7 @@ func (s *ManagedSession) info() SessionInfo {
 		}
 	}
 	info := SessionInfo{
+		KeepToolWork:     s.keepingToolWork(),
 		PendingSecretIDs: pendingSecrets,
 		ProviderExecution: func() core.ProviderExecution {
 			streaming, _, _ := s.runtime.Context().SnapshotInFlightWithCut()
@@ -687,14 +679,6 @@ func (s *ManagedSession) info() SessionInfo {
 	// provider: another provider's cache is not this model's.
 	if !lastRun.IsZero() && cacheWindow > 0 && model.Provider == cacheProvider {
 		info.CacheExpiresAt = lastRun.Add(cacheWindow)
-		// Offered only when a cut would drop something: not already cut since
-		// the cache was last warmed, and FindCutPoint finds a cut. Decided
-		// here so a reload or another device agrees.
-		if startedFresh.Before(lastRun) && info.State == StateIdle {
-			if agent := s.runtime.Context().Agent; agent != nil && agent.CanStartFresh() {
-				info.CanStartFresh = true
-			}
-		}
 	}
 	// Surface the run-start time only while a run is in flight so the client can
 	// show (and keep) an accurate elapsed counter across reconnects.
@@ -1577,7 +1561,7 @@ func (m *Manager) send(sessionID, text string, atts []Attachment, steerID, msgID
 // may resolve to a different persisted record when it is resumed. redirect is
 // SendHuman's: a busy session then withdraws its unstarted tool calls.
 func (m *Manager) sendValidated(sessionID, text string, atts []Attachment, steerID, msgID string, custom map[string]any, redirect bool, validate func(*ManagedSession) error) (action, id string, descriptors []attachment.Descriptor, err error) {
-	return m.sendCore(sessionID, text, atts, steerID, msgID, custom, nil, redirect, validate)
+	return m.sendCore(sessionID, text, atts, steerID, msgID, custom, nil, redirect, nil, validate)
 }
 
 // SendHuman is Send for the human /send endpoint: mentions are the sessions the
@@ -1604,7 +1588,17 @@ func remoteMCPCustom(client string) map[string]any {
 // SendHumanVia is SendHuman for a message carrying an authorship stamp
 // (nil for the user's own typing).
 func (m *Manager) SendHumanVia(sessionID, text string, atts []Attachment, steerID, msgID string, mentions []string, redirect bool, custom map[string]any) (action, id string, descriptors []attachment.Descriptor, err error) {
-	action, id, descriptors, err = m.sendCore(sessionID, text, atts, steerID, msgID, custom, mentions, redirect, nil)
+	return m.sendHumanMessage(sessionID, text, atts, steerID, msgID, mentions, redirect, custom, false)
+}
+
+func (m *Manager) sendHumanMessage(sessionID, text string, atts []Attachment, steerID, msgID string, mentions []string, redirect bool, custom map[string]any, offerVisible bool) (action, id string, descriptors []attachment.Descriptor, err error) {
+	// nil: not a human send. False: human, but no visible offer; this still
+	// spends Keep. Only the composer can opt a send into a cold return.
+	var coldOffer *bool
+	if custom == nil {
+		coldOffer = &offerVisible
+	}
+	action, id, descriptors, err = m.sendCore(sessionID, text, atts, steerID, msgID, custom, mentions, redirect, coldOffer, nil)
 	if err == nil {
 		said := userSaid{kind: owner.UserSaidMessage, text: userSaidMessageText(text, len(atts))}
 		if action == "send" {
@@ -1617,7 +1611,7 @@ func (m *Manager) SendHumanVia(sessionID, text string, atts []Attachment, steerI
 	return action, id, descriptors, err
 }
 
-func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, msgID string, custom map[string]any, mentions []string, redirect bool, validate func(*ManagedSession) error) (action, id string, descriptors []attachment.Descriptor, err error) {
+func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, msgID string, custom map[string]any, mentions []string, redirect bool, coldOffer *bool, validate func(*ManagedSession) error) (action, id string, descriptors []attachment.Descriptor, err error) {
 	sess, ok := m.Get(sessionID)
 	if !ok {
 		return "", "", nil, ErrNotFound
@@ -1632,6 +1626,11 @@ func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, m
 		// that this sender won the lifecycle race rather than unload its runtime.
 		if err == nil && action != "" {
 			sess.sendGeneration.Add(1)
+			// An accepted steer doesn't start a new turn and never clears work,
+			// but still spends a choice made for this human message.
+			if coldOffer != nil && action == "steer" && sess.persister != nil {
+				sess.persister.keepToolWork.Store(false)
+			}
 		}
 		sess.lifecycle.RUnlock()
 	}()
@@ -1735,6 +1734,10 @@ retryAfterTerminalRun:
 	// optimistic chip (if any) and the Steered event agree, and report the
 	// action the prompt was ACTUALLY accepted under — reporting a chip ID as a
 	// msg_id makes the client reconcile the wrong rail.
+	var onAdmission func()
+	if coldOffer != nil {
+		onAdmission = func() { sess.onHumanAdmission(*coldOffer) }
+	}
 	acceptedSteer := ""
 	if custom == nil || custom["source"] == core.SourceRemoteMCP {
 		model, _ := bus.QueryTyped[bus.GetModel, core.Model](sess.runtime.Bus, bus.GetModel{})
@@ -1750,7 +1753,7 @@ retryAfterTerminalRun:
 		if err := sess.runtime.Bus.Execute(bus.SendPrompt{
 			Text: text, MsgID: msgID, AcceptedMsgID: &accepted,
 			SteerID: steerID, AcceptedSteerID: &acceptedSteer, Custom: custom, HumanMentions: mentions,
-			Redirect: redirect,
+			Redirect: redirect, OnHumanAdmission: onAdmission,
 		}); err != nil {
 			if errors.Is(err, agent.ErrSteerAdmissionClosed) && sess.runtime.WaitSettled(m.baseCtx) {
 				goto retryAfterTerminalRun
@@ -1781,7 +1784,7 @@ retryAfterTerminalRun:
 	if err := sess.runtime.Bus.Execute(bus.SendPromptWithContent{
 		Content: content, MsgID: msgID, AcceptedMsgID: &accepted,
 		SteerID: steerID, AcceptedSteerID: &acceptedSteer, Custom: custom, HumanMentions: mentions,
-		Redirect: redirect,
+		Redirect: redirect, OnHumanAdmission: onAdmission,
 	}); err != nil {
 		// The message never entered the conversation — roll back any files
 		// written for it so they don't orphan and count against the quota.

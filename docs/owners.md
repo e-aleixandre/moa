@@ -69,7 +69,9 @@ session you can read the question and answer it yourself. The owner then either:
 - answers it with `answer`, when the book or its instructions decide it; or
 - asks you with `ask_user` and `for_question`, in its own words. You see that
   one question, linked to the original. Your answer reaches the owner and the
-  session at once and closes both.
+  session at once and closes both. It counts as your answer to the question you
+  read, never to the session's original wording. Until you answer, the owner can
+  answer neither; it can only withdraw what it asked you.
 
 It reaches you as the session wrote it, with the reason and the task the session
 is on, when the owner has not handled it in **15 minutes**, or at once if the

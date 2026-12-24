@@ -535,6 +535,11 @@ func keptMessageID(path []session.Entry, id string) string {
 		if path[i].Type != session.EntryPrune {
 			continue
 		}
+		for id, trace := range path[i].Prune.Spec.ToolWork {
+			if trace != "" {
+				from[core.ToolWorkNoteID(id)] = id
+			}
+		}
 		for _, f := range path[i].Prune.Spec.Folds {
 			from[f.NoteMsgID] = f.FromMsgID
 		}
@@ -613,6 +618,10 @@ func (ts *TreeSyncer) handlePrune(e ContextTrimmed) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 
+	ts.recordPruneLocked(e)
+}
+
+func (ts *TreeSyncer) recordPruneLocked(e ContextTrimmed) {
 	ts.appendOriginalsLocked(e.Originals)
 
 	marker := core.AgentMessage{}
