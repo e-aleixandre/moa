@@ -20,6 +20,7 @@ export function caseActions(c, { age, openConversation }) {
     // Only a durable question remembers how it ended.
     onOutcome: c.async ? (id) => readOutcome(c.sessionId, id) : undefined,
     onOpenSession: () => openConversation(c.sessionId),
+    onOpenOrigin: openConversation,
   };
 }
 

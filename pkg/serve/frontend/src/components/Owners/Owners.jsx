@@ -532,7 +532,7 @@ function ChildRow({ child, onOpen }) {
       unseen={child.unseen}
       when={child.when}
       brief={child.brief || undefined}
-      briefTone={child.state === "permission" ? "yellow" : child.state === "error" ? "red" : child.unseen ? "mauve" : "neutral"}
+      briefTone={child.state === "permission" ? "yellow" : child.state === "error" ? "red" : child.unseen ? child.briefTone || "mauve" : "neutral"}
       onClick={() => onOpen?.(child)}
     />
   );

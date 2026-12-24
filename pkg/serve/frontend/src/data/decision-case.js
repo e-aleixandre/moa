@@ -5,6 +5,7 @@
 // caseFromRow returns, and what the agent did not say is simply empty.
 
 import { MULTI_SEPARATOR } from './ask-user-machine.js';
+import { originOf } from './question-origin.js';
 
 // keepUnits glues a figure to its unit so a line never ends in "640" or in
 // "€/". Display only: what is sent back is always the original text.
@@ -74,8 +75,11 @@ export function caseFromRow(row) {
     owner: row.owner || null,
     project: row.owner?.name || row.session || "",
     since: item.since || "",
-    stopped: !!row.stopped,
+    // With its owner, it does not stop for the user.
+    stopped: !!row.stopped && !item.with_owner,
     onlyYou: !!item.requires_tap,
+    // Who it was first asked of, when that was not the user.
+    origin: originOf(item),
     questions: item.questions.map(questionOf),
     ifNoAnswer: brief.if_no_answer || "",
     facts: list(brief.facts).map((f) => ({ text: f.text || "", source: f.source || "" })),

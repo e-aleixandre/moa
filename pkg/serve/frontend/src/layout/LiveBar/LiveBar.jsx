@@ -9,12 +9,13 @@ import { ProviderWaitInfo } from './ProviderWaitInfo.jsx';
 import { MobileSheet } from "../mobile/MobileSheet/MobileSheet.jsx";
 import { TasksGlyph } from "../../components/Tasks/TasksGlyph.jsx";
 import { openForYouView, openQuestion } from "../../data/for-you.js";
+import { openTaskSession } from "../../components/Tasks/parts.jsx";
 import { pinsSpoken, pinsTally, questionLine } from "../../data/session-pins.js";
 import { useStore } from "../../hooks/useStore.js";
 import { tasksSlice } from "../../data/tasks.js";
 import { usePresence } from "../../hooks/usePresence.js";
 import { MOTION } from "../../hooks/motion.js";
-import { FoldedRows, PinGroup, QuestionRow, RequestNote, RequestRow, ScheduledRow } from "./PinRows.jsx";
+import { FoldedRows, HeldRow, PinGroup, RequestNote, RequestRow, ScheduledRow, WaitingRow } from "./PinRows.jsx";
 import { useQuestionNotice } from "./useQuestionNotice.js";
 import { useNextQuestion } from "./useNextQuestion.js";
 import { dropNextQuestion, holdNextQuestion } from "../../data/next-question.js";
@@ -157,6 +158,8 @@ export function canStopForeground(session, sentence) {
     && (!sentence.waiting || sentence.phase === 'provider_wait' || sentence.phase === 'awaiting_provider' || session?.state === "permission");
 }
 
+const NOTHING = [];
+
 export function LiveBar({
   session,
   agents = [],
@@ -171,9 +174,11 @@ export function LiveBar({
   phone = false,
   onOpenTask,
 }) {
-  const list = Array.isArray(agents) ? agents : [];
+  const waits = pins?.waiting || NOTHING;
+  // A session stopped for the user is listed by what it asks, not twice.
+  const list = (Array.isArray(agents) ? agents : []).filter((a) => a.state !== "permission" || !waits.some((it) => it.session_id === a.id));
   const ask = pins?.ask || null;
-  const listed = list.length + (ask ? 1 : 0) + (pins ? pins.requests.length + pins.late.length + pins.upcoming.length : 0);
+  const listed = list.length + waits.length + (pins?.held ? 1 : 0) + (pins ? pins.requests.length + pins.late.length + pins.upcoming.length : 0);
   const panelRows = list.map((agent) => `${agent.kind}:${agent.id}`).join(",") + `|${listed}`;
   const fgActive = activityPhase(session) !== null;
   // With nothing running, only the minutes to the next run move.
@@ -304,9 +309,11 @@ export function LiveBar({
   };
 
   // A question is read and answered over the conversation, which stays put.
-  const answer = () => {
+  const answer = (item = ask) => {
     notice.end();
-    openQuestion(ask.id, session.id);
+    if (item.kind === "question" && item.async) openQuestion(item.id, session.id);
+    else if (item.session_id === session.id) setExpanded(false); // its card is right here
+    else openTaskSession(item.session_id);
   };
 
   // The keyboard leaves after a sheet; the panel must not blink meanwhile.
@@ -327,10 +334,10 @@ export function LiveBar({
   const waiting = sentence.waiting;
   const summary = backgroundSummary(list);
   const held = tally?.pins;
-  const asked = (ask?.questions.length || 0) + (pins ? pins.late.length + pins.requests.length : 0);
+  const asked = waits.length + (pins ? pins.late.length + pins.requests.length : 0);
   // The phone says the chip in words while they fit: at rest, with two things
   // or fewer in it. With three, a running sentence needs Stop's word too.
-  const things = held ? [held.waiting, held.requests, held.next, tally.count].filter(Boolean).length : 0;
+  const things = held ? [held.waiting, held.held, held.requests, held.next, tally.count].filter(Boolean).length : 0;
   const crowded = things > 2;
   const roomy = things > 0 && !crowded && (sentence.kind === "ended" || sentence.kind === "quiet");
   const spoken = [...pinsSpoken(held), tally?.count > 0 && `${tally.count} in the background`, tally?.waiting && "something waits on you"].filter(Boolean).join(", ");
@@ -347,9 +354,14 @@ export function LiveBar({
         >
           {asked > 0 && (
             <PinGroup title="Asked of you" n={asked}>
-              {ask && <QuestionRow session={session} ask={ask} onAnswer={answer} />}
+              {waits.map((it) => <WaitingRow key={`${it.session_id}/${it.id}`} item={it} onAnswer={() => answer(it)} />)}
               {pins.late.map((t) => <ScheduledRow key={t.id} t={t} now={nowMs} late onOpenTask={onOpenTask} />)}
               <FoldedRows rows={pins.requests} row={(t) => <RequestRow key={t.id} task={t} onDone={phone ? setCompleting : undefined} onOpenTask={onOpenTask} />} />
+            </PinGroup>
+          )}
+          {pins?.held && (
+            <PinGroup title={`With ${pins.held.with_owner}`} n={1}>
+              <HeldRow ask={pins.held} onAnswer={() => openQuestion(pins.held.id, session.id)} />
             </PinGroup>
           )}
           {pins?.upcoming.length > 0 && (
@@ -402,7 +414,7 @@ export function LiveBar({
             <button
               type="button"
               class={`zl-live-notice${noticed.leaving ? " is-leaving" : ""}`}
-              onClick={answer}
+              onClick={() => answer()}
               onPointerEnter={() => notice.hold(true)}
               onPointerLeave={() => notice.hold(false)}
               onFocus={() => notice.hold(true)}
@@ -437,6 +449,12 @@ export function LiveBar({
                 {held.waiting.question ? <MessageCircleQuestionMark size={14} aria-hidden="true" /> : <AlertTriangle size={13} aria-hidden="true" />}
                 <span class="zl-data">{held.waiting.n}</span>
                 <span class="zl-live-word">{held.waiting.word}</span>
+              </span>
+            )}
+            {held?.held && (
+              <span class="zl-live-seg">
+                <MessageCircleQuestionMark size={14} aria-hidden="true" />
+                <span class="zl-live-word">with {held.held.owner}</span>
               </span>
             )}
             {held?.requests && (

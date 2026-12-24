@@ -20,6 +20,7 @@
 .zl-pin-late { color: var(--zl-yellow); font-size: var(--zl-fs-meta); }
 .zl-pin-row.is-ask { align-items: flex-start; padding-block: 8px; }
 .zl-pin-needs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: var(--zl-fs-meta); color: var(--zl-t3); }
+.zl-pin-from { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--zl-t2); }
 .zl-pin-needs:empty { display: none; }
 .zl-pin-needs .qc-stop { padding-inline: 0; }
 .zl-pin-needs .qc-stop:hover { background: none; }

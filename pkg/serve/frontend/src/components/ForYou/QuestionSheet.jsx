@@ -58,6 +58,9 @@ function OpenQuestion({ open }) {
   const known = useKnownCase(open.key, live);
   if (!known) return null;
   const actions = caseActions(known, { age: agoOf, openConversation: (id) => { closeQuestion(); openConversation(id); } });
+  // Its row goes before the sheet: closing would give it back the focus, and
+  // the row would take the focus with it.
+  const done = () => { forgetCase(known); offerNext(open.from); setTimeout(closeQuestion, 0); };
   return (
     <>
       <CaseHead owner={known.owner} closed={!live} project={known.project}>
@@ -66,7 +69,7 @@ function OpenQuestion({ open }) {
       <DecisionCase
         data={live} initial={known} phone={phone} shortcuts={!phone} covered={underLayer} {...actions}
         onOpenSession={known.sessionId === open.from ? undefined : actions.onOpenSession}
-        onDone={() => { closeQuestion(); forgetCase(known); offerNext(open.from); }}
+        onDone={done}
       />
     </>
   );

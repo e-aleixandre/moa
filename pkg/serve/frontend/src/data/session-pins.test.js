@@ -1,9 +1,13 @@
+import { sessionRowReason } from "../layout/Sidebar/sessions.js";
+import { ownerRows, ownerSignal } from "./owners-model.js";
+import { originOf } from "./question-origin.js";
+import { waitsForYou } from "./util/format.js";
 import { expect, test } from "bun:test";
-import { foldRows, pinsSpoken, pinsTally, questionLine, sessionPins, untilShort } from "./session-pins.js";
+import { foldRows, pinsSpoken, pinsTally, questionLine, sessionPins, untilShort, waitingOn } from "./session-pins.js";
 
 const NOW = Date.parse("2026-12-22T15:00:00Z");
 const MIN = 60000;
-const ask = (n = 1, extra = {}) => ({ id: "q1", async: true, questions: Array.from({ length: n }, (_, i) => ({ question: `Q${i}` })), ...extra });
+const ask = (n = 1, extra = {}) => ({ id: "q1", kind: "question", async: true, questions: Array.from({ length: n }, (_, i) => ({ question: `Q${i}` })), ...extra });
 const run = (id, mins, extra = {}) => ({ id, title: `run ${id}`, status: "pending", place: "you", when: { kind: "once", at: NOW + mins * MIN }, next: NOW + mins * MIN, schedule_state: "scheduled", ...extra });
 const request = (id) => ({ id, title: `r${id}`, status: "pending", created_at: id });
 
@@ -14,7 +18,7 @@ test("nothing held is null; a blocking question is not held here, it keeps its c
 });
 
 test("amber counts questions and late runs; requests and the next run are counted apart", () => {
-  const all = sessionPins({ ask: ask(2), tasks: { requests: [request(1)], scheduled: [run(1, 49), run(2, 300), run(3, -60, { schedule_state: "late" })] } });
+  const all = sessionPins({ waiting: [ask(2), ask()], tasks: { requests: [request(1)], scheduled: [run(1, 49), run(2, 300), run(3, -60, { schedule_state: "late" })] } });
   const tally = pinsTally(all, NOW);
   expect(tally.waiting).toEqual({ n: 3, word: "waiting", question: true });
   expect(tally.requests).toEqual({ n: 1, word: "request" });
@@ -23,9 +27,9 @@ test("amber counts questions and late runs; requests and the next run are counte
 });
 
 test("only questions are called questions, and only what is there is said", () => {
-  expect(pinsTally(sessionPins({ ask: ask() }), NOW)).toEqual({ waiting: { n: 1, word: "question", question: true }, requests: null, next: null });
-  expect(pinsTally(sessionPins({ ask: ask(3) }), NOW).waiting.word).toBe("questions");
-  expect(pinsSpoken(pinsTally(sessionPins({ ask: ask(3) }), NOW))).toEqual(["3 questions for you"]);
+  expect(pinsTally(sessionPins({ waiting: [ask()] }), NOW)).toEqual({ waiting: { n: 1, word: "question", question: true }, held: null, requests: null, next: null });
+  expect(pinsTally(sessionPins({ waiting: [ask(3), ask()] }), NOW).waiting.word).toBe("questions");
+  expect(pinsSpoken(pinsTally(sessionPins({ waiting: [ask(3), ask()] }), NOW))).toEqual(["2 questions for you"]);
   expect(pinsTally(sessionPins({ tasks: { scheduled: [run(1, 49)] } }), NOW).waiting).toBeNull();
   expect(pinsTally(null, NOW)).toBeNull();
 });
@@ -53,4 +57,57 @@ test("a long question is announced by the sentence that asks", () => {
   expect(questionLine(long)).toBe("Do I move the migration to tonight, or the demo?");
   const plain = "x".repeat(200);
   expect(questionLine(plain)).toBe(plain);
+});
+
+const team = {
+  owners: [{ id: "o1", session_id: "own" }],
+  sessions: { own: { id: "own", kind: "owner" }, kid: { id: "kid", ownerId: "o1", title: "Billing export" }, other: { id: "other" } },
+  items: [
+    { id: "a", kind: "question", async: true, session_id: "own", since: "2026-12-24T09:00:00Z", questions: [{ question: "A?" }] },
+    { id: "b", kind: "question", async: true, session_id: "own", since: "2026-12-24T10:00:00Z", questions: [{ question: "B?" }] },
+    { id: "p", kind: "permission", session_id: "kid", since: "2026-12-24T11:00:00Z", tool: "bash", args: { command: "make" } },
+    { id: "x", kind: "permission", session_id: "other", since: "2026-12-24T11:00:00Z", tool: "bash" },
+  ],
+};
+
+test("an owner's bar says For you's number for its whole team, and which session asks", () => {
+  const waiting = waitingOn({ session: { id: "own" }, ...team });
+  expect(waiting.map((it) => it.id).sort()).toEqual(["a", "b", "p"]);
+  expect(waiting.find((it) => it.id === "p").from).toBe("Billing export");
+  expect(pinsTally(sessionPins({ waiting }), NOW).waiting).toEqual({ n: 3, word: "waiting", question: true });
+  const row = ownerRows(team.owners, {
+    own: { id: "own", kind: "owner", state: "idle", questionIds: ["a", "b"] },
+    kid: { id: "kid", ownerId: "o1", state: "permission" },
+  })[0];
+  expect(row.waitingCount).toBe(3);
+  expect(ownerSignal(row)).toEqual({ text: "3 need you", tone: "yellow" });
+});
+
+test("an ordinary conversation keeps its permission in its card", () => {
+  expect(waitingOn({ session: { id: "other" }, ...team })).toEqual([]);
+});
+
+test("a question just asked is there before For you has it, once; one its owner has asks nothing", () => {
+  const fresh = { id: "n", async: true, questions: [{ question: "New?" }] };
+  expect(waitingOn({ session: { id: "s", pendingAsk: fresh }, items: [], sessions: {}, owners: [] })).toHaveLength(1);
+  const listed = [{ ...fresh, id: "n2", replaces: ["n"], kind: "question", session_id: "s", since: "2026-12-24T09:00:00Z" }];
+  expect(waitingOn({ session: { id: "s", pendingAsk: fresh }, items: listed, sessions: {}, owners: [] }).map((it) => it.id)).toEqual(["n2"]);
+  const held = { ...fresh, with_owner: "Atlas", owner_due: 1 };
+  expect(waitingOn({ session: { id: "s", pendingAsk: held }, items: [], sessions: {}, owners: [] })).toEqual([]);
+  const tally = pinsTally(sessionPins({ held }), NOW);
+  expect(tally.waiting).toBeNull();
+  expect(pinsSpoken(tally)).toEqual(["a question with Atlas"]);
+});
+
+test("a session waiting for its owner says so quietly", () => {
+  const sess = { id: "kid", state: "idle", unseen: true, ownerQuestion: { id: "q", owner: "Atlas" } };
+  expect(waitsForYou(sess)).toBe(false);
+  expect(sessionRowReason(sess)).toEqual({ text: "Waiting for Atlas", tone: "neutral" });
+});
+
+test("a question that reached the user says why; a raised one quotes the original", () => {
+  expect(originOf({ session_id: "kid", missed: { owner: "Atlas", reason: "timeout", task_id: 42, work: "Monthly export" } })).toMatchObject({
+    lead: "Atlas did not answer in time. The session wrote this for Atlas, not for you.", work: "Working on: #42 Monthly export" });
+  expect(originOf({ original: { session_id: "kid", title: "Billing export", questions: ["Truncate?"] } })).toMatchObject({ sessionId: "kid", link: "Billing export", quote: "Truncate?" });
+  expect(originOf({})).toBeNull();
 });

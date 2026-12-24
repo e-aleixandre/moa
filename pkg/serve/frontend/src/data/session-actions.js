@@ -310,6 +310,9 @@ function normalizeSessionInfo(info, existing, visible) {
     // for a session no socket watches.
     secretIds: sameIds(existing?.secretIds, info.pending_secret_ids),
     questionIds: sameIds(existing?.questionIds, info.open_question_ids),
+    // The question its owner has: { id, owner, raised }. Nothing is asked of
+    // the user, so it only says what the session waits for.
+    ownerQuestion: info.owner_question || null,
     briefAttempting: info.brief_attempting ?? (existing ? existing.briefAttempting : ''),
     briefProgress: info.brief_progress ?? (existing ? existing.briefProgress : ''),
     briefUpdated: info.brief_updated ? Date.parse(info.brief_updated) : (existing ? existing.briefUpdated : 0),
@@ -1458,7 +1461,17 @@ function withoutQuestion(sessionId, askId) {
 
 export async function resolveAskUser(sessionId, askId, answers) {
   await api('POST', `/api/sessions/${sessionId}/ask`, { id: askId, answers });
-  updateSession(sessionId, { pendingAsk: null, ...withoutQuestion(sessionId, askId) });
+  updateSession(sessionId, { ...closedQuestion(sessionId, askId), ...withoutQuestion(sessionId, askId) });
+}
+
+// closedQuestion clears the marks a closed question left on its session, and
+// only its own: an owner may have several open.
+function closedQuestion(sessionId, askId) {
+  const sess = store.get().sessions[sessionId];
+  return {
+    ...(sess?.pendingAsk?.id === askId ? { pendingAsk: null } : {}),
+    ...(sess?.ownerQuestion?.id === askId ? { ownerQuestion: null } : {}),
+  };
 }
 
 // dismissAskUser discards an open asynchronous question without answering it.
@@ -1471,9 +1484,7 @@ export async function dismissAskUser(sessionId, askId, { strict = false } = {}) 
   } catch (e) {
     if (strict || e?.status !== 409) throw e;
   }
-  const ask = store.get().sessions[sessionId]?.pendingAsk;
-  if (ask && ask.id === askId) updateSession(sessionId, { pendingAsk: null });
-  updateSession(sessionId, withoutQuestion(sessionId, askId));
+  updateSession(sessionId, { ...closedQuestion(sessionId, askId), ...withoutQuestion(sessionId, askId) });
 }
 
 // closeCount counts the closes of each session, so a resume that was in flight

@@ -65,13 +65,30 @@ function missingText([q], choice) {
 //   onDismiss   (id) => Promise
 //   onAsk       (text, id, clientId) => Promise
 //   onOpenSession  () => void, or nothing where the conversation is under it
+//   onOpenOrigin   (sessionId) => void: the session a raised question is for
 //   onOutcome   (id) => Promise of how a closed question ended
 //               (id is the version on screen, which may have been replaced)
 //   onDone      ("answered" | "dismissed" | "gone") when it is finished with
 //   doneLabel   what the button says when there is nothing left to answer
 //   shortcuts   the letters choose and ⌘↵ confirms (desktop)
 //   covered     () => whether something over it takes the keys
-export function DecisionCase({ data, initial = data, phone = false, shortcuts = false, covered = underLayer, age, doneLabel = "Close", onAnswer, onDismiss, onAsk, onOutcome, onOpenSession, onDone }) {
+// Origin — who the question was first asked of: the session's own words under
+// the owner's, or why the owner's session reached the user directly.
+function Origin({ origin, onOpen }) {
+  const { lead, link, quote, work, sessionId } = origin;
+  return (
+    <aside class="dc-origin">
+      <p>
+        {lead}
+        {link && <> <button type="button" class="dc-origin-link" onClick={() => onOpen(sessionId)}>{link}<ArrowUpRight size={13} aria-hidden="true" /></button></>}
+      </p>
+      {quote && <blockquote>{quote}</blockquote>}
+      {work && <p class="dc-origin-work">{work}</p>}
+    </aside>
+  );
+}
+
+export function DecisionCase({ data, initial = data, phone = false, shortcuts = false, covered = underLayer, age, doneLabel = "Close", onAnswer, onDismiss, onAsk, onOutcome, onOpenSession, onOpenOrigin, onDone }) {
   // What is on screen. It only follows the live case in what the user is not
   // deciding on; a changed question waits for them to ask for it.
   const [shown, setShown] = useState(initial);
@@ -285,6 +302,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
             {age && <span>{age}</span>}
             {c.onlyYou && <span>Only you can answer</span>}
           </div>
+          {c.origin && <Origin origin={c.origin} onOpen={onOpenOrigin} />}
           {c.call && <div class="dc-call"><QuestionCall item={c.call} /><StopQuestionCall item={c.call} /></div>}
           {several ? c.questions.map((q, i) => (
             <section key={i} class={`dc-part${shortcuts && i !== at ? " is-aside" : ""}`} data-question={i}>

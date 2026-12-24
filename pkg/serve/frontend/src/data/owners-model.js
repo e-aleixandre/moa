@@ -1,4 +1,4 @@
-import { idleWithBackgroundJobs, sessionDisplayDotState, sessionTitle, waitsForYou } from "./util/format.js";
+import { idleWithBackgroundJobs, sessionDisplayDotState, sessionTitle, waitsForYou, waitingItems } from "./util/format.js";
 import { sessionRowReason } from "../layout/Sidebar/sessions.js";
 
 // owners-model — the only logic the Owners surface needs, kept out of the
@@ -184,6 +184,10 @@ export function ownerLine(owner) {
 export function ownerSignal(owner) {
   const state = ownerState(owner);
   const summary = childrenSummary(owner?.children || []);
+  const total = owner?.waitingCount || 0;
+  // More than one thing across its team: the number For you and the owner's
+  // own bar give. One alone still says which.
+  if (total > 1 && summary.locked !== total) return { text: `${total} need you`, tone: "yellow" };
   if (state === "asks") return { text: owner?.ownReason || "Asks you", tone: "yellow" };
   if (owner?.wantsToTalk) return { text: "wants to talk", tone: "yellow" };
   if (summary.waiting > 0) {
@@ -304,6 +308,12 @@ function relAge(updated, now) {
   return `${Math.floor(h / 24)}d`;
 }
 
+// ownWaiting — what the owner's own conversation waits for. Until it is in the
+// store, the owners list says it.
+function ownWaiting(own, mine) {
+  return mine ? waitingItems(mine) : (own.open_question_ids?.length || 0) + (own.session_state === "permission" ? 1 : 0);
+}
+
 // ownerRows joins the owners with their children. Sorted by name, which is how
 // the list is scanned: one owner per project, so the name identifies it.
 //
@@ -314,6 +324,7 @@ function relAge(updated, now) {
 // conversation has been loaded.
 export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToTalk = null) {
   const byOwner = new Map();
+  const childrenWaiting = new Map();
   for (const sess of Object.values(sessions || {})) {
     if ((sess?.kind || "") === "owner") {
       continue;
@@ -321,6 +332,7 @@ export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToT
     if (!sess?.ownerId) continue;
     if (!byOwner.has(sess.ownerId)) byOwner.set(sess.ownerId, []);
     byOwner.get(sess.ownerId).push(ownerChildRow(sess, now));
+    childrenWaiting.set(sess.ownerId, (childrenWaiting.get(sess.ownerId) || 0) + waitingItems(sess) + (sess.state === "error" ? 1 : 0));
   }
   for (const list of byOwner.values()) list.sort((a, b) => b.updated - a.updated);
   return owners.map((own) => {
@@ -345,6 +357,7 @@ export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToT
       session_state: asks ? "permission" : state,
       children: byOwner.get(own.id) || [],
       unseen: mine ? !!mine.unseen : !!own.unseen,
+      waitingCount: ownWaiting(own, mine) + (childrenWaiting.get(own.id) || 0),
       ownReason: reason?.text || "",
       updated: mine?.updated || 0,
       // A live request to talk (data/call-requests-model.js wantsToTalkIds).

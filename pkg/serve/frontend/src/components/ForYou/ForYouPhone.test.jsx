@@ -13,7 +13,7 @@ mock.module("preact/hooks", () => ({
 }));
 
 const { Row } = await import("./ForYou.jsx");
-const { QuestionNeeds, QuestionRow } = await import("../../layout/LiveBar/PinRows.jsx");
+const { QuestionNeeds, WaitingRow } = await import("../../layout/LiveBar/PinRows.jsx");
 
 function descendants(node, result = []) {
   if (node == null || typeof node !== "object") return result;
@@ -46,13 +46,13 @@ test("a For you row is the question and whose it is, the same with a brief or wi
 });
 
 test("the live panel's question says Only you can answer in words", () => {
-  expect(text(QuestionNeeds({ session: { id: "s1" }, ask: { id: "q1", async: true, requires_tap: true, questions: tapItem.questions } }).props.children[0].type())).toContain("Only you can answer");
+  expect(text(QuestionNeeds({ item: tapItem }).props.children[0].type())).toContain("Only you can answer");
 });
 
 test("the live panel's question is clamped on a span (WebKit ignores the clamp on a button), and any tap on the row answers", async () => {
   const { readFileSync } = await import("node:fs");
   let answered = 0;
-  const row = QuestionRow({ session: { id: "s1" }, ask: { id: "q1", async: true, questions: tapItem.questions }, onAnswer: () => { answered++; } });
+  const row = WaitingRow({ item: tapItem, onAnswer: () => { answered++; } });
   const words = descendants(row).find((n) => /is-wrap/.test(n.props?.class || ""));
   expect(words.type).toBe("span");
   row.props.onClick();
@@ -79,8 +79,7 @@ test("an idle owner's question call can be stopped from the live panel; the ques
   const { StopQuestionCall } = await import("./QuestionCall.jsx");
   const { setState } = await import("../../data/store.js");
   const calling = { ...tapItem, call_state: "pending", call_at: new Date(Date.now() + 8 * 60000).toISOString() };
-  const session = { id: "s1", pendingAsk: { id: "q1", async: true, call_state: "pending", call_at: calling.call_at, questions: tapItem.questions } };
-  const inPin = descendants(QuestionNeeds({ session, ask: session.pendingAsk })).find((n) => n.type === StopQuestionCall);
+  const inPin = descendants(QuestionNeeds({ item: calling })).find((n) => n.type === StopQuestionCall);
   expect(inPin?.props.item).toMatchObject({ id: "q1", session_id: "s1", call_state: "pending" });
 
   setState({ sessions: { s1: { id: "s1", state: "idle" } } });

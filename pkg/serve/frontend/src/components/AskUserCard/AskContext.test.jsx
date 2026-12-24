@@ -52,7 +52,7 @@ test("the live panel and the For you row say the question's call; the settings f
   const { QuestionNeeds } = await import("../../layout/LiveBar/PinRows.jsx");
   const { QuestionCall } = await import("../ForYou/QuestionCall.jsx");
   const ask = { id: "q1", async: true, call_state: "pending", call_at: "2026-10-19T08:20:00Z", questions: [{ question: "Ship?" }] };
-  const bar = descendants(QuestionNeeds({ session: { id: "s1" }, ask }));
+  const bar = descendants(QuestionNeeds({ item: ask }));
   const call = bar.find((n) => n.type === QuestionCall);
   expect(call?.props.item).toMatchObject({ id: "q1", call_state: "pending", call_at: "2026-10-19T08:20:00Z" });
   const row = readFileSync(new URL("../ForYou/ForYou.jsx", import.meta.url), "utf8");

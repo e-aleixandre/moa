@@ -77,8 +77,15 @@ export function adoptAttentionNamespace(id, namespace) {
 
 export function handleWsAskUser(id, data, seq = 0) {
   updateSession(id, {
-    pendingAsk: { id: data.id, questions: data.questions, ...(data.async ? { async: true } : {}), ...(data.requires_tap ? { requires_tap: true } : {}), ...(data.call_at ? { call_at: data.call_at } : {}), ...(data.call_state ? { call_state: data.call_state } : {}) },
+    pendingAsk: { id: data.id, questions: data.questions, ...(data.async ? { async: true } : {}), ...(data.requires_tap ? { requires_tap: true } : {}), ...(data.call_at ? { call_at: data.call_at } : {}), ...(data.call_state ? { call_state: data.call_state } : {}),
+      ...(data.with_owner ? { with_owner: data.with_owner, owner_due: data.owner_due, raised: !!data.raised } : {}), ...(data.passed ? { passed: data.passed } : {}) },
+    ownerQuestion: data.with_owner ? { id: data.id, owner: data.with_owner, raised: !!data.raised } : null,
   });
+  if (data.with_owner) {
+    // Its owner has it: nothing here calls for the user.
+    import('../for-you.js').then((m) => m.reloadAfterChange()).catch(() => {});
+    return;
+  }
   markUnseen(id, seq, true);
   acknowledgeVisibleLiveAttention(id, seq);
   import('../for-you.js').then((m) => m.loadForYou()).catch(() => {});
@@ -158,6 +165,7 @@ export function handleWsSecretResolved(id, data) {
 
 export function handleWsAskResolved(id, data) {
   import('../for-you.js').then((m) => (data?.id ? m.forgetForYouItem(data.id) : m.loadForYou())).catch(() => {});
+  if (data?.id && store.get().sessions[id]?.ownerQuestion?.id === data.id) updateSession(id, { ownerQuestion: null });
   const ask = store.get().sessions[id]?.pendingAsk;
   if (!ask) return;
   if (data?.id && data.id !== ask.id) return;

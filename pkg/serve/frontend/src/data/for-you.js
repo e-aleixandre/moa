@@ -240,15 +240,6 @@ export function stopQuestionCall(sessionId) {
   return api('POST', `/api/sessions/${sessionId}/cancel`).finally(() => reloadAfterChange());
 }
 
-// callInfoFor merges what For you knows (fresher: refreshed on every call
-// change) over the session's own pending ask.
-export function callInfoFor(state, ask) {
-  if (!ask?.id) return ask;
-  const it = forYouSlice(state).items.find((i) => i.id === ask.id);
-  if (!it) return ask;
-  return { ...ask, call_at: it.call_at, call_state: it.call_state };
-}
-
 // newsExcerpt — the folded line of a News row: the body as plain words. The
 // body is Markdown (the expanded row renders it); in two clamped lines its
 // marks are noise, so list bullets, emphasis, backticks, headings and link

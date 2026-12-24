@@ -406,7 +406,7 @@ expect(store.get().nextQuestion).toBeNull();
 
 // Gone at rest, its row stays: what is read over it does not move. The next
 // run takes it, and it goes with that run; so it does with the conversation.
-act(() => setState((s) => ({ sessions: { ...s.sessions, s2: { id: "s2", state: "idle", messages: [], historyHydrated: true } } })));
+act(() => setState((s) => ({ sessions: { ...s.sessions, s3: { id: "s3", state: "idle", messages: [], historyHydrated: true } } })));
 paint({ phone: true }); advance(1000); paint({ phone: true });
 expect(one("zl-live-next")).toBeNull();
 expect(one("zl-live-bar").textContent).toBe("");
@@ -417,7 +417,7 @@ expect(one("zl-live")).toBeNull();
 offer([waitingItem("n1")], { phone: true });
 advance(NOTICE_MS); paint({ phone: true }); advance(1000); paint({ phone: true });
 expect(one("zl-live-bar")).toBeTruthy();
-act(() => render(<SessionLiveBar session={store.get().sessions.s2} agents={[]} phone />, root));
+act(() => render(<SessionLiveBar session={store.get().sessions.s3} agents={[]} phone />, root));
 expect(one("zl-live")).toBeNull();
 paint({ phone: true });
 expect(one("zl-live")).toBeNull();

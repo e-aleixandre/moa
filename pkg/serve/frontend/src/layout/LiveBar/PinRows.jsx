@@ -1,9 +1,9 @@
 import { useState } from "preact/hooks";
-import { AlertTriangle, Check, ChevronDown, Clock3, MessageCircleQuestionMark, Repeat, UserCheck } from "lucide-preact";
+import { AlertTriangle, Check, ChevronDown, Clock3, KeyRound, MessageCircleQuestionMark, Repeat, SquareTerminal, UserCheck } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { QuestionCall, StopQuestionCall } from "../../components/ForYou/QuestionCall.jsx";
 import { CompletionFlow, TasksGlyph } from "../../components/Tasks/parts.jsx";
-import { callInfoFor } from "../../data/for-you.js";
+import { heldText, itemTitle, missedText } from "../../data/question-origin.js";
 import { selectSessionDirectory } from "../../data/tasks.js";
 import { awaitingPermission } from "../../data/tasks-model.js";
 import { deviceZone, isRepeat, schedRight } from "../../data/schedule-model.js";
@@ -20,38 +20,57 @@ function TapOnly() {
 
 // QuestionNeeds — what goes with a question wherever it is read: that only
 // the user can answer it, the call it will make, and the way to stop that call.
-export function QuestionNeeds({ session, ask }) {
-  const call = { ...useStore((s) => callInfoFor(s, ask)), session_id: session?.id };
+export function QuestionNeeds({ item }) {
   return (
     <>
-      {!!ask.requires_tap && <TapOnly />}
-      <QuestionCall item={call} />
-      <StopQuestionCall item={call} />
+      {!!item.requires_tap && <TapOnly />}
+      <QuestionCall item={item} />
+      <StopQuestionCall item={item} />
     </>
   );
 }
 
-// QuestionRow — the question in short; the whole row opens it.
-export function QuestionRow({ session, ask, onAnswer }) {
-  const n = ask.questions.length;
+const WAIT_ICON = { question: MessageCircleQuestionMark, permission: SquareTerminal, secret: KeyRound };
+const WAIT_ACT = { question: "Answer", permission: "Review", secret: "Enter" };
+
+// WaitingRow — one thing that waits for the user, in short; the whole row
+// opens it. `item.from` names the session that asks when it is not this
+// conversation.
+export function WaitingRow({ item, onAnswer }) {
+  const Icon = WAIT_ICON[item.kind] || MessageCircleQuestionMark;
+  const more = (item.questions?.length || 1) - 1;
+  const text = itemTitle(item);
   return (
     <div class="zl-pin-row is-ask" onClick={onAnswer}>
-      <span class="zl-pin-ico is-amber"><MessageCircleQuestionMark size={14} aria-hidden="true" /></span>
+      <span class="zl-pin-ico is-amber"><Icon size={14} aria-hidden="true" /></span>
       <span class="zl-pin-main">
-        <span class="zl-pin-t is-wrap">{questionLine(ask.questions[0].question, 130)}</span>
+        <span class="zl-pin-t is-wrap">{questionLine(text, 130)}</span>
         <span class="zl-pin-needs">
-          {n > 1 && <span class="zl-pin-more-q">and {n - 1} more</span>}
-          <QuestionNeeds session={session} ask={ask} />
+          {item.from && <span class="zl-pin-from">{item.from}</span>}
+          {item.missed && <span>{missedText(item.missed)}</span>}
+          {more > 0 && <span class="zl-pin-more-q">and {more} more</span>}
+          <QuestionNeeds item={item} />
         </span>
       </span>
-      <button
-        type="button"
-        class="zl-pin-act is-amber"
-        aria-label={`Answer: ${ask.questions[0].question}`}
-        onClick={(e) => { e.stopPropagation(); onAnswer(); }}
-      >
-        Answer
+      <button type="button" class="zl-pin-act is-amber" aria-label={`${WAIT_ACT[item.kind]}: ${text}`} onClick={(e) => { e.stopPropagation(); onAnswer(); }}>
+        {WAIT_ACT[item.kind]}
       </button>
+    </div>
+  );
+}
+
+// HeldRow — the question this session's owner has. It asks nothing of the
+// user, who may still answer it.
+export function HeldRow({ ask, onAnswer }) {
+  const text = itemTitle({ kind: "question", questions: ask.questions });
+  return (
+    <div class="zl-pin-row is-ask" onClick={onAnswer}>
+      <span class="zl-pin-ico"><MessageCircleQuestionMark size={14} aria-hidden="true" /></span>
+      <span class="zl-pin-main">
+        <span class="zl-pin-t is-wrap">{questionLine(text, 130)}</span>
+        <span class="zl-pin-needs"><span>{heldText(ask)}</span></span>
+      </span>
+      <button type="button" class="zl-pin-act" aria-label={`Open: ${text}`} onClick={(e) => { e.stopPropagation(); onAnswer(); }}>Open</button>
     </div>
   );
 }

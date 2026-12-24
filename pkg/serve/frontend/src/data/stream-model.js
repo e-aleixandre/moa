@@ -730,6 +730,7 @@ export function projectStream(session) {
           title: answerTitle(answererLabel(msg.custom.ask_responder), answers),
           body: answers
             .map((a, n) => (questions[n] ? `${questions[n]}\n→ ${a}` : String(a)))
+            .concat(askedAs(msg.custom))
             .join('\n\n'),
           time: msg.timestamp,
           autorun: msg.custom.autorun !== false,
@@ -1975,4 +1976,10 @@ function finalizeDelegation(d) {
   d.summary = delegationSummary(d.agents);
   const anyRunning = d.agents.some((a) => a.state === 'running');
   d.settled = !anyRunning;
+}
+
+// askedAs — the session's own question under an answer the user gave to its
+// owner's version of it.
+function askedAs(custom) {
+  return Array.isArray(custom.asked_as) && custom.asked_as.length ? [`This session had asked: ${custom.asked_as.join(' · ')}`] : [];
 }

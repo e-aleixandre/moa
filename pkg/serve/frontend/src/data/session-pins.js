@@ -1,8 +1,14 @@
 // session-pins.js — what a conversation holds for the user besides its live
-// work: the open asynchronous question, the requests it made, and what is
+// work: what waits for his answer, the requests it made, and what is
 // scheduled into it. The live bar's tally counts it and its panel lists it
-// (layout/LiveBar); nothing else is pinned over the composer. A blocking
-// question, a permission or a password is not here: those keep their card.
+// (layout/LiveBar); nothing else is pinned over the composer.
+//
+// What waits is For you's own list narrowed to this conversation, so the two
+// say the same number. An owner's conversation answers for its whole team: a
+// permission of one of its sessions is here too. An ordinary conversation
+// leaves out what blocks it, which keeps its card.
+import { isWaitingItem, orderWaiting } from './for-you.js';
+import { forYouScopeIds } from './for-you-session.js';
 import { openSessionRequests, sessionRecords } from './tasks-model.js';
 import { inWords, scheduledRows, stateOf } from './schedule-model.js';
 
@@ -10,14 +16,30 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // sessionPins gathers it, or null when there is nothing. `late` are the runs
 // that wait for the user's OK; a paused template is in Tasks, not here.
-export function sessionPins({ ask, tasks, sessionId = '' }) {
-  const question = ask?.async && ask.questions?.length > 0 ? ask : null;
+// `held` is the question this session's owner has: listed, never counted as
+// waiting for the user. `ask` is this conversation's own newest question, the one
+// announced: a session's was not written to be read here first.
+export function sessionPins({ waiting = [], held = null, tasks, sessionId = '' }) {
   const requests = openSessionRequests(sessionRecords(tasks, sessionId));
   const rows = scheduledRows(tasks?.scheduled);
   const late = rows.filter((t) => stateOf(t) === 'late');
   const upcoming = rows.filter((t) => stateOf(t) !== 'late' && stateOf(t) !== 'paused' && t.next);
-  if (!question && !requests.length && !late.length && !upcoming.length) return null;
-  return { ask: question, requests, late, upcoming };
+  if (!waiting.length && !held && !requests.length && !late.length && !upcoming.length) return null;
+  return { ask: waiting.find((it) => it.kind === 'question' && it.async && !it.from) || null, waiting, held, requests, late, upcoming };
+}
+
+// waitingOn is what waits for the user in a conversation, in For you's order.
+// A question just asked is on its session before For you has read it.
+export function waitingOn({ session, items, sessions, owners }) {
+  if (!session?.id) return [];
+  const ids = forYouScopeIds(session.id, sessions, owners);
+  const team = owners.some((o) => o.session_id === session.id);
+  const mine = items.filter((it) => isWaitingItem(it) && ids.has(it.session_id) && (team || it.async));
+  const ask = session.pendingAsk;
+  if (ask?.async && !ask.with_owner && ask.questions?.length > 0 && !mine.some((it) => it.id === ask.id || it.replaces?.includes(ask.id))) {
+    mine.push({ ...ask, kind: 'question', session_id: session.id, since: ask.requested_at || new Date().toISOString() });
+  }
+  return orderWaiting(mine).map((it) => (it.session_id === session.id ? it : { ...it, from: sessions[it.session_id]?.title || 'A session' }));
 }
 
 // untilShort — the time to a run where there is no room for "in 49 min".
@@ -33,15 +55,17 @@ export function untilShort(ms, now) {
 // that needs an OK); `requests` and `next` are not: nothing waits on them.
 export function pinsTally(pins, now) {
   if (!pins) return null;
-  const questions = pins.ask?.questions.length || 0;
-  const waiting = questions + pins.late.length;
+  const questions = pins.waiting.filter((it) => it.kind === 'question').length;
+  const waiting = pins.waiting.length + pins.late.length;
   const next = pins.upcoming[0];
   return {
     waiting: waiting ? {
       n: waiting,
-      word: questions && pins.late.length ? 'waiting' : `${questions ? 'question' : 'late run'}${waiting === 1 ? '' : 's'}`,
+      word: questions === waiting ? `question${waiting === 1 ? '' : 's'}`
+        : pins.late.length === waiting ? `late run${waiting === 1 ? '' : 's'}` : 'waiting',
       question: questions > 0,
     } : null,
+    held: pins.held ? { owner: pins.held.with_owner } : null,
     requests: pins.requests.length ? { n: pins.requests.length, word: pins.requests.length === 1 ? 'request' : 'requests' } : null,
     next: next ? { short: untilShort(next.next, now), long: inWords(next.next, now) } : null,
   };
@@ -50,9 +74,10 @@ export function pinsTally(pins, now) {
 // pinsSpoken — the same, as the tally's accessible name says it.
 export function pinsSpoken(tally) {
   if (!tally) return [];
-  const { waiting, requests, next } = tally;
+  const { waiting, held, requests, next } = tally;
   return [
     waiting && `${waiting.n} ${waiting.word} for you`,
+    held && `a question with ${held.owner}`,
     requests && plural(requests.n, 'request'),
     next && `next scheduled run ${next.long}`,
   ].filter(Boolean);

@@ -55,6 +55,8 @@ export function sessionRowReason(sess, now = Date.now()) {
   }
   if (kind === "permission") return { text: "Needs your answer", tone: REASON_TONE.permission };
   if (kind === "error") return { text: "Stopped with an error", tone: REASON_TONE.error };
+  // Its turn ended to wait for its owner: that says more than "answered".
+  if (sess.ownerQuestion && sess.state !== "running") return { text: `Waiting for ${sess.ownerQuestion.owner}`, tone: "neutral" };
   if (kind === "unseen") return { text: "Answered · not read yet", tone: REASON_TONE.unseen };
   if (sessionDisplayDotState(sess) === "running") {
     const quiet = silentMinutes(sess, now);
@@ -145,10 +147,10 @@ function spineListSig(list) {
 
 export function ownersSig(list) {
   return (list || []).map((o) => [
-    o.id, o.name, o.session_state || "", o.unseen ? 1 : 0, o.wantsToTalk ? 1 : 0, o.updated || 0, o.ownReason || "",
+    o.id, o.name, o.session_state || "", o.unseen ? 1 : 0, o.wantsToTalk ? 1 : 0, o.updated || 0, o.ownReason || "", o.waitingCount || 0,
     o.avatar?.shape || "", o.avatar?.color || "", o.avatar?.tone || "",
     o.pendingReports?.count, o.pendingReports?.due_at,
-    (o.children || []).map((c) => c.id + c.state + (c.unseen ? 1 : 0) + (c.background ? "b" : "")).join(","),
+    (o.children || []).map((c) => c.id + c.state + (c.unseen ? 1 : 0) + (c.background ? "b" : "") + (c.brief || "")).join(","),
   ].join("\0")).join("\n");
 }
 
