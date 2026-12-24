@@ -57,8 +57,7 @@ func secretPushes(probe *pushProbe) []push.Notification {
 
 // A password request in a session an owner launched is the one wait nobody
 // else hears about (it is not a turn end, so no report reaches the owner): it
-// pushes, with the generic payload. Questions and permissions keep reporting
-// through the owner, and stay silent here.
+// pushes, with the generic payload. How its turns end stays with the owner.
 func TestSecretPushReachesSessionsTheOwnerLaunched(t *testing.T) {
 	ctx := context.Background()
 	mgr := newOwnerTestManager(t, ctx)
@@ -68,12 +67,6 @@ func TestSecretPushReachesSessionsTheOwnerLaunched(t *testing.T) {
 	launched, err := mgr.CreateSession(CreateOpts{CWD: root, Title: "launched by the owner", Origin: "owner"})
 	if err != nil {
 		t.Fatal(err)
-	}
-
-	openPermission(t, launched)
-	launched.runtime.Bus.Drain(5 * time.Second)
-	if got := probe.delivered(); len(got) != 0 {
-		t.Fatalf("a permission in an owner-launched session pushed %+v, want nothing", got)
 	}
 
 	askSecret(t, launched)

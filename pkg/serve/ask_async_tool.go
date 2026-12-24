@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,6 +80,13 @@ call_after_minutes (post only, real urgency blocking important work — never de
 
 const asyncAskCallProperty = `"call_after_minutes": {"type": "integer", "minimum": 5, "maximum": 240, "description": "post, urgent only: call if unanswered after N min (5-240)"},`
 
+// raiseNote and raiseProperty add for_question to an owner's ask_user.
+const raiseNote = `
+
+You may have up to 5 questions open, each about a different matter. for_question (post only) takes a session's question to the user in YOUR words: write it for someone who has not read the brief, without its jargon. Their answer reaches you and that session at once, and closes both: do not relay it.`
+
+const raiseProperty = `"for_question": {"type": "string", "description": "post: ID of your session's question this one takes to the user"},`
+
 // newAsyncAskTool is ask_user for a session that posts durable questions. The
 // session is looked up when the tool runs: the tool is registered before it
 // exists.
@@ -88,8 +96,9 @@ const asyncAskCallProperty = `"call_after_minutes": {"type": "integer", "minimum
 func (m *Manager) newAsyncAskTool(sessionID string, session func() *ManagedSession, ownerSession bool) core.Tool {
 	description, schema := asyncAskDescription, asyncAskSchema
 	if ownerSession {
-		description += asyncAskCallNote
-		schema = strings.Replace(schema, `"question_id": {`, asyncAskCallProperty+`
+		description += raiseNote + asyncAskCallNote
+		schema = strings.Replace(schema, `"question_id": {`, raiseProperty+`
+		`+asyncAskCallProperty+`
 		"question_id": {`, 1)
 	}
 	return core.Tool{
@@ -138,17 +147,35 @@ func (q *questionService) post(ctx context.Context, sess *ManagedSession, params
 		}
 		callDue = q.m.questionCallDue(sess.ID, requiresTap, after)
 	}
-	replaces, _ := params["replaces"].(string)
-	return q.postQuestions(ctx, sess, questions, replaces, requiresTap, tasks.OriginAskUser, callDue, openAck)
+	post := questionPost{questions: questions, requiresTap: requiresTap, tool: tasks.OriginAskUser, callDue: callDue, ack: openAck}
+	post.replaces, _ = params["replaces"].(string)
+	if ownerSession {
+		post.maxOpen = maxOwnerQuestions
+		post.raises, _ = params["for_question"].(string)
+	}
+	return q.postQuestions(ctx, sess, post)
+}
+
+// questionPost is one durable post: tool names its origin and ack builds what
+// the call returns, stored with the row so a recovered call returns the same
+// thing. callDue, when not zero, is when the question escalates to a call if
+// it is still open then (question_calls.go). replaces, when set, is the
+// session's open question this one is a new version of, and raises the
+// question of one of the owner's sessions that it takes to the user.
+type questionPost struct {
+	questions        []askuser.Question
+	replaces, raises string
+	requiresTap      bool
+	tool             string
+	callDue          int64
+	maxOpen          int
+	ack              func(id string) tasks.QuestionAck
 }
 
 // postQuestions is the durable post shared by ask_user and request_call's
-// written fallback; tool names the origin and ack builds what the call
-// returns, stored with the row so a recovered call returns the same thing.
-// callDue, when not zero, is when the question escalates to a call if it is
-// still open then (question_calls.go). replaces, when set, is the session's
-// open question this one is a new version of.
-func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSession, questions []askuser.Question, replaces string, requiresTap bool, tool string, callDue int64, ack func(id string) tasks.QuestionAck) core.Result {
+// written fallback.
+func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSession, post questionPost) core.Result {
+	questions, replaces := post.questions, post.replaces
 	callID := core.ToolCallIDFromContext(ctx)
 	if callID == "" {
 		callID = newInvocationID()
@@ -177,8 +204,9 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 		return core.ErrorResult("The session was deleted, so the question was not posted.")
 	}
 	// What cannot be posted copies nothing. The insert below decides for real.
-	if open, err := q.Open(ctx, sess.ID); err == nil && len(open) > 0 && open[0].ID != replaces {
-		return alreadyOpenResult(open[0].ID)
+	if open, err := q.Open(ctx, sess.ID); err == nil && len(open) >= max(post.maxOpen, 1) &&
+		!slices.ContainsFunc(open, func(o tasks.Question) bool { return o.ID == replaces }) {
+		return q.tooManyOpen(open)
 	}
 	discard, err := q.m.copyCaseMaterial(sess, questions)
 	if err != nil {
@@ -186,24 +214,33 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 	}
 	id := tasks.NewQuestionID()
 	question := tasks.Question{
-		ID: id, SessionID: sess.ID, OriginMsgID: msgID, OriginToolCallID: callID, OriginTool: tool,
-		Questions: questions, RequiresTap: requiresTap, Ack: ack(id), CallDueAt: callDue,
+		ID: id, SessionID: sess.ID, OriginMsgID: msgID, OriginToolCallID: callID, OriginTool: post.tool,
+		Questions: questions, RequiresTap: post.requiresTap, Ack: post.ack(id), CallDueAt: post.callDue,
 	}
-	var stored tasks.Question
-	var existed bool
-	if replaces == "" {
-		stored, existed, err = q.repo.InsertQuestion(ctx, question)
-	} else {
-		stored, existed, err = q.repo.PostQuestion(ctx, question, tasks.PostOptions{Replaces: replaces})
+	opts := tasks.PostOptions{Replaces: replaces, Raises: post.raises, MaxOpen: post.maxOpen}
+	if own, ok := q.m.questionHandler(sess); ok {
+		question.OwnerID, question.OwnerState = own.ID, tasks.OwnerHeld
+	} else if post.raises != "" {
+		opts.OwnerID = q.m.ownerRefFor(sess.codebaseKey, sess.CWD).id
 	}
+	stored, existed, err := q.repo.PostQuestion(ctx, question, opts)
 	if err != nil || existed {
 		discard()
+	}
+	if err != nil && post.raises != "" && replaces == "" {
+		if res, ok := raiseError(post.raises, err); ok {
+			return res
+		}
 	}
 	var open *tasks.ErrQuestionOpen
 	var conflict *tasks.ErrQuestionConflict
 	switch {
 	case errors.As(err, &open):
-		return alreadyOpenResult(open.ID)
+		all, err := q.Open(ctx, sess.ID)
+		if err != nil || len(all) == 0 {
+			all = []tasks.Question{{ID: open.ID, AskedAt: q.m.clock.Now().UnixMilli()}}
+		}
+		return q.tooManyOpen(all)
 	case replaces != "" && errors.Is(err, tasks.ErrQuestionNotFound):
 		return core.ErrorResult(fmt.Sprintf("This session has no question %s to replace.", replaces))
 	case errors.As(err, &conflict) && conflict.State == tasks.QuestionAnswered:
@@ -221,11 +258,13 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 			// Its call, if ringing, is about a version nobody can answer now.
 			if old, err := q.repo.GetQuestion(ctx, replaces); err == nil {
 				q.m.withdrawQuestionCall(old)
+				q.touchTied(ctx, old)
 			}
 			q.retire(sess.ID, replaces)
 		}
 		q.project(sess, stored, true)
-		if stored.CallState == tasks.CallPending {
+		q.touchTied(ctx, stored)
+		if stored.CallState == tasks.CallPending || stored.OwnerState == tasks.OwnerHeld {
 			// The planner sleeps until its earliest due time; this one may be
 			// earlier.
 			q.m.planner.nudge()
@@ -234,8 +273,19 @@ func (q *questionService) postQuestions(ctx context.Context, sess *ManagedSessio
 	return ackResult(stored.Ack)
 }
 
-func alreadyOpenResult(id string) core.Result {
-	return core.ErrorResult(fmt.Sprintf("This session already has an open question (%s). Wait for its answer, put a new version in its place with replaces, or withdraw it with action \"withdraw\" if you no longer need it; do not post another meanwhile.", id))
+// tooManyOpen refuses a post from a session at its bound, with what it has
+// open and since when: one of them goes first.
+func (q *questionService) tooManyOpen(open []tasks.Question) core.Result {
+	if len(open) == 1 {
+		return core.ErrorResult(fmt.Sprintf("This session already has an open question (%s). Wait for its answer, put a new version in its place with replaces, or withdraw it with action \"withdraw\" if you no longer need it; do not post another meanwhile.", open[0].ID))
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Not posted: you already have %d questions open, the most the user is asked at once. Withdraw one that no longer matters, or put this one in its place with replaces:", len(open))
+	for _, question := range open {
+		age := q.m.clock.Now().Sub(time.UnixMilli(question.AskedAt)).Round(time.Minute)
+		fmt.Fprintf(&b, "\n- %s (open for %s): %s", question.ID, strings.TrimSuffix(age.String(), "0s"), cutText(oneLineTitle(strings.Join(questionTexts(question), " ")), 400))
+	}
+	return core.ErrorResult(b.String())
 }
 
 func ackResult(ack tasks.QuestionAck) core.Result {
@@ -267,6 +317,10 @@ func (q *questionService) list(ctx context.Context, sess *ManagedSession) core.R
 		tap := ""
 		if question.RequiresTap {
 			tap = ", requires the user's own tap"
+		}
+		tap += askedAge(q.m.clock.Now().Sub(time.UnixMilli(question.AskedAt)))
+		if question.Raises != "" {
+			tap += ", for a session's question " + question.Raises
 		}
 		fmt.Fprintf(&b, "\n- %s (asked %s%s)", question.ID, asked, tap)
 		texts := make([]any, len(question.Questions))
@@ -335,11 +389,22 @@ func (q *questionService) withdraw(ctx context.Context, sess *ManagedSession, pa
 		return core.ErrorResult("withdraw needs question_id")
 	}
 	reason, _ := params["reason"].(string)
-	_, err := q.Withdraw(ctx, sess.ID, id, reason)
+	question, err := q.Withdraw(ctx, sess.ID, id, reason)
 	var conflict *tasks.ErrQuestionConflict
 	switch {
 	case err == nil:
-		return core.TextResult(fmt.Sprintf("Question %s withdrawn. It is not an answer and authorizes nothing.", id))
+		text := fmt.Sprintf("Question %s withdrawn. It is not an answer and authorizes nothing.", id)
+		if question.Raises != "" {
+			if original, err := q.repo.GetQuestion(ctx, question.Raises); err == nil && original.State == tasks.QuestionOpen {
+				text += fmt.Sprintf(" Question %s of session %s, which it was for, is still open", original.ID, original.SessionID)
+				if original.OwnerState == tasks.OwnerHeld {
+					text += " and yours again: answer it or take it to the user before " + clockTime(original.OwnerAt) + ", when it goes to them as written."
+				} else {
+					text += " and is now with the user as written."
+				}
+			}
+		}
+		return core.TextResult(text)
 	case errors.Is(err, tasks.ErrQuestionNotFound):
 		return core.ErrorResult(fmt.Sprintf("This session has no question %s.", id))
 	case errors.As(err, &conflict) && conflict.State == tasks.QuestionAnswered:

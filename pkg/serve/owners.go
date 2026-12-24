@@ -81,7 +81,7 @@ func (m *Manager) ListOwners() ([]OwnerInfo, error) {
 		return nil, err
 	}
 	out := make([]OwnerInfo, 0, len(owners))
-	open := m.openQuestionIDsBySession()
+	open := m.openQuestionsBySession().user
 	for _, own := range owners {
 		out = append(out, m.ownerInfoWith(own, open))
 	}
@@ -105,7 +105,7 @@ func (m *Manager) GetOwner(id string) (OwnerInfo, error) {
 }
 
 func (m *Manager) ownerInfo(own owner.Owner) OwnerInfo {
-	return m.ownerInfoWith(own, m.openQuestionIDsBySession())
+	return m.ownerInfoWith(own, m.openQuestionsBySession().user)
 }
 
 // ownerInfoWith is ownerInfo with the open questions of every session already
@@ -439,6 +439,7 @@ func (m *Manager) DeleteOwner(id string) error {
 	}
 	m.invalidateOwnerRefs()
 	m.forgetTaskRecipient(store, own.ID)
+	m.questions.ownerDeleted(own.ID)
 	if own.SessionID == "" {
 		return nil
 	}

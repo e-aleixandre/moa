@@ -62,23 +62,72 @@ type ForYouItem struct {
 	// many earlier messages Thread leaves out.
 	ThreadFull    bool `json:"thread_full,omitempty"`
 	ThreadOmitted int  `json:"thread_omitted,omitempty"`
+	// Original is the session's question an owner's question takes to the user,
+	// and Missed says why a session's question reached them as it was written:
+	// its owner did not handle it. Additive.
+	Original *ForYouOriginal `json:"original,omitempty"`
+	Missed   *ForYouMissed   `json:"missed,omitempty"`
 }
 
-// openQuestionIDsBySession maps each session to its open asynchronous
-// questions. Best effort: without a question store there is nothing open.
-func (m *Manager) openQuestionIDsBySession() map[string][]string {
+// ForYouOriginal is a session's question as the session wrote it.
+type ForYouOriginal struct {
+	SessionID string   `json:"session_id"`
+	Title     string   `json:"title,omitempty"`
+	Questions []string `json:"questions"`
+}
+
+// ForYouMissed is what the user needs to place a question that was written for
+// somebody else: who should have handled it, why it did not, and what the
+// session is there to do: the owner's task it is on, or else what its brief
+// says it attempts.
+type ForYouMissed struct {
+	Owner  string `json:"owner"`
+	Reason string `json:"reason"` // timeout | quota | error | detached | gone | tap
+	Title  string `json:"title,omitempty"`
+	TaskID int64  `json:"task_id,omitempty"`
+	Work   string `json:"work,omitempty"`
+}
+
+// OwnerQuestion is a session's open question that its owner has, for a client
+// that only knows the session from the roster.
+type OwnerQuestion struct {
+	ID    string `json:"id"`
+	Owner string `json:"owner"`
+	// Raised: the owner asked the user with a question of its own.
+	Raised bool `json:"raised,omitempty"`
+}
+
+// openQuestions is every open asynchronous question by session: the ones the
+// user is asked, and the ones an owner has.
+type openQuestions struct {
+	user  map[string][]string
+	owner map[string]*OwnerQuestion
+}
+
+// openQuestionsBySession is best effort: without a question store there is
+// nothing open.
+func (m *Manager) openQuestionsBySession() openQuestions {
+	var out openQuestions
 	if m.tasks == nil {
-		return nil
+		return out
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	qs, err := m.tasks.AllOpenQuestions(ctx)
 	if err != nil || len(qs) == 0 {
-		return nil
+		return out
 	}
-	out := make(map[string][]string, len(qs))
+	out.user, out.owner = map[string][]string{}, map[string]*OwnerQuestion{}
+	var names map[string]string
 	for _, q := range qs {
-		out[q.SessionID] = append(out[q.SessionID], q.ID)
+		if !q.WithOwner() {
+			out.user[q.SessionID] = append(out.user[q.SessionID], q.ID)
+			continue
+		}
+		if names == nil {
+			names = m.ownerNames()
+		}
+		out.owner[q.SessionID] = &OwnerQuestion{ID: q.ID, Owner: names[q.OwnerID], Raised: q.OwnerState == tasks.OwnerRaised}
 	}
 	return out
 }
@@ -99,11 +148,26 @@ func (m *Manager) ForYou(ctx context.Context) []ForYouItem {
 			if err != nil {
 				slog.Warn("for you: reading the questions' versions failed", "error", err)
 			}
+			byID := make(map[string]tasks.Question, len(qs))
 			for _, q := range qs {
+				byID[q.ID] = q
+			}
+			for _, q := range qs {
+				if q.WithOwner() {
+					continue // not asked of the user
+				}
 				item := ForYouItem{
 					Kind: "question", ID: q.ID, SessionID: q.SessionID,
 					Since: time.UnixMilli(q.AskedAt), Async: true,
 					RequiresTap: q.RequiresTap, Questions: q.Questions, Replaces: earlier[q.ID],
+				}
+				if original, ok := byID[q.Raises]; ok {
+					item.Original = &ForYouOriginal{SessionID: original.SessionID, Title: m.sessionTitle(original.SessionID), Questions: questionTexts(original)}
+				}
+				if q.OwnerState == tasks.OwnerPassed {
+					// It waits for the user since it became theirs.
+					item.Since = time.UnixMilli(q.OwnerAt)
+					item.Missed = m.missedQuestion(ctx, q)
 				}
 				item.Thread, item.ThreadWaiting = m.questionThreadView(q.SessionID, threads[q.ID])
 				item.ThreadFull = threadFull(threads[q.ID])
@@ -207,6 +271,27 @@ func (m *Manager) openTaskRequests(ctx context.Context) []ForYouItem {
 			Since: time.UnixMilli(t.CreatedAt), TaskID: t.ID, Title: t.Title, Description: t.Description,
 			TaskRevision: t.Revision, Project: projectName(t.ProjectCWD),
 		})
+	}
+	return out
+}
+
+// missedQuestion places a question its owner did not handle.
+func (m *Manager) missedQuestion(ctx context.Context, q tasks.Question) *ForYouMissed {
+	out := &ForYouMissed{Owner: m.ownerName(q.OwnerID), Reason: q.OwnerReason, Title: m.sessionTitle(q.SessionID)}
+	if conversation := m.ownerSessionOf(q.OwnerID); conversation != "" {
+		recs, err := m.tasks.OwnerExecutions(ctx, conversation)
+		if err != nil {
+			slog.Warn("for you: reading the task of a session failed", "session", q.SessionID, "error", err)
+		}
+		for _, r := range recs {
+			if r.Execution != nil && r.Execution.SessionID == q.SessionID {
+				out.TaskID, out.Work = r.ID, r.Title
+				return out
+			}
+		}
+	}
+	if sess, ok := m.Get(q.SessionID); ok {
+		out.Work = sess.info().BriefAttempting
 	}
 	return out
 }

@@ -153,6 +153,9 @@ func (s *taskScheduler) sleepFor(ctx context.Context) time.Duration {
 	if call, err := s.m.tasks.NextCallDueAt(ctx); err == nil && call > 0 && (next == 0 || call < next) {
 		next = call
 	}
+	if due, err := s.m.tasks.NextOwnerDueAt(ctx); err == nil && due > 0 && (next == 0 || due < next) {
+		next = due
+	}
 	if next == 0 {
 		return plannerMaxSleep
 	}
@@ -174,6 +177,7 @@ func (s *taskScheduler) pass(ctx context.Context) {
 	}
 	repo := s.m.tasks
 	s.materialize(ctx)
+	s.m.questions.route(ctx)
 	s.escalateQuestions(ctx)
 	ready, err := repo.ReadyOccurrences(ctx)
 	if err != nil {

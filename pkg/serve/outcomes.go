@@ -107,6 +107,9 @@ func subscribeRunOutcomes(sess *ManagedSession, sink func(runOutcome)) {
 		case bus.PermissionRequested:
 			needsInput(e.RunGen, permissionPending(e))
 		case bus.AskUserRequested:
+			if e.WithOwner != "" || e.Update && !e.JustPassed {
+				return // nothing is asked of the user, or it was already told
+			}
 			if e.Async {
 				// Posted once, so this is once per question. It does not
 				// touch the run's guard: a permission asked later in the same

@@ -183,6 +183,9 @@ func newOwnerReportObserver(sess *ManagedSession, emit func(runOutcome)) *ownerR
 		case bus.PermissionResolved:
 			delete(openPrompts, "permission:"+e.ID)
 		case bus.AskUserRequested:
+			if e.Update {
+				return // the owner heard it when it was posted
+			}
 			if e.Async {
 				// An open question does not hold the session: it neither
 				// counts as a blocking prompt (a permission asked meanwhile is

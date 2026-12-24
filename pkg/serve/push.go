@@ -43,19 +43,23 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 	// not carry prompts, tool args/commands, paths, diffs, final text or error
 	// detail. Open the app to see it.
 	//
-	// A session an owner launched (origin "owner", not the owner's own
-	// conversation) never pushes: its owner hears about it through its
-	// reports, unless the user detached it: then nobody else hears it. Origin and Kind are assigned after the session is built, so they
-	// are read here, when an event arrives, not at subscription time.
+	// How the turns of a session an owner launched (origin "owner", not the
+	// owner's own conversation) end is its owner's to hear, through its
+	// reports, unless the user detached it: then nobody else hears it. Origin
+	// and Kind are assigned after the session is built, so they are read here,
+	// when an event arrives, not at subscription time.
 	//
-	// A password request is the exception: it is not a turn end, so no report
-	// ever tells the owner about it and nobody would hear it at all. It pushes
-	// for those sessions too, with the same generic payload.
+	// What only the user can give pushes for those sessions too: a permission,
+	// a password, and a question that is theirs (question_routing.go).
 	allowed := func(kind push.Kind) bool {
 		if sess.deleted.Load() {
 			return false
 		}
-		return kind == push.KindSecret || sess.Origin != "owner" || sess.Kind == session.KindOwner || sess.ownerDetached.Load()
+		switch kind {
+		case push.KindSecret, push.KindPermission, push.KindAsk:
+			return true
+		}
+		return sess.Origin != "owner" || sess.Kind == session.KindOwner || sess.ownerDetached.Load()
 	}
 	signal := func(kind push.Kind) push.Signal {
 		return push.Signal{
@@ -90,7 +94,7 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 			}
 			switch kind {
 			case push.KindAsk:
-				return approvals.AskPending(id)
+				return approvals.AskedOfUser(id)
 			case push.KindSecret:
 				broker := sess.runtime.Context().SecretBroker
 				return broker != nil && broker.IsPending(id)
@@ -124,6 +128,17 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 		b.SubscribeAll(func(event any) {
 			switch e := event.(type) {
 			case bus.AskUserRequested:
+				if e.WithOwner != "" {
+					// Nothing is asked of the user, or not any more.
+					pol.Resolved(push.KindAsk, sess.ID, e.ID)
+					return
+				}
+				if e.Update && !e.JustPassed {
+					return
+				}
+				if !e.Async && !e.RequiresTap && !allowed(push.KindDone) {
+					return // a blocking question its owner may answer
+				}
 				request(push.KindAsk, e.ID)
 			case bus.PermissionRequested:
 				request(push.KindPermission, e.ID)

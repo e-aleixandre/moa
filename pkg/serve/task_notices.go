@@ -351,6 +351,7 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 	}
 	// An answer carries the question it closes: its metadata is built from it.
 	var answered tasks.Question
+	var through *tasks.Question // the owner's question the user read, for an answer given to it
 	if n.Kind == tasks.NoticeQuestionAnswer {
 		q, err := m.tasks.QuestionByEvent(ctx, n.ID)
 		if err != nil {
@@ -363,6 +364,16 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 			return n
 		}
 		answered = q
+		if id := q.AnsweredThrough(); id != "" {
+			raised, err := m.tasks.GetQuestion(ctx, id)
+			if err != nil {
+				if ctx.Err() == nil {
+					slog.Warn("task notices: reading the question an answer was given to failed", "notice", n.ID, "error", err)
+				}
+				return n
+			}
+			through = &raised
+		}
 	}
 	// What the user asked about a question names the question it is about.
 	var asked tasks.QuestionMessage
@@ -523,7 +534,7 @@ func (d *noticeDispatcher) attempt(ctx context.Context, n tasks.Notice, wake boo
 		Text: func() string { return n.Text },
 		Custom: func(steer bool) map[string]any {
 			if n.Kind == tasks.NoticeQuestionAnswer {
-				return questionAnswerCustom(n, answered, run, steer)
+				return questionAnswerCustom(n, answered, through, run, steer)
 			}
 			if n.Kind == tasks.NoticeQuestionMessage {
 				return questionMessageCustom(n, asked, answered, run, steer)

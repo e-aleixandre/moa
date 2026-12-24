@@ -963,6 +963,9 @@ func (m *Manager) deliverReportsIfIdle(own owner.Owner, pending []owner.Report) 
 		// neither transient nor throwaway.
 		resumed, err := m.ResumeSession(own.SessionID)
 		if err != nil {
+			if !errors.Is(err, ErrBusy) {
+				m.questions.ownerFailed(own.ID)
+			}
 			return fmt.Errorf("resume owner session: %w", err)
 		}
 		sess = resumed
@@ -1213,7 +1216,7 @@ func reportFrom(sess *ManagedSession, out runOutcome) owner.Report {
 		rep.FinalText = strings.TrimSpace(out.Err + "\n\n" + rep.FinalText)
 	}
 	if out.Pending != nil {
-		rep.Pending = &owner.ReportPending{Kind: out.Pending.Kind, ID: out.Pending.ID}
+		rep.Pending = &owner.ReportPending{Kind: out.Pending.Kind, ID: out.Pending.ID, OwnerDueMs: out.Pending.ownerDue, NeedsTap: out.Pending.needsTap}
 		switch out.Pending.Kind {
 		case pendingKindQuestion:
 			texts := make([]string, 0, len(out.Pending.Questions))
@@ -1468,6 +1471,12 @@ func reportsMessage(own owner.Owner, pending []owner.Report) string {
 			case pendingKindQuestion:
 				if !reportAnswered(rep, rep.Pending.ID) {
 					fmt.Fprintf(&b, "  asking (ask_id %s): %s\n", rep.Pending.ID, rep.Pending.Text)
+					if rep.Pending.OwnerDueMs > 0 {
+						fmt.Fprintf(&b, "  yours to handle: answer it, or take it to the user in your words (ask_user, for_question=%s). At %s it goes to them as written\n",
+							rep.Pending.ID, clockTime(rep.Pending.OwnerDueMs))
+					} else if rep.Pending.NeedsTap {
+						b.WriteString("  it needs the user's own tap and already reached them: leave it to them\n")
+					}
 				}
 			case pendingKindPermission:
 				fmt.Fprintf(&b, "  waiting for the user to approve: %s\n", rep.Pending.Text)

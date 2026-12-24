@@ -78,6 +78,9 @@ type CallbackPending struct {
 	Questions []bus.AskQuestion `json:"questions,omitempty"`
 	Tool      string            `json:"tool,omitempty"`
 	Summary   string            `json:"summary,omitempty"`
+	// For the owner's report only (owner.ReportPending).
+	ownerDue int64
+	needsTap bool
 }
 
 // pendingKind values carried by CallbackPending.
@@ -170,7 +173,7 @@ func askPending(e bus.AskUserRequested) *CallbackPending {
 		}
 		questions = append(questions, trimmed)
 	}
-	return &CallbackPending{Kind: pendingKindQuestion, ID: e.ID, Questions: questions}
+	return &CallbackPending{Kind: pendingKindQuestion, ID: e.ID, Questions: questions, ownerDue: e.OwnerDue, needsTap: e.RequiresTap}
 }
 
 // permissionPending describes a blocking permission request: the tool and a

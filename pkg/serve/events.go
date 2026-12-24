@@ -245,6 +245,7 @@ type AskData struct {
 	RequiresTap bool              `json:"requires_tap,omitempty"`
 	// Async marks a durable question that outlives the run (additive).
 	Async bool `json:"async,omitempty"`
+	bus.AskOwner
 }
 
 // StateChangeData is sent when the session state changes.

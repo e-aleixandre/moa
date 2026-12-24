@@ -171,6 +171,11 @@ type ReportPending struct {
 	Kind string `json:"kind"` // question | permission
 	ID   string `json:"id,omitempty"`
 	Text string `json:"text,omitempty"`
+	// OwnerDueMs is set on a question that is the owner's to handle: when it
+	// goes to the user otherwise.
+	OwnerDueMs int64 `json:"owner_due_ms,omitempty"`
+	// NeedsTap: only the user can answer it.
+	NeedsTap bool `json:"needs_tap,omitempty"`
 }
 
 // reportsFile is the per-codebase outbox: reports that were accepted but not

@@ -89,7 +89,7 @@ func newSessionsTool(mgr *Manager, codebaseKey string, asyncQuestions bool) core
 		Label: "Sessions",
 		Description: "Inspect and direct this project's moa sessions. list: active/waiting roster. read: abridged recent messages (message_id reads one whole; tools=true adds tool calls). " +
 			"send: message/steer a session (with task links it as executor); when a session's cache is cold and its context large (over 60k tokens), prefer new with a short handoff unless it needs the full history. new: start a session in a project dir (requires task ID or \"none\" for questions/exploration). " +
-			"stop: halt current work (prefer over sending 'stop'). close: close session. answer: answer a session's question when the book or your instructions let you decide it. You cannot approve permissions. " +
+			"stop: halt current work (prefer over sending 'stop'). close: close session. answer: answer a session's question when the book or your instructions let you decide it; otherwise take it to the user (ask_user with for_question). You cannot approve permissions. " +
 			"models: list exact specs and thinking levels by provider for new. " +
 			"quotas: live plan usage per provider (5h/weekly %, reset times, account state); list and new also end with a compact Quotas: line when readings exist.",
 		Parameters: json.RawMessage(`{
@@ -371,7 +371,7 @@ func (m *Manager) ownerPendingLine(id string) string {
 		}
 		// An asynchronous question does not hold the session: it may be idle or
 		// working, and the answer is what it waits for.
-		lines = append(lines, fmt.Sprintf("open question (ask_id %s): %s", ask.ID, strings.Join(questions, " | ")))
+		lines = append(lines, fmt.Sprintf("open question%s (ask_id %s): %s", questionPlace(ask.AskOwner), ask.ID, strings.Join(questions, " | ")))
 	}
 	if pending.Permission != nil {
 		lines = append(lines, fmt.Sprintf("waiting for the user to approve %s", pending.Permission.ToolName))
@@ -395,7 +395,18 @@ func (m *Manager) savedQuestionLine(id string) string {
 	for _, item := range busQuestions(q.Questions) {
 		questions = append(questions, item.Describe())
 	}
-	return fmt.Sprintf("open question (ask_id %s): %s", q.ID, strings.Join(questions, " | "))
+	return fmt.Sprintf("open question%s (ask_id %s): %s", questionPlace(m.questions.askInfo(q).AskOwner), q.ID, strings.Join(questions, " | "))
+}
+
+// questionPlace says who a session's open question waits for.
+func questionPlace(at bus.AskOwner) string {
+	switch {
+	case at.Raised:
+		return " you took to the user"
+	case at.OwnerDue > 0:
+		return " for you to handle until " + clockTime(at.OwnerDue)
+	}
+	return " with the user"
 }
 
 func (m *Manager) ownerSendToSession(own owner.Owner, id, text string, redirect bool) core.Result {

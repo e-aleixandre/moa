@@ -44,6 +44,9 @@ func (m *Manager) SetOwnerDetached(id string, detached bool) (SessionInfo, error
 		if err != nil {
 			return SessionInfo{}, err
 		}
+		if detached {
+			m.questions.detached(id)
+		}
 		return info, nil
 	}
 
@@ -53,6 +56,9 @@ func (m *Manager) SetOwnerDetached(id string, detached bool) (SessionInfo, error
 	m.mu.Unlock()
 	if err != nil {
 		return SessionInfo{}, err
+	}
+	if detached {
+		m.questions.detached(id)
 	}
 	for _, info := range m.ListWith(ListOptions{IncludeOwners: true}) {
 		if info.ID == id {

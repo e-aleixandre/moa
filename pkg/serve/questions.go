@@ -68,6 +68,11 @@ type questionService struct {
 	// gone marks the sessions Delete has settled for the last time; a post
 	// for one of them refuses to commit. Written under the session's lock.
 	gone sync.Map
+	// stale names the sessions whose projection has to follow a question that
+	// something outside them changed, and failedOwners the owners that cannot
+	// handle what they hold; the scheduler's pass empties both
+	// (question_routing.go).
+	stale, failedOwners sync.Map
 }
 
 // questionHooks are seams for tests to stop the service at the boundaries the
@@ -114,12 +119,24 @@ func (q *questionService) lock(sessionID string) func() {
 // then retires the question's projection and wakes the dispatcher. The same
 // answer from the same responder again succeeds without a second event.
 func (q *questionService) Answer(ctx context.Context, sessionID, id string, answers []string, responder askuser.Responder) error {
-	unlock := q.lock(sessionID)
+	// The answer to a question that raises another reaches both sessions, so
+	// both must be able to take it.
+	original := q.raisedBy(ctx, sessionID, id)
+	unlock := q.lockBoth(sessionID, original.SessionID)
 	defer unlock()
 	// An answer accepted after a Stop whose fence is not saved would be covered
 	// by that fence once it is: refuse it until the fence is on disk.
-	if q.barredLocked(ctx, sessionID) {
+	if q.barredLocked(ctx, sessionID) || original.ID != "" && q.barredLocked(ctx, original.SessionID) {
 		return errFenceBarred
+	}
+	if original.ID != "" {
+		if err := q.checkOrigin(ctx, original.SessionID, original.ID); err != nil {
+			// The session that asked left the question behind, which withdrew
+			// this one too.
+			q.stale.Store(sessionID, struct{}{})
+			q.m.planner.nudge()
+			return err
+		}
 	}
 	if err := q.checkOrigin(ctx, sessionID, id); err != nil {
 		return err
@@ -134,8 +151,37 @@ func (q *questionService) Answer(ctx context.Context, sessionID, id string, answ
 	// The call this question was escalating to, if ringing, is pointless now.
 	q.m.withdrawQuestionCall(res.Question)
 	q.retire(sessionID, id)
+	if original.ID != "" {
+		q.retire(original.SessionID, original.ID)
+	} else {
+		q.touchTied(ctx, res.Question)
+	}
 	q.m.notices.nudge()
 	return nil
+}
+
+// raisedBy is the open question that the open question id raises, zero if none.
+func (q *questionService) raisedBy(ctx context.Context, sessionID, id string) tasks.Question {
+	question, err := q.repo.GetQuestion(ctx, id)
+	if err != nil || question.SessionID != sessionID || question.State != tasks.QuestionOpen || question.Raises == "" {
+		return tasks.Question{}
+	}
+	original, err := q.repo.GetQuestion(ctx, question.Raises)
+	if err != nil || original.State != tasks.QuestionOpen {
+		return tasks.Question{}
+	}
+	return original
+}
+
+// lockBoth takes the locks of two sessions, in a fixed order so two callers
+// cannot hold one each. Nothing else holds more than one. b may be "".
+func (q *questionService) lockBoth(a, b string) func() {
+	if b == "" || a == b {
+		return q.lock(a)
+	}
+	first := q.lock(min(a, b))
+	second := q.lock(max(a, b))
+	return func() { second(); first() }
 }
 
 // Withdraw is the model's own retirement of a question it no longer needs.
@@ -161,6 +207,7 @@ func (q *questionService) close(ctx context.Context, sessionID, id string, to ta
 		q.m.withdrawQuestionCall(question)
 		q.retire(sessionID, id)
 		q.unqueueMessages(ctx, sessionID, id)
+		q.touchTied(ctx, question)
 	}
 	return question, nil
 }
@@ -207,11 +254,13 @@ func (q *questionService) inventory(enabled bool, session func() *ManagedSession
 	}
 	return func() (string, bool) {
 		var open []bus.PendingAskInfo
+		mine := ""
 		if sess := session(); sess != nil {
+			mine = q.ownerSection(sess)
 			open = sess.runtime.Context().Approvals.AsyncAsks()
 		}
 		if len(open) == 0 {
-			return "<open_questions>\nNone: nobody owes you an answer to a question you asked.\n</open_questions>", false
+			return mine + "<open_questions>\nNone: nobody owes you an answer to a question you asked.\n</open_questions>", strings.Contains(mine, "\n- ")
 		}
 		var b strings.Builder
 		b.WriteString("<open_questions>\nQuestions you asked that nobody has answered yet. Each answer arrives later as a question_answer event; do not ask them again, and apply the pending-answer rule to anything you do meanwhile. Use ask_user with action \"list\" for detail.\n")
@@ -226,7 +275,7 @@ func (q *questionService) inventory(enabled bool, session func() *ManagedSession
 			for _, item := range ask.Questions {
 				texts = append(texts, item.Text)
 			}
-			line := fmt.Sprintf("- %s%s, asked %s: %s\n", ask.ID, tap, ask.RequestedAt.UTC().Format(time.RFC3339), escapedPrefix(strings.Join(texts, " "), inventoryMaxText))
+			line := fmt.Sprintf("- %s%s, asked %s%s: %s\n", ask.ID, tap, ask.RequestedAt.UTC().Format(time.RFC3339), askedAge(q.m.clock.Now().Sub(ask.RequestedAt)), escapedPrefix(strings.Join(texts, " "), inventoryMaxText))
 			if i == inventoryMaxQuestions || b.Len()+len(line)+len(more)+len(closing) > inventoryMaxBytes {
 				fmt.Fprintf(&b, "(and %d more)\n", len(open)-i)
 				break
@@ -234,7 +283,7 @@ func (q *questionService) inventory(enabled bool, session func() *ManagedSession
 			b.WriteString(line)
 		}
 		b.WriteString(closing)
-		return b.String(), true
+		return mine + b.String(), true
 	}
 }
 
@@ -302,6 +351,7 @@ func (q *questionService) reconcileLocked(ctx context.Context, sessionID string,
 			} else if changed {
 				q.m.withdrawQuestionCall(closed)
 				q.retire(sessionID, question.ID)
+				q.touchTied(ctx, closed)
 			}
 		case tasks.QuestionAnswered:
 			// Whatever a Stop decided about its run, an answer that was never
@@ -377,6 +427,8 @@ func (q *questionService) deleted(sess *ManagedSession) {
 	if err := q.repo.SettleDeletedSessionQuestions(q.m.baseCtx, sessionID); err != nil {
 		slog.Warn("questions: settling a deleted session's questions failed", "session", sessionID, "error", err)
 	}
+	// Tied questions of other sessions changed with them.
+	q.touchAll()
 	// Their escalations were cancelled with them: one ringing stops.
 	q.m.callRequests().withdrawEscalations(sessionID)
 }
@@ -390,6 +442,7 @@ func (q *questionService) deletedSaved(sessionID string) {
 	unlock := q.lock(sessionID)
 	defer unlock()
 	q.forgetFenceLocked(sessionID)
+	q.touchAll()
 }
 
 // forgetFenceLocked drops what a deleted session's unsaved Stop left behind:
@@ -626,18 +679,36 @@ func (q *questionService) admittedEvents(ctx context.Context, sessionID string) 
 
 // project adds a question to the live session's pending set.
 func (q *questionService) project(sess *ManagedSession, question tasks.Question, announce bool) {
+	sess.runtime.Context().Approvals.AddAsync(q.askInfo(question))
+	if announce {
+		q.publish(sess, question, false, false)
+	}
+}
+
+// askInfo is the question as the live session shows it.
+func (q *questionService) askInfo(question tasks.Question) bus.PendingAskInfo {
 	callAt, callState := questionCallView(question)
 	info := bus.PendingAskInfo{
 		ID: question.ID, Questions: busQuestions(question.Questions), RequiresTap: question.RequiresTap,
 		RequestedAt: time.UnixMilli(question.AskedAt), Async: true, CallAt: callAt, CallState: callState,
 	}
-	sess.runtime.Context().Approvals.AddAsync(info)
-	if announce {
-		sess.runtime.Bus.Publish(bus.AskUserRequested{
-			SessionID: sess.ID, ID: question.ID, Questions: info.Questions, RequiresTap: question.RequiresTap, Async: true,
-			CallAt: callAt, CallState: callState,
-		})
+	switch question.OwnerState {
+	case tasks.OwnerHeld:
+		info.WithOwner, info.OwnerDue = q.m.ownerName(question.OwnerID), question.OwnerAt
+	case tasks.OwnerRaised:
+		info.WithOwner, info.Raised = q.m.ownerName(question.OwnerID), true
+	case tasks.OwnerPassed:
+		info.Passed = question.OwnerReason
 	}
+	return info
+}
+
+func (q *questionService) publish(sess *ManagedSession, question tasks.Question, update, justPassed bool) {
+	info := q.askInfo(question)
+	sess.runtime.Bus.Publish(bus.AskUserRequested{
+		SessionID: sess.ID, ID: question.ID, Questions: info.Questions, RequiresTap: question.RequiresTap, Async: true,
+		CallAt: info.CallAt, CallState: info.CallState, AskOwner: info.AskOwner, Update: update, JustPassed: justPassed,
+	})
 }
 
 // reproject refreshes the live projection of the session's open questions
@@ -666,6 +737,7 @@ func (q *questionService) attach(sess *ManagedSession) {
 	})
 	sess.runtime.Context().AnswerWorkOwed = func() bool { return q.owed(sess) }
 	q.seed(sess)
+	q.watchOwner(sess)
 	sess.runtime.Bus.Subscribe(func(e bus.RunEnded) { q.runEnded(sess, e) })
 	sess.runtime.Bus.Subscribe(func(e bus.CommandExecuted) {
 		if e.Command == "clear" {
@@ -915,7 +987,10 @@ func responderLabel(r askuser.Responder) string {
 // renderQuestionAnswer is the title and the text of an answer's event. Only
 // this text reaches the provider: the metadata does not, so authorship has to
 // be in it.
-func renderQuestionAnswer(q tasks.Question, _ *tasks.Question) (title, text string) {
+//
+// through is the owner's question the user really read, when q was raised: the
+// answer belongs to those words, so both are shown.
+func renderQuestionAnswer(q tasks.Question, through *tasks.Question) (title, text string) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<question_answer id=\"%s\" asked_at=\"%s\" answered_at=\"%s\" by=\"%s\">\n",
 		xmlAttr(q.ID), time.UnixMilli(q.AskedAt).UTC().Format(time.RFC3339),
@@ -925,12 +1000,24 @@ func renderQuestionAnswer(q tasks.Question, _ *tasks.Question) (title, text stri
 	} else if q.Responder.Kind != askuser.ResponderUser {
 		b.WriteString("[The responder is not identified; this is not the user's authorization]\n")
 	}
-	for i, question := range q.Questions {
+	asked := q.Questions
+	if through != nil {
+		b.WriteString("You asked:\n")
+		for _, question := range q.Questions {
+			fmt.Fprintf(&b, "- %s\n", xmlText(question.Text))
+		}
+		b.WriteString("The project owner took it to the user in its own words. What was asked and answered:\n")
+		asked = through.Questions
+	}
+	for i, question := range asked {
 		answer := ""
 		if i < len(q.Answers) {
 			answer = q.Answers[i]
 		}
 		fmt.Fprintf(&b, "Q: %s\nA: %s\n", xmlText(question.Text), xmlText(answer))
+	}
+	if through != nil {
+		b.WriteString("Apply the answer only to what it says about your question. If that does not settle it, ask again with ask_user: it goes to the project owner, not to the user.\n")
 	}
 	b.WriteString("</question_answer>")
 	return "Answer to your question", b.String()
@@ -938,7 +1025,7 @@ func renderQuestionAnswer(q tasks.Question, _ *tasks.Question) (title, text stri
 
 // questionAnswerCustom is the metadata of the answer's message. The server
 // fixes it all; the id is the dispatcher's dedup key.
-func questionAnswerCustom(n tasks.Notice, q tasks.Question, run, steer bool) map[string]any {
+func questionAnswerCustom(n tasks.Notice, q tasks.Question, through *tasks.Question, run, steer bool) map[string]any {
 	custom := map[string]any{
 		"source":            "question_answer",
 		"question_contract": questionContract,
@@ -958,6 +1045,9 @@ func questionAnswerCustom(n tasks.Notice, q tasks.Question, run, steer bool) map
 		// The loop saves the session before the model reads this message: the
 		// saved transcript is the admission's receipt (see core.CustomDurableAdmission).
 		core.CustomDurableAdmission: true,
+	}
+	if through != nil {
+		custom["questions"], custom["asked_as"] = questionTexts(*through), questionTexts(q)
 	}
 	if steer {
 		custom["steer"] = true

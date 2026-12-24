@@ -121,7 +121,7 @@ func TestForYouAsyncQuestionsSurviveRestart(t *testing.T) {
 	if len(got) != 1 || got[0].ID != id || got[0].SessionID != "sess-a" || got[0].Questions[0].Context != "It expires Friday." {
 		t.Fatalf("after restart: %+v", got)
 	}
-	if open := m2.openQuestionIDsBySession(); len(open["sess-a"]) != 1 || open["sess-a"][0] != id {
+	if open := m2.openQuestionsBySession().user; len(open["sess-a"]) != 1 || open["sess-a"][0] != id {
 		t.Fatalf("roster marks after restart = %v", open)
 	}
 }

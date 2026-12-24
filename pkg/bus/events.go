@@ -876,6 +876,25 @@ type AskUserRequested struct {
 	// the user, and where that escalation is. Additive.
 	CallAt    time.Time
 	CallState string
+	// AskOwner is who handles the question first. Update repeats a question
+	// already announced because that changed; JustPassed means it became the
+	// user's with it. Additive.
+	AskOwner
+	Update     bool
+	JustPassed bool
+}
+
+// AskOwner says where a question of a session a project owner started is.
+// Zero for any other question.
+type AskOwner struct {
+	// WithOwner is the name of the owner that has it: the user is not asked.
+	WithOwner string `json:"with_owner,omitempty"`
+	// OwnerDue is when it passes to the user if the owner does nothing, Unix
+	// milliseconds; 0 once the owner is asking the user itself (Raised).
+	OwnerDue int64 `json:"owner_due,omitempty"`
+	Raised   bool  `json:"raised,omitempty"`
+	// Passed is why the owner did not handle it, now that it is the user's.
+	Passed string `json:"passed,omitempty"`
 }
 
 // AskUserResolved is published when a pending ask-user prompt is answered.

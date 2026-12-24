@@ -109,8 +109,9 @@ type PendingAsk struct {
 	Async     bool
 	CallAt    time.Time
 	CallState string
-	response  chan<- askuser.Reply
-	resolved  bool
+	AskOwner
+	response chan<- askuser.Reply
+	resolved bool
 }
 
 // NewApprovalManager creates an ApprovalManager.
@@ -447,6 +448,7 @@ func (am *ApprovalManager) AddAsync(info PendingAskInfo) {
 		Async:       true,
 		CallAt:      info.CallAt,
 		CallState:   info.CallState,
+		AskOwner:    info.AskOwner,
 	}
 }
 
@@ -492,6 +494,15 @@ func (am *ApprovalManager) openAsks(asyncOnly bool) []PendingAskInfo {
 	return out
 }
 
+// AskedOfUser is AskPending for a question the user is asked: false while a
+// project owner has it.
+func (am *ApprovalManager) AskedOfUser(id string) bool {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	a, ok := am.asks[id]
+	return ok && !a.resolved && a.WithOwner == ""
+}
+
 // HasOpenAsync reports whether an asynchronous question is open.
 func (am *ApprovalManager) HasOpenAsync() bool {
 	am.mu.Lock()
@@ -506,7 +517,7 @@ func (am *ApprovalManager) HasOpenAsync() bool {
 
 func askInfo(a *PendingAsk) PendingAskInfo {
 	return PendingAskInfo{ID: a.ID, Questions: a.Questions, RequiresTap: a.RequiresTap, RequestedAt: a.RequestedAt, Async: a.Async,
-		CallAt: a.CallAt, CallState: a.CallState}
+		CallAt: a.CallAt, CallState: a.CallState, AskOwner: a.AskOwner}
 }
 
 // ResolveAskUser resolves a pending ask_user request. responder says who
@@ -660,6 +671,7 @@ type PendingAskInfo struct {
 	// Additive; both as of the projection.
 	CallAt    time.Time `json:"call_at,omitzero"`
 	CallState string    `json:"call_state,omitempty"`
+	AskOwner
 }
 
 // hasBlockingPending excludes durable async questions, which survive Stop.

@@ -95,7 +95,7 @@ func TestReviewAnswerEventCarriesTheQuestionsLiterally(t *testing.T) {
 		Answers:   []string{"Yes", "prod"},
 		Responder: askuser.Responder{Kind: askuser.ResponderUser},
 	}
-	custom := questionAnswerCustom(tasks.Notice{ID: "e1", Title: "t"}, q, true, false)
+	custom := questionAnswerCustom(tasks.Notice{ID: "e1", Title: "t"}, q, nil, true, false)
 	want := []string{"Deploy <now> & tell?", "Which env?"}
 	if got, _ := custom["questions"].([]string); !slices.Equal(got, want) {
 		t.Fatalf("event questions = %v, want %v", custom["questions"], want)

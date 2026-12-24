@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,6 +58,7 @@ var f1Kinds = []string{f1KindOwner, f1KindHuman, f1KindChild}
 // f1Provider scripts its answers from the request content (not from call
 // order) and records every non-title request.
 type f1Provider struct {
+	fail   atomic.Pointer[error] // when set, every request is refused with it
 	mu     sync.Mutex
 	reqs   []core.Request
 	script func(core.Request) <-chan core.AssistantEvent
@@ -73,6 +75,9 @@ func (p *f1Provider) Stream(ctx context.Context, req core.Request) (<-chan core.
 		ch := make(chan core.AssistantEvent)
 		go func() { <-ctx.Done(); close(ch) }()
 		return ch, nil
+	}
+	if err := p.fail.Load(); err != nil {
+		return nil, *err
 	}
 	return p.script(req), nil
 }

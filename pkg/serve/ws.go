@@ -459,6 +459,12 @@ func wsEventFromBus(event any) (Event, bool) {
 		if e.CallState != "" {
 			data["call_state"] = e.CallState
 		}
+		if e.WithOwner != "" {
+			data["with_owner"], data["owner_due"], data["raised"] = e.WithOwner, e.OwnerDue, e.Raised
+		}
+		if e.Passed != "" {
+			data["passed"] = e.Passed
+		}
 		return Event{Type: "ask_user", Data: data}, true
 	case bus.AskUserResolved:
 		return Event{Type: "ask_resolved", Data: PromptResolvedData{ID: e.ID}}, true
@@ -1223,6 +1229,7 @@ func pendingAttentionData(pending bus.PendingApprovalInfo) (*PermissionData, *As
 			Questions:   pending.Ask.Questions,
 			RequiresTap: pending.Ask.RequiresTap,
 			Async:       pending.Ask.Async,
+			AskOwner:    pending.Ask.AskOwner,
 		}
 	}
 	return permissionData, askData

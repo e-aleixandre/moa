@@ -58,7 +58,8 @@ func withPushEndpoint(t *testing.T, mgr *Manager) *atomic.Int32 {
 	return &hits
 }
 
-// Sessions an owner launched report to that owner, not to the user's phone. A
+// How the turns of a session an owner launched end goes to that owner, not to
+// the user's phone; a permission only the user can give still pushes. A
 // session the user opened in the owner's codebase, and the owner's own
 // conversation, still push.
 func TestPushSkipsSessionsTheOwnerLaunched(t *testing.T) {
@@ -88,8 +89,8 @@ func TestPushSkipsSessionsTheOwnerLaunched(t *testing.T) {
 	if got := ask(ownerSess); got != 2 {
 		t.Fatalf("the owner's own conversation pushed %d notifications, want 2", got)
 	}
-	if got := ask(launched); got != 0 {
-		t.Fatalf("a session the owner launched pushed %d notifications to the user", got)
+	if got := ask(launched); got != 1 {
+		t.Fatalf("a session the owner launched pushed %d notifications, want the permission alone", got)
 	}
 	if _, err := mgr.SetOwnerDetached(launched.ID, true); err != nil {
 		t.Fatal(err)

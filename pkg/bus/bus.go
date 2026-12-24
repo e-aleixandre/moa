@@ -743,6 +743,9 @@ func AttentionSequenceEventFor(event any) (AttentionSequenceEvent, bool) {
 	case PermissionRequested:
 		return AttentionSequenceEvent{Kind: AttentionPermissionRequested}, true
 	case AskUserRequested:
+		if event.WithOwner != "" {
+			return AttentionSequenceEvent{}, false // not asked of the user
+		}
 		return AttentionSequenceEvent{Kind: AttentionAskUserRequested}, true
 	case StateChanged:
 		if event.State == string(StateError) {

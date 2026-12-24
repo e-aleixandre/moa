@@ -274,6 +274,10 @@ func (s *Service) handleEvent(st *loopState, m inboxMsg) {
 	case bus.PermissionResolved:
 		s.resolveRef(st, snap, snap.pendingPerm, e.ID)
 	case bus.AskUserRequested:
+		if e.WithOwner != "" {
+			s.resolveRef(st, snap, snap.pendingAsk, e.ID) // its owner's, not the user's
+			return
+		}
 		s.ensureAskItem(st, snap, e.ID, e.Questions)
 	case bus.AskUserResolved:
 		s.resolveRef(st, snap, snap.pendingAsk, e.ID)

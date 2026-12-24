@@ -423,6 +423,9 @@ type SessionInfo struct {
 	// when it holds no socket to it or the session is not loaded. IDs only,
 	// like PendingSecretIDs; the text is GET /api/for-you's.
 	OpenQuestionIDs []string `json:"open_question_ids,omitempty"`
+	// OwnerQuestion is the session's open question that its owner has, so
+	// nothing is asked of the user (question_routing.go).
+	OwnerQuestion *OwnerQuestion `json:"owner_question,omitempty"`
 	// PendingReports is, on an owner conversation, the child reports accepted
 	// and not yet confirmed in it (see OwnerInfo.PendingReports).
 	PendingReports *PendingReports `json:"pending_reports,omitempty"`
@@ -1898,9 +1901,9 @@ func (m *Manager) ListWith(opts ListOptions) []SessionInfo {
 		}))
 	}
 
-	if open := m.openQuestionIDsBySession(); len(open) > 0 {
+	if open := m.openQuestionsBySession(); open.user != nil {
 		for i := range list {
-			list[i].OpenQuestionIDs = open[list[i].ID]
+			list[i].OpenQuestionIDs, list[i].OwnerQuestion = open.user[list[i].ID], open.owner[list[i].ID]
 		}
 	}
 	if opts.IncludeOwners {

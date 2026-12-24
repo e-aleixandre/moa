@@ -276,7 +276,7 @@ func TestRunEndedPolicy(t *testing.T) {
 	}
 }
 
-func TestSessionsTheOwnerLaunchedNeverPushUnderThePolicy(t *testing.T) {
+func TestSessionsTheOwnerLaunchedPushOnlyWhatTheUserMustGive(t *testing.T) {
 	old := minRunForPush
 	minRunForPush = 0
 	t.Cleanup(func() { minRunForPush = old })
@@ -299,11 +299,15 @@ func TestSessionsTheOwnerLaunchedNeverPushUnderThePolicy(t *testing.T) {
 	bus_.Drain(5 * time.Second)
 	probe.expire()
 	// Its owner does get a report and digests it (a real, separate notification
-	// for the owner's session); nothing may be about the launched session.
+	// for the owner's session); about the launched one, only the permission.
+	var kinds []push.Kind
 	for _, n := range probe.delivered() {
 		if n.SessionID == launched.ID {
-			t.Fatalf("a session the owner launched pushed %+v", n)
+			kinds = append(kinds, n.Kind)
 		}
+	}
+	if len(kinds) != 1 || kinds[0] != push.KindPermission {
+		t.Fatalf("a session the owner launched pushed %v, want its permission alone", kinds)
 	}
 }
 
