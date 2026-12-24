@@ -472,28 +472,30 @@ func TestHeldQuestionSurvivesARestart(t *testing.T) {
 
 // A question the user has to tap pushes at once; one the owner has does not.
 func TestOnlyTheUsersQuestionsOfAChildPush(t *testing.T) {
-	for _, tap := range []bool{true, false} {
-		f1Isolate(t)
-		e := f1NewEnv(t, t.TempDir(), t.TempDir(), &f1Provider{script: f1Script(tap)})
-		hits := withPushEndpoint(t, e.mgr)
-		if _, err := e.mgr.CreateOwner(CreateOwnerOpts{Root: e.root, Name: "Winerim"}); err != nil {
-			t.Fatal(err)
-		}
-		child, err := e.mgr.CreateSession(CreateOpts{CWD: e.root, Origin: "owner"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.mgr.subscribePush(child)
-		e.send(child, "F1-TRIGGER please ask")
-		waitPendingAsk(t, child)
-		f1Settle(t, child)
-		child.runtime.Bus.Drain(5 * time.Second)
-		e.mgr.planner.syncPass()
-		if tap && !f1Eventually(f1Guard, func() bool { return hits.Load() > 0 }) {
-			t.Fatal("the user's question did not push")
-		}
-		if got := hits.Load(); (got > 0) != tap {
-			t.Fatalf("requires_tap=%v pushed %d", tap, got)
-		}
+	for name, tap := range map[string]bool{"needs the tap": true, "the owner's": false} {
+		t.Run(name, func(t *testing.T) {
+			f1Isolate(t)
+			e := f1NewEnv(t, t.TempDir(), t.TempDir(), &f1Provider{script: f1Script(tap)})
+			hits := withPushEndpoint(t, e.mgr)
+			if _, err := e.mgr.CreateOwner(CreateOwnerOpts{Root: e.root, Name: "Winerim"}); err != nil {
+				t.Fatal(err)
+			}
+			child, err := e.mgr.CreateSession(CreateOpts{CWD: e.root, Origin: "owner"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.mgr.subscribePush(child)
+			e.send(child, "F1-TRIGGER please ask")
+			waitPendingAsk(t, child)
+			f1Settle(t, child)
+			child.runtime.Bus.Drain(5 * time.Second)
+			e.mgr.planner.syncPass()
+			if tap && !f1Eventually(f1Guard, func() bool { return hits.Load() > 0 }) {
+				t.Fatal("the user's question did not push")
+			}
+			if got := hits.Load(); (got > 0) != tap {
+				t.Fatalf("requires_tap=%v pushed %d", tap, got)
+			}
+		})
 	}
 }
