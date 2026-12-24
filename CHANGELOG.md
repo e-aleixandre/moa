@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **[Questions from an owner's sessions](docs/owners.md#questions-from-its-sessions)**
+  go to the owner first. It answers them or asks you in its own words, and your
+  answer reaches both. What it has not handled in 15 minutes comes to you,
+  saying which session asks and what it is working on.
+- **An owner can have five questions open** for you at once, on different
+  matters. Its live bar and its row show the same number as For you, including
+  the permissions its sessions wait for.
+- **Permissions and tap-only questions of an owner's sessions** now send a
+  notification.
+
 ## [0.54.0] - 2026-12-23
 
 ### Added

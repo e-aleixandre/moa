@@ -132,7 +132,12 @@ An open question never changes. To correct it, post again with `replaces` set
 to its ID: the old one closes and can no longer be answered, and what was said
 about it moves to the new one. A decision calls the user once at most: a call
 still scheduled keeps its time, and one that already rang or was refused is
-not made again for the new version.
+not made again for the new version. The new version still needs your tap if the
+old one did.
+
+A project owner may have five questions open, and `for_question` takes a
+question of one of its sessions to you
+([how that works](./owners.md#questions-from-its-sessions)).
 
 Before deciding, the user can ask about the question from
 [For you](./serve.md#questions-and-decisions). It arrives as a `<question_message>` event

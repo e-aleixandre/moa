@@ -639,9 +639,11 @@ wake it. This is **guidance to the model**, not a server-enforced dependency
 lock; an open question is never authorization. Permissions and password
 requests still block the action they protect.
 
-- Only **one open `ask_user` invocation per session** is allowed; that
-  invocation can contain up to 32 questions. The agent must wait or withdraw
-  it before posting another.
+- Only **one open `ask_user` invocation per session** is allowed, five for a
+  project owner; each can contain up to 32 questions. At the limit the agent
+  must wait, withdraw one or replace it.
+- A question from a session a project owner started
+  [goes to that owner first](./owners.md#questions-from-its-sessions).
 - Closing the question leaves it open, with what you wrote. **Dismiss** closes
   it without answering or calling the model. A question that blocks its session
   has **Skip** instead: the session goes on without your answer.
@@ -1457,7 +1459,8 @@ What is worth a notification is decided on the server, in one place
 | A run you started finishes (≥ 60 s), or fails | Sound, unless you are looking at the session. If your own instruction landed in a run that began as a report digest, it counts as yours |
 | An owner finishes digesting a report | No sound; **one per project**, sent after 15 minutes without another one, each replacing the previous. A digest is never held back for being short |
 | A wake-on-event delivery | No sound; one per source, sent after 15 minutes without another one |
-| A run you cancelled; sessions an owner launched | Nothing (the owner reports on them) |
+| A session an owner launched | Its permissions, password requests and the questions that are yours, as above. Nothing when its runs end: the owner reports on them |
+| A run you cancelled | Nothing |
 
 Everything except questions and permissions stops after 150 notifications a
 day. Waiting summaries and notifications not yet sent are kept in memory only: a

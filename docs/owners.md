@@ -58,9 +58,35 @@ a session is marked in progress when that session starts a run; `list` shows
 each session's task, and the owner's `tasks list` shows each task's session
 and whether it is working, stopped, or not started yet. [Asynchronous questions](./serve.md#questions-from-the-agent)
 are the default: `send` neither answers nor skips them, and they do not block
-messages. To reply, the owner uses `answer` when its book already contains the
-answer; it does not repeat the question with another `ask_user`, because it
-already reaches you in For you.
+messages.
+
+### Questions from its sessions
+
+A question from a session the owner started goes to the owner, not to you: no
+card, no notification. The session's row says *Waiting for ‹owner›*; inside the
+session you can read the question and answer it yourself. The owner then either:
+
+- answers it with `answer`, when the book or its instructions decide it; or
+- asks you with `ask_user` and `for_question`, in its own words. You see that
+  one question, linked to the original. Your answer reaches the owner and the
+  session at once and closes both.
+
+It reaches you as the session wrote it, with the reason and the task the session
+is on, when the owner has not handled it in **15 minutes**, or at once if the
+owner is waiting for its provider's quota, stops with an error or cannot be
+opened, if you detach the session, or if the owner is deleted. If the owner
+withdraws the question it asked you, the original is its own again for another
+15 minutes. The first answer always wins.
+
+Permissions, password requests and questions marked **Needs your tap** always
+come straight to you. The owner can neither answer nor reword them, and
+replacing such a question keeps the mark.
+
+An owner may have **five** questions open for you, each with its own answer. Its
+live bar and sidebar row show the same number as For you: its questions and
+whatever its sessions ask of you.
+
+If `owner.json` says `"answer_asks": false`, its sessions' questions go to you.
 
 Before starting a child, the owner can use `sessions action="models"` to see
 exact model specs and thinking levels. Filter by `provider` or a case-insensitive
@@ -191,8 +217,8 @@ panel (**Detach from <owner>**), and reattached the same way. A detached
 session sends that owner no reports, drops out of its row and Overview, and the
 owner's `sessions` tool only sees that it exists: it cannot read, direct or
 answer it. The choice is stored with the session and survives a restart.
-A detached session the owner launched pushes to you directly, since the
-owner no longer hears it. The owner's own conversation cannot be detached.
+A detached session the owner launched pushes to you directly, and its open
+questions become yours, since the owner no longer hears it. The owner's own conversation cannot be detached.
 
 ## API
 
