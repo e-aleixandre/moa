@@ -52,6 +52,16 @@ func expire(t *testing.T, e *f1Env) {
 	e.mgr.planner.syncPass()
 }
 
+// showsAsk looks for one question: the scripted owner may ask others itself.
+func showsAsk(sess *ManagedSession, id string) bool {
+	for _, ask := range sess.runtime.Context().Approvals.OpenAsks() {
+		if ask.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func rosterOf(t *testing.T, e *f1Env, id string) SessionInfo {
 	t.Helper()
 	for _, info := range e.mgr.List() {
@@ -223,7 +233,7 @@ func TestRaisedQuestionLeavesWhenTheSessionIsAnswered(t *testing.T) {
 	if code, body := f1PostAsk(t, e, child.ID, qid, "yes"); !f1Is2xx(code) {
 		t.Fatalf("answer = %d %s", code, body)
 	}
-	if !f1Eventually(f1Guard, func() bool { return forYouItem(e, raised) == nil && f1Pending(ownerSess) == nil }) {
+	if !f1Eventually(f1Guard, func() bool { return forYouItem(e, raised) == nil && !showsAsk(ownerSess, raised) }) {
 		t.Fatalf("the owner's question stays: %+v", f1Pending(ownerSess))
 	}
 }
