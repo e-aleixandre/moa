@@ -814,7 +814,7 @@ function adoptSteerRail(id, { optimisticMsg, effSteerId, images, text, sessionMe
 // when the current tool batch ends. It means nothing for an idle session (the
 // message starts a run either way), and the body omits it then and whenever it
 // is false, so a plain send's body is the one it has always been.
-export async function sendMessage(id, text, attachments = [], { sessionMentions = [], redirect = false } = {}) {
+export async function sendMessage(id, text, attachments = [], { sessionMentions = [], redirect = false, coldReturnVisible = false } = {}) {
   const state = store.get();
   const sess = state.sessions[id];
   if (!sess) return;
@@ -880,6 +880,7 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
   try {
     const res = await api('POST', `/api/sessions/${id}/send`, {
       text,
+      ...(coldReturnVisible ? { cold_return_visible: true } : {}),
       attachments: attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
       steer_id: steerId,
       msg_id: msgId,
@@ -1008,13 +1009,14 @@ function pageAwake() {
 // up from the server's broadcast, and the response is adopted the same way as
 // /send's in case it beats the socket. Resolves with { action, text }.
 export async function sendVoiceMessage(id, {
-  audio, filename, before = '', after = '', attachments = [], sessionMentions = [],
+  audio, filename, before = '', after = '', attachments = [], sessionMentions = [], coldReturnVisible = false,
 }, { fetch: doFetch = (...args) => globalThis.fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)), awake = pageAwake } = {}) {
   const steerId = newSteerId();
   const msgId = newSteerId();
   const form = () => {
     const data = new FormData();
     data.append('audio', audio, filename);
+    if (coldReturnVisible) data.append('cold_return_visible', 'true');
     if (before) data.append('before', before);
     if (after) data.append('after', after);
     data.append('steer_id', steerId);

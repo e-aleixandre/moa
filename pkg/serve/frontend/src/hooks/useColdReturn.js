@@ -29,8 +29,7 @@ export function useColdReturn(session) {
     if (!key) return undefined;
     let live = true;
     let timer;
-    // Sending clears whether or not this answer arrived, so a phone that wakes
-    // without network has to ask again.
+    // A missed quote keeps everything. Retry when a phone wakes offline.
     const load = () => loadColdReturn(id).then(
       (canDrop) => { if (live) setQuote({ key, canDrop }); },
       () => { if (live) timer = setTimeout(load, TICK_MS); },

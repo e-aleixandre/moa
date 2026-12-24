@@ -27,13 +27,14 @@ func (s *ManagedSession) keepingToolWork() bool {
 // Only a directly admitted human prompt spends the opt-out. Recheck the
 // clock here even if a client saw an offer: another device, a task or a
 // keep-alive may have warmed the prompt since then.
-func (s *ManagedSession) onHumanAdmission() {
+func (s *ManagedSession) onHumanAdmission(offerVisible bool) {
+	// A panic after admission must not strand the run slot before launch.
 	defer func() {
-		if recover() != nil {
-			slog.Warn("cold return skipped at prompt admission", "session", s.ID)
+		if cause := recover(); cause != nil {
+			slog.Warn("cold return skipped at prompt admission", "session", s.ID, "panic", cause)
 		}
 	}()
-	if s.persister == nil || s.persister.keepToolWork.Swap(false) {
+	if s.persister == nil || s.persister.keepToolWork.Swap(false) || !offerVisible {
 		return
 	}
 	if provider := s.coldProvider(); provider != "" {

@@ -138,6 +138,7 @@ func startsWithSpace(s string) bool {
 //	                  retries of the same recording
 //	session_mentions  JSON array, as in /send
 //	attachments       JSON array of {name, mime, data}, as in /send
+//	cold_return_visible   "true" only if the offer was visible at send time
 //	redirect          "true" to redirect a busy run, as in /send
 //
 // Once the body has been read the work no longer depends on the connection: a
@@ -214,6 +215,7 @@ func handleVoiceSend(mgr *Manager) http.HandlerFunc {
 		before, after := r.FormValue("before"), r.FormValue("after")
 		steerID, msgID := r.FormValue("steer_id"), r.FormValue("msg_id")
 		redirect := r.FormValue("redirect") == "true"
+		offerVisible := r.FormValue("cold_return_visible") == "true"
 		var via map[string]any
 		if identity, ok := requestAuthIdentity(r); ok && identity.Kind == "mcp" {
 			via = remoteMCPCustom(identity.Client)
@@ -270,7 +272,7 @@ func handleVoiceSend(mgr *Manager) http.HandlerFunc {
 			return
 		}
 
-		action, acceptedID, descriptors, err := mgr.SendHumanVia(sessionID, joinVoiceText(before, transcript, after), atts, steerID, msgID, mentions, redirect, via)
+		action, acceptedID, descriptors, err := mgr.sendHumanMessage(sessionID, joinVoiceText(before, transcript, after), atts, steerID, msgID, mentions, redirect, via, offerVisible)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			reply(http.StatusNotFound, []byte("not found"))

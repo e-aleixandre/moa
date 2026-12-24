@@ -2327,3 +2327,18 @@ test('Stop never restores an incoming item, even when the broadcast names it', a
   expect(store.get().composerDrops.s1.text).toBe('mine');
   expect(store.get().sessions.s1.pendingSteers).toBeNull();
 });
+
+test('document notes and older callers of sendMessage never claim a visible cold offer', async () => {
+  const sent = [];
+  globalThis.fetch = (_, opts) => {
+    sent.push(JSON.parse(opts.body));
+    return Promise.resolve(new Response(JSON.stringify({ action: 'send' }), { status: 202 }));
+  };
+  const open = () => setState({ sessions: { s1: { id: 's1', state: 'idle', messages: [] } } });
+  open();
+  await sendMessage('s1', 'document notes', []);
+  open();
+  await sendMessage('s1', 'typed', [], { coldReturnVisible: true });
+  expect(sent[0].cold_return_visible).toBeUndefined();
+  expect(sent[1].cold_return_visible).toBe(true);
+});

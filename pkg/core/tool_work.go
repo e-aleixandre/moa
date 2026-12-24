@@ -146,7 +146,7 @@ func applyToolWork(msgs []AgentMessage, work map[string]string) []AgentMessage {
 				case "text":
 					// A Responses item ID may require its original reasoning. Keep
 					// the phase and let the adapter mint a fresh, stable message ID.
-					if m.Provider == "openai" && c.TextSignature != "" {
+					if c.TextSignature != "" {
 						c.TextSignature = phaseOnly(c.TextSignature)
 					}
 				}

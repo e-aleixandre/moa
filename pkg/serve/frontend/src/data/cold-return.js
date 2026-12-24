@@ -1,5 +1,4 @@
-// cold-return.js — after the prompt cache expires, the next message the user
-// sends clears old tool output unless this conversation was told to keep it.
+// cold-return.js — only a send with the offer visible can clear old work.
 //
 // That choice (session.keepToolWork) is shared by every device: the roster
 // carries it and a live event moves it. Each live change bumps a revision, so

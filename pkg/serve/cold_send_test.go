@@ -156,7 +156,7 @@ func (e *coldSendEnv) send(body map[string]any) core.Request {
 
 func (e *coldSendEnv) say(text string) core.Request {
 	e.t.Helper()
-	return e.send(map[string]any{"text": text})
+	return e.send(map[string]any{"text": text, "cold_return_visible": true})
 }
 
 func (e *coldSendEnv) since(before int) []core.Request {
@@ -261,7 +261,7 @@ func (e *coldSendEnv) checkWhole(req core.Request, said string) {
 	}
 }
 
-func TestColdSend_ClearsOldToolOutputByDefault(t *testing.T) {
+func TestColdSend_VisibleOfferClearsOldToolOutput(t *testing.T) {
 	t.Run("text", func(t *testing.T) {
 		e := newColdSendEnv(t)
 		e.wantState("before sending", coldKeep{CanDrop: true})
@@ -276,7 +276,7 @@ func TestColdSend_ClearsOldToolOutputByDefault(t *testing.T) {
 	})
 	t.Run("attachment", func(t *testing.T) {
 		e := newColdSendEnv(t)
-		req := e.send(map[string]any{"text": "read this", "attachments": []Attachment{coldNote()}})
+		req := e.send(map[string]any{"text": "read this", "cold_return_visible": true, "attachments": []Attachment{coldNote()}})
 		e.checkCleared(req, "read this")
 		if !strings.Contains(crJSON(t, req.Messages[len(req.Messages)-1]), "notes.txt") {
 			t.Fatal("the attachment did not reach the model")
@@ -286,7 +286,7 @@ func TestColdSend_ClearsOldToolOutputByDefault(t *testing.T) {
 		e := newColdSendEnv(t)
 		e.mgr.transcriber = &voiceStub{result: "said out loud"}
 		before := e.requests()
-		if code, body := postVoice(t, e.srv, e.sess.ID, voiceForm{audio: []byte("voice")}); code != http.StatusAccepted {
+		if code, body := postVoice(t, e.srv, e.sess.ID, voiceForm{audio: []byte("voice"), fields: map[string]string{"cold_return_visible": "true"}}); code != http.StatusAccepted {
 			t.Fatalf("voice: %d %s", code, body)
 		}
 		e.settle(before)
@@ -300,7 +300,7 @@ func TestColdSend_ClearsOldToolOutputByDefault(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := e.requests()
-		if code, body := postVoice(t, e.srv, e.sess.ID, voiceForm{audio: []byte("voice"), fields: map[string]string{"attachments": string(atts)}}); code != http.StatusAccepted {
+		if code, body := postVoice(t, e.srv, e.sess.ID, voiceForm{audio: []byte("voice"), fields: map[string]string{"cold_return_visible": "true", "attachments": string(atts)}}); code != http.StatusAccepted {
 			t.Fatalf("voice: %d %s", code, body)
 		}
 		e.settle(before)
@@ -432,7 +432,7 @@ func TestColdSend_KeepRefusedWhenNothingWouldBeCleared(t *testing.T) {
 		e := newColdSendEnv(t)
 		release := e.hold()
 		before := e.requests()
-		if code, body := e.mustCall(http.MethodPost, e.path("/send"), map[string]any{"text": "carry on"}); code != http.StatusAccepted {
+		if code, body := e.mustCall(http.MethodPost, e.path("/send"), map[string]any{"text": "carry on", "cold_return_visible": true}); code != http.StatusAccepted {
 			t.Fatalf("send: %d %s", code, body)
 		}
 		pollUntil(t, 5*time.Second, "request sent", func() bool { return e.requests() > before })
@@ -472,7 +472,7 @@ func (e *coldSendEnv) voiceMeanwhile(text string, do func()) core.Request {
 	release := sync.OnceFunc(func() { close(stub.release) })
 	defer release()
 	e.mgr.transcriber = stub
-	form, contentType := voiceForm{audio: []byte("voice")}.encode(e.t)
+	form, contentType := voiceForm{audio: []byte("voice"), fields: map[string]string{"cold_return_visible": "true"}}.encode(e.t)
 	before := e.requests()
 	done := make(chan error, 1)
 	go func() {
@@ -689,7 +689,9 @@ func TestColdSend_KeepRacesSend(t *testing.T) {
 			var kept, sent coldReply
 			together(
 				func() { kept = e.post(e.path("/cold-return"), map[string]bool{"keep": true}) },
-				func() { sent = e.post(e.path("/send"), map[string]any{"text": "carry on"}) },
+				func() {
+					sent = e.post(e.path("/send"), map[string]any{"text": "carry on", "cold_return_visible": true})
+				},
 			)
 			sent.check(t, "send", http.StatusAccepted)
 			kept.check(t, "keep", http.StatusOK, http.StatusConflict)
@@ -719,7 +721,9 @@ func TestColdSend_EventRacesSend(t *testing.T) {
 				_, err := e.mgr.deliverEvent(e.sess.ID, coldEvent(), true)
 				return err
 			}
-			send := func() coldReply { return e.post(e.path("/send"), map[string]any{"text": "carry on"}) }
+			send := func() coldReply {
+				return e.post(e.path("/send"), map[string]any{"text": "carry on", "cold_return_visible": true})
+			}
 			var eventErr error
 			var sent coldReply
 			together(func() { eventErr = deliver() }, func() { sent = send() })
@@ -757,8 +761,12 @@ func TestColdSend_TwoSendsClearOnce(t *testing.T) {
 			said := []string{"from the phone", "from the laptop"}
 			var sent [2]coldReply
 			together(
-				func() { sent[0] = e.post(e.path("/send"), map[string]any{"text": said[0]}) },
-				func() { sent[1] = e.post(e.path("/send"), map[string]any{"text": said[1]}) },
+				func() {
+					sent[0] = e.post(e.path("/send"), map[string]any{"text": said[0], "cold_return_visible": true})
+				},
+				func() {
+					sent[1] = e.post(e.path("/send"), map[string]any{"text": said[1], "cold_return_visible": true})
+				},
 			)
 			first, queued := -1, false
 			for i, r := range sent {
@@ -810,4 +818,35 @@ func TestColdSend_AfterProviderError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestColdSend_NoOfferKeepsEverything(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"old client", map[string]any{"text": "carry on"}},
+		{"document note", map[string]any{"text": "carry on", "attachments": []Attachment{coldNote()}}},
+		{"offer not on screen", map[string]any{"text": "carry on", "cold_return_visible": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newColdSendEnv(t)
+			e.wantState("eligible", coldKeep{CanDrop: true})
+			e.checkWhole(e.send(tc.body), "carry on")
+		})
+	}
+	t.Run("voice without flag spends Keep", func(t *testing.T) {
+		e := newColdSendEnv(t)
+		e.setKeep(true)
+		e.mgr.transcriber = &voiceStub{result: "no line"}
+		before := e.requests()
+		if code, body := postVoice(t, e.srv, e.sess.ID, voiceForm{audio: []byte("voice")}); code != http.StatusAccepted {
+			t.Fatalf("voice: %d %s", code, body)
+		}
+		e.settle(before)
+		e.checkWhole(e.since(before)[0], "no line")
+		if e.rosterKeep() {
+			t.Fatal("Keep was not spent")
+		}
+	})
 }

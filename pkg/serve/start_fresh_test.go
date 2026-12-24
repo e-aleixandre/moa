@@ -271,7 +271,7 @@ func TestStartFresh_NothingToCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	sendAndWait(t, mgr, sess, "hello")
-	// A short conversation still gets the cache warning.
+	// Even a short conversation records the cache expiry.
 	if sess.info().CacheExpiresAt.IsZero() {
 		t.Fatal("short conversation: no cache expiry")
 	}

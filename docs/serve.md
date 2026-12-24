@@ -508,12 +508,15 @@ The REST form is `POST /api/sessions/{id}/branch` with `{"entry_id", "before"}`;
 
 After the prompt cache expires, a line at the end of the conversation says
 **Old tool output clears when you send** if there is enough to save. Your
-next typed or voice message clears that work from the model's context by
-default. Choose **Keep it** to send everything once. The choice is shared by
+next typed or voice message clears that work from the model's context
+only if this offer is visible when you send. Choose **Keep it** to send everything once. The choice is shared by
 your devices, survives a restart and can be undone until you send.
 
-The server checks again when accepting the message, even on clients without
-the line. If the cache is warm again or the edit cannot be applied, the
+The composer signals a visible offer with `cold_return_visible: true` on
+`/send` or the corresponding `true` form field on `/voice-send`. If the
+line is offscreen, has not appeared, or the client omits the field (including
+notes sent from a document), the full context stays. The server checks again
+at admission. If the cache is warm again or the edit cannot be applied, the
 message goes through with the existing context. Events, scheduled tasks,
 answers to questions, other owners and slash commands do not trigger this edit.
 A message queued during a run never cuts the context of that run.

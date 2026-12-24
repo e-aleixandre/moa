@@ -716,6 +716,6 @@ func (e *crEnv) applyForProjectionTest() (core.ColdReturn, error) {
 	if err != nil || !q.CanDrop {
 		return q, err
 	}
-	e.sess.onHumanAdmission()
+	e.sess.onHumanAdmission(true)
 	return q, e.sess.runtime.Flush()
 }

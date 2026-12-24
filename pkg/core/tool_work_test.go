@@ -108,7 +108,7 @@ func TestToolWorkRetiresOnlyObsoleteState(t *testing.T) {
 		return core.AgentMessage{Message: core.Message{MsgID: id, Role: "user", Content: []core.Content{core.TextContent("replaces earlier state")}}, Custom: map[string]any{"source": core.SourceForYouSnapshot}}
 	}
 	thinking := core.Content{Type: "thinking", Thinking: "private", ThinkingSignature: "opaque"}
-	text := core.Content{Type: "text", Text: "  unchanged\n", TextSignature: "phase"}
+	text := core.Content{Type: "text", Text: "  unchanged\n", TextSignature: `{"v":1,"phase":"commentary"}`}
 	msgs := []core.AgentMessage{
 		snapshot("first"),
 		{Message: core.Message{Role: "user", MsgID: "human", Content: []core.Content{core.TextContent("compaction_notice"), {Type: "image", Data: "image"}, {Type: "document", Data: "document"}}}},
@@ -173,18 +173,20 @@ func TestToolWorkInternalBlocks(t *testing.T) {
 }
 
 func TestToolWorkOpenAIPhase(t *testing.T) {
-	for _, phase := range []string{"commentary", "final_answer"} {
-		m := core.WrapMessage(core.Message{Role: "assistant", MsgID: "a", Provider: "openai", Model: "gpt-6.3-astra", Content: []core.Content{{Type: "thinking", ThinkingSignature: "rs_1"}, {Type: "text", Text: "answer", TextSignature: `{"v":1,"id":"msg_real","phase":"` + phase + `"}`}}})
-		msgs := []core.AgentMessage{m}
-		got := core.ApplyPrune(msgs, core.PlanToolWork(msgs, 1))
-		sig := got[0].Content[0].TextSignature
-		if id, ph := responses.ParseTextSignature(sig); id != "" || ph != phase {
-			t.Fatalf("wrong projected signature %s", sig)
-		}
-		model, _ := core.ResolveModel(m.Model)
-		body, err := responses.BuildRequestBody(core.Request{Model: model, Messages: []core.Message{got[0].Message}}, responses.Dialect{Provider: "openai", Model: m.Model})
-		if err != nil || strings.Contains(string(body), "msg_real") || !strings.Contains(string(body), `"phase":"`+phase+`"`) {
-			t.Fatalf("wrong wire item: %s %v", body, err)
+	for _, provider := range []string{"openai", "xai", "meta"} {
+		for _, phase := range []string{"commentary", "final_answer"} {
+			m := core.WrapMessage(core.Message{Role: "assistant", MsgID: "a", Provider: provider, Model: "gpt-6.3-astra", Content: []core.Content{{Type: "thinking", ThinkingSignature: "rs_1"}, {Type: "text", Text: "answer", TextSignature: `{"v":1,"id":"msg_real","phase":"` + phase + `"}`}}})
+			msgs := []core.AgentMessage{m}
+			got := core.ApplyPrune(msgs, core.PlanToolWork(msgs, 1))
+			sig := got[0].Content[0].TextSignature
+			if id, ph := responses.ParseTextSignature(sig); id != "" || ph != phase {
+				t.Fatalf("wrong projected signature %s", sig)
+			}
+			model, _ := core.ResolveModel(m.Model)
+			body, err := responses.BuildRequestBody(core.Request{Model: model, Messages: []core.Message{got[0].Message}}, responses.Dialect{Provider: "openai", Model: m.Model})
+			if err != nil || strings.Contains(string(body), "msg_real") || !strings.Contains(string(body), `"phase":"`+phase+`"`) {
+				t.Fatalf("wrong wire item: %s %v", body, err)
+			}
 		}
 	}
 }

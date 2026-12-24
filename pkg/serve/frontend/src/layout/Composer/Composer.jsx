@@ -23,6 +23,7 @@ import { consumeComposerDrop } from "../../data/share.js";
 import { subagentComposerKey, subagentQueue } from "../../data/subagent-queue.js";
 import { appendSharedText } from "../../data/share-target.js";
 import { addToast } from "../../data/notifications.js";
+import { coldOfferVisible } from "../../data/cold-offer.js";
 import { ownQueue, sendMayClear } from "../../data/composer-queue.js";
 import {
   slashSuggestions, findMentionToken, computeMentionInsertion, normalizeDashes,
@@ -919,6 +920,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     // Slash commands and !shell returned above, so only a message to the agent
     // can be a redirect.
     const options = {
+      ...(!transformMessage && coldOfferVisible(el, sessionId) ? { coldReturnVisible: true } : {}),
       ...(sessionIds.length > 0 ? { sessionMentions: sessionIds } : {}),
       ...(redirect ? { redirect: true } : {}),
     };
@@ -1066,6 +1068,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     const atts = attachments;
     const heldMentions = draftMentionsRef.current;
 
+    const coldReturnVisible = anchor?.coldOfferFor === sid;
     writeComposer(el, '');
     inputValueRef.current = '';
     setDraftMentions([]);
@@ -1083,6 +1086,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     try {
       const res = await sendVoiceMessage(sid, {
         audio: blob, filename, before, after, attachments: atts, sessionMentions: sessionIds,
+        ...(coldReturnVisible ? { coldReturnVisible } : {}),
       });
       const said = joinVoiceText(value.slice(0, start), res.text, value.slice(end)).trim();
       if (said) pushHistory(said);
@@ -1125,8 +1129,15 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   // the recording is transcribed into the box instead.
   const handleVoiceSend = useCallback(() => {
     if (/^[/!]/.test((textareaRef.current?.value || '').trim())) voiceHandlers.onClick();
-    else sendVoice();
-  }, [voiceHandlers, sendVoice]);
+    else {
+      // Stopping the recorder is asynchronous. A line appearing in the
+      // meantime was not visible when the person tapped Send.
+      if (voiceAnchorRef.current && !transformMessage && coldOfferVisible(textareaRef.current, sessionId)) {
+        voiceAnchorRef.current.coldOfferFor = sessionId;
+      }
+      sendVoice();
+    }
+  }, [voiceHandlers, sendVoice, sessionId, transformMessage]);
 
   const handleVoiceCancel = useCallback(() => {
     voiceAnchorRef.current = null;

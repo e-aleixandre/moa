@@ -655,10 +655,11 @@ func handleSend(mgr *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limitBody(w, r, maxSendBodySize)
 		var body struct {
-			Text        string       `json:"text"`
-			Attachments []Attachment `json:"attachments"`
-			SteerID     string       `json:"steer_id"`
-			MsgID       string       `json:"msg_id"`
+			ColdReturnVisible bool         `json:"cold_return_visible"`
+			Text              string       `json:"text"`
+			Attachments       []Attachment `json:"attachments"`
+			SteerID           string       `json:"steer_id"`
+			MsgID             string       `json:"msg_id"`
 			// SessionMentions are the sessions the human explicitly selected
 			// (@). Only this list mints the read_session receipt; the text
 			// never does.
@@ -688,7 +689,7 @@ func handleSend(mgr *Manager) http.HandlerFunc {
 		if identity, ok := requestAuthIdentity(r); ok && identity.Kind == "mcp" {
 			via = remoteMCPCustom(identity.Client)
 		}
-		action, acceptedID, descriptors, err := mgr.SendHumanVia(sessionID, body.Text, body.Attachments, body.SteerID, body.MsgID, mentions, body.Redirect, via)
+		action, acceptedID, descriptors, err := mgr.sendHumanMessage(sessionID, body.Text, body.Attachments, body.SteerID, body.MsgID, mentions, body.Redirect, via, body.ColdReturnVisible)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			http.Error(w, "not found", http.StatusNotFound)

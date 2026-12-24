@@ -1558,7 +1558,7 @@ func (m *Manager) send(sessionID, text string, atts []Attachment, steerID, msgID
 // may resolve to a different persisted record when it is resumed. redirect is
 // SendHuman's: a busy session then withdraws its unstarted tool calls.
 func (m *Manager) sendValidated(sessionID, text string, atts []Attachment, steerID, msgID string, custom map[string]any, redirect bool, validate func(*ManagedSession) error) (action, id string, descriptors []attachment.Descriptor, err error) {
-	return m.sendCore(sessionID, text, atts, steerID, msgID, custom, nil, redirect, false, validate)
+	return m.sendCore(sessionID, text, atts, steerID, msgID, custom, nil, redirect, nil, validate)
 }
 
 // SendHuman is Send for the human /send endpoint: mentions are the sessions the
@@ -1585,7 +1585,17 @@ func remoteMCPCustom(client string) map[string]any {
 // SendHumanVia is SendHuman for a message carrying an authorship stamp
 // (nil for the user's own typing).
 func (m *Manager) SendHumanVia(sessionID, text string, atts []Attachment, steerID, msgID string, mentions []string, redirect bool, custom map[string]any) (action, id string, descriptors []attachment.Descriptor, err error) {
-	action, id, descriptors, err = m.sendCore(sessionID, text, atts, steerID, msgID, custom, mentions, redirect, custom == nil, nil)
+	return m.sendHumanMessage(sessionID, text, atts, steerID, msgID, mentions, redirect, custom, false)
+}
+
+func (m *Manager) sendHumanMessage(sessionID, text string, atts []Attachment, steerID, msgID string, mentions []string, redirect bool, custom map[string]any, offerVisible bool) (action, id string, descriptors []attachment.Descriptor, err error) {
+	// nil: not a human send. False: human, but no visible offer; this still
+	// spends Keep. Only the composer can opt a send into a cold return.
+	var coldOffer *bool
+	if custom == nil {
+		coldOffer = &offerVisible
+	}
+	action, id, descriptors, err = m.sendCore(sessionID, text, atts, steerID, msgID, custom, mentions, redirect, coldOffer, nil)
 	if err == nil {
 		said := userSaid{kind: owner.UserSaidMessage, text: userSaidMessageText(text, len(atts))}
 		if action == "send" {
@@ -1598,7 +1608,7 @@ func (m *Manager) SendHumanVia(sessionID, text string, atts []Attachment, steerI
 	return action, id, descriptors, err
 }
 
-func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, msgID string, custom map[string]any, mentions []string, redirect, human bool, validate func(*ManagedSession) error) (action, id string, descriptors []attachment.Descriptor, err error) {
+func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, msgID string, custom map[string]any, mentions []string, redirect bool, coldOffer *bool, validate func(*ManagedSession) error) (action, id string, descriptors []attachment.Descriptor, err error) {
 	sess, ok := m.Get(sessionID)
 	if !ok {
 		return "", "", nil, ErrNotFound
@@ -1615,7 +1625,7 @@ func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, m
 			sess.sendGeneration.Add(1)
 			// An accepted steer doesn't start a new turn and never clears work,
 			// but still spends a choice made for this human message.
-			if human && action == "steer" && sess.persister != nil {
+			if coldOffer != nil && action == "steer" && sess.persister != nil {
 				sess.persister.keepToolWork.Store(false)
 			}
 		}
@@ -1722,8 +1732,8 @@ retryAfterTerminalRun:
 	// action the prompt was ACTUALLY accepted under — reporting a chip ID as a
 	// msg_id makes the client reconcile the wrong rail.
 	var onAdmission func()
-	if human {
-		onAdmission = sess.onHumanAdmission
+	if coldOffer != nil {
+		onAdmission = func() { sess.onHumanAdmission(*coldOffer) }
 	}
 	acceptedSteer := ""
 	if custom == nil || custom["source"] == core.SourceRemoteMCP {
