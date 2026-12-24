@@ -144,10 +144,6 @@ type ManagedSession struct {
 	// keepAlive counts this session's cache keep-alive pings and wakes
 	// (keepalive.go). Guarded by mu.
 	keepAlive KeepAliveInfo
-	// startedFreshAt is when the context was last cut with start fresh. Once
-	// no request has warmed the cache since, the action is spent: a second
-	// cut would cut nothing.
-	startedFreshAt time.Time
 	// runStartedAt is when the current run began (set on RunStarted, cleared on
 	// RunEnded). The UI turns this into the elapsed-time counter on the activity
 	// indicator; surfacing it from the server keeps the counter correct across
@@ -466,11 +462,6 @@ type SessionInfo struct {
 	// KeepAlive is the cache keep-alive activity, apart from the rest of the
 	// usage; omitted while there has been none.
 	KeepAlive *KeepAliveInfo `json:"keepalive,omitempty"`
-	// CanStartFresh reports that "Start fresh" would drop something: the
-	// context was not already cut since the last request warmed the cache and
-	// FindCutPoint finds a cut. Only computed while a cache expiry is known and
-	// the session is idle; the UI shows the action once the expiry has passed.
-	CanStartFresh bool `json:"can_start_fresh,omitempty"`
 	// RunStartedAt is when the in-progress run began; zero/omitted when idle.
 	// The UI anchors the activity-indicator elapsed counter to it so the counter
 	// stays correct across reconnects. Only meaningful while State is running or
@@ -627,7 +618,6 @@ func (s *ManagedSession) info() SessionInfo {
 	lastRun := s.lastRunAt
 	cacheWindow := cacheWindow(s.lastRunProvider, s.cacheTTL)
 	cacheProvider := s.lastRunProvider
-	startedFresh := s.startedFreshAt
 	var pendingSecrets []string
 	if broker := s.runtime.Context().SecretBroker; broker != nil {
 		for _, req := range broker.Pending() {
@@ -684,14 +674,6 @@ func (s *ManagedSession) info() SessionInfo {
 	// provider: another provider's cache is not this model's.
 	if !lastRun.IsZero() && cacheWindow > 0 && model.Provider == cacheProvider {
 		info.CacheExpiresAt = lastRun.Add(cacheWindow)
-		// Offered only when a cut would drop something: not already cut since
-		// the cache was last warmed, and FindCutPoint finds a cut. Decided
-		// here so a reload or another device agrees.
-		if startedFresh.Before(lastRun) && info.State == StateIdle {
-			if agent := s.runtime.Context().Agent; agent != nil && agent.CanStartFresh() {
-				info.CanStartFresh = true
-			}
-		}
 	}
 	// Surface the run-start time only while a run is in flight so the client can
 	// show (and keep) an accurate elapsed counter across reconnects.

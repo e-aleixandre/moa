@@ -70,7 +70,6 @@ type AgentController interface {
 	Reset() error
 	Compact(ctx context.Context, focus string) (*core.CompactionPayload, error)
 	StartFresh() (*core.FreshPayload, error)
-	CanStartFresh() bool
 	Send(ctx context.Context, prompt string) ([]core.AgentMessage, error)
 	SendWithMsgID(ctx context.Context, prompt, msgID string) ([]core.AgentMessage, error)
 	// SendWithMsgIDCustom is SendWithMsgID for a human message carrying benign

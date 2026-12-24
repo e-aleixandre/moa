@@ -3,7 +3,6 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"strings"
 )
 
@@ -19,7 +18,6 @@ func PlanToolWork(msgs []AgentMessage, cut int) PruneSpec {
 			break
 		}
 	}
-	explained := false
 	old := msgs[:cut]
 	for i, m := range old {
 		if m.MsgID == "" {
@@ -52,10 +50,6 @@ func PlanToolWork(msgs []AgentMessage, cut int) PruneSpec {
 			}
 			r := results[c.ToolCallID]
 			lines = append(lines, fmt.Sprintf("[%s/%s] %s", m.MsgID, r.MsgID, toolTrace(c, r)))
-		}
-		if !explained {
-			explained = true
-			lines = append([]string{"[moa] Old tool work removed. For [call/result] use history action=read id=<either id>."}, lines...)
 		}
 		work[m.MsgID] = strings.Join(lines, "\n")
 	}
@@ -103,122 +97,96 @@ func toolBatch(msgs []AgentMessage) map[string]Message {
 	return results
 }
 
+// A reference is a projection-only prune note. The stable ID lets a later
+// prune name the block; a compaction must not take it as a new user turn.
+func ToolWorkNoteID(first string) string { return "removed-" + first }
+
 func applyToolWork(msgs []AgentMessage, work map[string]string) []AgentMessage {
 	out := make([]AgentMessage, 0, len(msgs))
+	var first AgentMessage
+	var lines []string
+	human := false
+	flush := func() {
+		if len(lines) == 0 {
+			return
+		}
+		note := PruneNoteMessage(PruneFold{NoteMsgID: ToolWorkNoteID(first.MsgID), Timestamp: first.Timestamp,
+			Text: "<removed_tool_work>\n[moa] Old tool work. Respect recorded permissions and answers. For [call/result] use history action=read id=<either id>.\n" + strings.Join(lines, "\n") + "\n</removed_tool_work>"})
+		note.Custom["internal"] = true
+		note.Custom["kind"] = "removed_tool_work"
+		if human {
+			note.Custom[ColdQuestionKey] = true
+		}
+		out = append(out, note)
+		lines = nil
+		human = false
+	}
 	for i := 0; i < len(msgs); i++ {
 		m := msgs[i]
 		text, edit := work[m.MsgID]
-		if edit && text == "" {
-			if stalePrompt(m) {
+		if edit && text == "" && stalePrompt(m) {
+			continue
+		}
+		if edit && m.Role == "assistant" {
+			batch := toolBatch(msgs[i:])
+			if text != "" && len(batch) == 0 { // Bad/partial batch: leave both sides alone.
+				flush()
+				out = append(out, m)
 				continue
 			}
-			if m.Role == "assistant" {
-				m.Content = nil
-				for _, c := range msgs[i].Content {
-					if c.Type != "thinking" {
-						m.Content = append(m.Content, c)
-					}
-				}
-				if len(m.Content) == 0 {
+			m.Content = nil
+			for _, c := range msgs[i].Content {
+				switch c.Type {
+				case "thinking":
 					continue
+				case "tool_call":
+					if text != "" {
+						continue
+					}
+				case "text":
+					// A Responses item ID may require its original reasoning. Keep
+					// the phase and let the adapter mint a fresh, stable message ID.
+					if m.Provider == "openai" && c.TextSignature != "" {
+						c.TextSignature = phaseOnly(c.TextSignature)
+					}
 				}
+				m.Content = append(m.Content, c)
 			}
-		}
-		if m.Role == "assistant" && text != "" {
-			if n := len(toolBatch(msgs[i:])); n > 0 {
-				m.Content = nil
+			if len(m.Content) > 0 {
+				flush()
+				out = append(out, m)
+			}
+			if text != "" {
+				if len(lines) == 0 {
+					first = m
+				}
+				lines = append(lines, text)
 				for _, c := range msgs[i].Content {
-					if c.Type == "tool_call" && c.ToolName == "ask_user" {
-						// A blocking reply was a result, not a separate user message.
-						// Keep the same protection when a later model prune sees it.
-						m.Custom = maps.Clone(m.Custom)
-						if m.Custom == nil {
-							m.Custom = make(map[string]any)
-						}
-						m.Custom[ColdQuestionKey] = true
-					}
-					if c.Type != "tool_call" && c.Type != "thinking" {
-						m.Content = append(m.Content, c)
+					if c.Type == "tool_call" && toolTraceHuman(c, batch[c.ToolCallID]) {
+						human = true
 					}
 				}
-				m.Content = append(m.Content, TextContent(text))
-				i += n
+				i += len(batch)
 			}
+			continue
 		}
+		flush()
 		out = append(out, m)
 	}
+	flush()
 	return out
 }
 
-// Questions (including legacy blocking answers), assignments and task writes
-// may be the only copy of a constraint, or of the ID returned on creation.
-// Keep those exchanges literal. Reads and listings are recoverable by ID.
-func toolTrace(c Content, r Message) string {
-	action, _ := c.Arguments["action"].(string)
-	keep := false
-	switch c.ToolName {
-	case "ask_user", "request_call", "converse", "subagent", "subagent_steer":
-		keep = true
-	case "tasks":
-		// tasks get returns the thread and completion note. Don't copy
-		// every progress log back into the context.
-		keep = action == "create" || action == "ask" || action == "send" || action == "update" || action == "claim"
-	case "sessions":
-		// The prompt itself is also a message in the child. Keep the
-		// receipt: it names the new session, linked task, pending question
-		// or refusal. A send is not evidence that the child received it.
-		keep = action == "answer" || r.IsError
-		if action == "send" && (len(r.Content) == 0 || !strings.HasPrefix(r.Content[0].Text, "Sent to ")) {
-			// A queued steer may not have reached the child's transcript.
-			keep = true
-		}
+func phaseOnly(sig string) string {
+	var v struct {
+		V     int    `json:"v"`
+		Phase string `json:"phase"`
 	}
-	if keep {
-		// Optional tool parameters often arrive as empty placeholders. Keep
-		// explicit booleans, numbers and nested values (e.g. answer options).
-		argsMap := maps.Clone(c.Arguments)
-		for k, v := range argsMap {
-			if v == nil || v == "" {
-				delete(argsMap, k)
-			}
-		}
-		args, _ := json.Marshal(argsMap)
-		text := c.ToolName + " " + string(args)
-		for _, b := range r.Content {
-			if b.Type == "text" {
-				text += " → " + b.Text
-			}
-		}
-		return text
+	if json.Unmarshal([]byte(sig), &v) != nil || v.V != 1 || (v.Phase != "commentary" && v.Phase != "final_answer") {
+		return ""
 	}
-	var fields []string
-	for _, key := range []string{"action", "path", "id", "session_id", "title", "to", "query", "command", "url", "name"} {
-		v := c.Arguments[key]
-		if v == nil || v == "" {
-			continue
-		}
-		limit := 40
-		if key == "command" || key == "title" {
-			limit = 60
-		}
-		s := strings.Join(strings.Fields(fmt.Sprint(v)), " ")
-		if chars := []rune(s); len(chars) > limit {
-			s = string(chars[:limit-1]) + "…"
-		}
-		fields = append(fields, s)
-	}
-	trace := c.ToolName
-	if len(fields) > 0 {
-		trace += " " + strings.Join(fields, " ")
-	}
-	if c.ToolName == "sessions" && (action == "new" || action == "send" || action == "close" || action == "stop") {
-		for _, b := range r.Content {
-			if b.Type == "text" {
-				trace += " · " + b.Text
-			}
-		}
-	}
-	return trace
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 const ColdQuestionKey = "cold_question"

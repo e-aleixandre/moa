@@ -343,7 +343,11 @@ func renderMessage(m core.AgentMessage, toolBudget *int, perResult int) string {
 		if core.IsForYouSnapshot(m) {
 			return ""
 		}
-		b.WriteString("[User]: ")
+		if core.IsPruneNote(m) {
+			b.WriteString("[Internal context]: ")
+		} else {
+			b.WriteString("[User]: ")
+		}
 		b.WriteString(extractText(m.Message))
 		b.WriteByte('\n')
 	case "assistant":

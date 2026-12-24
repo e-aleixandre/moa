@@ -134,8 +134,6 @@ function normalizeSessionInfo(info, existing, visible) {
     keepAlivePings: Number(info.keepalive?.pings) || 0,
     keepAliveCostUSD: Number(info.keepalive?.cost_usd) || 0,
     keepAliveSavedUSD: Number(info.keepalive?.saved_usd) || 0,
-    // Server-decided: a cut would drop something (see SessionInfo.CanStartFresh).
-    canStartFresh: !!info.can_start_fresh,
     error: wsOwns ? existing.error : (info.error || null),
     // The structured form of `error` when it is a credential failure. Owned by
     // the same source as `error`; an equal detail keeps its reference so an

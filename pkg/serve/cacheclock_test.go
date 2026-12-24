@@ -239,16 +239,3 @@ func TestCacheClock_LastCachedResponse(t *testing.T) {
 		t.Fatalf("restored %q from a provider without a window", provider)
 	}
 }
-
-// A restart remembers the last cut from the transcript's fresh markers, so
-// the action stays spent until a request warms the cache again.
-func TestCacheClock_LastFreshAt(t *testing.T) {
-	transcript := []core.AgentMessage{
-		{Message: core.Message{Role: "assistant", Provider: "anthropic", Timestamp: 100}},
-		{Message: core.Message{Role: "session_event", Timestamp: 200}, Custom: map[string]any{"type": "fresh_marker"}},
-		{Message: core.Message{Role: "user", Timestamp: 150}},
-	}
-	if got := lastFreshAt(transcript); got.Unix() != 200 {
-		t.Fatalf("restored cut at %d, want 200", got.Unix())
-	}
-}

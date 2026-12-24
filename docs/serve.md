@@ -550,7 +550,9 @@ and the recent part a compaction would keep all stay in context. Older
 reasoning, superseded For you snapshots and obsolete internal compaction
 notices no longer take up space. User attachments stay intact. This is not a
 summary: no model runs. Where the tools ran, the model gets short pointers to
-both sides of each exchange in `history`. Questions and answers, assignments
+both sides of each exchange in `history`, grouped as internal notes rather
+than words from either speaker. For images, `history` shows a placeholder;
+read the original file again if it is still available. Questions and answers, assignments
 and task receipts that might otherwise be lost are preserved. The transcript
 still shows the original work, plus a line marking the change. Rewind to before
 the line to restore the earlier context.

@@ -142,8 +142,8 @@ func TestStartFresh_CutsModelContextKeepsTranscriptAndSurvivesRestart(t *testing
 	for i := range 6 {
 		sendAndWait(t, mgr, sess, turn(i))
 	}
-	if info := sess.info(); info.CacheExpiresAt.IsZero() || !info.CanStartFresh {
-		t.Fatalf("before the cut: expiry %v, can start fresh %v; want the action offered", info.CacheExpiresAt, info.CanStartFresh)
+	if sess.info().CacheExpiresAt.IsZero() {
+		t.Fatal("before the cut: no cache expiry")
 	}
 	beforePct := sess.info().ContextPercent
 	callsBefore := prov.count()
@@ -191,9 +191,6 @@ func TestStartFresh_CutsModelContextKeepsTranscriptAndSurvivesRestart(t *testing
 	agentMsgs := sess.runtime.Context().Agent.Messages()
 	if agentMsgs[0].MsgID != firstKept {
 		t.Fatalf("agent context starts at %s, want %s", agentMsgs[0].MsgID, firstKept)
-	}
-	if sess.info().CanStartFresh {
-		t.Fatal("after the cut the action is still offered")
 	}
 	afterPct := sess.info().ContextPercent
 	if afterPct >= beforePct {
@@ -274,10 +271,9 @@ func TestStartFresh_NothingToCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	sendAndWait(t, mgr, sess, "hello")
-	// Scenario: a short conversation with the cache expired shows the warning
-	// without the action.
-	if info := sess.info(); info.CacheExpiresAt.IsZero() || info.CanStartFresh {
-		t.Fatalf("short conversation: expiry %v, can start fresh %v; want the warning without the action", info.CacheExpiresAt, info.CanStartFresh)
+	// A short conversation still gets the cache warning.
+	if sess.info().CacheExpiresAt.IsZero() {
+		t.Fatal("short conversation: no cache expiry")
 	}
 	before := len(sess.runtime.Context().Agent.Messages())
 	res, err := mgr.ExecCommand(sess.ID, "/start-fresh", "")

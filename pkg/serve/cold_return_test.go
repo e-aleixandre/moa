@@ -271,51 +271,61 @@ func crSavedDrops(tree *session.Tree) int {
 	return n
 }
 
-// crCheckProjection compares a context with the conversation it came from.
-// Old tool batches must be one assistant message each: same ID, its words
-// verbatim, then a pointer to every result. Everything else is untouched. It
-// returns the tags whose output is gone and those still whole.
+// The old tool calls and results become internal pointers. Check the
+// dialogue separately, including the text in a parallel tool batch.
 func crCheckProjection(t *testing.T, original, projected []core.AgentMessage) (gone, whole []string) {
 	t.Helper()
-	at := 0
-	for i := 0; i < len(original); i++ {
-		if at >= len(projected) {
-			t.Fatalf("the context ends before %s %s", original[i].Role, original[i].MsgID)
-		}
-		orig, got := original[i], projected[at]
-		at++
-		if got.MsgID == "" || got.MsgID != orig.MsgID || got.Role != orig.Role {
-			t.Fatalf("message %d = %s %q, want %s %q", at-1, got.Role, got.MsgID, orig.Role, orig.MsgID)
-		}
-		calls := crCalls(orig)
-		if calls > 0 && crCalls(got) == 0 {
-			results := original[i+1 : i+1+calls]
-			i += calls
-			tag := strings.TrimSuffix(results[0].ToolCallID, "-0")
-			gone = append(gone, tag)
-			said, now := rsText(&orig), rsText(&got)
-			if !strings.HasPrefix(now, said) || strings.TrimSpace(now[len(said):]) == "" {
-				t.Fatalf("%s: %q became %q, want its words plus pointers", tag, said, now)
+	var refs strings.Builder
+	var rest []core.AgentMessage
+	oldIDs := map[string]bool{}
+	for _, m := range original {
+		oldIDs[m.MsgID] = true
+	}
+	for _, m := range projected {
+		if !oldIDs[m.MsgID] {
+			if !core.IsHiddenInternalPrompt(m) || m.Custom["internal"] != true || !strings.HasPrefix(rsText(&m), "<removed_tool_work>") {
+				t.Fatalf("unexpected message: %s", m.MsgID)
 			}
-			for _, r := range results {
-				if !strings.Contains(now, r.MsgID) {
-					t.Fatalf("%s: %q does not point to result %s", tag, now, r.MsgID)
-				}
-			}
-			if !strings.Contains(now, tag+".txt") || strings.Contains(now, crOutput(tag)) {
-				t.Fatalf("%s: pointer %q must name the file read, not carry its output", tag, now)
-			}
+			refs.WriteString(rsText(&m))
 			continue
 		}
-		if calls > 0 {
-			whole = append(whole, strings.TrimSuffix(original[i+1].ToolCallID, "-0"))
-		}
-		if a, b := crJSON(t, orig), crJSON(t, got); a != b {
-			t.Fatalf("%s %s changed: %s", orig.Role, orig.MsgID, crFirstDiff(a, b))
-		}
+		rest = append(rest, m)
 	}
-	if at != len(projected) {
-		t.Fatalf("%d extra message(s) in the context", len(projected)-at)
+	var want []core.AgentMessage
+	for i := 0; i < len(original); i++ {
+		m := original[i]
+		n := crCalls(m)
+		if n > 0 {
+			results := original[i+1 : i+1+n]
+			tag := strings.TrimSuffix(results[0].ToolCallID, "-0")
+			if strings.Contains(refs.String(), "["+m.MsgID+"/") {
+				gone = append(gone, tag)
+				for _, r := range results {
+					if !strings.Contains(refs.String(), "["+m.MsgID+"/"+r.MsgID+"]") {
+						t.Fatalf("missing reference for %s", r.MsgID)
+					}
+				}
+				if !strings.Contains(refs.String(), tag+".txt") || strings.Contains(refs.String(), crOutput(tag)) {
+					t.Fatalf("wrong trace for %s", tag)
+				}
+				i += n
+				m.Content = nil
+				for _, c := range original[i-n].Content {
+					if c.Type == "text" {
+						m.Content = append(m.Content, c)
+					}
+				}
+				if len(m.Content) == 0 {
+					continue
+				}
+			} else {
+				whole = append(whole, tag)
+			}
+		}
+		want = append(want, m)
+	}
+	if a, b := crJSON(t, want), crJSON(t, rest); a != b {
+		t.Fatal(crFirstDiff(a, b))
 	}
 	return gone, whole
 }
@@ -440,7 +450,7 @@ func TestColdReturn_DropsOldToolWorkAcrossRestartAndRewind(t *testing.T) {
 	})
 	readPair := false
 	for _, m := range e.context() {
-		_, line, found := strings.Cut(rsText(&m), "\n[")
+		_, line, found := strings.Cut(rsText(&m), "id=<either id>.\n[")
 		if !found {
 			continue
 		}

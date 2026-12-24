@@ -68,9 +68,6 @@ func TestStopPendingQuestionDoesNotCallProvider(t *testing.T) {
 	sess.lastRunAt = time.Now().Add(-2 * time.Hour)
 	sess.lastRunProvider = "anthropic"
 	sess.mu.Unlock()
-	if sess.info().CanStartFresh {
-		t.Fatal("Start fresh offered before the run is idle")
-	}
 	before := provider.calls.Load()
 	if err := mgr.Cancel(sess.ID); err != nil {
 		t.Fatal(err)
@@ -96,8 +93,8 @@ func TestStopPendingQuestionDoesNotCallProvider(t *testing.T) {
 		t.Fatalf("Stop called provider %d times, want 0", got-before)
 	}
 	info := sess.info()
-	if info.State != StateIdle || !info.CanStartFresh || info.CacheExpiresAt.After(time.Now()) || info.PendingID != "" {
-		t.Fatalf("after Stop: state=%s canStartFresh=%v cacheExpiresAt=%v pending=%q", info.State, info.CanStartFresh, info.CacheExpiresAt, info.PendingID)
+	if info.State != StateIdle || info.CacheExpiresAt.After(time.Now()) || info.PendingID != "" {
+		t.Fatalf("after Stop: state=%s cacheExpiresAt=%v pending=%q", info.State, info.CacheExpiresAt, info.PendingID)
 	}
 	assertStoppedQuestionResult(t, sess.History())
 	res, err := mgr.ExecCommand(sess.ID, "/start-fresh", "")

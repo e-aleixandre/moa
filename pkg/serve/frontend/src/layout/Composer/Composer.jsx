@@ -126,9 +126,7 @@ const MAX_ATTACHMENTS = 8;
 // and send the owner to scp a file he could have attached.
 const ATTACH_ACCEPT = '*/*';
 
-function applyStartFreshResult(sessionId, res) {
-  // The server says the same on the next poll; until then, stop offering it.
-  updateSession(sessionId, { canStartFresh: false });
+function applyStartFreshResult(res) {
   if (res.message && res.message !== "started fresh") {
     addToast({ title: "Nothing to cut", detail: "This conversation is already short.", type: "info" });
   }
@@ -859,7 +857,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
             type: result.ok ? 'done' : 'error',
           });
         } else if (commandName === 'start-fresh' && result?.ok) {
-          applyStartFreshResult(sessionId, result);
+          applyStartFreshResult(result);
         } else if (text.startsWith('/rename') && result && result.ok) {
           // Reflect the new title immediately; the poll would otherwise lag
           // (up to 15s on mobile). The server has already persisted it.
