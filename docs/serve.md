@@ -517,9 +517,14 @@ The composer signals a visible offer with `cold_return_visible: true` on
 line is offscreen, has not appeared, or the client omits the field (including
 notes sent from a document), the full context stays. The server checks again
 at admission. If the cache is warm again or the edit cannot be applied, the
-message goes through with the existing context. Events, scheduled tasks,
-answers to questions, other owners and slash commands do not trigger this edit.
-A message queued during a run never cuts the context of that run.
+message goes through with the existing context. Non-human wakes — events,
+scheduled tasks, owner messages, session reports, bash and subagent
+notifications, answers to questions, and restart notices — apply the same
+cut automatically when a cold conversation starts a turn, without a prior
+offer line, leaving the **Old tool output cleared** line in the transcript.
+If **Keep it** is set, non-human wakes respect it without spending it; only
+a human send spends it. Slash commands do not trigger this edit, and a
+message arriving during a run never cuts the context of that run.
 
 The cache window is the configured [`cache_ttl`](./configuration.md#features)
 on Anthropic (1 hour by default, or 5 minutes), and 30 minutes on OpenAI.

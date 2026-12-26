@@ -164,6 +164,10 @@ type SessionContext struct {
 	// where the cache is lost anyway. Same owner and contract as ReloadPrompt;
 	// when nil, ReloadPrompt is used.
 	RegeneratePrompt func() []string
+	// OnWakeAdmission runs after the run slot is reserved and before launchRun
+	// for any turn not started by a human message (events, schedules, owner
+	// messages, reports, job notifications, question answers, restart notices).
+	OnWakeAdmission func()
 	// BeforeFirstRun is a frontend-owned initialization gate. It runs inside the
 	// first admitted run, before Agent.Send, so Stop can cancel the wait. A
 	// canceled gate is retried by the next run.

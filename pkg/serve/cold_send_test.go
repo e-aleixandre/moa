@@ -20,9 +20,9 @@ import (
 	"github.com/e-aleixandre/moa/pkg/session"
 )
 
-// Coming back cold, what the human sends clears the old tool output, unless
-// somebody kept it. Nothing but a human send does. These tests go through HTTP,
-// as the composer does.
+// Coming back cold, a human send with the offer visible clears old tool output,
+// and non-human wakes clear it automatically unless Keep it is set. These tests
+// go through HTTP and the real stores.
 
 type coldSendEnv struct {
 	*crEnv
@@ -194,7 +194,11 @@ func (e *coldSendEnv) hold() (release func()) {
 func coldLastUser(req core.Request) string {
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		if req.Messages[i].Role == "user" {
-			return rsText(&core.AgentMessage{Message: req.Messages[i]})
+			text := rsText(&core.AgentMessage{Message: req.Messages[i]})
+			if strings.HasPrefix(text, "<foryou_snapshot>") {
+				continue
+			}
+			return text
 		}
 	}
 	return ""
@@ -506,23 +510,47 @@ func coldEvent() events.Event {
 	return events.Event{ID: "evt-cold", Source: "ci", Title: "Build failed", Body: "EVENT-BODY"}
 }
 
-// Only what the user sends clears. The rest leaves the context as it was, and
-// a choice to keep in place.
-func TestColdSend_OnlyTheHumanClears(t *testing.T) {
+// resumeColdFromDisk closes the session, ages every saved message timestamp on
+// disk by age, and resumes it so lastRunAt is restored purely from disk.
+func (e *coldSendEnv) resumeColdFromDisk(age time.Duration) {
+	e.t.Helper()
+	id := e.sess.ID
+	if err := e.mgr.CloseSession(id); err != nil {
+		e.t.Fatal(err)
+	}
+	rec, store, err := session.FindSession(e.mgr.sessionBaseDir, id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	shift := int64(age / time.Second)
+	for i := range rec.Entries {
+		if rec.Entries[i].Message.Timestamp > 0 {
+			rec.Entries[i].Message.Timestamp -= shift
+		}
+	}
+	for i := range rec.Messages {
+		if rec.Messages[i].Timestamp > 0 {
+			rec.Messages[i].Timestamp -= shift
+		}
+	}
+	if err := store.Save(rec); err != nil {
+		e.t.Fatal(err)
+	}
+	resumed, err := e.mgr.ResumeSession(id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.sess = resumed
+	e.original, e.shown = e.context(), displayed(e.t, e.sess)
+}
+
+// Human sends without a visible offer, remote MCP sends, automation replies,
+// and slash-command skills leave the context as it was and keep intact.
+func TestColdSend_HumanWithoutOfferAndSlashDoNotClear(t *testing.T) {
 	cases := []struct {
 		name, said string
 		send       func(t *testing.T, e *coldSendEnv)
 	}{
-		{"event", "EVENT-BODY", func(t *testing.T, e *coldSendEnv) {
-			if _, err := e.mgr.deliverEvent(e.sess.ID, coldEvent(), true); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"another owner", "from the owner", func(t *testing.T, e *coldSendEnv) {
-			if _, _, _, err := e.mgr.send(e.sess.ID, "from the owner", nil, "", "", map[string]any{"source": "owner"}); err != nil {
-				t.Fatal(err)
-			}
-		}},
 		// The Automation API sends without a stamp, like the user does.
 		{"automation", "from a script", func(t *testing.T, e *coldSendEnv) {
 			e.sess.automationCreated = true
@@ -582,7 +610,209 @@ func TestColdSend_OnlyTheHumanClears(t *testing.T) {
 	}
 }
 
-func TestColdSend_AnAnswerDoesNotClear(t *testing.T) {
+// A saved session resumed cold from disk clears old tool output on any
+// non-human wake: event, owner message, report, bash/subagent completion,
+// or restart notice.
+func TestColdSend_NonHumanWakesClearSavedColdSession(t *testing.T) {
+	cases := []struct {
+		name, said string
+		wake       func(t *testing.T, e *coldSendEnv)
+	}{
+		{"event", "EVENT-BODY", func(t *testing.T, e *coldSendEnv) {
+			if _, err := e.mgr.deliverEvent(e.sess.ID, coldEvent(), true); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"owner message", "from the owner", func(t *testing.T, e *coldSendEnv) {
+			if _, _, _, err := e.mgr.send(e.sess.ID, "from the owner", nil, "", "", map[string]any{"source": "owner"}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"report", "SESSION-REPORT", func(t *testing.T, e *coldSendEnv) {
+			if err := e.sess.runtime.Bus.Execute(bus.SendPrompt{
+				SessionID: e.sess.ID,
+				Text:      "SESSION-REPORT",
+				Custom:    map[string]any{"source": reportSource, "batch": "b1", "count": 1},
+				IdleOnly:  true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"bash job", "BASH-JOB-DONE", func(t *testing.T, e *coldSendEnv) {
+			if err := e.sess.runtime.Bus.Execute(bus.SendPrompt{
+				SessionID: e.sess.ID,
+				Text:      "BASH-JOB-DONE",
+				Custom:    map[string]any{"source": "bash_job", "bash_job_id": "bj-1", "bash_command": "make", "bash_status": "completed"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"subagent", "SUBAGENT-DONE", func(t *testing.T, e *coldSendEnv) {
+			if err := e.sess.runtime.Bus.Execute(bus.SendPrompt{
+				SessionID: e.sess.ID,
+				Text:      "SUBAGENT-DONE",
+				Custom:    map[string]any{"source": "subagent", "subagent_job_id": "sa-1", "subagent_status": "completed"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"restart notice", "RESTART-NOTE", func(t *testing.T, e *coldSendEnv) {
+			if _, _, _, err := e.mgr.send(e.sess.ID, "RESTART-NOTE", nil, "", "", map[string]any{"source": restartSource, "boot": "b1", core.CustomNoAPIBackup: true}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newColdSendEnv(t)
+			e.resumeColdFromDisk(3 * time.Hour)
+			if got := e.sess.coldProvider(); got != "anthropic" {
+				t.Fatalf("resumed coldProvider = %q, want anthropic", got)
+			}
+			before := e.requests()
+			tc.wake(t, e)
+			e.settle(before)
+			e.checkCleared(e.since(before)[0], tc.said)
+		})
+	}
+}
+
+func TestColdSend_NonHumanSkipsWhenWarmOrBelowThreshold(t *testing.T) {
+	t.Run("warm cache", func(t *testing.T) {
+		e := newColdSendEnv(t)
+		e.idleFor(0)
+		before := e.requests()
+		if _, err := e.mgr.deliverEvent(e.sess.ID, coldEvent(), true); err != nil {
+			t.Fatal(err)
+		}
+		e.settle(before)
+		e.checkWhole(e.since(before)[0], "EVENT-BODY")
+	})
+	t.Run("below threshold", func(t *testing.T) {
+		e := &coldSendEnv{crEnv: newCREnv(t, "claude-opus-5-6")}
+		e.srv = httptest.NewServer(NewServer(e.mgr, WithAutomationToken(testAutomationToken)))
+		t.Cleanup(e.srv.Close)
+		e.work("work-a")
+		for i := range 8 {
+			sendAndWait(t, e.mgr, e.sess, turn(i))
+		}
+		e.goCold()
+		e.original, e.shown = e.context(), displayed(t, e.sess)
+		before := e.requests()
+		if _, err := e.mgr.deliverEvent(e.sess.ID, coldEvent(), true); err != nil {
+			t.Fatal(err)
+		}
+		e.settle(before)
+		crCheckRequest(t, e.since(before)[0], nil, []string{"work-a"})
+		e.checkTranscript("EVENT-BODY", 0)
+		if n := crSavedDrops(e.sess.runtime.Context().Tree); n != 0 {
+			t.Fatalf("%d clears recorded, want none", n)
+		}
+	})
+}
+
+func TestColdSend_NonHumanRespectsKeepWithoutSpending(t *testing.T) {
+	e := newColdSendEnv(t)
+	e.setKeep(true)
+	e.resumeColdFromDisk(3 * time.Hour)
+	e.wantState("resumed with keep", coldKeep{CanDrop: true, Keep: true})
+
+	before := e.requests()
+	if _, err := e.mgr.deliverEvent(e.sess.ID, coldEvent(), true); err != nil {
+		t.Fatal(err)
+	}
+	e.settle(before)
+	e.checkWhole(e.since(before)[0], "EVENT-BODY")
+	if !e.rosterKeep() {
+		t.Fatal("non-human wake spent Keep it")
+	}
+
+	// Keep it still holds after going cold again, until a human send spends it.
+	e.goCold()
+	e.wantState("still kept after event", coldKeep{CanDrop: true, Keep: true})
+	e.original, e.shown = e.context(), displayed(t, e.sess)
+	e.checkWhole(e.say("human keeps it"), "human keeps it")
+	if e.rosterKeep() {
+		t.Fatal("human send did not spend Keep it")
+	}
+}
+
+func TestColdSend_TwoSimultaneousWakesClearOnce(t *testing.T) {
+	for i := range coldRaceRounds {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			e := newColdSendEnv(t)
+			release := e.hold()
+			before := e.requests()
+			var evErr, ownErr error
+			together(
+				func() { _, evErr = e.mgr.deliverEvent(e.sess.ID, coldEvent(), true) },
+				func() {
+					_, _, _, ownErr = e.mgr.send(e.sess.ID, "from the owner", nil, "", "", map[string]any{"source": "owner"})
+				},
+			)
+			if evErr != nil {
+				t.Fatalf("event: %v", evErr)
+			}
+			if ownErr != nil {
+				t.Fatalf("owner: %v", ownErr)
+			}
+			release()
+			pollUntil(t, 10*time.Second, "both wakes delivered", func() bool {
+				raw := crJSON(t, e.lastRequest().Messages)
+				return strings.Contains(raw, "EVENT-BODY") && strings.Contains(raw, "from the owner")
+			})
+			e.settle(before)
+			reqs := e.since(before)
+			if first := coldLastUser(reqs[0]); strings.Contains(first, "EVENT-BODY") {
+				e.checkCleared(reqs[0], "EVENT-BODY")
+				e.checkTranscript("from the owner", 1)
+			} else {
+				e.checkCleared(reqs[0], "from the owner")
+				e.checkTranscript("EVENT-BODY", 1)
+			}
+		})
+	}
+}
+
+func TestColdSend_QueuedSteersMixedVsNonHuman(t *testing.T) {
+	t.Run("non-human queued batch clears", func(t *testing.T) {
+		e := newColdSendEnv(t)
+		before := e.requests()
+		if err := e.sess.runtime.Bus.Execute(bus.SteerAgent{
+			SessionID: e.sess.ID,
+			ID:        core.NewSteerID(),
+			Text:      "QUEUED-EVENT",
+			Custom:    map[string]any{"source": "event"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		e.settle(before)
+		e.checkCleared(e.since(before)[0], "QUEUED-EVENT")
+	})
+	t.Run("mixed human and non-human batch does not clear", func(t *testing.T) {
+		e := newColdSendEnv(t)
+		before := e.requests()
+		// Seed a non-human steer before kicking the pump with a human steer so
+		// DrainUntilBarrier drains both in a single mixed batch.
+		e.sess.runtime.Context().Agent.PushSteersFront([]core.SteerItem{{
+			ID:     core.NewSteerID(),
+			Text:   "QUEUED-EVENT",
+			Custom: map[string]any{"source": "event"},
+		}})
+		if err := e.sess.runtime.Bus.Execute(bus.SteerAgent{
+			SessionID: e.sess.ID,
+			ID:        core.NewSteerID(),
+			Text:      "HUMAN-QUEUED",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		e.settle(before)
+		e.checkWhole(e.since(before)[0], "HUMAN-QUEUED")
+		e.checkTranscript("QUEUED-EVENT", 0)
+	})
+}
+
+func TestColdSend_QuestionAnswerClearsWhenCold(t *testing.T) {
 	pinAsyncAskUser(t)
 	e := &coldSendEnv{crEnv: newCREnv(t, "claude-opus-5-6")}
 	e.srv = httptest.NewServer(NewServer(e.mgr))
@@ -597,7 +827,7 @@ func TestColdSend_AnAnswerDoesNotClear(t *testing.T) {
 	sendAndWait(t, e.mgr, e.sess, "F1-TRIGGER")
 	qid, _ := f1AwaitAck(t, e.sess)
 	e.work(crFirstTurns()...)
-	e.goCold()
+	e.resumeColdFromDisk(3 * time.Hour)
 	e.wantState("before answering", coldKeep{CanDrop: true})
 
 	before := e.requests()
@@ -608,16 +838,76 @@ func TestColdSend_AnAnswerDoesNotClear(t *testing.T) {
 		return e.requests() > before && strings.Contains(f1LastUser(e.lastRequest()), "only blue")
 	})
 	f1Settle(t, e.sess)
-	for _, req := range e.since(before) {
-		crCheckRequest(t, req, nil, crFirstTurns())
+	req := e.since(before)[0]
+	if !strings.Contains(f1LastUser(req), "only blue") {
+		t.Fatalf("answer request ends with %q, want only blue", f1LastUser(req))
 	}
-	if n := crMarkers(displayed(t, e.sess)); n != 0 {
-		t.Fatalf("%d markers, want none", n)
+	raw := crJSON(t, req.Messages)
+	var gone, whole []string
+	for _, tag := range crFirstTurns() {
+		if strings.Contains(raw, crOutput(tag)) {
+			whole = append(whole, tag)
+		} else {
+			gone = append(gone, tag)
+		}
 	}
+	if len(gone) < 4 || len(whole) == 0 {
+		t.Fatalf("gone %v, whole %v: want the oldest work cleared and the latest kept", gone, whole)
+	}
+	crCheckRequest(t, req, gone, whole)
+	e.checkTranscript("only blue", 1)
+	pollUntil(t, 5*time.Second, "clear saved", func() bool { return crSavedDrops(e.saved()) == 1 })
 }
 
-// Scenario: an event wakes the cold conversation and the user writes while it
-// works, and again right after. The event already paid for the whole context.
+// ContinueRun (used when a saved session resumes with an unanswered question
+// answer on disk) goes through startRunWithOrigin and must also clear when cold.
+func TestColdSend_ContinueRunClearsWhenCold(t *testing.T) {
+	e := newColdSendEnv(t)
+	// Append an unanswered question_answer message to the conversation without
+	// starting a run (simulating a crash right after the answer landed).
+	msg := core.AgentMessage{
+		Message: core.NewUserMessage("CONTINUING-ANSWER"),
+		Custom:  map[string]any{"source": "question_answer"},
+	}
+	msg.EnsureMsgID()
+	if err := e.sess.runtime.Bus.Execute(bus.AppendToConversation{SessionID: e.sess.ID, Message: msg}); err != nil {
+		t.Fatal(err)
+	}
+	e.sess.runtime.Bus.Publish(bus.CommandExecuted{SessionID: e.sess.ID, Command: "event", Messages: []core.AgentMessage{msg}})
+	e.sess.runtime.Bus.Drain(2 * time.Second)
+	e.resumeColdFromDisk(3 * time.Hour)
+
+	before := e.requests()
+	if err := e.sess.runtime.Bus.Execute(bus.ContinueRun{SessionID: e.sess.ID, Source: "question_answer"}); err != nil {
+		t.Fatal(err)
+	}
+	e.settle(before)
+	req := e.since(before)[0]
+	if !strings.Contains(coldLastUser(req), "CONTINUING-ANSWER") {
+		t.Fatalf("ContinueRun request ends with %q, want CONTINUING-ANSWER", coldLastUser(req))
+	}
+	projected := e.context()
+	for i, m := range projected {
+		if m.Role == "user" && strings.Contains(rsText(&m), "CONTINUING-ANSWER") {
+			projected = projected[:i]
+			break
+		}
+	}
+	// Compare against the prefix before the appended answer.
+	origBeforeAnswer := e.original[:len(e.original)-1]
+	gone, whole := crCheckProjection(t, origBeforeAnswer, projected)
+	if len(gone) < 4 || len(whole) == 0 {
+		t.Fatalf("gone %v, whole %v: want the oldest work cleared and the latest kept", gone, whole)
+	}
+	crCheckRequest(t, req, gone, whole)
+	if n := crMarkers(displayed(t, e.sess)); n != 1 {
+		t.Fatalf("%d markers, want 1", n)
+	}
+	pollUntil(t, 5*time.Second, "clear saved", func() bool { return crSavedDrops(e.saved()) == 1 })
+}
+
+// Scenario: an event wakes the cold conversation and clears old tool output;
+// the user writes while it works, and again right after. Neither clears again.
 func TestColdSend_AfterAnEventWarmedIt(t *testing.T) {
 	e := newColdSendEnv(t)
 	release := e.hold()
@@ -633,11 +923,10 @@ func TestColdSend_AfterAnEventWarmedIt(t *testing.T) {
 	release()
 	pollUntil(t, 10*time.Second, "message delivered", func() bool { return strings.Contains(coldLastUser(e.lastRequest()), "while it works") })
 	e.settle(before + 1)
-	for _, req := range e.since(before) {
-		crCheckRequest(t, req, nil, crFirstTurns())
-	}
-	e.checkTranscript("while it works", 0)
-	e.checkWhole(e.say("right after"), "right after")
+	e.checkCleared(e.since(before)[0], "EVENT-BODY")
+	e.checkTranscript("while it works", 1)
+	e.say("right after")
+	e.checkTranscript("right after", 1)
 }
 
 const coldRaceRounds = 4
@@ -709,8 +998,8 @@ func TestColdSend_KeepRacesSend(t *testing.T) {
 	}
 }
 
-// An event against the user's message: whichever starts the run decides, and
-// the context never changes under a request already sent.
+// An event against the user's message: whichever starts the run clears once,
+// and neither message is lost.
 func TestColdSend_EventRacesSend(t *testing.T) {
 	for i := range coldRaceRounds {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
@@ -740,12 +1029,11 @@ func TestColdSend_EventRacesSend(t *testing.T) {
 			reqs := e.since(before)
 			if coldAction(t, sent.body) == "send" {
 				e.checkCleared(reqs[0], "carry on")
+				e.checkTranscript("EVENT-BODY", 1)
 				return
 			}
-			for _, req := range reqs {
-				crCheckRequest(t, req, nil, crFirstTurns())
-			}
-			e.checkTranscript("carry on", 0)
+			e.checkCleared(reqs[0], "EVENT-BODY")
+			e.checkTranscript("carry on", 1)
 		})
 	}
 }

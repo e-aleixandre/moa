@@ -650,6 +650,7 @@ func startRunWithOrigin(sctx *SessionContext, label string, origin RunOrigin, ru
 	if err := reserveRunSlot(sctx); err != nil {
 		return err
 	}
+	admitWake(sctx)
 	sctx.setPendingRunOrigin(origin)
 	launchRun(sctx, label, runFn)
 	return nil
@@ -683,6 +684,8 @@ func startPromptRun(sctx *SessionContext, label string, origin RunOrigin, custom
 	}
 	if onAdmission != nil {
 		onAdmission()
+	} else if !isHumanPrompt(custom) {
+		admitWake(sctx)
 	}
 	sctx.setPendingRunOrigin(origin)
 	// A prompt moa sent on its own after a restart: no request of the run it
@@ -695,6 +698,28 @@ func startPromptRun(sctx *SessionContext, label string, origin RunOrigin, custom
 	}
 	launchRun(sctx, label, runFn)
 	return nil
+}
+
+// admitWake runs the session's non-human cold-return hook after the run slot
+// has been reserved and before launchRun.
+func admitWake(sctx *SessionContext) {
+	if sctx.OnWakeAdmission != nil {
+		sctx.OnWakeAdmission()
+	}
+}
+
+// isHumanPrompt reports whether a prompt's Custom metadata represents an
+// explicit human action (typed/voice message, remote MCP message, reaction,
+// secret submission, or slash-command prompt). Those follow the human
+// cold-return rules; everything else is a non-human wake.
+func isHumanPrompt(custom map[string]any) bool {
+	source, _ := custom["source"].(string)
+	switch source {
+	case "", core.SourceRemoteMCP, core.SourceReaction, "skill", goalStartSource, "secret_batch":
+		return true
+	default:
+		return false
+	}
 }
 
 // originFromCustom reads a prompt's provenance off the Custom metadata every

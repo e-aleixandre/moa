@@ -226,6 +226,9 @@ func launchQueuedSteers(sctx *SessionContext, items []core.SteerItem) {
 			})
 		}
 	}
+	if !hasHumanItem(items) {
+		admitWake(sctx)
+	}
 	sctx.setPendingRunOrigin(originFromItems(items))
 	excluded := excludesAPIBackup(items)
 	launchRun(sctx, items[0].Text, func(ctx context.Context) ([]core.AgentMessage, error) {
@@ -235,6 +238,18 @@ func launchQueuedSteers(sctx *SessionContext, items []core.SteerItem) {
 		msgs, _, e := sctx.Agent.SendItems(ctx, items, msgIDs, announce)
 		return msgs, e
 	})
+}
+
+// hasHumanItem reports whether any queued steer in a drained batch is a human
+// prompt. Mixed batches follow human cold-return rules rather than trimming
+// automatically.
+func hasHumanItem(items []core.SteerItem) bool {
+	for _, it := range items {
+		if isHumanPrompt(it.Custom) {
+			return true
+		}
+	}
+	return false
 }
 
 // excludesAPIBackup reports whether a drained batch is only prompts moa sent

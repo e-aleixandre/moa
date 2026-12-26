@@ -28,13 +28,31 @@ func (s *ManagedSession) keepingToolWork() bool {
 // clock here even if a client saw an offer: another device, a task or a
 // keep-alive may have warmed the prompt since then.
 func (s *ManagedSession) onHumanAdmission(offerVisible bool) {
+	s.onTurnAdmission(true, offerVisible)
+}
+
+// Non-human wakes (events, scheduled tasks, owners, reports, job completions,
+// question answers, restart notices) cut automatically when cold, respecting
+// Keep it without spending it.
+func (s *ManagedSession) onWakeAdmission() {
+	s.onTurnAdmission(false, false)
+}
+
+func (s *ManagedSession) onTurnAdmission(human, offerVisible bool) {
 	// A panic after admission must not strand the run slot before launch.
 	defer func() {
 		if cause := recover(); cause != nil {
-			slog.Warn("cold return skipped at prompt admission", "session", s.ID, "panic", cause)
+			slog.Warn("cold return skipped at turn admission", "session", s.ID, "panic", cause)
 		}
 	}()
-	if s.persister == nil || s.persister.keepToolWork.Swap(false) || !offerVisible {
+	if s.persister == nil {
+		return
+	}
+	if human {
+		if s.persister.keepToolWork.Swap(false) || !offerVisible {
+			return
+		}
+	} else if s.persister.keepToolWork.Load() {
 		return
 	}
 	if provider := s.coldProvider(); provider != "" {

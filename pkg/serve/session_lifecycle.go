@@ -868,6 +868,7 @@ func (m *Manager) buildManagedSession(id, title, modelSpec, cwd string, opts *bu
 	// bus only knows it has to ask.
 	sess.runtime.Context().ReloadPrompt = sess.reloadSession
 	sess.runtime.Context().RegeneratePrompt = sess.regenerateSession
+	sess.runtime.Context().OnWakeAdmission = sess.onWakeAdmission
 	// Manual compaction and Start fresh call RegeneratePrompt themselves; an
 	// automatic compaction happens inside a run, so the agent asks for the
 	// prompt instead.
