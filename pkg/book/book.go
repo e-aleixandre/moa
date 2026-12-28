@@ -14,7 +14,10 @@ package book
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -366,9 +369,27 @@ func ReadFile(dir, rel string) ([]byte, error) {
 	return os.ReadFile(full)
 }
 
+// ErrChanged reports a write that started from a text the file no longer has.
+var ErrChanged = errors.New("the file changed since it was read")
+
+// Revision names a file's exact content, so a writer can say which text it
+// started from.
+func Revision(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
+}
+
 // WriteFile replaces one book file, through the same path guard and the same
 // atomic write the tool uses.
 func WriteFile(dir, rel string, content []byte) error {
+	return WriteFileFrom(dir, rel, content, "")
+}
+
+// WriteFileFrom is WriteFile for a writer that read the file first: with a
+// revision, it refuses with ErrChanged when the file is no longer that one.
+// The comparison and the write happen under the store lock, so a cooperative
+// writer in between is never lost.
+func WriteFileFrom(dir, rel string, content []byte, revision string) error {
 	if len(content) > maxWriteBytes {
 		return ErrTooLarge
 	}
@@ -380,6 +401,15 @@ func WriteFile(dir, rel string, content []byte) error {
 	full, err := resolve(dir, rel)
 	if err != nil {
 		return err
+	}
+	if revision != "" {
+		current, err := os.ReadFile(full)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err != nil || Revision(current) != revision {
+			return ErrChanged
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 		return err

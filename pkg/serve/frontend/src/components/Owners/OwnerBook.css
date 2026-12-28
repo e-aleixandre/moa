@@ -68,3 +68,7 @@
 .bk-edit-foot { position: sticky; bottom: -16px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 -12px -16px; padding: 12px 12px 16px; background: var(--zl-sheet); }
 .bk-edit-foot .ow-btn { height: 44px; }
 .bk-edit-foot .is-asking { color: var(--zl-red); }
+/* The owner wrote the page while it was being edited: both texts, one decision. */
+.bk-behind { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin: 4px 0 8px; padding: 12px 14px; border-radius: var(--zl-r-md); background: var(--zl-raised); box-shadow: 0 0 0 1px color-mix(in srgb, var(--zl-yellow) 30%, transparent); color: var(--zl-t2); line-height: 1.45; }
+.bk-behind-tabs { display: flex; gap: 6px; }
+.zl-side-right.is-sheet .bk-behind-tabs .ow-filter-pill { height: 44px; }

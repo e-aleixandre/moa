@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import {
-  bookTree, childGroup, childrenSummary, groupChildren, ownerDotState, ownerLine,
+  childGroup, childrenSummary, groupChildren, ownerDotState, ownerLine,
   ownerOfSession, ownerRows, ownerRowState, ownersWaiting, ownerSignal, ownerState,
   waitingChildren, worstOwnerState, splitOwners,
 } from "./owners-model.js";
@@ -85,20 +85,6 @@ test("the triage rows under an owner are only what has stopped, capped", () => {
   expect(waitingChildren(owner).map((c) => c.id)).toEqual(["a", "c", "e"]);
   expect(waitingChildren({ children: [] })).toEqual([]);
   expect(waitingChildren(null)).toEqual([]);
-});
-
-test("the book reads index first, loose files next, then one section per directory", () => {
-  const tree = bookTree([
-    { path: "areas/importacion.md" },
-    { path: "people.md" },
-    { path: "PROJECT.md" },
-    { path: "decisions/2026-08-01-vale-basta.md" },
-  ]);
-  expect(tree.index.map((f) => f.path)).toEqual(["PROJECT.md"]);
-  // The loose section is first and unlabelled: a headed section followed by
-  // headless rows makes those rows read as its tail.
-  expect(tree.sections.map((s) => s.dir)).toEqual(["", "areas", "decisions"]);
-  expect(tree.sections[0].label).toBe("");
 });
 
 /* ── The roster join: an owner's children come from the sessions we hold ── */

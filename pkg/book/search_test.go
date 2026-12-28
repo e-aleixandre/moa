@@ -242,3 +242,53 @@ func TestSearchLeavesTheArchiveOutUnlessAsked(t *testing.T) {
 		t.Fatalf("include_archive result:\n%s", text)
 	}
 }
+
+func TestSearchTyped(t *testing.T) {
+	dir := t.TempDir()
+	for rel, text := range map[string]string{
+		"decisions/terraza.md":       "# Reservas de la terraza\n\nLa confirma una persona.\n",
+		"decisions/senal.md":         "# Los grupos dejan una señal\n\nDiez euros por persona en la terraza.\n",
+		"work/albaran.md":            "# Albarán semanal\n\nSe cuenta cada lunes.\n",
+		"archivo/decisions/toldo.md": "# El toldo viejo\n\nSe quitó de la terraza.\n",
+	} {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ix, err := NewIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, query string
+		archive     bool
+		want        []string
+	}{
+		{"title before text", "terraza", false, []string{"decisions/terraza.md", "decisions/senal.md"}},
+		{"text", "euros", false, []string{"decisions/senal.md"}},
+		{"no accents typed", "senal", false, []string{"decisions/senal.md"}},
+		{"accents typed", "albarán", false, []string{"work/albaran.md"}},
+		{"half a word", "al", false, []string{"work/albaran.md"}},
+		{"another word narrows", "terraza persona euros", false, []string{"decisions/senal.md"}},
+		{"nothing", "ascensor", false, nil},
+		{"archive not asked for", "toldo", false, nil},
+		{"archive asked for", "toldo", true, []string{"archivo/decisions/toldo.md"}},
+		{"empty", " ", false, nil},
+	} {
+		hits, total := ix.SearchTyped(tc.query, 25, tc.archive)
+		var got []string
+		for _, h := range hits {
+			got = append(got, h.Path)
+		}
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") || total != len(tc.want) {
+			t.Errorf("%s: %q = %v (%d), want %v", tc.name, tc.query, got, total, tc.want)
+		}
+	}
+	if hits, _ := ix.SearchTyped("terraza", 25, false); strings.Contains(hits[0].Snippet, "Reservas de la terraza") {
+		t.Errorf("the excerpt repeats the title: %q", hits[0].Snippet)
+	}
+}

@@ -33,12 +33,14 @@ export const OWNERS_INITIAL = Object.freeze({
   bookStatus: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
   bookFiles: [],
   bookError: null,
-  // Unsaved text of the project summary, by owner: leaving the page keeps it.
+  // Unsaved text of the project summary, by owner, with the text and revision
+  // it started from: leaving the page keeps it.
   bookDrafts: Object.freeze({}),
   // The file open inside the Book tab, with its content once read.
   openPath: null,
   openBody: '',
   openEditable: false,
+  openRevision: '',
   openStatus: 'idle',
 });
 

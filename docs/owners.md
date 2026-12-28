@@ -233,8 +233,8 @@ PATCH  /api/owners/{id}               {name?, avatar?, can_send_tasks_to?: [owne
 DELETE /api/owners/{id}               remove owner and its conversation; the book stays
 GET    /api/owners/{id}/book          the book's files: title, size and last change
 GET    /api/owners/{id}/book-search   ranked search (`q`; `archive=1` adds the archive)
-GET    /api/owners/{id}/book/{path}   one file's content, and whether it is editable
-PUT    /api/owners/{id}/book/{path}   replace it — PROJECT.md only, 403 otherwise
+GET    /api/owners/{id}/book/{path}   one file's content, its `revision`, and whether it is editable
+PUT    /api/owners/{id}/book/{path}   replace it — PROJECT.md only, 403 otherwise; with the `revision` it started from, 409 if the file changed since
 POST   /api/sessions/{id}/owner       {detached: bool} — detach or reattach a session
 ```
 

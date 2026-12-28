@@ -2,11 +2,13 @@ package book
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
 )
@@ -451,5 +453,69 @@ func TestFailedWriteDoesNotClaimSuccessOrWarn(t *testing.T) {
 	res := run(t, tool, map[string]any{"action": "write", "path": "../escape.md", "content": strings.Repeat("a", 60*1024)})
 	if !res.IsError || strings.Contains(resultText(res), "Wrote") {
 		t.Fatalf("failed write: %v %q", res.IsError, resultText(res))
+	}
+}
+
+func TestFilesListsEverySheetWithItsTitleAndDate(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, text string) {
+		t.Helper()
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 250 {
+		write(fmt.Sprintf("decisions/d-%03d.md", i), fmt.Sprintf("# Decisión %d\n\ntext\n", i))
+	}
+	write("areas/front.md", "---\ntitle: Desde la cabecera\n---\n# Otro\n")
+	write("work/untitled.md", "just text\n")
+	when := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(dir, "areas", "front.md"), when, when); err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := Files(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 252 {
+		t.Fatalf("listed %d files, want all 252", len(files))
+	}
+	byPath := map[string]Entry{}
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+	if got := byPath["decisions/d-249.md"].Title; got != "Decisión 249" {
+		t.Errorf("heading title = %q", got)
+	}
+	if got := byPath["areas/front.md"]; got.Title != "Desde la cabecera" || !got.Modified.Equal(when) {
+		t.Errorf("frontmatter sheet = %+v", got)
+	}
+	if got := byPath["work/untitled.md"].Title; got != "" {
+		t.Errorf("untitled sheet got title %q", got)
+	}
+}
+
+func TestWriteFileFromRefusesATextThatMovedOn(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteFile(dir, "PROJECT.md", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	read := Revision([]byte("one"))
+	if err := WriteFile(dir, "PROJECT.md", []byte("the owner's")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileFrom(dir, "PROJECT.md", []byte("mine"), read); !errors.Is(err, ErrChanged) {
+		t.Fatalf("stale write = %v, want ErrChanged", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "PROJECT.md")); string(data) != "the owner's" {
+		t.Fatalf("the owner's text was replaced: %q", data)
+	}
+	if err := WriteFileFrom(dir, "PROJECT.md", []byte("mine"), Revision([]byte("the owner's"))); err != nil {
+		t.Fatal(err)
 	}
 }

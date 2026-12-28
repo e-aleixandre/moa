@@ -45,11 +45,11 @@ test("ownerOverviewVerdict summarises waiting, running, and unread children", ()
   })).toEqual({ text: "1 unread", warn: false, tone: "", dot: "mauve" });
 });
 
-test("ownerBookVerdict is silent before load and counts files once loaded", () => {
+test("ownerBookVerdict is silent before load and counts pages, not the archive, once loaded", () => {
   expect(ownerBookVerdict([], false)).toBe("");
   expect(ownerBookVerdict([{ path: "PROJECT.md" }], false)).toBe("");
-  expect(ownerBookVerdict([{ path: "PROJECT.md" }], true)).toBe("1 file");
-  expect(ownerBookVerdict([{ path: "PROJECT.md" }, { path: "decisions/a.md" }], true)).toBe("2 files");
+  expect(ownerBookVerdict([{ path: "PROJECT.md" }], true)).toBe("1 page");
+  expect(ownerBookVerdict([{ path: "PROJECT.md" }, { path: "decisions/a.md" }, { path: "archivo/b.md" }], true)).toBe("2 pages");
 });
 
 test("overviewFilterCounts and filterOverviewChildren partition active and idle sessions", () => {

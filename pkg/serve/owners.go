@@ -653,6 +653,13 @@ func (m *Manager) OwnerBookFile(id, path string) ([]byte, error) {
 
 // SaveOwnerBookFile replaces PROJECT.md, and only PROJECT.md.
 func (m *Manager) SaveOwnerBookFile(id, path, content string) error {
+	return m.SaveOwnerBookFileFrom(id, path, content, "")
+}
+
+// SaveOwnerBookFileFrom is SaveOwnerBookFile for an edit that started from
+// `revision`: if the owner wrote the page meanwhile it fails with
+// book.ErrChanged instead of replacing that text. "" replaces it whatever it is.
+func (m *Manager) SaveOwnerBookFileFrom(id, path, content, revision string) error {
 	if path != owner.ProjectFile {
 		return ErrBookReadOnly
 	}
@@ -660,7 +667,7 @@ func (m *Manager) SaveOwnerBookFile(id, path, content string) error {
 	if err != nil {
 		return err
 	}
-	return book.WriteFile(dir, path, []byte(content))
+	return book.WriteFileFrom(dir, path, []byte(content), revision)
 }
 
 // openSessionsHint is the message the user acts on: what to do, not what went
@@ -814,6 +821,9 @@ type bookFileBody struct {
 	// Editable tells the client which files it may offer a Save for, rather
 	// than making it hard-code the rule the server enforces.
 	Editable bool `json:"editable"`
+	// Revision names this content; a write that sends it back is refused when
+	// the file has changed since.
+	Revision string `json:"revision,omitempty"`
 }
 
 func handleGetOwnerBookFile(mgr *Manager) http.HandlerFunc {
@@ -834,6 +844,7 @@ func handleGetOwnerBookFile(mgr *Manager) http.HandlerFunc {
 			Path:     path,
 			Content:  string(data),
 			Editable: path == owner.ProjectFile,
+			Revision: book.Revision(data),
 		})
 	}
 }
@@ -844,6 +855,8 @@ func handleGetOwnerBookFile(mgr *Manager) http.HandlerFunc {
 type bookWriteBody struct {
 	Path    string  `json:"path"`
 	Content *string `json:"content"`
+	// Revision, when sent, is the one the edit started from.
+	Revision string `json:"revision"`
 }
 
 func handlePutOwnerBookFile(mgr *Manager) http.HandlerFunc {
@@ -863,7 +876,7 @@ func handlePutOwnerBookFile(mgr *Manager) http.HandlerFunc {
 			http.Error(w, "the body's path does not match the URL", http.StatusBadRequest)
 			return
 		}
-		err := mgr.SaveOwnerBookFile(r.PathValue("id"), path, *body.Content)
+		err := mgr.SaveOwnerBookFileFrom(r.PathValue("id"), path, *body.Content, body.Revision)
 		switch {
 		case errors.Is(err, owner.ErrNotFound):
 			http.Error(w, "not found", http.StatusNotFound)
@@ -871,10 +884,13 @@ func handlePutOwnerBookFile(mgr *Manager) http.HandlerFunc {
 		case errors.Is(err, ErrBookReadOnly):
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
+		case errors.Is(err, book.ErrChanged):
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
 		case err != nil:
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		writeJSON(w, http.StatusOK, bookFileBody{Path: path, Content: *body.Content, Editable: true})
+		writeJSON(w, http.StatusOK, bookFileBody{Path: path, Content: *body.Content, Editable: true, Revision: book.Revision([]byte(*body.Content))})
 	}
 }

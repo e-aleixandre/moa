@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Archive, CircleDashed, FileText, Folder, Gavel, Layers, NotebookText, Pencil, Search, X } from "lucide-preact";
+import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
 import { Field } from "../../primitives/Field/Field.jsx";
 import { Button } from "../../primitives/Button/Button.jsx";
@@ -8,7 +9,7 @@ import { addToast } from "../../data/notifications.js";
 import { MIN_QUERY_CHARS, SEARCH_DEBOUNCE_MS, cleanSnippet, queryTerms, searchWhen } from "../../data/message-search.js";
 import { bookPagePanelPage, parsePanelPage, setSessionPanelPage } from "../../data/session-panel.js";
 import {
-  loadOwnerBook, openBookFile, ownersSlice, refreshOwnerBook, saveBookFile, searchOwnerBook, setBookDraft,
+  loadOwnerBook, openBookFile, ownersSlice, refreshOwnerBook, dropBookDraft, draftBehind, draftDirty, saveBookDraft, searchOwnerBook, startBookDraft, typeBookDraft,
 } from "../../data/owners.js";
 import {
   ARCHIVE, SUMMARY_PATH, bookGroups, bookPages, groupId, groupName, livePageCount, pageBody, pageLink, pageTitle,
@@ -98,7 +99,11 @@ function BookList({ ownerId, files, status, draft, phone }) {
   }, [q, inArchive]);
 
   // Coming back to a group past the edge of the phone's line, bring it in.
-  useEffect(() => { if (kept?.group != null) root.current?.querySelector(".bk-group.is-on")?.scrollIntoView({ block: "nearest", inline: "center" }); }, []);
+  // Sideways only: the list's own place is already restored.
+  useEffect(() => {
+    const on = kept?.group != null && root.current?.querySelector(".bk-group.is-on");
+    if (on) on.parentElement.scrollLeft = on.offsetLeft - (on.parentElement.clientWidth - on.offsetWidth) / 2;
+  }, []);
 
   const toTop = () => { const s = scrollerOf(root.current); if (s) s.scrollTop = 0; };
   const pick = (id) => { setGroup(id); setDrawn(STEP); toTop(); };
@@ -189,7 +194,7 @@ function BookList({ ownerId, files, status, draft, phone }) {
               <span class="bk-ico" aria-hidden="true"><NotebookText size={16} /></span>
               <span class="bk-main">
                 <span class="bk-t">{pageTitle(summary)}</span>
-                <span class="bk-d">{draft != null ? <span class="bk-unsaved">Your changes are not saved</span> : <>What every session here knows · {changed(summary)}</>}</span>
+                <span class="bk-d">{draftDirty(draft) ? <span class="bk-unsaved">Your changes are not saved</span> : <>What every session here knows · {changed(summary)}</>}</span>
               </span>
             </button>
           )}
@@ -274,14 +279,14 @@ function BookPage({ ownerId, path, trail, files, slice }) {
       </div>
     );
   }
-  if (editing) return <EditPage ownerId={ownerId} path={path} title={title} body={slice.openBody} draft={draft} />;
+  if (editing) return <EditPage ownerId={ownerId} path={path} title={title} slice={slice} draft={draft} />;
   return (
     <article class="bk-page" ref={root} aria-busy={!ready}>
       <h1 class="bk-page-t">{title}</h1>
       <div class="bk-page-meta">
         <span>{file.modified ? `Last changed ${lower(changed(file))}` : ""}</span>
         {ready && slice.openEditable && (
-          <button type="button" class="ow-btn bk-edit-btn" onClick={() => setBookDraft(ownerId, slice.openBody)}><Pencil size={14} aria-hidden="true" />Edit</button>
+          <button type="button" class="ow-btn bk-edit-btn" onClick={() => startBookDraft(ownerId)}><Pencil size={14} aria-hidden="true" />Edit</button>
         )}
       </div>
       {ready && <div class="zl-prose bk-prose" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />}
@@ -293,31 +298,49 @@ const lower = (s) => s.replace(/^(Today|Yesterday)/, (w) => w.toLowerCase());
 
 // EditPage — the project summary is the one page the server lets the user
 // write: every session here starts from it. What is typed waits in the store
-// until it is saved or discarded, so ‹ never loses it.
-function EditPage({ ownerId, path, title, body, draft }) {
+// (data/owners.js), so ‹ never loses it. When the owner wrote the page
+// meanwhile, neither text is lost: both can be read, and replacing the new one
+// is asked for by name.
+function EditPage({ ownerId, path, title, slice, draft }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
-  const dirty = draft !== body;
+  const [latest, setLatest] = useState(false);
+  const dirty = draftDirty(draft);
+  const behind = draftBehind(draft, slice.openRevision);
   useEffect(() => {
     if (!asking) return undefined;
     const timer = setTimeout(() => setAsking(false), 4000);
     return () => clearTimeout(timer);
   }, [asking]);
+  // Leaving with nothing typed leaves nothing behind.
+  useEffect(() => () => {
+    if (!draftDirty(ownersSlice(store.get()).bookDrafts?.[ownerId])) dropBookDraft(ownerId);
+  }, [ownerId]);
   const save = () => {
     setBusy(true);
-    saveBookFile(ownerId, path, draft)
-      .then(() => setBookDraft(ownerId, null))
+    saveBookDraft(ownerId, path, { over: behind })
       .catch((error) => addToast({ title: "Not saved. Your text is still here", detail: String(error.message || error), type: "error" }))
       .finally(() => setBusy(false));
   };
   return (
     <div class="bk-edit">
-      <textarea class="bk-edit-f" value={draft} spellcheck={false} aria-label={title} onInput={(e) => setBookDraft(ownerId, e.currentTarget.value)} />
+      {behind && (
+        <div class="bk-behind" role="alert">
+          <span>The owner changed this page while you were writing. Copy what you need before you replace it.</span>
+          <span class="bk-behind-tabs" role="tablist" aria-label="Versions">
+            <button type="button" role="tab" aria-selected={!latest} class={`ow-filter-pill${latest ? "" : " is-on"}`} onClick={() => setLatest(false)}>Your text</button>
+            <button type="button" role="tab" aria-selected={latest} class={`ow-filter-pill${latest ? " is-on" : ""}`} onClick={() => setLatest(true)}>The owner's</button>
+          </span>
+        </div>
+      )}
+      {behind && latest
+        ? <textarea key="latest" class="bk-edit-f" readOnly value={slice.openBody} spellcheck={false} aria-label={`${title}, the owner's version`} />
+        : <textarea key="mine" class="bk-edit-f" value={draft.text} spellcheck={false} aria-label={title} onInput={(e) => typeBookDraft(ownerId, e.currentTarget.value)} />}
       <div class="bk-edit-foot">
-        <button type="button" class={`ow-btn is-quiet${asking ? " is-asking" : ""}`} disabled={busy} onClick={() => (dirty && !asking ? setAsking(true) : setBookDraft(ownerId, null))}>
-          {asking ? "Discard changes?" : "Cancel"}
+        <button type="button" class={`ow-btn is-quiet${asking ? " is-asking" : ""}`} disabled={busy} onClick={() => (dirty && !asking ? setAsking(true) : dropBookDraft(ownerId))}>
+          {asking ? "Discard your text?" : "Cancel"}
         </button>
-        <Button variant="solid" size="lg" disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save"}</Button>
+        <Button variant="solid" size="lg" disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : behind ? "Replace with yours" : "Save"}</Button>
       </div>
     </div>
   );
