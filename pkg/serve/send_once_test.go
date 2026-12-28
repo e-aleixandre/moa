@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -395,4 +396,27 @@ func TestSendWithoutOnce_IsAsBefore(t *testing.T) {
 	if n := h.times("NOID"); n != 2 {
 		t.Fatalf("without an id, delivered %d of 2", n)
 	}
+}
+
+// Two copies can both pass the manager's early look; the lock that accepts a
+// message is what decides. Straight to it, on each way in.
+func TestSendOnce_TheBusDecides(t *testing.T) {
+	h := newOnceHarness(t)
+	content := []core.Content{core.TextContent("c")}
+	twice := func(name string, cmd any) {
+		t.Helper()
+		if err := h.sess().runtime.Bus.Execute(cmd); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := h.sess().runtime.Bus.Execute(cmd); !errors.Is(err, bus.ErrMessageAlreadyAccepted) {
+			t.Fatalf("%s again = %v, want ErrMessageAlreadyAccepted", name, err)
+		}
+	}
+	twice("prompt", bus.SendPrompt{Text: "a", MsgID: "c-prompt", Once: true})
+	h.settle()
+	twice("prompt with content", bus.SendPromptWithContent{Content: content, MsgID: "c-content", Once: true})
+	h.settle()
+	finish := h.work()
+	twice("steer", bus.SteerAgent{ID: "s1", Text: "b", MsgID: "c-steer", Once: true})
+	finish()
 }
