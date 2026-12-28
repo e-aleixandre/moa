@@ -15,8 +15,7 @@ import (
 // Notification is the payload delivered (encrypted) to the service worker, which
 // turns it into a system notification. Keep it minimal: it ends up on the lock
 // screen, so no prompts, tool args, paths, diffs or final text — just a type and
-// the session title. The one exception is ask_reply, which carries the first
-// words of an answer because the user asked for it.
+// the session title.
 type Notification struct {
 	Title     string `json:"title"`
 	Body      string `json:"body,omitempty"`

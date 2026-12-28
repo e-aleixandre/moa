@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the question is closed. Answers show their formatting.
 - **An answer to what you asked** sends a
   [notification](docs/serve.md#push-notifications) when moa is not on screen on
-  any device: who answers and how it begins. Tapping it opens the answer.
+  any device. It says only who answers; tapping it opens the answer.
 
 ### Fixed
 

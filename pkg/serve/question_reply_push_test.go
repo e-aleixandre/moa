@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -48,8 +49,31 @@ func TestAnswerToAnAskIsPushedToAUserWhoLeft(t *testing.T) {
 	}
 	n := got[0]
 	if n.SessionID != sess.ID || n.RequestID != qid || n.Tag != "reply:"+qid || n.Level != push.LevelActive ||
-		!strings.HasSuffix(n.Title, " answered you") || n.Body == "" || strings.Contains(n.Body, "*") {
+		n.Title != sess.title()+" answered you" {
 		t.Fatalf("notification = %+v", n)
+	}
+}
+
+// It ends up on a lock screen: nothing of what was said may reach the sender.
+func TestAnswerPushSaysNothingOfTheAnswer(t *testing.T) {
+	e, _, _, probe := answeredAsk(t, func(*f1Env, *ManagedSession) {})
+	got := replyPushes(probe)
+	if len(got) != 1 {
+		t.Fatalf("notifications = %+v", probe.delivered())
+	}
+	payload, err := json.Marshal(got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range forYouQuestion(t, e).Thread {
+		for _, word := range strings.Fields(msg.Text) {
+			if len(word) > 3 && strings.Contains(string(payload), word) {
+				t.Fatalf("%q of the %s's message is in the notification: %s", word, msg.Role, payload)
+			}
+		}
+	}
+	if got[0].Body != "" {
+		t.Fatalf("body = %q", got[0].Body)
 	}
 }
 

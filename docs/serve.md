@@ -1528,7 +1528,7 @@ What is worth a notification is decided on the server, in one place
 | A question (`ask_user`) or a permission request | Urgent, with sound, at once |
 | …that you have open and visible on another device | Waits **60 s** and goes only if it is still unanswered. If whoever was looking leaves sooner, it still goes at the 60 s mark |
 | A run you started finishes (≥ 60 s), or fails | Sound, unless you are looking at the session. If your own instruction landed in a run that began as a report digest, it counts as yours |
-| An answer to what you **[asked about a question](#questions-and-decisions)** | Sound, however soon it comes, unless moa is on screen on any device. It says who answers and the first words of the answer, and opens it. One per answer; none if you come back or the question closes before it leaves. The run that gave it does not notify again when it ends |
+| An answer to what you **[asked about a question](#questions-and-decisions)** | Sound, however soon it comes, unless moa is on screen on any device. It says only who answers, and opens the answer. One per answer; none if you come back or the question closes before it leaves. The run that gave it does not notify again when it ends |
 | An owner finishes digesting a report | No sound; **one per project**, sent after 15 minutes without another one, each replacing the previous. A digest is never held back for being short |
 | A wake-on-event delivery | No sound; one per source, sent after 15 minutes without another one |
 | A session an owner launched | Its permissions, password requests and the questions that are yours, as above. Nothing when its runs end: the owner reports on them |
@@ -1559,7 +1559,7 @@ previous one with the same `tag`; urgent and ordinary ones alert again when they
 replace one (`renotify`). Safari on iOS ignores both options, so there the
 replacement and the sound are the OS's.
 
-The notification of an answer is the only one that carries what was said. It
+No notification carries what was said in a conversation. The one of an answer
 has a tag of its own, so it never replaces one of a question or a permission. An
 open page closes it once the answer is read there or the question is closed; on
 other devices it stays until it is dismissed.

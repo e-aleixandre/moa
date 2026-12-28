@@ -93,9 +93,6 @@ type Signal struct {
 	Title string
 	// Headline replaces the default headline of the kind (events name their source).
 	Headline string
-	// Text is the body of an ask_reply: the first words of the answer, which
-	// the user chose to read there. No other kind says what was said.
-	Text string
 	// Project groups digests: one notification per project, the next replacing
 	// the previous. Source does the same for events.
 	Project string
@@ -269,7 +266,7 @@ func (p *Policy) decide(s Signal) decision {
 			return decision{}
 		}
 		setTitle("moa answered you")
-		n.Body = s.Text
+		n.Body = "" // the headline already names who answers
 		n.Level, n.Tag = LevelActive, "reply:"+s.RequestID
 		n.RequestID = s.RequestID
 		return decision{send: true, n: n}

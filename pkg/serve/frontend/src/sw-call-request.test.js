@@ -90,7 +90,7 @@ test('an unsafe request id is dropped: the tap just opens the conversation', asy
 });
 
 test('the notification of an answer opens its question, cold or in the open window', async () => {
-  const data = { title: 'Alameda answered you', body: 'Dos horas.', session_id: 's1', tag: 'reply:q1', kind: 'ask_reply', level: 'active', request_id: 'q1' };
+  const data = { title: 'Alameda answered you', session_id: 's1', tag: 'reply:q1', kind: 'ask_reply', level: 'active', request_id: 'q1' };
   const cold = worker();
   await cold.run('push', push(data));
   expect(cold.shown[0].options).toMatchObject({ tag: 'reply:q1', silent: false, data: { kind: 'ask_reply', request_id: 'q1' } });
