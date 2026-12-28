@@ -105,8 +105,7 @@ On Linux, the servers already listening on this machine are offered below the
 field. Moa asks each one once, with a `HEAD /` that waits 0.7 seconds at most,
 to leave out databases and other services that do not speak HTTP; a server that
 is slow to answer stays in the list. Type the address of one that is missing.
-Addresses you already previewed in other sessions are offered too,
-so on a phone you can tap one instead of typing it. To change the URL later,
+To change the URL later,
 click the address in the preview's header on desktop, or pick it from the
 dock's `⋯` menu on a phone.
 
