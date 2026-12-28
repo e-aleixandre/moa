@@ -71,6 +71,7 @@
 .zl-live-now {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -267,8 +268,15 @@
   border-radius: 1px;
   background: var(--zl-t4);
 }
-.zl-live-ended-title { flex: none; }
+.zl-live-ended-title,
+.zl-live-now > .ow-pending-reports {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .zl-live-ended-summary {
+  flex-shrink: 1000; /* it goes before the title is touched */
   min-width: 0;
   overflow: hidden;
   position: relative;
@@ -310,7 +318,7 @@
    chevron pointing where the panel will open (up) -- no mark per item: the
    state is said by the chip as a whole (decisions/lenguaje-de-estado.md). */
 .zl-live-tally {
-  flex: none;
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -345,6 +353,12 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zl-yellow) 28%, transparent);
 }
 
+/* The sentence gives way first, and only then the chip: what does not fit wraps
+   under its one line and is clipped, whole, from the end. What waits on him is
+   first, so it is what stays. */
+.zl-live-segs { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; height: 100%; overflow: hidden; }
+.zl-live-segs > * { display: inline-flex; align-items: center; height: 100%; }
+
 /* What the conversation holds for the user, counted in the same chip: amber
    for what waits on him, quiet for a request and for the time to the next
    run. The background count stays last, beside the chevron, where it was. */
@@ -355,7 +369,7 @@
 .zl-live-seg.is-wait .zl-live-word { font-weight: 500; }
 .zl-live-seg.is-next { color: var(--zl-t3); }
 .zl-live-seg.is-next svg { width: 13px; height: 13px; }
-.zl-live-word { font-size: var(--zl-fs-meta); font-weight: 500; white-space: nowrap; }
+.zl-live-word { font-size: var(--zl-fs-meta); font-weight: 500; white-space: nowrap; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
 .zl-live-seg + .zl-live-seg, .zl-live-seg + .zl-live-n { margin-left: 6px; }
 /* One face for the chip: words and figures sit side by side in it. */
 .has-pins .zl-live-tally .zl-data { font-family: inherit; font-weight: 500; }
@@ -372,7 +386,17 @@
   .is-roomy .zl-live-word.is-extra { display: inline; }
   .is-roomy .zl-live-seg.is-next .zl-live-until { display: none; }
 }
+/* The more things it counts, the wider the bar its words need. */
+@container (max-width: 640px) {
+  .is-crowded .zl-live-seg .zl-live-word { display: none; }
+  .is-crowded .zl-live-seg.is-next .zl-live-until { display: inline; }
+}
+.is-packed .zl-live-seg .zl-live-word { display: none; }
+.is-packed .zl-live-seg.is-next .zl-live-until { display: inline; }
 @container (max-width: 460px) {
+  /* A count that waits on him is not the first to be clipped. */
+  .is-crowded .zl-live-n:not(.is-quiet) { order: -1; margin: 0 6px 0 0; }
+  .is-crowded .zl-live-now > .zl-live-el { display: none; }
   /* The words of the background are one tap away, in the panel. */
   .has-pins .zl-live-ended-summary { display: none; }
   .has-pins:not(.is-ended) .zl-live-seg.is-wait .zl-live-word { display: none; }
@@ -380,7 +404,7 @@
   /* While the question speaks, the chip keeps only its count and its door. */
   .is-announcing .zl-live-seg:not(.is-wait),
   .is-announcing .zl-live-word,
-  .is-announcing .zl-live-n { display: none; }
+  .is-announcing .zl-live-n.is-quiet { display: none; }
 }
 @container (max-width: 330px) {
   .zl-live-seg.is-wait .zl-live-word { display: none; }
@@ -416,7 +440,7 @@
 /* What else waits, on the way back from an answer: the same place and the same
    manners as the notice. It comes in once the sheet over it has gone. */
 .zl-live-next {
-  position: absolute; inset: 0; display: flex; align-items: center; gap: 4px;
+  position: absolute; inset: 0; display: flex; align-items: center; gap: 4px; overflow: hidden;
   animation: zl-notice-in var(--motion-base) var(--motion-ease) var(--motion-exit-base) backwards;
 }
 .zl-live-next.is-leaving { pointer-events: none; animation: zl-notice-out var(--motion-exit-base) var(--motion-ease-exit) forwards; }

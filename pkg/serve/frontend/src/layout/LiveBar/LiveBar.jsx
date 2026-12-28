@@ -359,7 +359,7 @@ export function LiveBar({
   const spoken = [...pinsSpoken(held), tally?.stopped > 0 && `${tally.stopped} stopped with an error`, tally?.count > 0 && `${tally.count} in the background`, tally?.waiting && "something waits on you"].filter(Boolean).join(", ");
 
   return (
-    <div class={`zl-live${dense ? " is-dense" : ""}${openPanel ? " is-open" : ""}${sentence.kind === "ended" ? " is-ended" : ""}${held ? " has-pins" : ""}${crowded ? " is-crowded" : ""}${roomy ? " is-roomy" : ""}${notice.on || next ? " is-announcing" : ""}`}>
+    <div class={`zl-live${dense ? " is-dense" : ""}${openPanel ? " is-open" : ""}${sentence.kind === "ended" ? " is-ended" : ""}${held ? " has-pins" : ""}${crowded ? " is-crowded" : ""}${things > 5 ? " is-packed" : ""}${roomy ? " is-roomy" : ""}${notice.on || next ? " is-announcing" : ""}`}>
       {openPanel && (
         <div
           ref={panelRef}
@@ -465,54 +465,56 @@ export function LiveBar({
             aria-label={`${answered ? "New answer, " : ""}${spoken}${openPanel ? ", collapse" : ", expand"}`}
           >
             {answered && !openPanel && <i class="ask-dot" aria-hidden="true" />}
-            {held?.waiting && (
-              <span class="zl-live-seg is-wait">
-                <MessageCircleQuestionMark size={14} aria-hidden="true" />
-                <span class="zl-data">{held.waiting.n}</span>
-                <span class="zl-live-word">{held.waiting.word}</span>
-              </span>
-            )}
-            {held?.late && (
-              <span class="zl-live-seg is-wait">
-                <ClockAlert size={13} aria-hidden="true" />
-                <span class="zl-data">{held.late.n}</span>
-                <span class="zl-live-word is-extra">{held.late.word}</span>
-              </span>
-            )}
-            {tally.stopped > 0 && (
-              <span class="zl-live-seg is-wait">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <span class="zl-data">{tally.stopped}</span>
-                <span class="zl-live-word is-extra">stopped</span>
-              </span>
-            )}
-            {held?.held && (
-              <span class="zl-live-seg">
-                <MessageCircleQuestionMark size={14} aria-hidden="true" />
-                <span class="zl-live-word">with {held.held.owner}</span>
-              </span>
-            )}
-            {held?.requests && (
-              <span class="zl-live-seg">
-                <TasksGlyph />
-                <span class="zl-data">{held.requests.n}</span>
-                <span class="zl-live-word is-extra">{held.requests.word}</span>
-              </span>
-            )}
-            {held?.next && (
-              <span class="zl-live-seg is-next">
-                <Clock3 size={13} aria-hidden="true" />
-                <span class="zl-data zl-live-until">{held.next.short}</span>
-                <span class="zl-live-word is-extra">{held.next.long}</span>
-              </span>
-            )}
-            {tally.count > 0 && (
-              <span class={`zl-live-n zl-data${tally.waiting ? "" : " is-quiet"}`}>
-                {/* Alone, the number is the bar's; beside others it says which. */}
-                {held && <LoaderCircle size={12} aria-hidden="true" />}
-                {tally.count}
-              </span>
-            )}
+            <span class="zl-live-segs">
+              {held?.waiting && (
+                <span class="zl-live-seg is-wait">
+                  <MessageCircleQuestionMark size={14} aria-hidden="true" />
+                  <span class="zl-data">{held.waiting.n}</span>
+                  <span class="zl-live-word">{held.waiting.word}</span>
+                </span>
+              )}
+              {held?.late && (
+                <span class="zl-live-seg is-wait">
+                  <ClockAlert size={13} aria-hidden="true" />
+                  <span class="zl-data">{held.late.n}</span>
+                  <span class="zl-live-word is-extra">{held.late.word}</span>
+                </span>
+              )}
+              {tally.stopped > 0 && (
+                <span class="zl-live-seg is-wait">
+                  <AlertTriangle size={13} aria-hidden="true" />
+                  <span class="zl-data">{tally.stopped}</span>
+                  <span class="zl-live-word is-extra">stopped</span>
+                </span>
+              )}
+              {held?.held && (
+                <span class="zl-live-seg">
+                  <MessageCircleQuestionMark size={14} aria-hidden="true" />
+                  <span class="zl-live-word">with {held.held.owner}</span>
+                </span>
+              )}
+              {held?.requests && (
+                <span class="zl-live-seg">
+                  <TasksGlyph />
+                  <span class="zl-data">{held.requests.n}</span>
+                  <span class="zl-live-word is-extra">{held.requests.word}</span>
+                </span>
+              )}
+              {held?.next && (
+                <span class="zl-live-seg is-next">
+                  <Clock3 size={13} aria-hidden="true" />
+                  <span class="zl-data zl-live-until">{held.next.short}</span>
+                  <span class="zl-live-word is-extra">{held.next.long}</span>
+                </span>
+              )}
+              {tally.count > 0 && (
+                <span class={`zl-live-n zl-data${tally.waiting ? "" : " is-quiet"}`}>
+                  {/* Alone, the number is the bar's; beside others it says which. */}
+                  {held && <LoaderCircle size={12} aria-hidden="true" />}
+                  {tally.count}
+                </span>
+              )}
+            </span>
             <ChevIcon up={!openPanel} />
           </button>
         )}
