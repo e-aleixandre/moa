@@ -176,3 +176,14 @@ test("one or two recurring tasks are not folded, and a measured cost is kept", (
   expect(text()).toContain("Keep running");
   expect(text()).toContain("$1.50");
 });
+
+test("a task paused in front of the user stays where it was, with Resume on it", () => {
+  setState({ owners: { list: [] } });
+  const list = [daily({ next: now + 1 }), ...Array.from({ length: 9 }, (_, i) => once(i + 1))];
+  render(h(Section, { list }), root);
+  const before = rows();
+  expect(before[0]).toBe("Count new delivery notes");
+  render(h(Section, { list: [daily({ schedule_state: "paused", next: 0 }), ...list.slice(1)] }), root);
+  expect(rows()).toEqual(before);
+  expect(root.byClass("sv-act")[0].getAttribute("aria-label")).toBe("Resume Count new delivery notes");
+});

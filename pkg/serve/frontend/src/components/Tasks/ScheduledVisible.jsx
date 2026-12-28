@@ -158,7 +158,9 @@ export function __resetScheduledFoldForTests() { watchChosen = null; }
 // tasks are on screen as it opens.
 export function useScheduledView(list, phone) {
   const [all, setAll] = useState(false);
-  const view = useMemo(() => scheduledView(list, { all, limit: phone ? 4 : 6 }), [list, all, phone]);
+  const seen = useRef(new Map());
+  for (const t of list) if (stateOf(t) !== "paused") seen.current.set(t.id, t);
+  const view = useMemo(() => scheduledView(list, { all, limit: phone ? 4 : 6, seen: seen.current }), [list, all, phone]);
   return { view, all, setAll };
 }
 

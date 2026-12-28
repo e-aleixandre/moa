@@ -90,21 +90,25 @@ const missedAt = (t) => (isRepeat(t) ? t.run_stats?.last?.due_at : t.when?.at) |
 // many, and what fires next up to `limit`, in one list; `all` lays out every
 // task under its project. A once task that was sent and never finished is
 // history: it asks for nothing and goes last, apart. `order` is the rows top
-// to bottom, for the keyboard.
-export function scheduledView(list, { all = false, limit = 6 } = {}) {
+// to bottom, for the keyboard. `seen` holds tasks as they were before being
+// paused in front of the user: those keep their place, for Resume to be there.
+export function scheduledView(list, { all = false, limit = 6, seen } = {}) {
+  const as = (t) => (stateOf(t) === 'paused' && seen?.get(t.id)) || t;
   const rows = openTemplates(list);
   const past = rows.filter((t) => staleKind(t) === 'unfinished').sort((a, b) => (b.when?.at || 0) - (a.when?.at || 0) || a.id - b.id);
-  const live = rows.filter((t) => staleKind(t) !== 'unfinished').sort((a, b) => {
+  const live = rows.filter((t) => staleKind(t) !== 'unfinished').sort((x, y) => {
+    const a = as(x);
+    const b = as(y);
     if (rank(a) !== rank(b)) return rank(a) - rank(b);
     if (rank(a) === 1 && missedAt(a) !== missedAt(b)) return missedAt(b) - missedAt(a);
     return (a.next || Infinity) - (b.next || Infinity) || a.id - b.id;
   });
-  const needed = live.filter((t) => rank(t) < 2).length;
+  const needed = live.filter((t) => rank(as(t)) < 2).length;
   let cut = Math.max(limit, needed);
   // "Show 1 more" would take the room of the row it hides.
   if (!past.length && live.length === cut + 1) cut = live.length;
   const short = live.slice(0, cut);
-  const groups = all ? byProject(live) : [];
+  const groups = all ? byProject(live, as) : [];
   return {
     total: rows.length,
     waiting: rows.filter(waitsForYou).length,
@@ -156,7 +160,7 @@ export function runTotals(t, tz) {
 // the same name are two projects): what needs you first, then recurring, once and
 // paused, each by next run. A name shared by several projects carries its parent
 // folder to tell them apart.
-export function byProject(rows) {
+export function byProject(rows, as = (t) => t) {
   const m = new Map();
   for (const t of rows) {
     const k = t.project_key || t.project_cwd || '';
@@ -164,7 +168,7 @@ export function byProject(rows) {
     m.get(k).push(t);
   }
   const order = (t) => (rank(t) < 2 ? rank(t) : stateOf(t) === 'paused' ? 4 : isRepeat(t) ? 2 : 3);
-  const groups = [...m.entries()].map(([key, list]) => ({ key, name: projectOf(list[0]), rows: list.sort((a, b) => order(a) - order(b) || (a.next || Infinity) - (b.next || Infinity) || a.id - b.id) }));
+  const groups = [...m.entries()].map(([key, list]) => ({ key, name: projectOf(list[0]), rows: list.sort((a, b) => order(as(a)) - order(as(b)) || (as(a).next || Infinity) - (as(b).next || Infinity) || a.id - b.id) }));
   const seen = {};
   for (const g of groups) seen[g.name] = (seen[g.name] || 0) + 1;
   for (const g of groups) if (seen[g.name] > 1) g.name = parentName(g.rows[0].project_cwd) || g.name;
