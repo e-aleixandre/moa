@@ -37,6 +37,8 @@ function RowActions({ t, phone, icons }) {
   const stop = (e) => e.stopPropagation();
   const toggle = (e) => {
     stop(e);
+    // Not `disabled`: that would drop the keyboard's focus off the row.
+    if (busy) return;
     setBusy(true);
     (paused ? resumeSchedule(t) : pauseSchedule(t)).catch((err) => fail(paused ? "Could not resume" : "Could not pause", err)).finally(() => setBusy(false));
   };
@@ -49,7 +51,7 @@ function RowActions({ t, phone, icons }) {
   return (
     <span class={`sv-acts${phone ? " is-phone" : ""}${icons ? " is-icons" : ""}${confirm ? " is-asking" : ""}`} onClick={stop}>
       {!stale && isRepeat(t) && (
-        <button type="button" class="sv-act" disabled={busy} onClick={toggle} aria-label={paused ? `Resume ${t.title}` : `Pause ${t.title}`} title={paused ? "Resume" : "Pause"}>
+        <button type="button" class="sv-act" aria-disabled={busy || undefined} onClick={toggle} aria-label={paused ? `Resume ${t.title}` : `Pause ${t.title}`} title={paused ? "Resume" : "Pause"}>
           {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
           {!phone && !icons && <span class="sv-act-t">{paused ? "Resume" : "Pause"}</span>}
         </button>
@@ -110,7 +112,6 @@ export function AgendaRow({ t, phone, onSelect, selected, showProject = true, no
   const attn = waits ? "Waiting for you" : !missed ? "" : isRepeat(t) ? "Last run not sent" : "Didn't run";
   const meta = [
     attn && <span class="sv-attn">{attn}</span>,
-    past && <span>Never finished</span>,
     !(phone && attn) && daysWords(t, tz) && <span class="sv-days">{daysWords(t, tz)}</span>,
     showProject && <span class="sv-where">{projectOf(t)}</span>,
   ].filter(Boolean);
