@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { h, render } from "preact";
 import { installMiniDom } from "../../testing/mini-dom.js";
+import { fakeStorage } from "../../testing/fake-storage.js";
 
 // Real hooks in a real render, like Requests.render.test.jsx.
 const realHooks = { ...(await import("../../../node_modules/preact/hooks/dist/hooks.module.js")) };
@@ -9,7 +10,7 @@ mock.module("preact/hooks", () => realHooks);
 mock.module("../../data/util/markdown.js", () => ({ renderMarkdown: (text) => `<p>${text.replace(/\*\*/g, "")}</p>` }));
 const { DecisionCase } = await import("./DecisionCase.jsx?real-hooks");
 const { setState, store } = await import("../../data/store.js");
-const { __resetWordsForTests, keepWords, wordsOf } = await import("../../data/question-words.js");
+const { keepWords, wordsOf } = await import("../../data/question-words.js");
 
 const data = {
   id: "c1", askId: "c1", async: true, detailed: true, sessionId: "s1", session: "Flota", owner: null, project: "Norte", asker: { name: "Norte", owner: null }, stopped: true, onlyYou: false,
@@ -31,13 +32,13 @@ const options = () => root.byClass("dc-option").filter((n) => n.getAttribute("ro
 const confirm = () => root.byClass("is-confirm")[0];
 
 // No motion, and never room for the talk beside the question.
-const noWindow = { window: globalThis.window, requestAnimationFrame: globalThis.requestAnimationFrame };
+const noWindow = { localStorage: globalThis.localStorage, window: globalThis.window, requestAnimationFrame: globalThis.requestAnimationFrame };
 beforeEach(() => {
   globalThis.window = { innerWidth: 390, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: true }) };
   globalThis.requestAnimationFrame = (f) => setTimeout(f);
 });
 
-beforeEach(() => { restore = installMiniDom(); root = document.createElement("div"); sent = []; __resetWordsForTests(); setState({ askOutbox: [], askRead: {} }); });
+beforeEach(() => { restore = installMiniDom(); root = document.createElement("div"); sent = []; globalThis.localStorage = fakeStorage(new Map()); setState({ askOutbox: [], askRead: {} }); });
 afterEach(() => { render(null, root); restore(); Object.assign(globalThis, noWindow); });
 
 test("nothing is chosen for the user, not even the recommended option", async () => {
@@ -289,6 +290,21 @@ test("a question closed somewhere else while the user writes keeps the words in 
   expect(wordsOf("p9").ask).toBe("¿Y si");
   render(null, root); await flush();
   expect([wordsOf("p9").ask, wordsOf("p9").own.length, store.get().askOutbox.length]).toEqual(["", 0, 0]);
+});
+
+test("what was being asked can still be read when the question closes with the user back on it", async () => {
+  draw(); await flush();
+  await openTalk();
+  const field = askField(); field.value = "¿Y si"; field.dispatch("input"); await flush();
+  await press(talk().byClass("zi-back")[0]); await until(() => !talk());
+  draw({ data: null, onOutcome: () => Promise.resolve({ state: "answered", by: "user", answers: ["Sí"] }) }); await until(() => root.textContent.includes("Already answered"));
+  expect(root.byClass("dc-talked").length).toBe(0); // nothing had been said
+  await press(root.byClass("is-ask")[0]);
+  expect(talk().byClass("dc-kept")[0].textContent).toBe("¿Y si");
+  await press(talk().byClass("dc-btn")[0]); await until(() => !talk());
+  expect(wordsOf("c1").ask).toBe("¿Y si");
+  render(null, root); await flush();
+  expect(wordsOf("c1").ask).toBe("");
 });
 
 test("a question replaced while it was closed opens with the words written for the earlier one", async () => {

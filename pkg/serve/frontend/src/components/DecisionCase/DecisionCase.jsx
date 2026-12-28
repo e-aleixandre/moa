@@ -28,7 +28,10 @@ const LONG = 160;
 // What the user typed and did not send is kept by question: leaving it, or
 // going on to the next one, never loses words. Choices are not kept.
 const keepDraft = (c, patch) => keepWords(c.id, { ...patch, session: c.sessionId });
-const ownWords = (c) => c.questions.map((_, i) => wordsOf(c.id).own[i] || "");
+function ownWords(c) {
+  const { own } = wordsOf(c.id);
+  return c.questions.map((_, i) => own[i] || "");
+}
 // forgetAll drops everything the user wrote about a question that is over.
 function forgetAll(c) {
   forgetAsks(unseenAsks(askOutbox(store.get()), [c.askId, ...c.replaces], []).map((e) => e.id));
@@ -182,10 +185,9 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     ownRef(i).current?.focus();
   };
   const setOwn = (i, text) => {
-    const next = [...wordsOf(c.id).own];
-    next[i] = text;
+    const next = owns.map((was, n) => (n === i ? text : was));
     keepDraft(c, { own: next });
-    setOwns(ownWords(c));
+    setOwns(next);
     chooseOwn(i);
   };
 
@@ -391,6 +393,9 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
           {gone && (
             <>
               <p class="dc-foot-note" role="status">{outcome === undefined ? "This question is closed." : keepUnits(closedText(outcome, c.project))}</p>
+              {ask && !beside && <button type="button" class="dc-btn is-ask has-draft" onClick={() => setAsking(true)} aria-label="See what you were asking: not sent">
+                <MessageCircle size={phone ? 18 : 16} aria-hidden="true" /><span class="dc-ask-word">Draft</span>
+              </button>}
               <button type="button" class="dc-btn is-primary" onClick={() => onDone("gone")}>{doneLabel}</button>
             </>
           )}

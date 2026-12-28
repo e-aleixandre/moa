@@ -18,7 +18,7 @@ const newMessageId = () => Array.from(crypto.getRandomValues(new Uint8Array(12))
 // short: it reads back as failed, and trying it again is the same message.
 function keep(askId) {
   const unsent = askOutbox(store.get()).filter((e) => e.askId === askId && e.state !== 'sent');
-  keepWords(askId, { unsent: unsent.map((e) => ({ ...e, state: 'failed' })), ...(unsent[0] && { session: unsent[0].session }) });
+  keepWords(askId, { unsent: unsent.map((e) => ({ ...e, state: 'failed' })), session: unsent[0]?.session });
 }
 
 function put(entry) {

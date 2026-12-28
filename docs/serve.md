@@ -1227,7 +1227,8 @@ no shortcut answers the question.
 
 What you have written and not sent, there or as your answer, is kept on the
 device, also if the app reloads. It goes when you send it or the question
-closes; if it closes while you write, your words stay in sight until you leave.
+closes, or after 30 days. If the question closes while you have it open, your
+words stay within reach until you leave: **Draft** shows what you were asking.
 
 Your message goes to the session that asked, and its answer appears in the same
 place, so you can leave and come back. For a question an owner asked on behalf
