@@ -27,6 +27,7 @@ export function normalizeSecretRequest(data) {
   return {
     id: data.id,
     requester: typeof data.requester === "string" ? data.requester : "main",
+    toolCallId: typeof data.toolCallId === "string" ? data.toolCallId : "",
     kind: data.kind === "browser" ? "browser" : "command",
     command: data.command || "",
     cwd: data.cwd || "",

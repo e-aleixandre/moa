@@ -91,7 +91,7 @@ test('the card also survives a footer after the JSON line', () => {
 });
 
 test('mcp_moa_run_with_secret is the key row with Password used and the whole command', () => {
-  const [row] = ledgerRows([mirror('s', 'run_with_secret', { command: 'cd /w && ssh -tt me@host unlock', fields: [{ label: 'Password' }] })]);
+  const [row] = ledgerRows([mirror('s', 'run_with_secret', { command: 'cd /w && ssh -tt me@host unlock', fields: [{ label: 'Password' }] }, 'done', 'ok\n1 password prompt answered.')]);
   expect(row.tool).toBe('run_with_secret');
   expect(row.toolLabel).toBe('Password used');
   expect(row.command).toBe('cd /w && ssh -tt me@host unlock');

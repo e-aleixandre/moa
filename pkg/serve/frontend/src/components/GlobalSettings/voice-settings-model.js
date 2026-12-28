@@ -22,11 +22,25 @@ export function voiceValue(status, loaded) {
   return status.default ? voiceName(status.default) : 'Connect a plan';
 }
 
-// ownerCallsReading is the row of Calls from owners: whether one can call you
-// right now, and if so within which hours.
+// canCall mirrors the server's ownerCallProvider: a plan, or the paid provider
+// whose cost was accepted for this very owner, while it has a key.
+function canCall(status, owner) {
+  if (status.default) return true;
+  const paid = status.owner_calls_paid_provider;
+  return !!paid && owner.call_cost_ack_provider === paid && provider(status, paid).state === 'ready';
+}
+
+// ownerCallsReading is the row of Calls from owners: whether one can call you,
+// and if so within which hours.
 export function ownerCallsReading(status, owners) {
   if (!status) return { value: 'Unavailable', tone: 'muted' };
-  if (!(owners || []).some((o) => ownerCallLevel(o) !== 'never')) return { value: 'No one', tone: 'muted' };
+  const allowed = (owners || []).filter((o) => ownerCallLevel(o) !== 'never');
+  if (!allowed.length) return { value: 'No one', tone: 'muted' };
+  if (!allowed.some((o) => canCall(status, o))) {
+    const paid = status.owner_calls_paid_provider;
+    const ready = paid && provider(status, paid).state === 'ready';
+    return { value: ready ? 'Confirm the cost' : 'Connect a plan', tone: 'warn' };
+  }
   const paused = pausedLabel(status.calls);
   if (paused) return { value: paused, tone: 'warn' };
   const hours = status.calls?.hours;

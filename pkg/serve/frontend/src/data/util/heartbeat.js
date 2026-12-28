@@ -10,6 +10,7 @@ import { stripDecoration } from './owner-message.js';
 const HEADER = /^Heartbeat\. Nobody is talking to you; these are new since the last beat:\n\n/;
 const FOOTER = '\n\nCheck the state of the project';
 const WAITING = /^- ([0-9a-f]{16,}) — ([\s\S]*?) has been waiting (\d+(?:m|h| days)): ([\s\S]*)$/;
+const WAITED = / has been waiting \d+(?:m|h| days): /g;
 const STALE = /^- work\/(.+)\.md has not moved in (\d+(?:m|h| days))$/;
 const ASKING = /^(?:asking|open question.*?) \(ask_id [^)]*\): ([\s\S]*)$/;
 const APPROVAL = /^waiting for the user to approve (\S+)$/;
@@ -35,7 +36,9 @@ function readFact(fact) {
   const stale = STALE.exec(fact.trim());
   if (stale) return { kind: 'stale', title: sheetName(stale[1]), age: stale[2], lead: '' };
   const m = WAITING.exec(fact.trim());
-  if (!m) return null;
+  // A title or a question may carry the very words that separate one from the
+  // other: with two of them, which is moa's cannot be told.
+  if (!m || fact.match(WAITED).length > 1) return null;
   const why = ASKING.exec(m[4]);
   const approval = APPROVAL.exec(m[4]);
   if (!why && !approval) return null;

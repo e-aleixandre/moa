@@ -369,7 +369,7 @@ function LiveRow({ row, arrive }) {
   );
 }
 
-const INVARIANT_TOOLS = new Set(["Password used", "Password needed", "Password not given", "Using a password", "Signed in", "Signing in", "Sign-in needed", "Not signed in", "bash", "ls", "tasks", "grep", "write", "fetch_content", "ask_user"]);
+const INVARIANT_TOOLS = new Set(["Password used", "Password needed", "Password not given", "Password not used", "Password", "Sign-in", "Using a password", "Signed in", "Signing in", "Sign-in needed", "Not signed in", "bash", "ls", "tasks", "grep", "write", "fetch_content", "ask_user"]);
 
 function pluralizeTool(tool, n) {
   if (n === 1 || INVARIANT_TOOLS.has(tool)) return tool;

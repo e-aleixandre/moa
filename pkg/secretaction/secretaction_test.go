@@ -332,3 +332,29 @@ func TestRedactorCoversOverlappingMatches(t *testing.T) {
 		check("byte by byte", append(out, r.Flush()...))
 	}
 }
+
+// Two calls may ask for the very same command: only the id tells them apart.
+func TestBrokerRequestSaysWhichToolCallWaits(t *testing.T) {
+	b := NewBroker("s1")
+	requested := make(chan Request, 1)
+	b.SetHooks(func(r Request) { requested <- r }, func(string, bool) {})
+	for _, id := range []string{"toolu_1", ""} {
+		ctx, cancel := context.WithCancel(context.Background())
+		if id != "" {
+			ctx = core.WithToolCallID(ctx, id)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = b.Request(ctx, Request{Kind: KindCommand, Command: "sudo true", Fields: []Field{{Label: "pw", Kind: FieldPassword}}})
+		}()
+		if got := (<-requested).ToolCallID; got != id {
+			t.Errorf("tool call = %q, want %q", got, id)
+		}
+		if p := b.Pending(); len(p) != 1 || p[0].ToolCallID != id {
+			t.Errorf("pending = %+v", p)
+		}
+		cancel()
+		<-done
+	}
+}

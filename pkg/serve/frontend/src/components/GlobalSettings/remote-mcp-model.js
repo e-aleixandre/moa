@@ -25,8 +25,10 @@ export function normalize(payload) {
 }
 
 // What the rows of Connected apps and Alerts to apps say on their right.
+// A failed read wins over what an earlier one said: that may no longer be so.
 function notReady({ state, failed }) {
-  if (!state) return { value: failed ? "Unavailable" : null, tone: "muted" };
+  if (failed) return { value: "Unavailable", tone: "muted" };
+  if (!state) return { value: null, tone: "muted" };
   return state.configured ? null : { value: "Not set up", tone: "muted" };
 }
 
@@ -48,7 +50,11 @@ export function alertsReading(remote) {
   const failing = hooks.filter((h) => h.last_error).length;
   if (failing > 0) return { value: `${failing} failing`, tone: "bad" };
   if (hooks.length === 0) return { value: "None", tone: "muted" };
-  return { value: hooks.length === 1 ? "1 webhook" : `${hooks.length} webhooks`, tone: "ok" };
+  // Green once something has arrived: one never used has proved nothing.
+  return {
+    value: hooks.length === 1 ? "1 webhook" : `${hooks.length} webhooks`,
+    tone: hooks.some((h) => h.last_at) ? "ok" : "muted",
+  };
 }
 
 export function kindLabel(kind) {
@@ -118,26 +124,27 @@ export function watchScope(watch) {
   return "";
 }
 
-// The last delivery (or, without one, the watch's own state) in words.
+// The last delivery (or, without one, the watch's own state) in words, with the
+// tone of its dot: green only when the receiver took it.
 export function watchStatusLine(watch, now = Date.now()) {
   const w = watch || {};
   const age = relAge(w.last_fired_at, now);
   const why = w.last_error ? `: ${w.last_error}` : "";
-  if (w.state === "paused") return { text: "Paused: Remote control is off or the app is disconnected", failed: false };
-  if (w.state === "expired") return { text: "Expired", failed: false };
-  if (w.last_status === "sending") return { text: "Sending…", failed: false };
-  if (w.last_status === "delivered") return { text: `Sent ${age}`.trim(), failed: false };
-  if (w.last_status === "failed") return { text: `Failed ${age}${why}`.replace(/\s+:/, ":"), failed: true };
-  if (w.last_status === "dropped") return { text: `Not sent ${age}${why}`.replace(/\s+:/, ":"), failed: false };
-  if (w.state === "fired") return { text: `Fired ${age}`.trim(), failed: false };
-  return { text: "Waiting", failed: false };
+  if (w.state === "paused") return { text: "Paused: Remote control is off or the app is disconnected", tone: "warn" };
+  if (w.state === "expired") return { text: "Expired", tone: "muted" };
+  if (w.last_status === "sending") return { text: "Sending…", tone: "muted" };
+  if (w.last_status === "delivered") return { text: `Sent ${age}`.trim(), tone: "ok" };
+  if (w.last_status === "failed") return { text: `Failed ${age}${why}`.replace(/\s+:/, ":"), tone: "bad" };
+  if (w.last_status === "dropped") return { text: `Not sent ${age}${why}`.replace(/\s+:/, ":"), tone: "warn" };
+  if (w.state === "fired") return { text: `Fired ${age}`.trim(), tone: "muted" };
+  return { text: "Waiting", tone: "muted" };
 }
 
 // A row's subline: meta is what the thing is, status how its last delivery
-// went (the part shown in red when it failed); text is both.
+// went; text is both.
 function subline(parts, status) {
   const meta = parts.filter(Boolean).join(" · ");
-  return { text: [meta, status.text].filter(Boolean).join(" · "), meta, status: status.text, failed: status.failed };
+  return { text: [meta, status.text].filter(Boolean).join(" · "), meta, status: status.text, tone: status.tone };
 }
 
 export function watchLine(watch, now = Date.now()) {
@@ -152,11 +159,11 @@ export function watchLine(watch, now = Date.now()) {
 
 export function webhookLine(hook, now = Date.now()) {
   const h = hook || {};
-  let last = { text: "Never sent", failed: false };
+  let last = { text: "Never sent", tone: "muted" };
   if (h.last_at) {
     const age = relAge(h.last_at, now);
-    if (h.last_error) last = { text: `Failed ${age}: ${h.last_error}`, failed: true };
-    else last = { text: h.last_code ? `Last sent ${age} · ${h.last_code}` : `Last sent ${age}`, failed: false };
+    if (h.last_error) last = { text: `Failed ${age}: ${h.last_error}`, tone: "bad" };
+    else last = { text: h.last_code ? `Last sent ${age} · ${h.last_code}` : `Last sent ${age}`, tone: "ok" };
   }
   return subline([h.host, h.signed ? "Signed" : "", (h.header_names || []).join(", ")], last);
 }
@@ -173,8 +180,12 @@ export function webhookHeaders(name, value) {
   return n && v ? { [n]: v } : undefined;
 }
 
-export function deleteWebhookPrompt(hook) {
-  const n = hook?.watches || 0;
-  if (!n) return `Delete ${hook?.name}?`;
-  return `Delete ${hook?.name} and its ${n} ${n === 1 ? "watch" : "watches"}?`;
+export function deleteWebhookPrompt(hook, watches = 0) {
+  if (!watches) return `Delete ${hook?.name}?`;
+  return `Delete ${hook?.name} and its ${watches} ${watches === 1 ? "watch" : "watches"}?`;
+}
+
+// The ids of the watches that send to this webhook, the ones that go with it.
+export function watchesOf(state, hook) {
+  return (state?.watches || []).filter((w) => w.webhook_id === hook.id).map((w) => w.id);
 }

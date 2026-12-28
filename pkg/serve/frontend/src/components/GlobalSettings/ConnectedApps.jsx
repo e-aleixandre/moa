@@ -2,7 +2,7 @@
 // each: the apps that use moa as you, and the webhooks moa sends their alerts
 // to. Both read GET /api/remote-mcp; the hook lives above them so the rows that
 // open the pages say the same thing the pages do.
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Copy, Plug, Plus, Send } from "lucide-preact";
 import { api } from "../../data/api.js";
 import { copyToClipboard } from "../../data/util/format.js";
@@ -10,9 +10,10 @@ import { addToast } from "../../data/notifications.js";
 import { Field } from "../../primitives/Field/Field.jsx";
 import { Row, Switch } from "./GlobalSettings.jsx";
 import { StateDot } from "./ProvidersPage.jsx";
+import { useSteadyTap } from "./useSteadyTap.js";
 import {
   CONFIG_HINT, POLL_MS, activityLine, activitySummary, activityWhen, deleteWebhookPrompt, headerIncomplete, kindLabel,
-  lastUsedLine, normalize, sortClients, tokenName, watchLine, watchTitle, webhookHeaders, webhookLine, withEnabled,
+  lastUsedLine, normalize, sortClients, tokenName, watchLine, watchTitle, webhookHeaders, watchesOf, webhookLine, withEnabled,
 } from "./remote-mcp-model.js";
 
 const report = (title) => (error) => {
@@ -27,38 +28,76 @@ const warn = (title, payload) => {
 
 // useRemoteMcp reads when its rows or pages come on screen and then every
 // POLL_MS while they stay, so what a remote app does shows up on its own.
+//
+// write() is the one way to change something: one change at a time, and a read
+// that left before the change ended is thrown away, because it may tell what
+// was true before it.
 export function useRemoteMcp(active) {
   const [state, setState] = useState(null);
   const [failed, setFailed] = useState(false);
-  const [busy, setBusy] = useState([]);
+  const [writing, setWriting] = useState(false);
+  const [testing, setTesting] = useState([]);
+  const lock = useRef(false);
+  const asked = useRef(0);
+  const settled = useRef(0); // reads up to this one no longer count
 
-  const refetch = () => api("GET", "/api/remote-mcp", undefined, { cache: "no-store" })
-    .then((payload) => { setState(normalize(payload)); setFailed(false); })
-    .catch(() => setFailed(true));
+  // Resolves to the state read, or null when it failed or came too late.
+  const read = () => {
+    const mine = ++asked.current;
+    const counts = () => {
+      if (mine <= settled.current) return false;
+      settled.current = mine;
+      return true;
+    };
+    return api("GET", "/api/remote-mcp", undefined, { cache: "no-store" }).then((payload) => {
+      if (!counts()) return null;
+      const next = normalize(payload);
+      setState(next);
+      setFailed(false);
+      return next;
+    }, () => {
+      if (counts()) setFailed(true);
+      return null;
+    });
+  };
 
   useEffect(() => {
     if (!active) return undefined;
-    let live = true;
-    const read = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      api("GET", "/api/remote-mcp", undefined, { cache: "no-store" })
-        .then((payload) => { if (live) { setState(normalize(payload)); setFailed(false); } })
-        .catch(() => { if (live) setFailed(true); });
+    const poll = () => {
+      if (lock.current || (typeof document !== "undefined" && document.hidden)) return;
+      read();
     };
-    read();
-    const timer = setInterval(read, POLL_MS);
-    return () => { live = false; clearInterval(timer); };
+    poll();
+    const timer = setInterval(poll, POLL_MS);
+    return () => { settled.current = asked.current; clearInterval(timer); };
   }, [active]);
 
-  const guard = (id, run) => {
-    setBusy((ids) => [...ids, id]);
-    return run().finally(() => setBusy((ids) => ids.filter((x) => x !== id)));
+  // Resolves to the state read after the change, or null. `fail` titles the
+  // error; onError may take it over by returning true.
+  const write = async (fail, run, onError) => {
+    if (lock.current) return null;
+    lock.current = true;
+    settled.current = asked.current;
+    setWriting(true);
+    try {
+      await run();
+    } catch (error) {
+      if (!onError?.(error)) report(fail)(error);
+    }
+    settled.current = asked.current;
+    const next = await read();
+    lock.current = false;
+    setWriting(false);
+    return next;
   };
-  const remove = (id, path, title) => guard(id, () => api("DELETE", path)
-    .then(() => refetch())
-    .catch((error) => { report(title)(error); return refetch(); }));
 
-  return { state, setState, failed, busy, refetch, guard, remove };
+  const test = (id, run) => {
+    setTesting((ids) => [...ids, id]);
+    return run().then(() => { if (!lock.current) return read(); })
+      .finally(() => setTesting((ids) => ids.filter((x) => x !== id)));
+  };
+
+  return { state, setState, failed, writing, testing, write, test };
 }
 
 function CopyButton({ text, label }) {
@@ -122,36 +161,44 @@ function Unready({ state, failed }) {
   );
 }
 
-// ConnectApp — the code an app's sign-in page shows, then who asks and where it
-// returns, shown for confirmation before anything is approved.
-function ConnectApp({ refetch }) {
-  const [code, setCode] = useState("");
-  const [approving, setApproving] = useState(false);
-  const [found, setFound] = useState(null);
+// StaleNote — the page keeps what it last read, and says that it is not new.
+function StaleNote({ failed }) {
+  return failed ? <p class="zl-set-sum" role="status">Could not refresh. This is what moa last read.</p> : null;
+}
 
+// ConnectApp — the code an app's sign-in page shows, then who asks and where it
+// returns, shown for confirmation before anything is approved. What is confirmed
+// is the code that was looked up, whatever the field says by then.
+function ConnectApp({ remote }) {
+  const { writing, write } = remote;
+  const [code, setCode] = useState("");
+  const [looking, setLooking] = useState(false);
+  const [found, setFound] = useState(null); // { code, client_name, redirect_host }
+  const lookup = useRef(0);
+  const steady = useSteadyTap(found?.code || "");
+
+  const editCode = (event) => {
+    lookup.current++;
+    setLooking(false);
+    setCode(event.currentTarget.value);
+  };
   const lookupCode = (event) => {
     event?.preventDefault?.();
-    if (approving || !code.trim()) return;
-    setApproving(true);
-    api("POST", "/api/remote-mcp/authorizations/approve", { code: code.trim() })
-      .then((payload) => setFound(payload))
-      .catch(report("Could not find that code"))
-      .finally(() => setApproving(false));
+    const asked = code.trim();
+    if (looking || !asked) return;
+    const mine = ++lookup.current;
+    setLooking(true);
+    api("POST", "/api/remote-mcp/authorizations/approve", { code: asked })
+      .then((payload) => { if (mine === lookup.current) setFound({ ...payload, code: asked }); })
+      .catch((error) => { if (mine === lookup.current) report("Could not find that code")(error); })
+      .finally(() => { if (mine === lookup.current) setLooking(false); });
   };
   const cancelFound = () => { setFound(null); setCode(""); };
-  const confirmFound = () => {
-    if (approving) return;
-    setApproving(true);
-    api("POST", "/api/remote-mcp/authorizations/approve", { code: code.trim(), confirm: true })
-      .then((payload) => {
-        setFound(null);
-        setCode("");
-        addToast({ title: `${payload?.client_name || "The app"} can connect now`, detail: "Finish in the app's window." });
-        return refetch();
-      })
-      .catch(report("Could not approve"))
-      .finally(() => setApproving(false));
-  };
+  const confirmFound = () => write("Could not approve", async () => {
+    const payload = await api("POST", "/api/remote-mcp/authorizations/approve", { code: found.code, confirm: true });
+    cancelFound();
+    addToast({ title: `${payload?.client_name || "The app"} can connect now`, detail: "Finish in the app's window." });
+  });
 
   if (found) {
     return (
@@ -159,8 +206,8 @@ function ConnectApp({ refetch }) {
         <p class="zl-set-rm-ask-t">Connect {found.client_name}?</p>
         <p class="zl-set-rm-ask-d">It will act as you. It returns to <strong>{found.redirect_host || "an unknown site"}</strong>: continue only if you started this there.</p>
         <span class="zl-set-dev-ask is-block">
-          <button type="button" class="zl-set-dev-cancel" onClick={cancelFound}>Cancel</button>
-          <button type="button" class="zl-set-rm-approve is-primary" disabled={approving} onClick={confirmFound}>Connect</button>
+          <button type="button" class="zl-set-dev-cancel" disabled={writing} onClick={cancelFound}>Cancel</button>
+          <button type="button" class="zl-set-rm-approve is-primary" disabled={writing} onClick={steady(confirmFound)}>Connect</button>
         </span>
       </div>
     );
@@ -176,59 +223,51 @@ function ConnectApp({ refetch }) {
         maxLength={20}
         autoCapitalize="characters"
         spellcheck={false}
-        onInput={(event) => setCode(event.currentTarget.value)}
+        onInput={editCode}
       />
-      <button type="submit" class="zl-set-rm-approve is-primary" disabled={approving || !code.trim()}>Continue</button>
+      <button type="submit" class="zl-set-rm-approve is-primary" disabled={looking || !code.trim()}>Continue</button>
     </form>
   );
 }
 
 export function ConnectedAppsPage({ remote }) {
-  const { state, setState, failed, busy, refetch, guard } = remote;
+  const { state, setState, failed, writing, write } = remote;
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
-  const [creating, setCreating] = useState(false);
   const [issued, setIssued] = useState(null);
+  const clients = sortClients(state?.clients);
+  const steady = useSteadyTap([state?.enabled, failed, naming, !!issued, ...clients.map((c) => c.id)].join());
 
   if (!state?.configured) return <Unready state={state} failed={failed} />;
 
-  const setEnabled = (enabled) => {
+  const setEnabled = (enabled) => write("Could not change Remote control", async () => {
     setState((s) => withEnabled(s, enabled));
-    return api("PATCH", "/api/remote-mcp", { enabled })
-      .then((payload) => {
-        setState(normalize(payload));
-        warn("Remote control is off, but not saved as asked", payload);
-      })
-      .catch((error) => {
-        // Show what the server holds, never the state from before the tap.
-        report("Could not change Remote control")(error);
-        return refetch();
-      });
-  };
-  const revoke = (client) => guard(client.id, () => api("POST", `/api/remote-mcp/clients/${encodeURIComponent(client.id)}/revoke`, {})
-    .then((payload) => { warn(`${client.name} is revoked, but not saved as asked`, payload); return refetch(); })
-    .catch((error) => { report(`Could not revoke ${client.name}`)(error); return refetch(); }));
+    try {
+      warn("Remote control is off, but not saved as asked", await api("PATCH", "/api/remote-mcp", { enabled }));
+    } catch (error) {
+      setState((s) => withEnabled(s, !enabled));
+      throw error;
+    }
+  });
+  const revoke = (client) => write(`Could not revoke ${client.name}`, async () => {
+    warn(`${client.name} is revoked, but not saved as asked`, await api("POST", `/api/remote-mcp/clients/${encodeURIComponent(client.id)}/revoke`, {}));
+  });
   const createToken = (event) => {
     event?.preventDefault?.();
-    if (creating) return;
-    setCreating(true);
-    api("POST", "/api/remote-mcp/tokens", { name: tokenName(name) })
-      .then((payload) => {
-        setIssued({ name: payload?.client?.name || tokenName(name), token: payload?.token || "" });
-        setNaming(false);
-        setName("");
-        return refetch();
-      })
-      .catch(report("Could not create the token"))
-      .finally(() => setCreating(false));
+    return write("Could not create the token", async () => {
+      const payload = await api("POST", "/api/remote-mcp/tokens", { name: tokenName(name) });
+      setIssued({ name: payload?.client?.name || tokenName(name), token: payload?.token || "" });
+      setNaming(false);
+      setName("");
+    });
   };
 
-  const clients = sortClients(state.clients);
   return (
     <>
+      <StaleNote failed={failed} />
       <div class="zl-set-card is-page">
         <Row label="Remote control" hint="Connected apps act as you. Off cuts them all at once.">
-          <Switch on={state.enabled} onChange={setEnabled} label="Remote control" />
+          <Switch on={state.enabled} disabled={writing} onChange={(next) => steady(() => setEnabled(next))()} label="Remote control" />
         </Row>
         {state.url && (
           <Row label="Address for the app" hint={<span class="zl-set-rm-url zl-data" title={state.url}>{state.url}</span>}>
@@ -238,7 +277,7 @@ export function ConnectedAppsPage({ remote }) {
       </div>
 
       <ListHead label="Connect an app" />
-      <ConnectApp refetch={refetch} />
+      <ConnectApp remote={remote} />
 
       <ListHead label="Apps" action="New token" onAction={naming || issued ? undefined : () => setNaming(true)} />
       {naming && (
@@ -254,7 +293,7 @@ export function ConnectedAppsPage({ remote }) {
           />
           <span class="zl-set-dev-ask is-block">
             <button type="button" class="zl-set-dev-cancel" onClick={() => { setNaming(false); setName(""); }}>Cancel</button>
-            <button type="submit" class="zl-set-rm-approve is-primary" disabled={creating}>Create token</button>
+            <button type="submit" class="zl-set-rm-approve is-primary" disabled={writing}>Create token</button>
           </span>
         </form>
       )}
@@ -286,9 +325,9 @@ export function ConnectedAppsPage({ remote }) {
               <button
                 type="button"
                 class="zl-set-dev-act is-danger"
-                disabled={busy.includes(client.id)}
+                disabled={writing}
                 aria-label={`Revoke ${client.name}`}
-                onClick={() => revoke(client)}
+                onClick={steady(() => revoke(client))}
               >
                 Revoke
               </button>
@@ -318,9 +357,9 @@ export function ConnectedAppsPage({ remote }) {
 
 const EMPTY_HOOK = { name: "", url: "", secret: "", headerName: "", headerValue: "" };
 
-function WebhookForm({ onClose, refetch }) {
+function WebhookForm({ onClose, remote }) {
+  const { writing, write } = remote;
   const [form, setForm] = useState(EMPTY_HOOK);
-  const [saving, setSaving] = useState(false);
   const set = (key) => (event) => {
     const value = event.currentTarget.value;
     setForm((f) => ({ ...f, [key]: value }));
@@ -329,18 +368,17 @@ function WebhookForm({ onClose, refetch }) {
   const ready = form.name.trim() && form.url.trim() && !half;
   const submit = (event) => {
     event?.preventDefault?.();
-    if (saving || !ready) return;
-    setSaving(true);
-    api("POST", "/api/remote-mcp/webhooks", {
-      name: form.name.trim(),
-      url: form.url.trim(),
-      secret: form.secret,
-      headers: webhookHeaders(form.headerName, form.headerValue) || {},
-      default: false,
-    })
-      .then(() => { onClose(); return refetch(); })
-      .catch(report("Could not add the webhook"))
-      .finally(() => setSaving(false));
+    if (!ready) return;
+    write("Could not add the webhook", async () => {
+      await api("POST", "/api/remote-mcp/webhooks", {
+        name: form.name.trim(),
+        url: form.url.trim(),
+        secret: form.secret,
+        headers: webhookHeaders(form.headerName, form.headerValue) || {},
+        default: false,
+      });
+      onClose();
+    });
   };
   return (
     <form class="zl-set-rm-ask zl-set-rm-form" onSubmit={submit} aria-label="Add a webhook">
@@ -354,51 +392,61 @@ function WebhookForm({ onClose, refetch }) {
       </div>
       <span class="zl-set-dev-ask is-block">
         <button type="button" class="zl-set-dev-cancel" onClick={onClose}>Cancel</button>
-        <button type="submit" class="zl-set-rm-approve is-primary" disabled={saving || !ready}>Add webhook</button>
+        <button type="submit" class="zl-set-rm-approve is-primary" disabled={writing || !ready}>Add webhook</button>
       </span>
     </form>
   );
 }
 
-// The dot beside a watch's last delivery: sent is fine, a failure is red, a
-// pause waits on the owner; anything else (waiting, expired) is quiet.
-function watchTone(watch, line) {
-  if (line.failed) return "bad";
-  if (watch?.state === "paused") return "warn";
-  if (watch?.last_status === "delivered" || watch?.state === "fired") return "ok";
-  return "muted";
-}
-
 export function AlertsPage({ remote }) {
-  const { state, failed, busy, refetch, guard, remove } = remote;
+  const { state, failed, writing, testing, write, test } = remote;
   const [adding, setAdding] = useState(false);
-  const [deletingHook, setDeletingHook] = useState(null);
+  // The deletion being asked about: { id, watches, more }. `watches` are the ids
+  // the question names, and the only ones its Delete may take along.
+  const [asking, setAsking] = useState(null);
+  const steady = useSteadyTap([
+    failed, adding, asking?.id, ...(asking?.watches || []),
+    ...(state?.webhooks || []).map((h) => h.id), ...(state?.watches || []).map((w) => w.id),
+  ].join());
 
   if (!state?.configured) return <Unready state={state} failed={failed} />;
 
-  const testWebhook = (hook) => guard(hook.id, () => api("POST", `/api/remote-mcp/webhooks/${encodeURIComponent(hook.id)}/test`, {})
+  const testWebhook = (hook) => test(hook.id, () => api("POST", `/api/remote-mcp/webhooks/${encodeURIComponent(hook.id)}/test`, {})
     .then((result) => {
       if (result?.ok) addToast({ title: `Test sent${result.status ? ` · ${result.status}` : ""}` });
       else addToast({ title: `Test to ${hook.name} failed`, detail: result?.error || "No answer", type: "error" });
-      return refetch();
     })
-    .catch((error) => { report(`Could not test ${hook.name}`)(error); return refetch(); }));
-  const deleteWebhook = (hook) => {
-    setDeletingHook(null);
-    return remove(hook.id, `/api/remote-mcp/webhooks/${encodeURIComponent(hook.id)}`, `Could not delete ${hook.name}`);
+    .catch(report(`Could not test ${hook.name}`)));
+  const deleteWebhook = async (hook, watches) => {
+    let others = false;
+    const next = await write(
+      `Could not delete ${hook.name}`,
+      () => api("DELETE", `/api/remote-mcp/webhooks/${encodeURIComponent(hook.id)}?watches=${watches.map(encodeURIComponent).join(",")}`),
+      (error) => { others = error?.status === 409; return others; },
+    );
+    if (others && !next) report(`Could not delete ${hook.name}`)("An app added a watch. Try again.");
+    // An app added a watch meanwhile: ask again, about all of them.
+    setAsking(others && next ? { id: hook.id, watches: watchesOf(next, hook), more: true } : null);
   };
-  const deleteWatch = (watch) => remove(watch.id, `/api/remote-mcp/watches/${encodeURIComponent(watch.id)}`, "Could not delete the watch");
+  const askDelete = (hook) => {
+    const watches = watchesOf(state, hook);
+    if (watches.length > 0) setAsking({ id: hook.id, watches });
+    else deleteWebhook(hook, watches);
+  };
+  const deleteWatch = (watch) => write("Could not delete the watch", () => api("DELETE", `/api/remote-mcp/watches/${encodeURIComponent(watch.id)}`));
 
   return (
     <>
+      <StaleNote failed={failed} />
       <ListHead label="Where they go" action="Add webhook" onAction={adding ? undefined : () => setAdding(true)} />
-      {adding && <WebhookForm onClose={() => setAdding(false)} refetch={refetch} />}
+      {adding && <WebhookForm onClose={() => setAdding(false)} remote={remote} />}
       {state.webhooks.length === 0 ? (
         !adding && <p class="zl-set-sum">No webhooks yet. Add one so connected apps can alert you.</p>
       ) : (
         <div role="group" aria-label="Webhooks" class="zl-set-card is-list">
           {state.webhooks.map((hook) => {
             const line = webhookLine(hook);
+            const asked = asking?.id === hook.id;
             return (
               <div class="zl-set-dev is-stacked" key={hook.id}>
                 <span class="zl-set-dev-txt">
@@ -408,29 +456,31 @@ export function AlertsPage({ remote }) {
                   {line.meta && <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}</span>}
                   {line.status && (
                     <span class="zl-set-dev-d zl-set-rm-wrap">
-                      <StateDot tone={line.failed ? "bad" : hook.last_at ? "ok" : "muted"}>{line.status}</StateDot>
+                      <StateDot tone={line.tone}>{line.status}</StateDot>
                     </span>
                   )}
-                  {deletingHook === hook.id && (
-                    <span class="zl-set-rm-ask-d">{deleteWebhookPrompt(hook)}</span>
+                  {asked && (
+                    <span class="zl-set-rm-ask-d" role="status">
+                      {asking.more && "An app added a watch. "}{deleteWebhookPrompt(hook, asking.watches.length)}
+                    </span>
                   )}
                 </span>
-                {deletingHook === hook.id ? (
+                {asked ? (
                   <span class="zl-set-dev-ask">
-                    <button type="button" class="zl-set-dev-cancel" onClick={() => setDeletingHook(null)}>Cancel</button>
-                    <button type="button" class="zl-set-dev-go" disabled={busy.includes(hook.id)} onClick={() => deleteWebhook(hook)}>Delete</button>
+                    <button type="button" class="zl-set-dev-cancel" disabled={writing} onClick={() => setAsking(null)}>Cancel</button>
+                    <button type="button" class="zl-set-dev-go" disabled={writing} onClick={steady(() => deleteWebhook(hook, asking.watches))}>Delete</button>
                   </span>
                 ) : (
                   <span class="zl-set-dev-acts">
-                    <button type="button" class="zl-set-dev-act" disabled={busy.includes(hook.id)} aria-label={`Test ${hook.name}`} onClick={() => testWebhook(hook)}>
+                    <button type="button" class="zl-set-dev-act" disabled={writing || testing.includes(hook.id)} aria-label={`Test ${hook.name}`} onClick={() => testWebhook(hook)}>
                       <Send size={13} strokeWidth={1.8} aria-hidden="true" />Test
                     </button>
                     <button
                       type="button"
                       class="zl-set-dev-act is-danger"
-                      disabled={busy.includes(hook.id)}
+                      disabled={writing || testing.includes(hook.id)}
                       aria-label={`Delete ${hook.name}`}
-                      onClick={() => (hook.watches > 0 ? setDeletingHook(hook.id) : deleteWebhook(hook))}
+                      onClick={steady(() => askDelete(hook))}
                     >
                       Delete
                     </button>
@@ -456,11 +506,11 @@ export function AlertsPage({ remote }) {
                   {line.meta && <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}</span>}
                   {line.status && (
                     <span class="zl-set-dev-d zl-set-rm-wrap">
-                      <StateDot tone={watchTone(watch, line)}>{line.status}</StateDot>
+                      <StateDot tone={line.tone}>{line.status}</StateDot>
                     </span>
                   )}
                 </span>
-                <button type="button" class="zl-set-dev-act is-danger" disabled={busy.includes(watch.id)} aria-label={`Delete watch ${watchTitle(watch)}`} onClick={() => deleteWatch(watch)}>Delete</button>
+                <button type="button" class="zl-set-dev-act is-danger" disabled={writing} aria-label={`Delete watch ${watchTitle(watch)}`} onClick={steady(() => deleteWatch(watch))}>Delete</button>
               </div>
             );
           })}

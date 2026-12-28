@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -62,9 +63,10 @@ const (
 )
 
 var (
-	errRemoteWatchNotFound   = errors.New("not found")
-	errRemoteWebhookNotFound = errors.New("webhook not found")
-	errRemoteNoWebhook       = errors.New("no webhook to send to: add one first (watch add_webhook, or Settings › Voice & Devices › Alerts to apps) or pass webhook_id")
+	errRemoteWatchNotFound       = errors.New("not found")
+	errRemoteWebhookNotFound     = errors.New("webhook not found")
+	errRemoteWebhookOtherWatches = errors.New("the webhook has watches that were not confirmed")
+	errRemoteNoWebhook           = errors.New("no webhook to send to: add one first (watch add_webhook, or Settings › Voice & Devices › Alerts to apps) or pass webhook_id")
 )
 
 type remoteWebhook struct {
@@ -635,12 +637,21 @@ func (w *remoteWatches) addWebhook(in remoteWebhookInput, by remoteIdentity) (re
 	return w.webhookViewLocked(h), nil
 }
 
-// deleteWebhook removes a destination and the rules that send to it.
-func (w *remoteWatches) deleteWebhook(id string) error {
+// deleteWebhook removes a destination and the rules that send to it. With
+// confirmed set, only those rules may go with it: one the user has not seen
+// refuses the whole deletion.
+func (w *remoteWatches) deleteWebhook(id string, confirmed *[]string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.webhookLocked(id) == nil {
 		return errRemoteWebhookNotFound
+	}
+	if confirmed != nil {
+		for _, r := range w.state.Watches {
+			if r.WebhookID == id && !slices.Contains(*confirmed, r.ID) {
+				return errRemoteWebhookOtherWatches
+			}
+		}
 	}
 	before := w.snapshotLocked()
 	hooks := w.state.Webhooks[:0]

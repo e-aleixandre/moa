@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -186,14 +187,24 @@ func handleRemoteMCPAddWebhook(rm *RemoteMCP) http.HandlerFunc {
 	}
 }
 
+// handleRemoteMCPDeleteWebhook deletes a webhook with its watches. ?watches=
+// lists, comma-separated, the ones the user confirmed (empty: none); any other
+// answers 409. Without the parameter every watch goes.
 func handleRemoteMCPDeleteWebhook(rm *RemoteMCP) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if rm == nil {
 			remoteMCPOff(w)
 			return
 		}
-		err := rm.watches.deleteWebhook(r.PathValue("id"))
+		var confirmed *[]string
+		if q := r.URL.Query(); q.Has("watches") {
+			ids := strings.Split(q.Get("watches"), ",")
+			confirmed = &ids
+		}
+		err := rm.watches.deleteWebhook(r.PathValue("id"), confirmed)
 		switch {
+		case errors.Is(err, errRemoteWebhookOtherWatches):
+			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, errRemoteWebhookNotFound):
 			http.Error(w, "not found", http.StatusNotFound)
 		case err != nil:

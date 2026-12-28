@@ -83,10 +83,10 @@ describe("webhooks and watches", () => {
   });
   test("watch status", () => {
     const at = ago(5 * 60000);
-    expect(watchStatusLine({ state: "active" }, NOW)).toEqual({ text: "Waiting", failed: false });
+    expect(watchStatusLine({ state: "active" }, NOW)).toEqual({ text: "Waiting", tone: "muted" });
     expect(watchStatusLine({ state: "active", last_status: "delivered", last_fired_at: at }, NOW).text).toBe("Sent 5m ago");
-    expect(watchStatusLine({ state: "active", last_status: "failed", last_fired_at: at, last_error: "HTTP 500" }, NOW)).toEqual({ text: "Failed 5m ago: HTTP 500", failed: true });
-    expect(watchStatusLine({ state: "active", last_status: "dropped", last_fired_at: at, last_error: "queue full" }, NOW)).toEqual({ text: "Not sent 5m ago: queue full", failed: false });
+    expect(watchStatusLine({ state: "active", last_status: "failed", last_fired_at: at, last_error: "HTTP 500" }, NOW)).toEqual({ text: "Failed 5m ago: HTTP 500", tone: "bad" });
+    expect(watchStatusLine({ state: "active", last_status: "dropped", last_fired_at: at, last_error: "queue full" }, NOW)).toEqual({ text: "Not sent 5m ago: queue full", tone: "warn" });
     expect(watchStatusLine({ state: "active", last_status: "sending" }, NOW).text).toBe("Sending…");
     expect(watchStatusLine({ state: "fired", last_fired_at: at }, NOW).text).toBe("Fired 5m ago");
     expect(watchStatusLine({ state: "expired" }, NOW).text).toBe("Expired");
@@ -98,9 +98,9 @@ describe("webhooks and watches", () => {
   });
   test("webhook line", () => {
     const base = { host: "hooks.example.com", signed: true, header_names: ["Authorization"] };
-    expect(webhookLine({ ...base, last_at: null }, NOW)).toMatchObject({ text: "hooks.example.com · Signed · Authorization · Never sent", failed: false });
+    expect(webhookLine({ ...base, last_at: null }, NOW)).toMatchObject({ text: "hooks.example.com · Signed · Authorization · Never sent", tone: "muted" });
     expect(webhookLine({ host: "h.io", last_at: ago(5 * 60000), last_code: 200 }, NOW).text).toBe("h.io · Last sent 5m ago · 200");
-    expect(webhookLine({ host: "h.io", last_at: ago(5 * 60000), last_error: "timeout" }, NOW)).toEqual({ text: "h.io · Failed 5m ago: timeout", meta: "h.io", status: "Failed 5m ago: timeout", failed: true });
+    expect(webhookLine({ host: "h.io", last_at: ago(5 * 60000), last_error: "timeout" }, NOW)).toEqual({ text: "h.io · Failed 5m ago: timeout", meta: "h.io", status: "Failed 5m ago: timeout", tone: "bad" });
   });
   test("headers", () => {
     expect(webhookHeaders("Authorization", "Bearer x")).toEqual({ Authorization: "Bearer x" });
@@ -108,8 +108,8 @@ describe("webhooks and watches", () => {
     expect(webhookHeaders("", "v")).toBeUndefined();
   });
   test("delete prompt", () => {
-    expect(deleteWebhookPrompt({ name: "A", watches: 0 })).toBe("Delete A?");
-    expect(deleteWebhookPrompt({ name: "A", watches: 1 })).toBe("Delete A and its 1 watch?");
-    expect(deleteWebhookPrompt({ name: "A", watches: 3 })).toBe("Delete A and its 3 watches?");
+    expect(deleteWebhookPrompt({ name: "A" })).toBe("Delete A?");
+    expect(deleteWebhookPrompt({ name: "A" }, 1)).toBe("Delete A and its 1 watch?");
+    expect(deleteWebhookPrompt({ name: "A" }, 3)).toBe("Delete A and its 3 watches?");
   });
 });

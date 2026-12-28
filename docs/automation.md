@@ -827,6 +827,11 @@ client that created it is connected and Remote control is on: revoking the
 client deletes its rules and webhooks and cuts deliveries in flight, and the
 switch pauses every rule and cuts deliveries.
 
+Deleting a webhook deletes the rules that send to it. In Settings you confirm
+which ones: if an app adds another in between, nothing is deleted and Moa asks
+again (`DELETE /api/remote-mcp/webhooks/{id}?watches=<id>,<id>` answers `409`
+when a rule is not in the list; without `watches`, all of them go).
+
 Webhooks are added with `watch add_webhook` or in Settings → Voice & Devices →
 Alerts to apps (name,
 `https` URL, optional secret, optional extra headers such as the

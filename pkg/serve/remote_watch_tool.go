@@ -92,7 +92,7 @@ func watchTool() remoteToolSpec {
 				if err != nil {
 					return nil, err
 				}
-				if err := c.rm.watches.deleteWebhook(id); err != nil {
+				if err := c.rm.watches.deleteWebhook(id, nil); err != nil {
 					return nil, err
 				}
 				return map[string]any{"deleted": id}, nil

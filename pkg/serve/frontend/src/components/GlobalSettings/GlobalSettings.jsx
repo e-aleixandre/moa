@@ -34,6 +34,7 @@ import { savedLine, savedValue, sortSaved, withoutAlias } from "./saved-secrets-
 import { brokenHooks, hooksValue } from "../EventHooks/event-hooks-model.js";
 import { hooksSlice, loadEventHooks, openEventHooks } from "../../data/event-hooks.js";
 import { useStore } from "../../hooks/useStore.js";
+import { useSteadyTap } from "./useSteadyTap.js";
 import { OwnerCallsSettings } from "./OwnerCallsSettings.jsx";
 import { AlertsPage, ConnectedAppsPage, useRemoteMcp } from "./ConnectedApps.jsx";
 import { createCallsWriter } from "../../data/owner-calls.js";
@@ -457,16 +458,16 @@ function useDevices(active) {
   }, [active]);
 
   // Optimistic, because the record the server produces is fully known here: it
-  // stamps revoked_at and changes nothing else. On failure the previous list
-  // is restored and the toast says so — the row silently staying active would
-  // leave the owner believing he had closed a door that is still open.
+  // stamps revoked_at and changes nothing else. On failure that device, and no
+  // other, goes back to what it was and the toast says so — the row silently
+  // staying revoked would leave the owner believing he had closed a door that
+  // is still open.
   const revoke = (device) => {
-    const previous = devices;
     setDevices((list) => markRevoked(list, device.id));
     setRevoking((ids) => [...ids, device.id]);
     return api("POST", `/api/pulse/devices/${encodeURIComponent(device.id)}/revoke`, {})
       .catch((error) => {
-        setDevices(previous);
+        setDevices((list) => list.map((d) => (d.id === device.id ? device : d)));
         addToast({
           title: `Could not revoke ${device.label}`,
           detail: String(error.message || error),
@@ -1020,6 +1021,7 @@ function DevicesPage({ state, onClose }) {
   const { devices, loaded, failure, revoking, revoke } = state;
   const [armed, setArmed] = useState(null);
   const list = sortDevices(devices);
+  const steady = useSteadyTap([armed, ...list.map((d) => `${d.id}:${deviceState(d)}`)].join());
 
   if (loaded && failure) {
     // Honest and quiet. A refusal the policy INTENDS is not an error, so it
@@ -1064,9 +1066,9 @@ function DevicesPage({ state, onClose }) {
             device={device}
             armed={armed === device.id}
             busy={revoking.includes(device.id)}
-            onArm={() => setArmed(device.id)}
+            onArm={steady(() => setArmed(device.id))}
             onDisarm={() => setArmed(null)}
-            onRevoke={() => { setArmed(null); revoke(device); }}
+            onRevoke={steady(() => { setArmed(null); revoke(device); })}
           />
         ))}
       </div>

@@ -68,9 +68,12 @@ type Field struct {
 // Request is what the owner approves. Every field is fixed when the request
 // is created, so what the card shows is what runs.
 type Request struct {
-	ID                string    `json:"id"`
-	SessionID         string    `json:"sessionId"`
-	Requester         string    `json:"requester"`
+	ID        string `json:"id"`
+	SessionID string `json:"sessionId"`
+	Requester string `json:"requester"`
+	// ToolCallID is the tool call that waits, so a client can tell which row
+	// of the conversation it is. Empty when the caller did not say.
+	ToolCallID        string    `json:"toolCallId,omitempty"`
 	Kind              string    `json:"kind"`
 	Command           string    `json:"command,omitempty"`
 	Cwd               string    `json:"cwd,omitempty"`
@@ -156,6 +159,7 @@ func (b *Broker) Request(ctx context.Context, req Request) (Answer, error) {
 	b.mu.Lock()
 	req.ID = id
 	req.SessionID = b.sessionID
+	req.ToolCallID = core.ToolCallIDFromContext(ctx)
 	req.RequestedAt = time.Now()
 	req.Fields = append([]Field(nil), req.Fields...)
 	for i := range req.Fields {

@@ -344,7 +344,7 @@ export function projectStream(session) {
       currentLedger = { type: 'ledger', id: blockID('ledger', msg, index), rows: [] };
       doc.blocks.push(currentLedger);
     }
-    currentLedger.rows.push(toLedgerRow(msg, taskTitles, session.pendingSecrets));
+    currentLedger.rows.push(toLedgerRow(msg, taskTitles, session));
   }
 
   function closeLedger() {
@@ -1416,7 +1416,7 @@ function answerTitle(who, answers) {
 
 const ASYNC_ASK_ACK = /^Question\s+q_\S+\s+is open\./;
 
-function toLedgerRow(msg, taskTitles = null, secrets = null) {
+function toLedgerRow(msg, taskTitles = null, session = null) {
   const name = msg.tool_name || 'tool';
   // An answer given on the user's behalf starts with a label line for the
   // model; the row measures and quotes the answer itself.
@@ -1507,7 +1507,7 @@ function toLedgerRow(msg, taskTitles = null, secrets = null) {
   }
   const secretLabel = secretToolLabel(name);
   if (secretLabel) {
-    row.toolLabel = secretStateLabel(name, msg, secrets) || secretLabel;
+    row.toolLabel = secretStateLabel(name.toLowerCase(), msg, session);
     const origin = secretToolOrigin(msg.result);
     if (origin) row.arg = { text: origin };
   }
@@ -1615,22 +1615,35 @@ function toLedgerRow(msg, taskTitles = null, secrets = null) {
   return row;
 }
 
-// secretStateLabel is what a password row says until the password has been used:
-// it is still being asked for, on its way, or was never given. Empty once the
-// tool's own past-tense label is true.
-function secretStateLabel(name, msg, secrets) {
-  const tool = name.toLowerCase();
+const SECRET_LABELS = {
+  run_with_secret: { needed: 'Password needed', using: 'Using a password', used: 'Password used', unused: 'Password not used', refused: 'Password not given', unknown: 'Password' },
+  browser_fill_secret: { needed: 'Sign-in needed', using: 'Signing in', used: 'Signed in', refused: 'Not signed in', unknown: 'Sign-in' },
+};
+
+// secretStateLabel says what is known of a password row: it is being asked for,
+// on its way, used, or was never given. When neither the pending requests nor
+// the result tell, it names the action and claims nothing.
+function secretStateLabel(tool, msg, session) {
+  const say = SECRET_LABELS[tool];
   const browser = tool === 'browser_fill_secret';
-  if (!browser && tool !== 'run_with_secret') return '';
-  if (msg.status === 'running' || msg.status === 'generating') {
-    const args = typeof msg.args === 'string' ? tryParse(msg.args) : msg.args;
-    const asking = (secrets || []).some((r) => (browser ? r.kind === 'browser' : r.kind === 'command' && r.command === args?.command));
-    if (asking) return browser ? 'Sign-in needed' : 'Password needed';
-    if (msg.status === 'generating') return browser ? 'Sign-in' : 'Password';
-    return browser ? 'Signing in' : 'Using a password';
+  if (msg.status === 'generating') return say.unknown;
+  if (msg.status === 'running') {
+    const pending = (session?.pendingSecrets || []).filter((r) => (r.kind === 'browser') === browser);
+    // A call id belongs to one conversation: some providers count from one.
+    const mine = (r) => r.toolCallId === msg.tool_call_id && (r.requester !== 'main') === !!session?.isSubagent;
+    if (pending.some((r) => r.toolCallId && mine(r))) return say.needed;
+    return pending.some((r) => !r.toolCallId) ? say.unknown : say.using;
   }
-  if (msg.status === 'rejected' || msg.result === 'cancelled') return browser ? 'Not signed in' : 'Password not given';
-  return '';
+  const result = typeof msg.result === 'string' ? msg.result.trimEnd() : '';
+  if (msg.status === 'rejected' || /^(?:Error: )?cancelled$/.test(result)) return say.refused;
+  if (browser) return msg.status === 'done' ? say.used : say.unknown;
+  // The tool closes its report with how many prompts it answered; the command's
+  // own output comes before.
+  const report = result.split('\n').slice(-4).reverse().map((line) => (
+    /^\d+ (?:password prompts?|prompts?) answered(?: \(.*\d password.*\))?\.$/.test(line) && line.includes('password') ? say.used
+      : line.startsWith('No prompt was answered: ') ? say.unused : ''
+  )).find(Boolean);
+  return report || say.unknown;
 }
 
 // applyPhrase makes the row of one of moa's own tools say what it did. The

@@ -39,3 +39,10 @@ test('text quoted inside a question cannot pass for another thing', () => {
 test('a wait for something this client does not know is not told as a question', () => {
   expect(parseHeartbeat(beat(`${ID} — Lista has been waiting 34m: waiting for the moon`), 1)).toEqual([]);
 });
+
+// The words that separate a title from its wait may be part of either.
+test('a title or a question with the same words gives no false age', () => {
+  const real = 'has been waiting 34m: open question with the user (ask_id a1): ¿Sí?';
+  expect(parseHeartbeat(beat(`${ID} — Lista has been waiting 9h: asking (ask_id a): ejemplo ${real}`), 1)).toEqual([]);
+  expect(parseHeartbeat(beat(`${ID} — Lista ${real} Dice «X has been waiting 9h: asking (ask_id a): y»`), 1)).toEqual([]);
+});
