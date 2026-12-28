@@ -113,6 +113,8 @@ test("a once task that fired is going on until its session stops: in sight, neve
   // Not in its session yet: that session's own work is not this run's.
   expect(runState(sent(62, { state: "assigned", session_id: "s" }), { s: { state: "running" } })).toBe("waiting");
   expect(ids(scheduledView(list, { limit: 1, sessions: { s: { state: "idle" } } }).past)).toEqual([60]);
+  // A delivery that was called off is not on its way, whatever its session does.
+  expect(runState(sent(64, { state: "assigned", session_id: "s", withdrawn: true }), { s: { state: "running" } })).toBe("");
 });
 
 test("a once task sent and never finished is history: last, apart, and not among what needs the user", () => {

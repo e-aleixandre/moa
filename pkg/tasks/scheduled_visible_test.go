@@ -231,3 +231,50 @@ func TestLastRunSaysWhereItWentAndWhenItGotIn(t *testing.T) {
 		t.Fatalf("inside its session = %+v", last)
 	}
 }
+
+// Send now, then an earlier date: the first run keeps the later due time, but
+// the one going on is the newest.
+func TestLastRunOfAOnceTaskIsTheNewestNotTheLatestDue(t *testing.T) {
+	r, clock := schedRepo(t, "2026-09-30T08:00:00Z") // a Wednesday
+	tmpl := mkSchedule(t, r, "menu", onceDef(utc("2026-10-02T09:00:00Z"), ""))
+	sentNow, err := r.RunNow(bg, tmpl.ID, tmpl.Revision, tmpl.Next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := mustAssign(t, r, sentNow.ID, "s1")
+	if _, err := r.Update(bg, tmpl.ID, mustGet(t, r, tmpl.ID).Revision, Patch{Schedule: onceDef(utc("2026-10-01T09:00:00Z"), "")}); err != nil {
+		t.Fatal(err)
+	}
+	child := mustGet(t, r, first.ChildTaskID)
+	if _, err := r.Update(bg, child.ID, child.Revision, Patch{Status: ptr(StatusDone)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Set(utc("2026-10-01T09:00:00Z"))
+	second := mustAssign(t, r, materializeOne(t, r).ID, "s2")
+	if second.DueAt >= mustOcc(t, r, first.ID).DueAt {
+		t.Fatalf("setup: the second run is due %d, not before the first", second.DueAt)
+	}
+	got := mustGet(t, r, tmpl.ID)
+	if last := got.RunStats.Last; got.Status != StatusPending || last.State != OccAssigned || last.SessionID != "s2" || last.DueAt != second.DueAt {
+		t.Fatalf("last run = %+v, want the second", last)
+	}
+}
+
+// Completing a held run withdraws its delivery; reopening it does not send it
+// again, so it is not on its way.
+func TestLastRunReopenedAfterItsDeliveryWasWithdrawn(t *testing.T) {
+	r, clock := schedRepo(t, "2026-09-30T08:00:00Z")
+	tmpl, o := onceAssigned(t, r, clock, DeliverHold)
+	if last := mustGet(t, r, tmpl.ID).RunStats.Last; last.Withdrawn {
+		t.Fatalf("a held delivery is still to come: %+v", last)
+	}
+	for _, status := range []string{StatusDone, StatusPending} {
+		child := mustGet(t, r, o.ChildTaskID)
+		if _, err := r.Update(bg, child.ID, child.Revision, Patch{Status: ptr(status)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if last := mustGet(t, r, tmpl.ID).RunStats.Last; last.State != OccAssigned || last.AdmittedAt != 0 || !last.Withdrawn {
+		t.Fatalf("reopened run = %+v, want its delivery withdrawn", last)
+	}
+}

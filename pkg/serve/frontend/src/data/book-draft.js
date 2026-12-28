@@ -1,6 +1,8 @@
 // book-draft.js — the unsaved text of a project summary, kept on this device
 // until it is saved or discarded: a reload or a lost connection never takes it.
 // One key per owner, so two tabs on two owners don't overwrite each other.
+// Two tabs on the same owner share it, and the last one written wins, as in
+// Ask: that is decided, not an oversight.
 export const BOOK_DRAFT_PREFIX = 'moa-next-book-draft:';
 
 const valid = (d) => d && typeof d.text === 'string' && typeof d.base === 'string';

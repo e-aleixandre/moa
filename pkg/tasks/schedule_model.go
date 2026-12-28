@@ -199,6 +199,9 @@ type LastRun struct {
 	// with that session's state they say whether the run is still going.
 	SessionID  string `json:"session_id,omitempty"`
 	AdmittedAt int64  `json:"admitted_at,omitempty"`
+	// Withdrawn: its delivery was called off before it got in, and nothing
+	// will deliver it again (the run was completed first, then reopened).
+	Withdrawn bool `json:"withdrawn,omitempty"`
 }
 
 // Destination is the session a run was resolved to, with its actual project.

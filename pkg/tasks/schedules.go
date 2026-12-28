@@ -227,17 +227,22 @@ func attachSchedules(ctx context.Context, q querier, recs []Record) error {
 	})
 }
 
-// attachRunStats fills RunStats on the templates in one chunk.
+// attachRunStats fills RunStats on the templates in one chunk. A once task's
+// last run is its newest one: Run now followed by an earlier date leaves an
+// older run with a later due time (see touchTemplate).
 func attachRunStats(ctx context.Context, q querier, recs []Record, idx map[int64]int, ph string, args []any) error {
-	rows, err := q.QueryContext(ctx, `SELECT o.schedule_task_id,
-		SUM(o.state IN ('assigned','done')),
-		MIN(CASE WHEN o.state IN ('assigned','done') THEN o.due_at END),
-		(SELECT l.due_at FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1),
-		(SELECT l.state FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1),
-		(SELECT l.completed_at FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1),
-		(SELECT l.resolved_session_id FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1),
-		(SELECT l.admitted_at FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1)
-		FROM task_occurrences o WHERE o.schedule_task_id IN (`+ph+`) GROUP BY o.schedule_task_id`, args...)
+	rows, err := q.QueryContext(ctx, `SELECT s.task_id, s.ran, s.first_at,
+		l.due_at, l.state, l.completed_at, l.resolved_session_id, l.admitted_at,
+		COALESCE(l.admitted_at IS NULL AND n.state = 'failed', 0)
+		FROM (SELECT o.schedule_task_id AS task_id,
+			SUM(o.state IN ('assigned','done')) AS ran,
+			MIN(CASE WHEN o.state IN ('assigned','done') THEN o.due_at END) AS first_at
+			FROM task_occurrences o WHERE o.schedule_task_id IN (`+ph+`) GROUP BY o.schedule_task_id) s
+		JOIN task_schedules t ON t.task_id = s.task_id
+		LEFT JOIN task_occurrences l ON l.id = (SELECT id FROM task_occurrences
+			WHERE schedule_task_id = s.task_id AND state <> 'late'
+			ORDER BY CASE json_extract(t.when_json, '$.kind') WHEN 'once' THEN 0 ELSE due_at END DESC, id DESC LIMIT 1)
+		LEFT JOIN task_notifications n ON n.id = l.notice_id`, args...)
 	if err != nil {
 		return err
 	}
@@ -247,12 +252,14 @@ func attachRunStats(ctx context.Context, q querier, recs []Record, idx map[int64
 		var ran sql.NullInt64
 		var first, lastDue, lastDone, lastIn sql.NullInt64
 		var lastState, lastSession sql.NullString
-		if err := rows.Scan(&parent, &ran, &first, &lastDue, &lastState, &lastDone, &lastSession, &lastIn); err != nil {
+		var withdrawn bool
+		if err := rows.Scan(&parent, &ran, &first, &lastDue, &lastState, &lastDone, &lastSession, &lastIn, &withdrawn); err != nil {
 			return err
 		}
 		st := &RunStats{Ran: int(ran.Int64), FirstAt: first.Int64}
 		if lastDue.Valid {
-			st.Last = &LastRun{DueAt: lastDue.Int64, State: lastState.String, CompletedAt: lastDone.Int64, SessionID: lastSession.String, AdmittedAt: lastIn.Int64}
+			st.Last = &LastRun{DueAt: lastDue.Int64, State: lastState.String, CompletedAt: lastDone.Int64,
+				SessionID: lastSession.String, AdmittedAt: lastIn.Int64, Withdrawn: withdrawn}
 		}
 		recs[idx[parent]].RunStats = st
 	}

@@ -27,8 +27,8 @@ export function staleKind(t) {
 export function runState(t, sessions = {}) {
   const last = t.run_stats?.last;
   if (staleKind(t) !== 'unfinished' || !last) return '';
-  if (last.state === 'ready' || (last.state === 'assigned' && !last.admitted_at)) return 'waiting';
-  const session = last.state === 'assigned' && sessions[last.session_id];
+  if (last.state === 'ready' || (last.state === 'assigned' && !last.admitted_at && !last.withdrawn)) return 'waiting';
+  const session = last.state === 'assigned' && last.admitted_at && sessions[last.session_id];
   return session && (session.state === 'running' || session.state === 'permission') ? 'running' : '';
 }
 
