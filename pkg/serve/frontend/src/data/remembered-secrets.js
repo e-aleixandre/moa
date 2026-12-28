@@ -12,7 +12,7 @@
 // deadline is known, so an entry hides itself at its expiresAt without
 // asking. // a read that overlapped a Forget is dropped (see Ordering below).
 
-import { api } from './api.js';
+import { afterPendingInits, api } from './api.js';
 import { store, setState } from './store.js';
 
 export const REMEMBERED_INITIAL = Object.freeze({ entries: [], uses: [], loaded: false, pending: [] });
@@ -176,7 +176,14 @@ export function startRememberedSecrets(win = typeof window !== 'undefined' ? win
   const visible = () => !doc || doc.visibilityState !== 'hidden';
   loadRemembered();
   timer = setInterval(() => { if (visible()) loadRemembered(); }, REFRESH_MS);
-  doc?.addEventListener?.('visibilitychange', () => { if (visible()) loadRemembered(); });
+  doc?.addEventListener?.('visibilitychange', () => {
+    if (!visible()) return;
+    // Let foreground.js open its replacement session socket first so
+    // afterPendingInits sees the pending init on weak mobile links.
+    setTimeout(() => {
+      if (visible()) afterPendingInits('remembered-secrets', () => { if (visible()) loadRemembered(); });
+    }, 0);
+  });
   let last = rememberedSlice(store.get());
   store.subscribe(() => {
     const next = rememberedSlice(store.get());

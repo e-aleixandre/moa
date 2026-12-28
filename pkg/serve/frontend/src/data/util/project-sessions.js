@@ -159,8 +159,19 @@ export function projectCollapsed(section, drawerCollapsed, searching) {
 }
 
 export function pruneDrawerCollapsed(drawerCollapsed, sessions) {
-  const keys = new Set(sessions.map((session) => projectKey(session.cwd)));
-  return Object.fromEntries(Object.entries(drawerCollapsed).filter(([key]) => keys.has(key)));
+  if (!drawerCollapsed) return {};
+  const entries = Object.entries(drawerCollapsed);
+  if (entries.length === 0) return drawerCollapsed;
+  const wanted = new Set(entries.map(([key]) => key));
+  const found = new Set();
+  for (const session of sessions) {
+    const k = projectKey(session.cwd);
+    if (wanted.has(k)) {
+      found.add(k);
+      if (found.size === wanted.size) return drawerCollapsed;
+    }
+  }
+  return Object.fromEntries(entries.filter(([key]) => found.has(key)));
 }
 
 export function searchText(value) {

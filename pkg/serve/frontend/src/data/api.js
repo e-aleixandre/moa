@@ -27,7 +27,7 @@ import {
   handleWsCompactionStart, handleWsCompactionEnd, handleWsBackgroundCompactionState, handleWsContextTrim,
   attentionNamespaceFromInit, attentionNamespaceTransition, adoptAttentionNamespace,
 } from './ws-handlers.js';
-import { store, updateSession } from './store.js';
+import { batchUpdates, store, updateSession } from './store.js';
 import { watchPresence } from './presence.js';
 import {
   beginHistoryHydration, canAppendHistoryDelta, confirmHistoryHydrationInit,
@@ -56,12 +56,18 @@ export const MCP_OAUTH_TIMEOUT_MS = 75000;
 // init — and then keeps the cached transcript legible but marked stale. Only an
 // authoritative init may acknowledge its attention.
 export const INIT_IDLE_TIMEOUT_MS = 20000;
+export const INIT_ACTIVE_PROGRESS_MS = 5000;
+export const FAST_LINK_OPEN_MS = 250;
+export const NOT_MODIFIED = Symbol('not-modified');
 
-export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_MS, cache, headers } = {}) {
+export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_MS, cache, headers, ifNoneMatch = '', onResponseHeaders } = {}) {
 	const controller = timeoutMs > 0 ? new AbortController() : null;
-	const opts = { method, headers: { ...REQUEST_HEADERS, ...headers } };
+	const reqHeaders = { ...REQUEST_HEADERS, ...headers };
+	if (ifNoneMatch) reqHeaders['If-None-Match'] = ifNoneMatch;
+	const opts = { method, headers: reqHeaders };
   if (body) opts.body = JSON.stringify(body);
   if (cache) opts.cache = cache;
+  else if (ifNoneMatch) opts.cache = 'no-store';
   if (controller) opts.signal = controller.signal;
 
   let timedOut = false;
@@ -76,6 +82,9 @@ export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_
   try {
     const r = await fetch(path, opts);
     if (timedOut) throw new Error('request aborted');
+    if (ifNoneMatch && (r.status === 304 || (r.ok && r.headers?.get?.('ETag') === ifNoneMatch))) {
+      return NOT_MODIFIED;
+    }
     if (!r.ok) {
       if (r.status === 401) void recoverNativeAuthorization();
       // Carry the HTTP status on the error: a caller can then tell a REJECTION
@@ -88,6 +97,7 @@ export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_
       attachStructuredError(error, body);
       throw error;
     }
+    onResponseHeaders?.(r.headers);
     if (r.status === 204) return null;
     const text = await r.text();
     if (!text) return null;
@@ -156,6 +166,7 @@ const MAX_BACKOFF = 16000;
 // other sockets still pending, so staggered failing retries cannot hold it
 // back indefinitely.
 const afterInits = new Map(); // key → callback
+const afterFastOpens = new Map(); // key → callback
 
 function cursorAcknowledgementKey(sessionId, seq, namespace) {
   return `cursor:${sessionId}:${seq}:${namespace}`;
@@ -194,11 +205,51 @@ function initsPending() {
   return false;
 }
 
+function allPendingOpenedFast() {
+  let sawPending = false;
+  for (const entry of connections.values()) {
+    if (entry.initDone) continue;
+    sawPending = true;
+    if (entry.ws.readyState !== 1 || !(entry.openLatencyMs <= FAST_LINK_OPEN_MS)) return false;
+  }
+  return sawPending;
+}
+
+function flushAfterFastOpens() {
+  if (afterFastOpens.size === 0 || !allPendingOpenedFast()) return;
+  const entries = [...afterFastOpens.entries()];
+  afterFastOpens.clear();
+  for (const [key, fn] of entries) {
+    afterInits.delete(key);
+    fn();
+  }
+}
+
+// afterFastLinkOrInit runs small (~1 KB delta) foreground refreshes in parallel
+// with init once every pending socket opens quickly (<= FAST_LINK_OPEN_MS,
+// proving the link is not a high-latency weak mobile pipe). On a slow link
+// (> FAST_LINK_OPEN_MS, e.g. 750 ms RTT / 2.5 KB/s) it falls back to
+// afterPendingInits so 100% of the link goes to the open conversation's init.
+export function afterFastLinkOrInit(key, fn) {
+  if (!initsPending() || allPendingOpenedFast()) {
+    afterFastOpens.delete(key);
+    afterInits.delete(key);
+    fn();
+    return;
+  }
+  afterFastOpens.set(key, fn);
+  afterInits.set(key, () => {
+    afterFastOpens.delete(key);
+    fn();
+  });
+}
+
 // afterPendingInits runs fn now, or once every visible socket has its init
 // (or one of them has given up on it). Registering the same key again replaces
 // the previous callback, so a repeated poll tick runs once. Callers re-check
 // their own preconditions (visibility, polling) when fn finally runs.
 export function afterPendingInits(key, fn) {
+  afterFastOpens.delete(key);
   if (!initsPending()) {
     afterInits.delete(key);
     fn();
@@ -211,7 +262,20 @@ function flushAfterInits({ failed = false } = {}) {
   if (afterInits.size === 0 || (!failed && initsPending())) return;
   const callbacks = [...afterInits.values()];
   afterInits.clear();
+  afterFastOpens.clear();
   for (const fn of callbacks) fn();
+}
+
+let lastHiddenAt = -Infinity;
+
+export function noteAppHidden() {
+  lastHiddenAt = Date.now();
+}
+
+function isInitActivelyAdvancing(entry) {
+  if (!entry || entry.initDone || entry.ws.readyState !== 1) return false;
+  if (!(entry.serverProgressAt > lastHiddenAt)) return false;
+  return Date.now() - entry.serverProgressAt < INIT_ACTIVE_PROGRESS_MS;
 }
 
 // reconnectAll tears down every live socket and reopens the wanted ones
@@ -219,7 +283,8 @@ function flushAfterInits({ failed = false } = {}) {
 // when the app returns to the foreground or regains network: a socket may be
 // silently half-open (no close event ever fired), so the normal
 // onclose→backoff path would never trigger and the session would sit frozen
-// until a manual reload.
+// until a manual reload. A socket whose chunked init is already actively
+// advancing since the last hide is kept so its progress is not discarded.
 export function reconnectAll() {
   const ids = [...wantedIds];
   // Remove ownership before close so an asynchronous onclose cannot schedule
@@ -228,15 +293,27 @@ export function reconnectAll() {
   // into the replacement socket's fresh grace window.
   // Network return is not proof of recovery. A confirmed failure stays
   // visible through both queued and in-flight retries until an accepted init.
-  const stale = id => !!store.get().sessions[id]?.historyStale;
-  for (const [id, entry] of connections) settleAndClose(id, entry, { stale: stale(id) });
-  for (const id of pendingTimers.keys()) cancelReconnect(id, { stale: stale(id) });
-  for (const id of ids) openWs(id, stale(id) ? 'automatic' : 'reconnect');
+  batchUpdates(() => {
+    const stale = id => !!store.get().sessions[id]?.historyStale;
+    const kept = new Set();
+    for (const [id, entry] of connections) {
+      if (wantedIds.has(id) && isInitActivelyAdvancing(entry)) {
+        kept.add(id);
+        continue;
+      }
+      settleAndClose(id, entry, { stale: stale(id) });
+    }
+    for (const id of pendingTimers.keys()) cancelReconnect(id, { stale: stale(id) });
+    for (const id of ids) {
+      if (!kept.has(id)) openWs(id, stale(id) ? 'automatic' : 'reconnect');
+    }
+  });
 }
 
 // How long a probed socket has to show it still carries traffic. A live one
-// answers within a round trip, or sooner with whatever was queued for it.
-export const PROBE_TIMEOUT_MS = 3000;
+// answers within a round trip (1.5 s covers a 750 ms weak mobile link), while
+// catching a silently frozen socket 1.2 s earlier on short foreground hops.
+export const PROBE_TIMEOUT_MS = 1800;
 const PROBE_FRAME = JSON.stringify({ type: 'probe' });
 
 // probeConnections checks, without reopening anything, that every wanted
@@ -408,6 +485,7 @@ function readInitTransport(sessionId, entry, data) {
     if (!parts || bytes.byteLength === 0 || parts.received + bytes.byteLength > parts.bytes) return reject();
     parts.chunks.push(bytes);
     parts.received += bytes.byteLength;
+    entry.serverProgressAt = Date.now();
     if (parts.chunks.length < parts.expected) {
       noteInitProgress(sessionId, entry);
       return null;
@@ -429,6 +507,7 @@ function readInitTransport(sessionId, entry, data) {
     const total = evt.data?.bytes;
     if (parts || !Number.isInteger(expected) || expected < 1 || !Number.isInteger(total) || total < expected) return reject();
     entry.initParts = { expected, bytes: total, received: 0, chunks: [] };
+    entry.serverProgressAt = Date.now();
     noteInitProgress(sessionId, entry);
     return null;
   }
@@ -473,18 +552,27 @@ function openWs(sessionId, reason = 'open') {
     return;
   }
   ws.binaryType = 'arraybuffer';
+  const createdAt = Date.now();
   const entry = {
     ws,
     lastSeq: 0,
     attentionNamespace: '',
     initDone: false,
     initParts: null,
+    serverProgressAt: -Infinity,
+    openLatencyMs: Infinity,
   };
   connections.set(sessionId, entry);
   noteInitProgress(sessionId, entry);
 
   ws.onopen = () => {
-    if (connections.get(sessionId) === entry && !entry.initDone) noteInitProgress(sessionId, entry);
+    if (connections.get(sessionId) === entry && !entry.initDone) {
+      const now = Date.now();
+      entry.serverProgressAt = now;
+      entry.openLatencyMs = Math.max(0, now - createdAt);
+      noteInitProgress(sessionId, entry);
+      flushAfterFastOpens();
+    }
   };
 
   ws.onmessage = (e) => {
@@ -518,20 +606,27 @@ function openWs(sessionId, reason = 'open') {
       }
       // Only roster snapshots can choose between unordered server processes.
       // A live socket may still advance an ordered incarnation in its process.
-      adoptAttentionNamespace(sessionId, namespace);
-      // A server only emits delta_base after validating its tree path, but a
-      // client may have evicted or locally rewritten that prefix. Never append
-      // a suffix to a different transcript: retry once without a resume token.
-      if (evt.data?.delta_base && !canAppendHistoryDelta(store.get().sessions[sessionId]?.messages || [], evt.data.delta_base)) {
+      let rejectedDelta = false;
+      batchUpdates(() => {
+        adoptAttentionNamespace(sessionId, namespace);
+        // A server only emits delta_base after validating its tree path, but a
+        // client may have evicted or locally rewritten that prefix. Never append
+        // a suffix to a different transcript: retry once without a resume token.
+        if (evt.data?.delta_base && !canAppendHistoryDelta(store.get().sessions[sessionId]?.messages || [], evt.data.delta_base)) {
+          rejectedDelta = true;
+          return;
+        }
+        entry.lastSeq = evt.data?.last_seq ?? evt.seq ?? 0;
+        entry.attentionNamespace = namespace;
+        clearHistoryHydrationTimer(sessionId);
+        confirmHistoryHydrationInit(sessionId, { deltaBase: !!evt.data?.delta_base });
+        handleWsInit(sessionId, evt.data);
+      });
+      if (rejectedDelta) {
         forceFullInit.add(sessionId);
         ws.close();
         return;
       }
-      entry.lastSeq = evt.data?.last_seq ?? evt.seq ?? 0;
-      entry.attentionNamespace = namespace;
-      clearHistoryHydrationTimer(sessionId);
-      confirmHistoryHydrationInit(sessionId, { deltaBase: !!evt.data?.delta_base });
-      handleWsInit(sessionId, evt.data);
       entry.initDone = true;
       retryBackoff.delete(sessionId);
       flushAfterInits();

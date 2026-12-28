@@ -28,6 +28,11 @@ import { closeHistoryWindow } from './history-window.js';
 
 let nextRosterRequest = 0;
 let lastAppliedRosterRequest = 0;
+let lastRosterRevision = '';
+
+store.subscribe((s) => {
+  if (!s.sessions || Object.keys(s.sessions).length === 0) lastRosterRevision = '';
+});
 
 // newSteerId mints a client-side stable ID for an optimistic steer chip. The
 // same ID is sent to the server and echoed back on the Steered event, so the
@@ -326,47 +331,94 @@ function normalizeSessionInfo(info, existing, visible, requested = existing) {
   return { session: next, transcriptReset };
 }
 
+export function hasRosterDeltaRevision() {
+  return !!lastRosterRevision && Object.keys(store.get().sessions).length > 0;
+}
+
 export async function loadSessions() {
   const request = ++nextRosterRequest;
   const requested = store.get().sessions;
+  const sinceRev = lastRosterRevision && Object.keys(requested).length > 0 ? lastRosterRevision : '';
+  let responseRev = '';
   try {
     // WITH the owners: an owner's conversation is a session you open, stream
     // and read like any other, so the store has to hold it. What no list shows
     // is an owner among the ordinary sessions, and that is a filter on `kind`
     // at each projection rather than a hole in the roster — a roster missing a
     // session the user is reading would have it vanish on the next poll.
-    const list = await api('GET', '/api/sessions?include=owners');
+    const res = await api('GET', '/api/sessions?include=owners', null, {
+      ...(sinceRev ? { headers: { 'X-Moa-Sessions-Since': sinceRev }, cache: 'no-store' } : {}),
+      onResponseHeaders: (h) => { responseRev = h?.get?.('X-Moa-Sessions-Rev') || ''; },
+    });
     // Polls are allowed to overlap. Once a newer response has updated the
     // roster, an older snapshot is stale in every field, including the
     // process-scoped attention namespace.
     if (request < lastAppliedRosterRequest) return;
+    const isDelta = !Array.isArray(res) && res?.delta === true && Array.isArray(res.upserted) && Array.isArray(res.deleted);
+    if (!isDelta && !Array.isArray(res)) {
+      throw new TypeError('/api/sessions response is neither an array nor a delta');
+    }
     lastAppliedRosterRequest = request;
+    lastRosterRevision = responseRev || (isDelta ? (res.revision || '') : '');
+    if (isDelta && res.upserted.length === 0 && res.deleted.length === 0) {
+      return;
+    }
     // Read the store AFTER the round-trip: WS handlers may have updated
     // sessions while the request was in flight, and rebuilding from a
     // pre-await snapshot would silently revert those (lost messages, perms).
     const state = store.get();
     const prev = state.sessions;
     const visible = new Set(visibleSessionIds(state));
-    const sessions = {};
+    let sessions;
     const replacedVisibleSessions = [];
-	let sessionsChanged = Object.keys(prev).length !== list.length;
-    for (const info of list) {
-      const existing = prev[info.id];
-      const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
-      if (samePolledSession(existing, next)) {
-			sessions[info.id] = existing;
-		} else {
-			sessions[info.id] = next;
-			sessionsChanged = true;
-		}
-      if (transcriptReset && visible.has(info.id) && existing.state !== 'saved') {
-        replacedVisibleSessions.push(info.id);
-		}
+    let sessionsChanged = false;
+    const changedIds = [];
+    if (isDelta) {
+      sessions = { ...prev };
+      for (const delId of res.deleted) {
+        if (Object.prototype.hasOwnProperty.call(sessions, delId)) {
+          delete sessions[delId];
+          sessionsChanged = true;
+        }
+      }
+      for (const info of res.upserted) {
+        const existing = prev[info.id];
+        const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
+        if (samePolledSession(existing, next)) {
+          sessions[info.id] = existing;
+        } else {
+          sessions[info.id] = next;
+          sessionsChanged = true;
+          changedIds.push(info.id);
+        }
+        if (transcriptReset && visible.has(info.id) && existing?.state !== 'saved') {
+          replacedVisibleSessions.push(info.id);
+        }
+      }
+    } else {
+      const list = res;
+      sessions = {};
+      sessionsChanged = Object.keys(prev).length !== list.length;
+      for (const info of list) {
+        const existing = prev[info.id];
+        const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
+        if (samePolledSession(existing, next)) {
+          sessions[info.id] = existing;
+        } else {
+          sessions[info.id] = next;
+          sessionsChanged = true;
+          changedIds.push(info.id);
+        }
+        if (transcriptReset && visible.has(info.id) && existing?.state !== 'saved') {
+          replacedVisibleSessions.push(info.id);
+        }
+      }
     }
     // Detect attention transitions (hidden sessions only)
-    for (const [id, sess] of Object.entries(sessions)) {
+    for (const id of changedIds) {
+      const sess = sessions[id];
       const prevSess = prev[id];
-      if (prevSess && prevSess.state !== sess.state) {
+      if (sess && prevSess && prevSess.state !== sess.state) {
         if (sess.state === 'permission' || sess.state === 'error') {
           if (!visible.has(id) && !(sess.secretIds?.length > 0)) {
             if (sess.state === 'error') {

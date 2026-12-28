@@ -264,17 +264,13 @@ func (m *Manager) openTaskRequests(ctx context.Context) []ForYouItem {
 	if m.tasks == nil {
 		return nil
 	}
-	res, err := m.tasks.List(ctx, tasks.Filter{})
+	recs, err := m.tasks.OpenTaskRequests(ctx)
 	if err != nil {
 		slog.Warn("for you: reading task requests failed", "error", err)
 		return nil
 	}
-	var out []ForYouItem
-	for _, t := range res.Tasks {
-		if t.Place != tasks.PlaceYou || t.RequesterSessionID == "" || t.Status == tasks.StatusDone ||
-			t.When != nil || t.Handoff != nil {
-			continue
-		}
+	out := make([]ForYouItem, 0, len(recs))
+	for _, t := range recs {
 		out = append(out, ForYouItem{
 			Kind: "task_request", ID: "task:" + strconv.FormatInt(t.ID, 10), SessionID: t.RequesterSessionID,
 			Since: time.UnixMilli(t.CreatedAt), TaskID: t.ID, Title: t.Title, Description: t.Description,

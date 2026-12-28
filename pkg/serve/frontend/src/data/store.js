@@ -299,19 +299,10 @@ function rosterChanged(before, after) {
   return rosterSessions(after) !== stable;
 }
 
-export function setState(patch) {
-  const next = typeof patch === 'function' ? patch(state) : patch;
-  if (!next || typeof next !== 'object') return;
-  let changed = false;
-  for (const key of Object.keys(next)) {
-    if (!Object.is(state[key], next[key])) {
-      changed = true;
-      break;
-    }
-  }
-  if (!changed) return;
-  const previous = state;
-  state = { ...state, ...next };
+let batchDepth = 0;
+let batchInitialState = null;
+
+function commitStateChange(previous) {
   // A stream token replaces `sessions` without touching anything a folder is
   // made of, so the prune only runs when the roster itself changed.
   if (state.sessions !== previous.sessions && rosterChanged(previous.sessions, state.sessions)) {
@@ -330,6 +321,40 @@ export function setState(patch) {
     persistState(state);
   }
   listeners.forEach(fn => fn(state));
+}
+
+// batchUpdates coalesces synchronous setState/updateSession calls into one
+// subscriber broadcast while keeping store.get() current after every write.
+export function batchUpdates(fn) {
+  if (batchDepth === 0) batchInitialState = state;
+  batchDepth++;
+  try {
+    return fn();
+  } finally {
+    batchDepth--;
+    if (batchDepth === 0) {
+      const previous = batchInitialState;
+      batchInitialState = null;
+      if (state !== previous) commitStateChange(previous);
+    }
+  }
+}
+
+export function setState(patch) {
+  const next = typeof patch === 'function' ? patch(state) : patch;
+  if (!next || typeof next !== 'object') return;
+  let changed = false;
+  for (const key of Object.keys(next)) {
+    if (!Object.is(state[key], next[key])) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return;
+  const previous = state;
+  state = { ...state, ...next };
+  if (batchDepth > 0) return;
+  commitStateChange(previous);
 }
 
 export function updateSession(id, patch) {

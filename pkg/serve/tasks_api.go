@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -156,17 +157,40 @@ func boolQuery(r *http.Request, key string) bool {
 
 func handleListTasks(m *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		includeOwners := boolQuery(r, "include_owners")
 		f := tasks.Filter{
 			ProjectKey:      r.URL.Query().Get("project"),
 			IncludeAgents:   boolQuery(r, "include_agents"),
 			IncludeArchived: boolQuery(r, "include_archived"),
 		}
-		if boolQuery(r, "include_owners") && !f.IncludeAgents {
+		if includeOwners && !f.IncludeAgents {
 			f.AgentSessions = m.ownerSessionIDs()
 		}
-		res, err := m.tasks.List(r.Context(), f)
+		variant := f.ProjectKey + "|" + strconv.FormatBool(f.IncludeAgents) + "|" + strconv.FormatBool(includeOwners) + "|" + strconv.FormatBool(f.IncludeArchived)
+		since := strings.TrimSpace(r.Header.Get("X-Moa-Tasks-Since"))
+		tracker := m.tasksListTracker(variant)
+		var res tasks.ListResult
+		_, syncRev, upserted, deleted, isDelta, err := tracker.observe(since, func() ([]tasks.Record, error) {
+			var listErr error
+			res, listErr = m.tasks.List(r.Context(), f)
+			return res.Tasks, listErr
+		})
 		if err != nil {
 			writeTaskError(w, err)
+			return
+		}
+		w.Header().Set("X-Moa-Tasks-Rev", syncRev)
+		w.Header().Add("Vary", "X-Moa-Tasks-Since")
+		if isDelta {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, tasksListDelta{
+				Delta:    true,
+				SyncRev:  syncRev,
+				Revision: res.Revision,
+				Counts:   res.Counts,
+				Upserted: upserted,
+				Deleted:  deleted,
+			})
 			return
 		}
 		writeJSONConditional(w, r, res)

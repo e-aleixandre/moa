@@ -14,7 +14,7 @@ import { isPulsePairingOpen, subscribePulsePairing, closePulsePairing } from "./
 import { hasBlockingOverlay, registerOverlay } from "./data/overlays.js";
 import { globalPaletteContext, isDesktopGridShortcut, shouldLockMobileDocument } from "./data/app-layout.js";
 import {
-  loadSessions, invalidateRoster, startPolling, stopPolling,
+  hasRosterDeltaRevision, loadSessions, invalidateRoster, startPolling, stopPolling,
   startUsagePolling, stopUsagePolling,
 } from "./data/session-actions.js";
 import { loadEvents, openInbox } from "./data/events.js"; // wake-on-event
@@ -27,14 +27,14 @@ import { isMessageSearchShortcut, openMessageSearch } from "./data/message-searc
 import { focusedSessionId } from "./data/selectors.js";
 import { ForYouScreen } from "./components/ForYou/ForYou.jsx";
 import { QuestionSheet } from "./components/ForYou/QuestionSheet.jsx";
-import { loadForYou } from "./data/for-you.js";
+import { loadForYou, reloadAfterChange as reloadForYou } from "./data/for-you.js";
 import { IncomingCall } from "./components/IncomingCall/IncomingCall.jsx";
 import { startCallRequestsSync, resumeCallRequestsSync, openCallRequestLink } from "./data/call-requests.js";
 import { requestIdFromSearch } from "./data/call-requests-model.js";
 import { VoiceCallScreen } from "./components/VoiceCall/VoiceCall.jsx";
 import { adoptNativeCall } from "./data/voice-call-session.js";
 import { loadModelCatalog, ensureModelCatalog } from "./data/model-catalog.js";
-import { afterPendingInits, getVersion, probeConnections, reconnectAll, syncConnections } from "./data/api.js";
+import { afterFastLinkOrInit, afterPendingInits, getVersion, noteAppHidden, probeConnections, reconnectAll, syncConnections } from "./data/api.js";
 import { watchForeground } from "./data/foreground.js";
 import { adoptBuild } from "./data/stale-build.js";
 import { addToast } from "./data/notifications.js";
@@ -229,16 +229,28 @@ function useBootstrap() {
     const rebuild = () => {
       reconnectAll();
       startPolling();
-      // On a weak link these refreshes would share its bandwidth with the
-      // open conversation's init — the one thing the user is waiting for —
-      // so they wait until it lands (or fails).
+      // When the client already holds a roster revision, /api/sessions is a
+      // ~1 KB delta and /api/for-you is a conditional 304 / small snapshot:
+      // start them as soon as the socket handshake proves a fast link (<=250ms),
+      // while still holding them behind init on a weak high-latency mobile link
+      // (750ms RTT, 2.5 KB/s) so init never shares a narrow pipe.
+      const fastSidebar = hasRosterDeltaRevision();
+      if (fastSidebar) {
+        afterFastLinkOrInit("foreground-sidebar", () => {
+          if (document.visibilityState !== "visible") return;
+          loadSessions();
+          reloadForYou();
+        });
+      }
       afterPendingInits("foreground", () => {
         if (document.visibilityState !== "visible") return;
-        loadSessions();
-        loadForYou();
+        if (!fastSidebar) {
+          loadSessions();
+          reloadForYou();
+        }
         loadEvents(); // wake-on-event: an event may have arrived while away
         loadProviderStatus();
-        resumeTasksSync();
+        resumeTasksSync({ skipGreetingRoster: true });
         resumeCallRequestsSync();
         loadOwners();
         // Also restarts the usage timer, and refreshes immediately so the
@@ -257,6 +269,7 @@ function useBootstrap() {
     let returns = 0;
     const stopWatching = watchForeground({
       onHide: () => {
+        noteAppHidden();
         stopPolling();
         // Without this the usage timer kept polling every minute in the
         // background: battery and data spent on a screen nobody is looking at.
@@ -292,12 +305,22 @@ function useBootstrap() {
       if (document.visibilityState !== "visible") return;
       returns++;
       reconnectAll();
+      const fastSidebar = hasRosterDeltaRevision();
+      if (fastSidebar) {
+        afterFastLinkOrInit("online-sidebar", () => {
+          if (document.visibilityState !== "visible") return;
+          loadSessions();
+          reloadForYou();
+        });
+      }
       afterPendingInits("online", () => {
         if (document.visibilityState !== "visible") return;
         startPolling();
-        loadSessions();
-        loadForYou();
-        resumeTasksSync();
+        if (!fastSidebar) {
+          loadSessions();
+          reloadForYou();
+        }
+        resumeTasksSync({ skipGreetingRoster: true });
         resumeCallRequestsSync();
         startUsagePolling();
         ensureModelCatalog();

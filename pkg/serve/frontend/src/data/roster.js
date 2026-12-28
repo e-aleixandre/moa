@@ -14,9 +14,16 @@
 // ignored fields from it: the map it gets can hold an older object of the
 // same session.
 
-// The conversation of a session: the text being streamed and the messages it
-// lands in (tool output streams into them). The roster reads none of it.
-const CONVERSATION = new Set(['streamingText', 'thinkingText', 'messages', 'runTokensUp', 'runTokensDown', 'runEpoch']);
+// The conversation of a session: the text being streamed, the messages it
+// lands in (tool output streams into them), and per-transcript hydration,
+// paging, cursor, reaction and cache-summary state. The roster reads none of it.
+const CONVERSATION = new Set([
+  'streamingText', 'thinkingText', 'messages', 'runTokensUp', 'runTokensDown', 'runEpoch',
+  'historyPending', 'historyStale', 'historyTailNeeded', 'historyTailReady',
+  'historyCacheSeq', 'historyHydrated', 'historyTruncated', 'olderHistory', 'historyWindow',
+  'initReceived', 'readThroughMsgId', 'readCandidateSeq', 'ackedThroughSeq', 'lastSeq',
+  'cacheUsage', 'reactions',
+]);
 
 // The jobs of a session count for the roster only through their status (the
 // tally counts an idle session whose subagents are still alive as working),

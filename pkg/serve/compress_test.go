@@ -76,6 +76,7 @@ func TestReadRoutesCompressOnlyWhenTheClientAcceptsGzip(t *testing.T) {
 		"/api/sessions/" + sess.ID + "/history",
 		"/api/sessions/" + sess.ID + "/messages",
 		"/api/events",
+		"/api/remembered-secrets",
 	} {
 		t.Run(path, func(t *testing.T) {
 			plainResp := rawGet(t, srv.URL+path, "")

@@ -73,14 +73,14 @@ export function sessionRowBrief(sess) {
   return sessionRowReason(sess)?.text || "";
 }
 
-function toSpineRow(s, extra = {}) {
+function toSpineRow(s, extra = {}, precomputedWhen) {
   const reason = sessionRowReason(s);
   return {
     id: s.id,
     title: sessionTitle(s),
     state: sessionDisplayDotState(s),
     unseen: !!s.unseen,
-    when: relAge(s.updated),
+    when: precomputedWhen !== undefined ? precomputedWhen : relAge(s.updated),
     brief: reason?.text || "",
     briefTone: reason?.tone || "",
     briefLock: !!reason?.lock,
@@ -93,20 +93,61 @@ function toSpineRow(s, extra = {}) {
   };
 }
 
+let savedSpineRowCache = new WeakMap();
+let lastDesktopSavedRows = null;
+
+function mapSavedSpineRow(s) {
+  const when = relAge(s.updated);
+  const cached = savedSpineRowCache.get(s);
+  if (
+    cached
+    && cached.when === when
+    && cached.title === s.title
+    && cached.cwd === s.cwd
+    && cached.updated === s.updated
+    && cached.unseen === !!s.unseen
+    && cached.origin === s.origin
+    && cached.detachedOwnerId === s.detachedOwnerId
+    && cached.questionIds === s.questionIds
+    && cached.secretIds === s.secretIds
+    && cached.ownerQuestion === s.ownerQuestion
+  ) {
+    return cached.row;
+  }
+  const row = toSpineRow(s, { saved: true }, when);
+  savedSpineRowCache.set(s, {
+    when, title: s.title, cwd: s.cwd, updated: s.updated,
+    unseen: !!s.unseen, origin: s.origin, detachedOwnerId: s.detachedOwnerId,
+    questionIds: s.questionIds, secretIds: s.secretIds, ownerQuestion: s.ownerQuestion,
+    row,
+  });
+  return row;
+}
+
 // spineSessions — open vs saved, newest first. Optional paneOf (session id →
 // "P1") is the grid's badge; conversation view omits it.
 export function spineSessions(sessions, paneOf) {
   // The owners' own conversations are in the roster but never in this list:
   // they are reached from the sidebar's Owners mode.
   const all = ordinarySessions(Object.values(sessions || {}));
-  const active = all
-    .filter((s) => s.state !== "saved")
-    .sort((a, b) => (b.updated || 0) - (a.updated || 0))
-    .map((s) => toSpineRow(s, paneOf?.get(s.id) ? { pane: paneOf.get(s.id) } : {}));
-  const saved = all
-    .filter((s) => s.state === "saved")
-    .sort((a, b) => (b.updated || 0) - (a.updated || 0))
-    .map((s) => toSpineRow(s, { saved: true }));
+  const activeList = [];
+  const savedList = [];
+  for (const s of all) {
+    if (s.state === "saved") savedList.push(s);
+    else activeList.push(s);
+  }
+  activeList.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  savedList.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const active = activeList.map((s) => toSpineRow(s, paneOf?.get(s.id) ? { pane: paneOf.get(s.id) } : {}));
+  const mappedSaved = new Array(savedList.length);
+  let sameAsLast = lastDesktopSavedRows !== null && lastDesktopSavedRows.length === savedList.length;
+  for (let i = 0; i < savedList.length; i++) {
+    const row = mapSavedSpineRow(savedList[i]);
+    mappedSaved[i] = row;
+    if (sameAsLast && row !== lastDesktopSavedRows[i]) sameAsLast = false;
+  }
+  const saved = sameAsLast ? lastDesktopSavedRows : mappedSaved;
+  lastDesktopSavedRows = saved;
   return { active, saved };
 }
 
@@ -239,5 +280,7 @@ export function selectDesktopChrome(state) {
 
 export function __resetDesktopChromeForTests() {
   selectDesktopChrome._prev = null;
+  lastDesktopSavedRows = null;
+  savedSpineRowCache = new WeakMap();
   desktopRoster.reset();
 }

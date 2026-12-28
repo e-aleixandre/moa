@@ -255,8 +255,60 @@ function uniqueBy(list, key) {
   return list.filter((x) => { const k = key(x); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
+const streamProjectionCache = new Map();
+const MAX_STREAM_PROJECTION_CACHE = 8;
+
 export function projectStream(session) {
   if (!session) return [];
+  const rawMessages = Array.isArray(session.messages) ? session.messages : null;
+  const messagesLen = rawMessages ? rawMessages.length : 0;
+  const firstMsg = messagesLen > 0 ? rawMessages[0] : null;
+  const lastMsgRef = messagesLen > 0 ? rawMessages[messagesLen - 1] : null;
+  const historyTruncated = !!session.historyTruncated;
+  const olderHasMore = !!session.olderHistory?.hasMore;
+  const cacheKey = session.id || '__anon__';
+  if (session.id && rawMessages) {
+    const hit = streamProjectionCache.get(cacheKey);
+    if (
+      hit
+      && hit.rawMessages === rawMessages
+      && hit.elements.length === messagesLen
+      && hit.historyTruncated === historyTruncated
+      && hit.olderHasMore === olderHasMore
+      && hit.subagents === session.subagents
+      && hit.pendingAsk === session.pendingAsk
+      && hit.streamingText === session.streamingText
+      && hit.thinkingText === session.thinkingText
+      && hit.elements.every((m, i) => m === rawMessages[i])
+    ) {
+      unstableBlockIDs.clear();
+      for (const id of hit.unstableIds) unstableBlockIDs.add(id);
+      return hit.blocks;
+    }
+  }
+  const blocks = computeProjectStream(session);
+  if (session.id && rawMessages) {
+    if (!streamProjectionCache.has(cacheKey) && streamProjectionCache.size >= MAX_STREAM_PROJECTION_CACHE) {
+      const oldest = streamProjectionCache.keys().next().value;
+      streamProjectionCache.delete(oldest);
+    }
+    streamProjectionCache.set(cacheKey, {
+      rawMessages,
+      elements: rawMessages.slice(),
+      historyTruncated,
+      olderHasMore,
+      subagents: session.subagents,
+      pendingAsk: session.pendingAsk,
+      streamingText: session.streamingText,
+      thinkingText: session.thinkingText,
+      blocks,
+      unstableIds: [...unstableBlockIDs],
+    });
+  }
+  return blocks;
+}
+
+function computeProjectStream(session) {
   const messages = Array.isArray(session.messages) ? session.messages.map(unwrapMoaMcpRow) : [];
   // Positional IDs are only meaningful for the projection that produced them:
   // the same index names a different block once messages are prepended.

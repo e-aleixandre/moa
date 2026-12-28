@@ -9,7 +9,7 @@
 // own: the inbox names the sessions an event can be sent to, so refreshing the
 // two apart would let them disagree about what is open.
 
-import { api } from './api.js';
+import { api, NOT_MODIFIED } from './api.js';
 import { store, setState, visibleSessionIds } from './store.js';
 import { requestMessageJump } from './message-search.js';
 import { loadSessions, resumeSession } from './session-actions.js';
@@ -19,7 +19,7 @@ import { isPlaceView } from './places.js';
 import { saveEventHook } from './event-hooks.js';
 import { addToast, removeToast } from './notifications.js';
 import { basename, modelCodename, projectKey, projectLabel, sessionTitle } from './util/format.js';
-import { ordinarySessions, ownerForProject } from './util/project-sessions.js';
+import { isOrdinarySession, ownerForProject } from './util/project-sessions.js';
 
 // relAge is the session list's clock, kept identical to Sidebar/sessions.js and
 // the mobile chrome's: an event's age must not read like a different clock.
@@ -123,12 +123,14 @@ export function eventCreateActionLabel(event, { specs = [], defaultModel = '' } 
 // user is opening the app to read.
 let knownIds = null;
 let burst = null; // { toastId, count, at } — the 60 s coalescing window
+let lastEventsEtag = '';
 
 const BURST_WINDOW_MS = 60000;
 
 export function __resetEventAnnouncementsForTests() {
   knownIds = null;
   burst = null;
+  lastEventsEtag = '';
 }
 
 // announceArrivals toasts what just arrived. Delivered events point at their
@@ -182,7 +184,15 @@ export function announceArrivals(arrivals, { visible = [], now = Date.now() } = 
 //                   is stale data, worth showing, but not worth trusting)
 export async function loadEvents() {
   try {
-    const events = await api('GET', '/api/events');
+    const ifNoneMatch = store.get().eventsLoaded && knownIds !== null ? lastEventsEtag : '';
+    const events = await api('GET', '/api/events', null, {
+      ifNoneMatch,
+      onResponseHeaders: (h) => { lastEventsEtag = h?.get?.('ETag') || ''; },
+    });
+    if (events === NOT_MODIFIED) {
+      setState({ eventsLoaded: true, eventsError: null, eventsCheckedAt: Date.now() });
+      return;
+    }
     const list = Array.isArray(events) ? events : [];
     const first = knownIds === null;
     const previous = knownIds || new Set();
@@ -400,27 +410,37 @@ export async function dismissSource(source) {
 // Saved sessions are not candidates: an event delivered to a session nobody is
 // running would sit unread with no turn behind it.
 export function inboxCards(sessions, events, owners = []) {
+  if (!events || events.length === 0) return [];
   // An owner's own conversation is never a SESSION destination (the backend
   // refuses one too) — it is offered separately below, as the project's
   // standing agent rather than one more session in the list.
-  const all = ordinarySessions(Object.values(sessions || {}));
-  return (events || []).map((event) => {
+  // Pre-filter and pre-project open candidates ONCE across the whole inbox
+  // instead of scanning thousands of saved sessions for every event.
+  const openTargets = [];
+  const targetsByProject = new Map();
+  const candidates = [];
+  for (const s of Object.values(sessions || {})) {
+    if (isOpenEventCandidate(s) && isOrdinarySession(s)) candidates.push(s);
+  }
+  candidates.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  for (const s of candidates) {
+    const card = {
+      id: s.id,
+      title: sessionTitle(s),
+      state: s.state || 'idle',
+      when: relAge(s.updated),
+      brief: s.last,
+      path: s.cwd,
+      origin: s.origin,
+    };
+    openTargets.push(card);
+    const pKey = projectKey(s.cwd);
+    if (!targetsByProject.has(pKey)) targetsByProject.set(pKey, []);
+    targetsByProject.get(pKey).push(card);
+  }
+  return events.map((event) => {
     const project = projectKey(event.project);
-    const targets = all
-      .filter((s) => isOpenEventCandidate(s) && (!project || projectKey(s.cwd) === project))
-      .sort((a, b) => (b.updated || 0) - (a.updated || 0))
-      .map((s) => ({
-        id: s.id,
-        title: sessionTitle(s),
-        state: s.state || 'idle',
-        when: relAge(s.updated),
-        // `last` is whatever the mobile chrome projected onto the session; the
-        // "Needs you:" lead-in it used to fall back to is gone, because the
-        // reason is now the whole line rather than a prefix on a summary.
-        brief: s.last,
-        path: s.cwd,
-        origin: s.origin,
-      }));
+    const targets = project ? (targetsByProject.get(project) || []) : openTargets;
     // A settled event names where it went; if that session is gone from the
     // roster the row falls back to a generic phrase rather than an empty name.
     const sessionId = event.session_id || event.routed_to;

@@ -566,6 +566,42 @@ func (r *Repo) List(ctx context.Context, f Filter) (ListResult, error) {
 	return res, nil
 }
 
+// OpenTaskRequests returns the open requests sessions have filed in You
+// (excluding the owner's own notes, scheduled templates, and handoffs between
+// owners), in ID order, without scanning or joining the rest of the tasks table.
+func (r *Repo) OpenTaskRequests(ctx context.Context) ([]Record, error) {
+	rd, err := r.reader()
+	if err != nil || rd == nil {
+		return nil, err
+	}
+	rows, err := rd.QueryContext(ctx, `SELECT id, title, description, project_cwd, requester_session_id, created_at, revision
+		FROM tasks
+		WHERE archived_at IS NULL
+		  AND place = 'you'
+		  AND requester_session_id IS NOT NULL AND requester_session_id <> ''
+		  AND status <> 'done'
+		  AND NOT EXISTS(SELECT 1 FROM task_schedules s WHERE s.task_id = tasks.id)
+		  AND NOT EXISTS(SELECT 1 FROM task_handoffs h WHERE h.task_id = tasks.id)
+		ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Record
+	for rows.Next() {
+		var rec Record
+		var projCWD, requester sql.NullString
+		if err := rows.Scan(&rec.ID, &rec.Title, &rec.Description, &projCWD, &requester, &rec.CreatedAt, &rec.Revision); err != nil {
+			return nil, err
+		}
+		rec.Place = PlaceYou
+		rec.ProjectCWD = projCWD.String
+		rec.RequesterSessionID = requester.String
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
 // Project is a project the owner can file tasks under.
 type Project struct {
 	Key string `json:"key"`

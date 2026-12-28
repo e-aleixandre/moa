@@ -25,12 +25,54 @@ function patch(next) {
 // ── Reads ─────────────────────────────────────────────────────────────────
 
 let listSeq = 0;
+let lastTasksSyncRev = '';
+let lastTasksFilterKey = '';
+
 export function loadTasks() {
   const seq = ++listSeq;
-  const agents = tasksSlice(store.get()).agents;
-  return api('GET', `/api/tasks?${agents ? 'include_agents=1' : 'include_owners=1'}`)
+  const currentSlice = tasksSlice(store.get());
+  const agents = currentSlice.agents;
+  const filterKey = agents ? 'agents' : 'owners';
+  const sinceRev = currentSlice.loaded && lastTasksFilterKey === filterKey ? lastTasksSyncRev : '';
+  let responseRev = '';
+  return api('GET', `/api/tasks?${agents ? 'include_agents=1' : 'include_owners=1'}`, null, {
+    ...(sinceRev ? { headers: { 'X-Moa-Tasks-Since': sinceRev }, cache: 'no-store' } : {}),
+    onResponseHeaders: (h) => { responseRev = h?.get?.('X-Moa-Tasks-Rev') || ''; },
+  })
     .then((res) => {
       if (seq !== listSeq) return;
+      const isDelta = res?.delta === true && Array.isArray(res.upserted) && Array.isArray(res.deleted);
+      lastTasksSyncRev = responseRev || (isDelta ? (res.sync_rev || '') : '');
+      lastTasksFilterKey = filterKey;
+      if (isDelta) {
+        patch((cur) => {
+          let nextList = cur.list;
+          if (res.upserted.length > 0 || res.deleted.length > 0) {
+            const deletedSet = new Set(res.deleted);
+            const upsertedMap = new Map(res.upserted.map((t) => [t.id, t]));
+            nextList = [];
+            for (const item of cur.list) {
+              if (deletedSet.has(item.id)) continue;
+              if (upsertedMap.has(item.id)) {
+                nextList.push(upsertedMap.get(item.id));
+                upsertedMap.delete(item.id);
+              } else {
+                nextList.push(item);
+              }
+            }
+            for (const added of upsertedMap.values()) nextList.push(added);
+            nextList.sort((a, b) => (a.id || 0) - (b.id || 0));
+          }
+          return {
+            list: nextList,
+            counts: res?.counts || TASKS_INITIAL.counts,
+            revision: res?.revision ?? cur.revision,
+            loaded: true,
+            error: null,
+          };
+        });
+        return;
+      }
       patch({
         list: Array.isArray(res?.tasks) ? res.tasks : [],
         counts: res?.counts || TASKS_INITIAL.counts,
@@ -146,14 +188,16 @@ let socket = null;
 let backoff = 1000;
 let retry = null;
 let started = false;
-// The server greets every new socket with the current revision. The first
-// greeting of the page only repeats what the bootstrap read of the list has
-// already asked for, so it triggers a second read only if that read missed it.
+// The server greets every new socket with the current revision. The greeting
+// only triggers a re-read if the client does not already hold that revision;
+// when a foreground/online caller just refreshed the roster itself, it passes
+// skipGreetingRoster so the greeting does not trigger a duplicate roster round.
 let onRosterChange;
 let firstRead = null;
-let firstGreetingPending = false;
+let greetingPending = false;
+let skipNextGreetingRoster = false;
 
-function connect() {
+function connect({ skipGreetingRoster = false } = {}) {
   clearTimeout(retry);
   if (typeof WebSocket === 'undefined' || typeof location === 'undefined') return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -165,6 +209,8 @@ function connect() {
     return;
   }
   socket = ws;
+  greetingPending = true;
+  skipNextGreetingRoster = skipGreetingRoster;
   ws.onmessage = (e) => {
     if (socket !== ws) return;
     backoff = 1000;
@@ -176,13 +222,15 @@ function connect() {
     }
     if (evt?.type !== 'tasks_changed') return;
     // The same database also holds questions, requests and news.
-    if (firstGreetingPending) {
-      firstGreetingPending = false;
+    if (greetingPending) {
+      greetingPending = false;
+      const skipRoster = skipNextGreetingRoster;
+      skipNextGreetingRoster = false;
       Promise.resolve(firstRead).then(() => {
         const slice = tasksSlice(store.get());
         if (!slice.loaded || slice.revision !== evt.revision) {
           refreshTasks();
-          onRosterChange?.();
+          if (!skipRoster) onRosterChange?.();
         }
       });
       return;
@@ -200,36 +248,36 @@ function connect() {
 function schedule() {
   if (!started) return;
   clearTimeout(retry);
-  retry = setTimeout(connect, backoff);
+  retry = setTimeout(() => connect(), backoff);
   backoff = Math.min(backoff * 2, 30000);
 }
 
 // startTasksSync — once, at bootstrap. The server answers every connection
 // with the current revision, which is itself an invalidation: a reconnect
-// always re-reads.
+// re-reads whenever the revision moved.
 export function startTasksSync(invalidateRoster) {
   if (started) return;
   started = true;
   onRosterChange = invalidateRoster;
   patch({ newSince: readSeen() });
   firstRead = loadTasks();
-  firstGreetingPending = true;
-  connect();
+  connect({ skipGreetingRoster: false });
 }
 
 // Back in the foreground or on the network: dial a new socket at once. The
 // old one may be closed, or silently half-open (iOS keeps a dead socket OPEN
-// after a network switch), and the new socket's greeting re-reads the list.
+// after a network switch), and the new socket's greeting re-reads the list
+// when its revision moved.
 // keep: the session sockets just proved the link is alive after a short
 // absence, so only a socket that closed meanwhile is replaced.
-export function resumeTasksSync({ keep = false } = {}) {
+export function resumeTasksSync({ keep = false, skipGreetingRoster = false } = {}) {
   if (!started) return;
   if (keep && socket && socket.readyState <= 1) return;
   const old = socket;
   socket = null; // its late onclose must not schedule a competing retry
   try { old?.close(); } catch (_) { /* already gone */ }
   backoff = 1000;
-  connect();
+  connect({ skipGreetingRoster });
 }
 
 // ── Writes ────────────────────────────────────────────────────────────────

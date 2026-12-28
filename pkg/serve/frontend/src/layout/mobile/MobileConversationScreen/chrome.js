@@ -28,15 +28,50 @@ function sessionBrief(sess) {
   return sessionRowReason(sess);
 }
 
+let savedMobileCardCache = new WeakMap();
+let lastMobileSavedCards = null;
+
+function mapSavedMobileCard(s, activeId, toCard) {
+  const when = relAge(s.updated);
+  const active = s.id === activeId;
+  const cached = savedMobileCardCache.get(s);
+  if (
+    cached
+    && cached.when === when
+    && cached.active === active
+    && cached.title === s.title
+    && cached.cwd === s.cwd
+    && cached.updated === s.updated
+    && cached.unseen === !!s.unseen
+    && cached.origin === s.origin
+    && cached.detachedOwnerId === s.detachedOwnerId
+    && cached.questionIds === s.questionIds
+    && cached.secretIds === s.secretIds
+    && cached.ownerQuestion === s.ownerQuestion
+  ) {
+    return cached.card;
+  }
+  const card = toCard(s, when);
+  savedMobileCardCache.set(s, {
+    when, active, title: s.title, cwd: s.cwd, updated: s.updated,
+    unseen: !!s.unseen, origin: s.origin, detachedOwnerId: s.detachedOwnerId,
+    questionIds: s.questionIds, secretIds: s.secretIds, ownerQuestion: s.ownerQuestion,
+    card,
+  });
+  return card;
+}
+
 export function drawerSessions(sessions, activeId) {
   const all = ordinarySessions(Object.values(sessions || {}));
-  const active = all
-    .filter((s) => s.state !== "saved")
-    .sort((a, b) => (b.updated || 0) - (a.updated || 0));
-  const saved = all
-    .filter((s) => s.state === "saved")
-    .sort((a, b) => (b.updated || 0) - (a.updated || 0));
-  const toCard = (s) => {
+  const active = [];
+  const saved = [];
+  for (const s of all) {
+    if (s.state === "saved") saved.push(s);
+    else active.push(s);
+  }
+  active.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  saved.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const toCard = (s, precomputedWhen) => {
     const dotState = sessionDisplayDotState(s);
     /* The phone gets the same second line as the desktop: why the session
        wants you. The "Needs you:" lead-in goes with it — it existed to bold a
@@ -47,7 +82,7 @@ export function drawerSessions(sessions, activeId) {
       id: s.id,
       title: sessionTitle(s),
       state: dotState,
-      when: relAge(s.updated),
+      when: precomputedWhen !== undefined ? precomputedWhen : relAge(s.updated),
       // `brief`/`briefTone`, the names <Sidebar/> reads (sessions.js
       // toSpineRow). Named `last` here, the phone's rows never showed why a
       // session wanted you: the desktop said "Needs your answer", the phone
@@ -67,10 +102,19 @@ export function drawerSessions(sessions, activeId) {
   };
   const newResults = newResultSessions(active);
   const remainingActive = active.filter((s) => !newResults.includes(s));
+  const mappedSaved = new Array(saved.length);
+  let sameAsLast = lastMobileSavedCards !== null && lastMobileSavedCards.length === saved.length;
+  for (let i = 0; i < saved.length; i++) {
+    const card = mapSavedMobileCard(saved[i], activeId, toCard);
+    mappedSaved[i] = card;
+    if (sameAsLast && card !== lastMobileSavedCards[i]) sameAsLast = false;
+  }
+  const savedOut = sameAsLast ? lastMobileSavedCards : mappedSaved;
+  lastMobileSavedCards = savedOut;
   return {
-    newResults: newResults.map(toCard),
-    active: remainingActive.map(toCard),
-    saved: saved.map(toCard),
+    newResults: newResults.map((s) => toCard(s)),
+    active: remainingActive.map((s) => toCard(s)),
+    saved: savedOut,
     activeCount: active.length,
     savedCount: saved.length,
   };
@@ -208,13 +252,20 @@ export function mobileChromeEqual(a, b) {
 // (the lists print ages) change; a stream token changes none of them.
 const mobileRoster = memoRefs((roster, activeId, ownersList, callList, events, items) => {
   const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList), waitingByOwner(items, roster, ownersList));
+  const lists = drawerSessions(roster, activeId);
+  const recentSaved = lists.saved.slice(0, 3).map((row) => ({
+    id: row.id,
+    title: row.title,
+    when: row.when,
+    path: row.path || shortPath(row.cwd) || row.cwd || "",
+  }));
   return {
-    lists: drawerSessions(roster, activeId),
+    lists,
     owners,
     attention: aggregateAttention(roster, activeId),
     inbox: inboxCards(roster, events, owners), // wake-on-event
     projects: drawerProjects(roster),
-    recentSaved: recentSavedSessions(roster),
+    recentSaved,
     recentOwners: recentOwners(owners, roster),
   };
 });
@@ -261,5 +312,7 @@ export function selectMobileChrome(state, forceMobile = false) {
 
 export function __resetMobileChromeForTests() {
   selectMobileChrome._prev = null;
+  lastMobileSavedCards = null;
+  savedMobileCardCache = new WeakMap();
   mobileRoster.reset();
 }

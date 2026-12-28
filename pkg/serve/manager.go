@@ -826,12 +826,6 @@ func (m *Manager) sessionInfo(s *ManagedSession) SessionInfo {
 	return info
 }
 
-func (m *Manager) isUnseen(id string) bool {
-	m.unseenMu.RLock()
-	defer m.unseenMu.RUnlock()
-	return m.unseen[id]
-}
-
 func (m *Manager) attentionState(sess *ManagedSession) (bool, uint64, string) {
 	m.unseenMu.RLock()
 	defer m.unseenMu.RUnlock()
@@ -1025,6 +1019,10 @@ type Manager struct {
 	tasks       *tasks.Repo
 	taskHub     changeHub[int64]
 	rosterHub   changeHub[struct{}]
+
+	deltaTrackersMu sync.Mutex
+	sessionTrackers map[string]*deltaTracker[string, SessionInfo]
+	taskTrackers    map[string]*deltaTracker[int64, tasks.Record]
 	projectKeys sync.Map
 	tasksCancel context.CancelFunc
 	// tasksWatcherDone closes once the task watcher has returned (nil when it
@@ -1881,6 +1879,17 @@ func (m *Manager) ListWith(opts ListOptions) []SessionInfo {
 
 	// Merge saved sessions from all project directories (cached).
 	saved := m.cachedSavedSessions()
+	m.unseenMu.RLock()
+	var unseenIDs map[string]bool
+	if len(m.unseen) > 0 {
+		unseenIDs = make(map[string]bool, len(m.unseen))
+		for id, u := range m.unseen {
+			if u {
+				unseenIDs[id] = true
+			}
+		}
+	}
+	m.unseenMu.RUnlock()
 	for _, sum := range saved {
 		if _, isActive := active[sum.ID]; isActive {
 			continue
@@ -1904,7 +1913,7 @@ func (m *Manager) ListWith(opts ListOptions) []SessionInfo {
 			codebaseKey:    session.CodebaseKeyIn(sum.Metadata),
 			Created:        sum.Created,
 			Updated:        sum.Updated,
-			Unseen:         m.isUnseen(sum.ID),
+			Unseen:         unseenIDs[sum.ID],
 			ServerInstance: m.serverInstance,
 		}))
 	}

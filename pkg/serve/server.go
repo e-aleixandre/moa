@@ -188,7 +188,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/questions/{qid}/messages", handleQuestionMessage(manager))
 	mux.HandleFunc("GET /api/sessions/{id}/questions/{qid}", handleQuestionOutcome(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/secret-requests/{reqId}", handleSecretRequestResponse(manager))
-	mux.HandleFunc("GET /api/remembered-secrets", handleRememberedSecrets(manager))
+	mux.HandleFunc("GET /api/remembered-secrets", withGzip(handleRememberedSecrets(manager)))
 	mux.HandleFunc("DELETE /api/remembered-secrets", handleForgetSecrets(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/resume", handleResumeSession(manager))
 	mux.HandleFunc("POST /api/sessions/{id}/read", handleReadSession(manager))
@@ -575,7 +575,24 @@ func handleListSessions(mgr *Manager) http.HandlerFunc {
 		// Owner conversations are hidden by default: they are not work waiting
 		// for the user. ?include=owners is for the client that shows them.
 		opts := ListOptions{IncludeOwners: r.URL.Query().Get("include") == "owners"}
-		writeJSONConditional(w, r, mgr.ListWith(opts))
+		since := strings.TrimSpace(r.Header.Get("X-Moa-Sessions-Since"))
+		tracker := mgr.sessionRosterTracker(opts.IncludeOwners)
+		list, rev, upserted, deleted, isDelta, _ := tracker.observe(since, func() ([]SessionInfo, error) {
+			return mgr.ListWith(opts), nil
+		})
+		w.Header().Set("X-Moa-Sessions-Rev", rev)
+		w.Header().Add("Vary", "X-Moa-Sessions-Since")
+		if isDelta {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, sessionRosterDelta{
+				Delta:    true,
+				Revision: rev,
+				Upserted: upserted,
+				Deleted:  deleted,
+			})
+			return
+		}
+		writeJSONConditional(w, r, list)
 	}
 }
 
