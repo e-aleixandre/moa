@@ -1,5 +1,6 @@
 // store.js — immutable snapshot store with pub/sub
 
+import { loadBookDrafts } from './book-draft.js';
 import {
   initIds, allTileIds, allSessionIds, tileCount,
 } from './tileTree.js';
@@ -34,9 +35,10 @@ export const OWNERS_INITIAL = Object.freeze({
   bookFiles: [],
   bookError: null,
   // Unsaved text of the project summary, by owner, with the text and revision
-  // it started from: leaving the page keeps it.
-  bookDrafts: Object.freeze({}),
+  // it started from: leaving the page or the app keeps it (data/book-draft.js).
+  bookDrafts: loadBookDrafts(),
   // The file open inside the Book tab, with its content once read.
+  openOwnerId: null,
   openPath: null,
   openBody: '',
   openEditable: false,

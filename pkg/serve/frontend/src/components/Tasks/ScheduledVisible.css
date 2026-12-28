@@ -5,6 +5,8 @@
 .sv-list.is-phone { padding-bottom: 14px; }
 .sv-attn { color: var(--zl-yellow); font-weight: 500; }
 .tk-row-meta > .sv-attn, .tk-row-meta > .sv-due { flex: none; }
+.sv-going { flex: none; color: var(--blue); font-weight: 500; }
+.sch-glyph.is-going { color: var(--blue); }
 .sv-days { color: var(--zl-t3); }
 .sv-due { flex: none; min-width: 14ch; text-align: right; white-space: nowrap; color: var(--zl-t2); }
 .sv-due.is-paused { font-family: inherit; color: var(--zl-t3); }

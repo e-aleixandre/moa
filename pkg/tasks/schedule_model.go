@@ -195,6 +195,10 @@ type LastRun struct {
 	DueAt       int64  `json:"due_at"`
 	State       string `json:"state"`
 	CompletedAt int64  `json:"completed_at,omitempty"`
+	// SessionID is where the run was delivered and AdmittedAt when it got in:
+	// with that session's state they say whether the run is still going.
+	SessionID  string `json:"session_id,omitempty"`
+	AdmittedAt int64  `json:"admitted_at,omitempty"`
 }
 
 // Destination is the session a run was resolved to, with its actual project.

@@ -147,3 +147,44 @@ func TestOwnerBookAPI(t *testing.T) {
 		}
 	})
 }
+
+// The voice tool caps what it answers with, not what it looks through: a
+// folder past the cap in the whole book is still listed.
+func TestVoiceBookListLimitsAfterFiltering(t *testing.T) {
+	f := vpNewFixture(t, "chatgpt-plan")
+	vpSeedOwnerBook(t, f, "zeta/last.md", "# Last\n")
+	cl := f.call()
+	c := persistentCall(t, f, cl)
+	ownerID, err := f.mgr.voiceBookOwner(c.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, dir, err := f.mgr.ownerBookDir(ownerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range voiceBookListMax + 50 {
+		full := filepath.Join(dir, "decisions", fmt.Sprintf("d-%03d.md", i))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("# D\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(args map[string]any) []any {
+		out, isErr := vpExec(c, context.Background(), "book_list", args)
+		if isErr {
+			t.Fatal(out)
+		}
+		files, _ := out["files"].([]any)
+		return files
+	}
+	if files := list(map[string]any{}); len(files) != voiceBookListMax {
+		t.Fatalf("whole book = %d paths, want %d", len(files), voiceBookListMax)
+	}
+	if files := list(map[string]any{"path": "zeta"}); len(files) != 1 || files[0] != "zeta/last.md" {
+		t.Fatalf("zeta = %v", files)
+	}
+	cl.hangup()
+}

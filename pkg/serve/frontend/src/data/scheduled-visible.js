@@ -21,6 +21,22 @@ export function staleKind(t) {
   return '';
 }
 
+// runState — what a once task that already fired is doing: 'waiting' until its
+// run gets into its session, 'running' while that session works, '' otherwise.
+// `sessions` is the directory by id (data/tasks.js).
+export function runState(t, sessions = {}) {
+  const last = t.run_stats?.last;
+  if (staleKind(t) !== 'unfinished' || !last) return '';
+  if (last.state === 'ready' || (last.state === 'assigned' && !last.admitted_at)) return 'waiting';
+  const session = last.state === 'assigned' && sessions[last.session_id];
+  return session && (session.state === 'running' || session.state === 'permission') ? 'running' : '';
+}
+
+// neverFinished — it was sent, nothing is working on it and nobody closed it.
+export function neverFinished(t, sessions) {
+  return staleKind(t) === 'unfinished' && !runState(t, sessions);
+}
+
 // recurrenceWords — the rule in the viewer's clock: a daily run at 09:00 UTC
 // reads "Every day at 11:00" in Madrid. Day and time come together from the
 // next run, which the server computed in the template's zone, so a Monday
@@ -75,40 +91,48 @@ export function waitsForYou(t) {
   return stateOf(t) === 'late' || (t.late_count || 0) > 0;
 }
 
-// didNotRun — its last run was never sent: a once task, or a recurring one
-// that isn't paused. Something the user counted on did not happen.
+// didNotRun — its last run was never sent, paused or not. Something the user
+// counted on did not happen.
 export function didNotRun(t) {
-  if (stateOf(t) === 'paused') return false;
-  return stateOf(t) === 'failed' || (isRepeat(t) && t.run_stats?.last?.state === 'failed');
+  return stateOf(t) === 'failed' || t.run_stats?.last?.state === 'failed';
 }
 
-const rank = (t) => (waitsForYou(t) ? 0 : didNotRun(t) ? 1 : stateOf(t) === 'paused' ? 3 : 2);
+// rank — what a task is now: it waits for the user, was not sent, is going on,
+// fires next, or is paused.
+const [WAITS, MISSED, GOING, NEXT, PAUSED] = [0, 1, 2, 3, 4];
+const rankOf = (sessions) => (t) => (waitsForYou(t) ? WAITS : didNotRun(t) ? MISSED : runState(t, sessions) ? GOING : stateOf(t) === 'paused' ? PAUSED : NEXT);
 const missedAt = (t) => (isRepeat(t) ? t.run_stats?.last?.due_at : t.when?.at) || 0;
 
 // scheduledView — what the Scheduled section of Tasks shows. Short, it is
-// every task that needs the user (waiting for them, or not sent), however
-// many, and what fires next up to `limit`, in one list; `all` lays out every
+// every task that needs the user (waiting for them, or not sent) or is going
+// on, however many, and what fires next up to `limit`, in one list; `all` lays out every
 // task under its project. A once task that was sent and never finished is
 // history: it asks for nothing and goes last, apart. `order` is the rows top
 // to bottom, for the keyboard. `seen` holds tasks as they were before being
-// paused in front of the user: those keep their place, for Resume to be there.
-export function scheduledView(list, { all = false, limit = 6, seen } = {}) {
-  const as = (t) => (stateOf(t) === 'paused' && seen?.get(t.id)) || t;
+// paused in front of the user: with nothing pending, those keep their place
+// among what fires next, for Resume to be there.
+export function scheduledView(list, { all = false, limit = 6, seen, sessions } = {}) {
+  const rank = rankOf(sessions);
+  const place = (t) => {
+    const before = rank(t) === PAUSED && seen?.get(t.id);
+    return before ? { rank: NEXT, next: before.next } : { rank: rank(t), next: t.next };
+  };
+  const old = (t) => neverFinished(t, sessions);
   const rows = openTemplates(list);
-  const past = rows.filter((t) => staleKind(t) === 'unfinished').sort((a, b) => (b.when?.at || 0) - (a.when?.at || 0) || a.id - b.id);
-  const live = rows.filter((t) => staleKind(t) !== 'unfinished').sort((x, y) => {
-    const a = as(x);
-    const b = as(y);
-    if (rank(a) !== rank(b)) return rank(a) - rank(b);
-    if (rank(a) === 1 && missedAt(a) !== missedAt(b)) return missedAt(b) - missedAt(a);
-    return (a.next || Infinity) - (b.next || Infinity) || a.id - b.id;
+  const past = rows.filter(old).sort((a, b) => (b.when?.at || 0) - (a.when?.at || 0) || a.id - b.id);
+  const live = rows.filter((t) => !old(t)).sort((a, b) => {
+    const p = place(a);
+    const q = place(b);
+    if (p.rank !== q.rank) return p.rank - q.rank;
+    if (p.rank === MISSED && missedAt(a) !== missedAt(b)) return missedAt(b) - missedAt(a);
+    return (p.next || Infinity) - (q.next || Infinity) || a.id - b.id;
   });
-  const needed = live.filter((t) => rank(as(t)) < 2).length;
+  const needed = live.filter((t) => rank(t) < NEXT).length;
   let cut = Math.max(limit, needed);
   // "Show 1 more" would take the room of the row it hides.
   if (!past.length && live.length === cut + 1) cut = live.length;
   const short = live.slice(0, cut);
-  const groups = all ? byProject(live, as) : [];
+  const groups = all ? byProject(live, place) : [];
   return {
     total: rows.length,
     waiting: rows.filter(waitsForYou).length,
@@ -160,15 +184,16 @@ export function runTotals(t, tz) {
 // the same name are two projects): what needs you first, then recurring, once and
 // paused, each by next run. A name shared by several projects carries its parent
 // folder to tell them apart.
-export function byProject(rows, as = (t) => t) {
+export function byProject(rows, place = (t) => ({ rank: rankOf()(t), next: t.next })) {
   const m = new Map();
   for (const t of rows) {
     const k = t.project_key || t.project_cwd || '';
     if (!m.has(k)) m.set(k, []);
     m.get(k).push(t);
   }
-  const order = (t) => (rank(t) < 2 ? rank(t) : stateOf(t) === 'paused' ? 4 : isRepeat(t) ? 2 : 3);
-  const groups = [...m.entries()].map(([key, list]) => ({ key, name: projectOf(list[0]), rows: list.sort((a, b) => order(as(a)) - order(as(b)) || (as(a).next || Infinity) - (as(b).next || Infinity) || a.id - b.id) }));
+  // Among what fires next, recurring before once.
+  const order = (t) => { const { rank } = place(t); return rank === NEXT && !isRepeat(t) ? NEXT + 0.5 : rank; };
+  const groups = [...m.entries()].map(([key, list]) => ({ key, name: projectOf(list[0]), rows: list.sort((a, b) => order(a) - order(b) || (place(a).next || Infinity) - (place(b).next || Infinity) || a.id - b.id) }));
   const seen = {};
   for (const g of groups) seen[g.name] = (seen[g.name] || 0) + 1;
   for (const g of groups) if (seen[g.name] > 1) g.name = parentName(g.rows[0].project_cwd) || g.name;

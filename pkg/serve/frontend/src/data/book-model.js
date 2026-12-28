@@ -71,12 +71,22 @@ export function livePageCount(files) {
   return (files || []).filter((f) => groupId(f.path) !== ARCHIVE).length;
 }
 
+// frontmatterLength — how much of a page is its frontmatter: a block between
+// `---` lines that opens the file and holds nothing but fields, one of the
+// book's own among them (pkg/book, schema.go). A page can also open with a
+// separator, and that text is the reader's.
+const FIELD = /^(title|aliases|coverage|verified_at|verified_commit|key_files)[ \t]*:/im;
+const FIELD_LINE = /^(\s*|\s*#.*|[A-Za-z_][\w-]*[ \t]*:.*|\s+\S.*|-(\s.*)?)$/;
+function frontmatterLength(text) {
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/.exec(text);
+  return m && FIELD.test(m[1]) && m[1].split(/\r?\n/).every((l) => FIELD_LINE.test(l)) ? m[0].length : 0;
+}
+
 // pageBody — a page's text without what the screen already says: its
 // frontmatter, and its first heading when that is the title.
 export function pageBody(content, title) {
   let text = String(content || '');
-  const fm = /^---[^\n]*\n[\s\S]*?\n---[^\n]*(\n|$)/.exec(text);
-  if (fm) text = text.slice(fm[0].length);
+  text = text.slice(frontmatterLength(text));
   const h1 = /^\s*#[ \t]+(.+?)[ \t]*#*[ \t]*(?:\r?\n|$)/.exec(text);
   if (h1 && pageTitle({ path: '', title: h1[1] }) === title) text = text.slice(h1[0].length);
   return text;

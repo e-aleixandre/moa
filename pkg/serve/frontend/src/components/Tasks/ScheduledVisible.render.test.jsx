@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { h, render } from "preact";
 import { installMiniDom } from "../../testing/mini-dom.js";
 
@@ -186,4 +187,77 @@ test("a task paused in front of the user stays where it was, with Resume on it",
   render(h(Section, { list: [daily({ schedule_state: "paused", next: 0 }), ...list.slice(1)] }), root);
   expect(rows()).toEqual(before);
   expect(root.byClass("sv-act")[0].getAttribute("aria-label")).toBe("Resume Count new delivery notes");
+});
+
+test("a paused task whose last run was not sent keeps its amber, and Resume", () => {
+  const last = { due_at: now - 3600000, state: "failed" };
+  render(h(AgendaRow, { t: daily({ schedule_state: "paused", next: 0, run_stats: { ran: 3, first_at: 1, last } }), now, tz: "UTC" }), root);
+  expect(root.byClass("sv-attn").map((n) => n.textContent)).toEqual(["Last run not sent"]);
+  expect(root.byClass("sv-due")[0].textContent).toBe("Paused");
+  expect(root.byClass("sv-act")[0].getAttribute("aria-label")).toBe("Resume Count new delivery notes");
+});
+
+test("a once task going on says so, and says Waiting to start before it gets in", () => {
+  const at = now - 60000;
+  const t = (last) => once(1, { when: { kind: "once", at }, next: 0, run_stats: { ran: 1, first_at: at, last: { due_at: at, state: "assigned", session_id: "s", ...last } } });
+  const row1 = (last, state) => { render(h(AgendaRow, { t: t(last), now, tz: "UTC", sessions: { s: { state } } }), root); return root.byClass("sv-going").map((n) => n.textContent); };
+  expect(row1({ admitted_at: at }, "running")).toEqual(["Running"]);
+  expect(row1({}, "running")).toEqual(["Waiting to start"]);
+  expect(row1({ admitted_at: at }, "idle")).toEqual([]);
+});
+
+for (const phone of [false, true]) {
+  test(`Delete's question is about the task as it was read${phone ? ", in the phone's menu" : ""}`, async () => {
+    const show = (over) => render(h(AgendaRow, { t: daily(over), now, tz: "UTC", phone }), root);
+    const button = () => (phone ? root.byClass("action-menu-item")[1] : root.byClass("is-del")[0]);
+    const asking = () => /for good|Delete\?/.test(button().textContent);
+    show();
+    if (phone) { root.byClass("sv-more-btn")[0].dispatch("click"); await flush(); }
+    button().dispatch("click");
+    await flush();
+    expect(asking()).toBe(true);
+    show({ revision: 4 });
+    expect(asking()).toBe(false);
+    expect(await calls(() => button().dispatch("click"))).toEqual([]);
+    expect(asking()).toBe(true);
+    show({ id: 40, revision: 4 });
+    expect(asking()).toBe(false);
+  });
+}
+
+test("the menu hands the focus back to its ⋯, so a failed action leaves the keyboard on the row", async () => {
+  const real = globalThis.fetch;
+  render(h(AgendaRow, { t: daily(), now, tz: "UTC", phone: true }), root);
+  const more = root.byClass("sv-more-btn")[0];
+  let focused = 0;
+  more.focus = () => { focused++; };
+  more.dispatch("click");
+  await flush();
+  const pause = root.byClass("action-menu-item")[0];
+  const had = document.activeElement;
+  document.activeElement = pause;
+  globalThis.fetch = () => Promise.resolve(new Response("boom", { status: 500 }));
+  try { pause.dispatch("click"); await flush(); await flush(); } finally { globalThis.fetch = real; document.activeElement = had; }
+  expect(focused).toBe(1);
+});
+
+test("the screens hand the list over unsorted: scheduledView is the only order", () => {
+  for (const f of ["TasksScreen", "MobileTasksView"]) {
+    expect(readFileSync(new URL(`./${f}.jsx`, import.meta.url), "utf8")).not.toContain("scheduledRows");
+  }
+});
+
+test("the detail's Skip next and Run now act on the run on screen", async () => {
+  const { SchedDetail } = await import("./Scheduled.jsx?real-hooks");
+  const t = daily();
+  setState((s) => ({ owners: { list: [] }, tasks: { ...s.tasks, list: [t], details: { 39: t } } }));
+  const real = globalThis.fetch;
+  globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify(t)));
+  try {
+    render(h(SchedDetail, { taskId: 39 }), root);
+    await flush();
+  } finally { globalThis.fetch = real; }
+  const press = (label) => calls(() => root.byClass("zl-ask-btn").find((b) => b.textContent === label).dispatch("click"));
+  expect(await press("Skip next")).toEqual([["POST", "/api/tasks/39/skip", { revision: 3, due_at: t.next }]]);
+  expect(await press("Run now")).toEqual([["POST", "/api/tasks/39/run-now", { revision: 3, due_at: t.next }]]);
 });

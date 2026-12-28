@@ -12,7 +12,7 @@ import { projectLabels } from "../../data/tasks-move.js";
 import { BackIcon, EmptyState, Filters, MoveList, TaskGroups, openTaskSession, useEscape, useRowChecks, completesInline } from "./parts.jsx";
 import { DepsPage, TaskDetail, useTaskLookup } from "./TaskDetail.jsx";
 import { ReroutePage, TargetPage, WhenPage } from "./Scheduled.jsx";
-import { scheduledRows } from "../../data/schedule-model.js";
+import { openTemplates } from "../../data/scheduled-visible.js";
 import { ScheduledSection, useScheduledView } from "./ScheduledVisible.jsx";
 import { setPlaceSub } from "../../data/places.js";
 import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
@@ -61,7 +61,7 @@ export function MobileTasksView({ onBack }) {
   );
   const projects = projectOptions(slice.projects, slice.list);
   const scheduled = useMemo(
-    () => scheduledRows(only ? onlyData?.scheduled : slice.list.filter((t) => !project || t.project_key === project)),
+    () => openTemplates(only ? onlyData?.scheduled : slice.list.filter((t) => !project || t.project_key === project)),
     [only, onlyData, slice.list, project],
   );
   const sched = useScheduledView(scheduled, true);

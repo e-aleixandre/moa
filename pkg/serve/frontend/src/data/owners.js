@@ -18,6 +18,7 @@
 // travelling WITH the list so a surface can never claim "no owners yet" after a
 // load that never succeeded.
 
+import { forgetBookDraft, storeBookDraft } from './book-draft.js';
 import { api } from './api.js';
 import { store, setState, OWNERS_INITIAL } from './store.js';
 import { addToast } from './notifications.js';
@@ -155,7 +156,7 @@ export async function loadOwnerSessions() {
 
 export async function loadOwnerBook(ownerId) {
   if (!ownerId) return;
-  patch({ bookOwnerId: ownerId, bookStatus: 'loading', bookError: null, openPath: null, openBody: '' });
+  patch({ bookOwnerId: ownerId, bookStatus: 'loading', bookError: null, openOwnerId: null, openPath: null, openBody: '' });
   try {
     const data = await api('GET', `/api/owners/${ownerId}/book`);
     // A newer owner may have been opened while this was in flight.
@@ -186,12 +187,15 @@ export function searchOwnerBook(ownerId, query, { archive = false } = {}) {
   return api('GET', `/api/owners/${ownerId}/book-search?q=${encodeURIComponent(query.trim())}${archive ? '&archive=1' : ''}`);
 }
 
-// The project summary being edited waits here until it is saved or discarded,
-// so leaving the page never loses it. It remembers what it started from: `base`
-// to know whether anything was typed, `revision` to know whether the owner has
-// written the page since.
+// The project summary being edited waits here, and on the device, until it is
+// saved or discarded. It remembers what it started from: `base` to know whether
+// anything was typed, `revision` to know whether the owner has written the page
+// since.
 function patchDraft(ownerId, draft) {
+  const before = ownersSlice(store.get()).bookDrafts?.[ownerId];
   patch({ bookDrafts: { ...ownersSlice(store.get()).bookDrafts, [ownerId]: draft } });
+  if (draftDirty(draft)) storeBookDraft(ownerId, draft);
+  else if (before) forgetBookDraft(ownerId, before.text);
 }
 
 export function startBookDraft(ownerId) {
@@ -216,47 +220,77 @@ export const draftBehind = (draft, revision) => !!draft?.revision && !!revision 
 // saveBookDraft writes the draft over the page it started from. If the owner
 // wrote it meanwhile the server refuses: the new text is read and the draft
 // stays, for the user to decide. `over` is that decision: replace the text
-// now on screen as the latest one.
+// now on screen as the latest one. What is typed while the answer is on its
+// way is a draft over the text just saved.
 export async function saveBookDraft(ownerId, path, { over = false } = {}) {
   const slice = ownersSlice(store.get());
-  const draft = slice.bookDrafts?.[ownerId];
-  if (!draft) return 'none';
+  const sent = slice.bookDrafts?.[ownerId];
+  if (!sent) return 'none';
   try {
-    await saveBookFile(ownerId, path, draft.text, over ? slice.openRevision : draft.revision);
+    await putBookFile(ownerId, path, sent.text, over ? slice.openRevision : sent.revision, (revision) => {
+      const now = ownersSlice(store.get()).bookDrafts?.[ownerId];
+      if (now && now.text !== sent.text) patchDraft(ownerId, { text: now.text, base: sent.text, revision });
+      else dropBookDraft(ownerId);
+    });
   } catch (e) {
     if (e?.status !== 409) throw e;
-    const data = await api('GET', `/api/owners/${ownerId}/book/${encodeURI(path)}`);
-    if (ownersSlice(store.get()).openPath === path) patch({ openBody: data?.content || '', openRevision: data?.revision || '' });
+    if (isOpen(ownerId, path)) await readOpenPage(ownerId, path);
     return 'changed';
   }
-  dropBookDraft(ownerId);
+  await refreshOwnerBook(ownerId);
   return 'saved';
 }
 
-export async function openBookFile(ownerId, path) {
-  if (!path) {
-    patch({ openPath: null, openBody: '', openStatus: 'idle', openEditable: false });
-    return;
-  }
-  patch({ openPath: path, openBody: '', openStatus: 'loading', openEditable: false });
+// The open page belongs to one owner, one path and one request: an answer to
+// any other never lands on it.
+let openSeq = 0;
+const isOpen = (ownerId, path) => {
+  const s = ownersSlice(store.get());
+  return s.openOwnerId === ownerId && s.openPath === path;
+};
+
+async function readOpenPage(ownerId, path) {
+  const at = ++openSeq;
   try {
     const data = await api('GET', `/api/owners/${ownerId}/book/${encodeURI(path)}`);
-    if (ownersSlice(store.get()).openPath !== path) return;
+    if (at !== openSeq || !isOpen(ownerId, path)) return;
     patch({ openStatus: 'ready', openBody: data?.content || '', openEditable: !!data?.editable, openRevision: data?.revision || '' });
   } catch (e) {
-    if (ownersSlice(store.get()).openPath !== path) return;
-    patch({ openStatus: 'error', openBody: '', openEditable: false });
+    if (at !== openSeq || !isOpen(ownerId, path)) return;
+    // A page already on screen stands when reading it again fails.
+    if (ownersSlice(store.get()).openStatus !== 'ready') patch({ openStatus: 'error' });
+    else throw e;
   }
 }
 
-// saveBookFile writes PROJECT.md. The server enforces which file is writable;
-// a failure surfaces as a toast and the draft is left alone, so nothing typed
-// is lost to a failed request.
-export async function saveBookFile(ownerId, path, content, revision = '') {
+export async function openBookFile(ownerId, path) {
+  openSeq++;
+  if (!path) {
+    patch({ openOwnerId: null, openPath: null, openBody: '', openStatus: 'idle', openEditable: false, openRevision: '' });
+    return;
+  }
+  patch({ openOwnerId: ownerId, openPath: path, openBody: '', openStatus: 'loading', openEditable: false, openRevision: '' });
+  await readOpenPage(ownerId, path);
+}
+
+// putBookFile writes one page and shows it if it is still the open one.
+// `onSaved` runs in the same step, with the revision the page has now.
+async function putBookFile(ownerId, path, content, revision, onSaved) {
   // A missing body must never reach the server as an empty file.
   if (typeof content !== 'string') throw new Error('Nothing to save: the file content is missing');
+  const at = openSeq;
   const saved = await api('PUT', `/api/owners/${ownerId}/book/${encodeURI(path)}`, { path, content, ...(revision ? { revision } : {}) });
-  if (ownersSlice(store.get()).openPath === path) patch({ openBody: content, openRevision: saved?.revision || '' });
+  onSaved?.(saved?.revision || '');
+  if (!isOpen(ownerId, path)) return;
+  if (at === openSeq) patch({ openBody: content, openRevision: saved?.revision || '' });
+  // Opened again meanwhile: that reading may be older than the save.
+  else readOpenPage(ownerId, path).catch((e) => console.error('read the page after saving failed:', e));
+}
+
+// saveBookFile writes PROJECT.md. The server enforces which file is writable;
+// a failure is thrown, so nothing typed is lost to a failed request.
+export async function saveBookFile(ownerId, path, content, revision = '') {
+  await putBookFile(ownerId, path, content, revision);
   // Its date in the listing is now wrong. In place, without loadOwnerBook
   // (which closes the open file): the user may meanwhile have gone back to the
   // list or opened another file, and that must stand.

@@ -37,7 +37,7 @@ const EVIL = [
   "[md link](javascript:window.pwned='md')", "", "after",
 ].join("\n");
 
-let server, browser, page, book, puts, bundle, origin, failSearch;
+let server, browser, page, book, puts, bundle, origin, failSearch, failSave, holdSearch;
 
 const files = () => Object.entries(book).map(([path, p]) => ({ path, title: p.title, bytes: p.text.length, modified: p.modified }));
 function api(req, res, body) {
@@ -49,7 +49,9 @@ function api(req, res, body) {
     if (failSearch) return send(500, "boom");
     const q = url.searchParams.get("q").toLowerCase();
     const hits = q ? files().filter((f) => `${f.title} ${book[f.path].text}`.toLowerCase().includes(q) && (url.searchParams.get("archive") === "1" || !f.path.startsWith("archivo/"))) : [];
-    return send(200, { hits: hits.map((f) => ({ path: f.path, title: f.title, snippet: book[f.path].text })), total: hits.length });
+    const answer = () => send(200, { hits: hits.map((f) => ({ path: f.path, title: f.title, snippet: book[f.path].text })), total: hits.length });
+    if (holdSearch && q === holdSearch.q) { holdSearch.answer = answer; return undefined; }
+    return answer();
   }
   if (!m[2]) return send(200, { owner_id: "own", files: files() });
   const path = decodeURIComponent(m[2]);
@@ -58,6 +60,7 @@ function api(req, res, body) {
   if (req.method === "PUT") {
     const b = JSON.parse(body);
     puts.push(b);
+    if (failSave) return send(503, "offline");
     if (b.revision && b.revision !== `r:${p.text}`) return send(409, "changed");
     p.text = b.content;
   }
@@ -109,6 +112,8 @@ if (!skip) beforeEach(async () => {
   await page?.close();
   puts = [];
   failSearch = false;
+  failSave = false;
+  holdSearch = null;
   book = {
     "PROJECT.md": { title: "Bistró", text: "# Bistró\n\nRules", modified: at(1) },
     "decisions/evil.md": { title: "Evil page", text: EVIL, modified: at(0) },
@@ -226,4 +231,60 @@ run("the summary keeps what is typed and never replaces what the owner wrote mea
   await page.waitForSelector(".bk-prose:has-text('my text')");
   assert.equal(book["PROJECT.md"].text, "my text");
   assert.equal(puts.length, 2);
+});
+
+run("a second conflict in a row is told apart from the first", async () => {
+  await row("Project summary").click();
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.locator(".bk-edit textarea").fill("mine");
+  book["PROJECT.md"].text = "second";
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForSelector("text=The owner changed this page");
+  book["PROJECT.md"].text = "third";
+  await page.getByRole("button", { name: "Replace with yours" }).click();
+  await page.waitForSelector("text=The owner changed it again");
+  assert.equal(await page.locator(".bk-edit textarea").inputValue(), "third");
+  assert.equal(book["PROJECT.md"].text, "third");
+  await page.getByRole("tab", { name: "Your text" }).click();
+  assert.equal(await page.locator(".bk-edit textarea").inputValue(), "mine");
+});
+
+run("a text that could not be saved is still there after a reload", async () => {
+  await row("Project summary").click();
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.locator(".bk-edit textarea").fill("typed offline");
+  failSave = true;
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForFunction(() => !document.querySelector(".bk-edit-foot button:last-child").disabled);
+  await page.reload();
+  assert.match(await row("Project summary").innerText(), /Your changes are not saved/);
+  await row("Project summary").click();
+  await page.waitForSelector(".bk-edit");
+  assert.equal(await page.locator(".bk-edit textarea").inputValue(), "typed offline");
+  failSave = false;
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForSelector(".bk-prose:has-text('typed offline')");
+  await page.reload();
+  assert.match(await row("Project summary").innerText(), /What every session here knows/);
+});
+
+run("a slow answer to an earlier search never replaces the latest", async () => {
+  holdSearch = { q: "links" };
+  const field = page.locator(".bk-search input");
+  await field.fill("links");
+  while (!holdSearch.answer) await page.waitForTimeout(20);
+  await field.fill("navidad");
+  await row("Other page").waitFor();
+  const late = page.waitForResponse((r) => r.url().includes("q=links"));
+  holdSearch.answer();
+  await (await late).finished();
+  await page.waitForTimeout(100);
+  assert.deepEqual(await page.locator(".bk-t").allInnerTexts(), ["Other page"]);
+});
+
+run("the archive can be opened even when nothing else is left", async () => {
+  book = { "archivo/old.md": { title: "Old awning", text: "# Old awning", modified: at(0) } };
+  await page.reload();
+  await page.locator(".bk-group", { hasText: "Archive" }).click();
+  await row("Old awning").waitFor();
 });

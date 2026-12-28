@@ -234,7 +234,9 @@ func attachRunStats(ctx context.Context, q querier, recs []Record, idx map[int64
 		MIN(CASE WHEN o.state IN ('assigned','done') THEN o.due_at END),
 		(SELECT l.due_at FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1),
 		(SELECT l.state FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1),
-		(SELECT l.completed_at FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1)
+		(SELECT l.completed_at FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1),
+		(SELECT l.resolved_session_id FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1),
+		(SELECT l.admitted_at FROM task_occurrences l WHERE l.schedule_task_id = o.schedule_task_id AND l.state <> 'late' ORDER BY l.due_at DESC, l.id DESC LIMIT 1)
 		FROM task_occurrences o WHERE o.schedule_task_id IN (`+ph+`) GROUP BY o.schedule_task_id`, args...)
 	if err != nil {
 		return err
@@ -243,14 +245,14 @@ func attachRunStats(ctx context.Context, q querier, recs []Record, idx map[int64
 	for rows.Next() {
 		var parent int64
 		var ran sql.NullInt64
-		var first, lastDue, lastDone sql.NullInt64
-		var lastState sql.NullString
-		if err := rows.Scan(&parent, &ran, &first, &lastDue, &lastState, &lastDone); err != nil {
+		var first, lastDue, lastDone, lastIn sql.NullInt64
+		var lastState, lastSession sql.NullString
+		if err := rows.Scan(&parent, &ran, &first, &lastDue, &lastState, &lastDone, &lastSession, &lastIn); err != nil {
 			return err
 		}
 		st := &RunStats{Ran: int(ran.Int64), FirstAt: first.Int64}
 		if lastDue.Valid {
-			st.Last = &LastRun{DueAt: lastDue.Int64, State: lastState.String, CompletedAt: lastDone.Int64}
+			st.Last = &LastRun{DueAt: lastDue.Int64, State: lastState.String, CompletedAt: lastDone.Int64, SessionID: lastSession.String, AdmittedAt: lastIn.Int64}
 		}
 		recs[idx[parent]].RunStats = st
 	}

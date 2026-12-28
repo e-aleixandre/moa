@@ -62,3 +62,12 @@ test("a page is a page of the panel: back walks its links, then the list", () =>
   expect(parsePanelPage(one).id).toBe("decisions/a>b.md");
   expect(panelPageParent(one)).toBe("book");
 });
+
+test("a page that opens with a separator keeps all its text; only real frontmatter goes", () => {
+  const page = "---\n\nFirst part: read me.\n\n---\n\nSecond part";
+  expect(pageBody(page, "A")).toBe(page);
+  expect(pageBody("---\nNote: not a field\n---\nText", "A")).toContain("not a field");
+  expect(pageBody("---\ntitle: A\n\nA paragraph of the page\n---\nText", "A")).toContain("A paragraph");
+  expect(pageBody("---\naliases:\n  - one\n  - two\nverified_at: 2026-12-01\n---\nText", "A")).toBe("Text");
+  expect(pageBody("---\r\ntitle: A\r\n---\r\nText", "A")).toBe("Text");
+});

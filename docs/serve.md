@@ -1473,8 +1473,9 @@ Agents can use `tasks create` with `when` to schedule work in their own
 session, not another destination.
 
 **Scheduled** stays at the top of Tasks and never folds away. It shows every
-task that needs you (a run waiting for your OK, or one that was not sent),
-however many, and then what fires next, up to 4 on the phone and 6 on the
+task that needs you (a run waiting for your OK, or one that was not sent,
+paused or not) and every one-off task that is still going on, however many, and
+then what fires next, up to 4 on the phone and 6 on the
 desktop. **Show N more** lays out every scheduled task by project. A row says
 what it does, when it fires next, how often and in which project; who set it,
 its runs and, when it was measured, their cost are in its detail. Times are

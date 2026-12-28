@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { byProject, dueWords, recurrenceWords, runTotals, scheduledView } from "./scheduled-visible.js";
+import { byProject, dueWords, recurrenceWords, runState, runTotals, scheduledView } from "./scheduled-visible.js";
 
 // Reviewer's reproductions of 50c0ce71 (tmp/scheduled-visible/REVIEW-50c0ce71.md, P2-2 and P2-3).
 const ny = "America/New_York";
@@ -70,12 +70,28 @@ test("a recurring task whose last run is unsent needs the user even when the tem
   expect(ids(scheduledView([row(1), row(2), row(3), t], { limit: 1 }).short)).toEqual([30]);
 });
 
-test("a run waiting under a paused task still needs the user; a paused one that failed does not", () => {
+const pausedFailed = (id) => ({ ...paused(id), run_stats: { ran: 1, first_at: 1, last: { due_at: now - HOUR, state: "failed" } } });
+
+test("pausing a task does not settle what it needs: a waiting run and an unsent one stay on top", () => {
   const waits = { ...paused(40), late_count: 1 };
-  const quiet = { ...paused(41), run_stats: { ran: 1, first_at: 1, last: { due_at: 1, state: "failed" } } };
-  const v = scheduledView([quiet, row(1), row(2), row(3), waits], { limit: 2 });
-  expect(ids(v.short)).toEqual([40, 1]);
-  expect(v.hiddenPaused).toBe(1);
+  const v = scheduledView([pausedFailed(41), row(1), row(2), row(3), waits], { limit: 2 });
+  expect(ids(v.short)).toEqual([40, 41]);
+  expect(v.waiting).toBe(1);
+  expect(v.hiddenPaused).toBe(0);
+});
+
+test("a task paused in sight keeps its place only among what fires next, and never hides one that needs the user", () => {
+  const before = [row(1), row(2), row(3), row(4), row(5), row(6)];
+  const seen = new Map([...before, late(9)].map((t) => [t.id, t]));
+  // Paused with nothing pending: where it was.
+  expect(ids(scheduledView([row(1), paused(2), row(3), row(4), row(5), row(6)], { limit: 3, seen }).short)).toEqual([1, 2, 3]);
+  // Paused, and a run of it now waits: on top, with the count that says so.
+  const v = scheduledView([row(1), row(2), row(3), row(4), row(5), { ...paused(6), late_count: 1 }], { limit: 3, seen });
+  expect(ids(v.short)).toEqual([6, 1, 2]);
+  expect(v.waiting).toBe(1);
+  // Its waiting run was skipped before pausing it: no longer above what needs the user.
+  const w = scheduledView([row(1), { ...paused(9) }, late(20), late(21)], { limit: 2, seen });
+  expect(ids(w.short)).toEqual([20, 21]);
 });
 
 test("paused tasks go after what fires, and are counted when hidden", () => {
@@ -83,6 +99,20 @@ test("paused tasks go after what fires, and are counted when hidden", () => {
   expect(ids(v.short)).toEqual([3, 4, 5]);
   expect(v.hiddenPaused).toBe(2);
   expect(dueWords(paused(1), now, "UTC")).toBe("Paused");
+});
+
+const sent = (id, last) => once(id, { when: { kind: "once", at: now - HOUR }, next: 0, run_stats: { ran: 1, first_at: 1, last: { due_at: now - HOUR, ...last } } });
+const inside = { state: "assigned", session_id: "s", admitted_at: 1 };
+
+test("a once task that fired is going on until its session stops: in sight, never history", () => {
+  const list = [row(1), row(2), row(3), sent(60, inside), sent(61, { state: "ready" }), sent(62, { state: "assigned", session_id: "s" }), neverSent(63)];
+  const v = scheduledView(list, { limit: 1, sessions: { s: { state: "running" } } });
+  expect(ids(v.short)).toEqual([63, 60, 61, 62]);
+  expect(v.past).toEqual([]);
+  expect(["running", "permission", "idle", "saved"].map((state) => runState(sent(60, inside), { s: { state } }))).toEqual(["running", "running", "", ""]);
+  // Not in its session yet: that session's own work is not this run's.
+  expect(runState(sent(62, { state: "assigned", session_id: "s" }), { s: { state: "running" } })).toBe("waiting");
+  expect(ids(scheduledView(list, { limit: 1, sessions: { s: { state: "idle" } } }).past)).toEqual([60]);
 });
 
 test("a once task sent and never finished is history: last, apart, and not among what needs the user", () => {

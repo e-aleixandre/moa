@@ -213,3 +213,21 @@ func TestWithdrawRequestAuthority(t *testing.T) {
 		t.Fatalf("withdrew a checklist task: %v", err)
 	}
 }
+
+// A once task that fired has no next run: only its last one says whether it is
+// on its way, inside its session, or over.
+func TestLastRunSaysWhereItWentAndWhenItGotIn(t *testing.T) {
+	r, c := schedRepo(t, "2026-10-20T08:59:00Z")
+	rec := agentRepeat(t, r, actor("s1", "p"), "daily")
+	c.Add(2 * time.Minute)
+	o := mustAssign(t, r, materializeOne(t, r).ID, "s1")
+	if last := mustGet(t, r, rec.ID).RunStats.Last; last.State != OccAssigned || last.SessionID != "s1" || last.AdmittedAt != 0 {
+		t.Fatalf("on its way = %+v", last)
+	}
+	if ok, err := r.SetNoticeState(bg, o.NoticeID, NoticeChange{From: []string{NoticePending}, State: NoticeSent, Admitted: true}); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if last := mustGet(t, r, rec.ID).RunStats.Last; last.SessionID != "s1" || last.AdmittedAt == 0 {
+		t.Fatalf("inside its session = %+v", last)
+	}
+}

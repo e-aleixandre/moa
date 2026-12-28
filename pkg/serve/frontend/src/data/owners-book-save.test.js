@@ -5,6 +5,7 @@
 import { test, expect } from 'bun:test';
 
 const { saveBookFile } = await import('./owners.js');
+const { loadBookDrafts } = await import('./book-draft.js');
 
 test('saveBookFile refuses a missing content without calling the server', async () => {
   let calls = 0;
@@ -115,4 +116,65 @@ test('a save that fails keeps the text', async () => {
   await expect(saveBookDraft('own_a', 'PROJECT.md')).rejects.toThrow();
   expect(draft().text).toBe('two');
   dropBookDraft('own_a');
+});
+
+test('what is typed while the save is on its way stays, over the text just saved', async () => {
+  const srv = pageServer('one');
+  await openBookFile('own_a', 'PROJECT.md');
+  startBookDraft('own_a');
+  typeBookDraft('own_a', 'A');
+  const saving = saveBookDraft('own_a', 'PROJECT.md');
+  typeBookDraft('own_a', 'A and B');
+  expect(await saving).toBe('saved');
+  expect(srv.text).toBe('A');
+  expect(draft()).toEqual({ text: 'A and B', base: 'A', revision: 'rev:A' });
+  expect(await saveBookDraft('own_a', 'PROJECT.md')).toBe('saved');
+  expect([srv.text, draft()]).toEqual(['A and B', undefined]);
+});
+
+test('a draft lives on the device, with the revision it started from, until saved or discarded', async () => {
+  const real = globalThis.localStorage;
+  const kept = new Map();
+  globalThis.localStorage = {
+    get length() { return kept.size; }, key: (i) => [...kept.keys()][i],
+    getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k),
+  };
+  try {
+    const srv = pageServer('one');
+    await openBookFile('own_a', 'PROJECT.md');
+    startBookDraft('own_a');
+    expect(kept.size).toBe(0);
+    typeBookDraft('own_a', 'two');
+    srv.fail = true;
+    await expect(saveBookDraft('own_a', 'PROJECT.md')).rejects.toThrow();
+    expect(loadBookDrafts()).toEqual({ own_a: { text: 'two', base: 'one', revision: 'rev:one' } });
+    srv.fail = false;
+    await saveBookDraft('own_a', 'PROJECT.md');
+    expect(loadBookDrafts()).toEqual({});
+    startBookDraft('own_a');
+    typeBookDraft('own_a', 'three');
+    dropBookDraft('own_a');
+    expect(loadBookDrafts()).toEqual({});
+  } finally { globalThis.localStorage = real; }
+});
+
+test('an answer about one owner never lands on another, nor an old reading on a newer one', async () => {
+  const waiting = [];
+  globalThis.fetch = (url) => (url.endsWith('/book') ? Promise.resolve(new Response('{"files":[]}'))
+    : new Promise((r) => waiting.push((content) => r(new Response(JSON.stringify({ content, editable: true, revision: content }))))));
+  const a = openBookFile('own_a', 'PROJECT.md');
+  const b = openBookFile('own_b', 'PROJECT.md');
+  waiting[1]('b'); await b;
+  waiting[0]('a'); await a;
+  expect([slice().openOwnerId, slice().openBody]).toEqual(['own_b', 'b']);
+
+  const saving = saveBookFile('own_a', 'PROJECT.md', 'saved in a');
+  waiting[2]('x'); await saving;
+  expect(slice().openBody).toBe('b');
+
+  const first = openBookFile('own_b', 'PROJECT.md');
+  const second = openBookFile('own_b', 'PROJECT.md');
+  waiting[4]('new'); await second;
+  waiting[3]('old'); await first;
+  expect(slice().openBody).toBe('new');
 });

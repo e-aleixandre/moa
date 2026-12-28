@@ -13,7 +13,7 @@ import {
 import { CloseIcon, EmptyState, Filters, Keycap, TaskGroups, completesInline, openTaskSession, useRowChecks } from "./parts.jsx";
 import { TaskDetail, taskEyebrow, useTaskLookup } from "./TaskDetail.jsx";
 import { ScheduledSection, useScheduledView } from "./ScheduledVisible.jsx";
-import { scheduledRows } from "../../data/schedule-model.js";
+import { openTemplates } from "../../data/scheduled-visible.js";
 
 // TasksScreen — the global view, in the desktop's middle zone. You (requests
 // above notes), a Backlog per project, the agents' checklists behind their
@@ -51,7 +51,7 @@ export function TasksScreen() {
   // (a session's own, an owner's project's, or those filed under the chosen
   // project).
   const scheduled = useMemo(
-    () => scheduledRows(only ? onlyData?.scheduled : slice.list.filter((t) => !project || t.project_key === project)),
+    () => openTemplates(only ? onlyData?.scheduled : slice.list.filter((t) => !project || t.project_key === project)),
     [only, onlyData, slice.list, project],
   );
   const sched = useScheduledView(scheduled, false);

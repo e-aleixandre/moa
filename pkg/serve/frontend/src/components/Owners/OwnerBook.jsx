@@ -148,7 +148,7 @@ function BookList({ ownerId, files, status, draft, phone }) {
           autocapitalize="off"
           spellcheck={false}
           aria-label="Search the book"
-          placeholder={ready ? `Search ${count(livePageCount(files), "page")}` : "Search"}
+          placeholder={ready && livePageCount(files) ? `Search ${count(livePageCount(files), "page")}` : "Search"}
           value={query}
           // The server reads the book as the field is taken, before the first word.
           onFocus={() => { searchOwnerBook(ownerId, "").catch(() => {}); }}
@@ -158,7 +158,7 @@ function BookList({ ownerId, files, status, draft, phone }) {
             else if (e.key === "Enter") { if (searching && hits.length && found.query === q) open(hits[0].path); }
           }}
         />
-        {!searching && groups.length > 1 && (
+        {!searching && (groups.length > 1 || archived > 0) && (
           <div class="bk-groups" role="tablist" aria-label="Groups">
             {[{ id: null, name: "All" }, ...groups].map((g) => (
               <button key={g.id ?? "*"} type="button" role="tab" aria-selected={group === g.id} class={`ow-filter-pill bk-group${group === g.id ? " is-on" : ""}`} onClick={() => pick(g.id)}>
@@ -198,6 +198,7 @@ function BookList({ ownerId, files, status, draft, phone }) {
               </span>
             </button>
           )}
+          {ready && !pages.length && !summary && <p class="bk-note">Every page here is in the archive.</p>}
           {pages.slice(0, drawn).map((f) => <PageRow key={f.path} file={f} grouped={group != null} onOpen={open} />)}
           {drawn < pages.length && <More key={drawn} onNear={() => setDrawn(drawn + STEP)} />}
         </>
@@ -247,7 +248,7 @@ function More({ onNear }) {
 function BookPage({ ownerId, path, trail, files, slice }) {
   const root = useRef(null);
   const file = files.find((f) => f.path === path) || { path };
-  const here = slice.openPath === path;
+  const here = slice.openOwnerId === ownerId && slice.openPath === path;
   const status = here ? slice.openStatus : "loading";
   const ready = status === "ready";
   const draft = path === SUMMARY_PATH ? slice.bookDrafts?.[ownerId] : undefined;
@@ -305,6 +306,7 @@ function EditPage({ ownerId, path, title, slice, draft }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [latest, setLatest] = useState(false);
+  const [again, setAgain] = useState(false);
   const dirty = draftDirty(draft);
   const behind = draftBehind(draft, slice.openRevision);
   useEffect(() => {
@@ -319,6 +321,8 @@ function EditPage({ ownerId, path, title, slice, draft }) {
   const save = () => {
     setBusy(true);
     saveBookDraft(ownerId, path, { over: behind })
+      // Refused twice, the screen would look the same: show what is new.
+      .then((r) => { if (r === "changed" && behind) { setAgain(true); setLatest(true); } else if (r === "saved") { setAgain(false); setLatest(false); } })
       .catch((error) => addToast({ title: "Not saved. Your text is still here", detail: String(error.message || error), type: "error" }))
       .finally(() => setBusy(false));
   };
@@ -326,7 +330,9 @@ function EditPage({ ownerId, path, title, slice, draft }) {
     <div class="bk-edit">
       {behind && (
         <div class="bk-behind" role="alert">
-          <span>The owner changed this page while you were writing. Copy what you need before you replace it.</span>
+          <span>{again
+            ? "The owner changed it again, so your text was not saved. Read the new version before you replace it."
+            : "The owner changed this page while you were writing. Copy what you need before you replace it."}</span>
           <span class="bk-behind-tabs" role="tablist" aria-label="Versions">
             <button type="button" role="tab" aria-selected={!latest} class={`ow-filter-pill${latest ? "" : " is-on"}`} onClick={() => setLatest(false)}>Your text</button>
             <button type="button" role="tab" aria-selected={latest} class={`ow-filter-pill${latest ? " is-on" : ""}`} onClick={() => setLatest(true)}>The owner's</button>

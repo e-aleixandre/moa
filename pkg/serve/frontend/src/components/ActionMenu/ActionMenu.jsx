@@ -73,7 +73,15 @@ export function ActionMenu({
   }, [open, onOpenChange]);
 
   const run = (action) => {
-    if (action.closeOnClick !== false) onOpenChange(false);
+    if (action.closeOnClick !== false) {
+      // The item that has the focus leaves with the menu: hand it back to the
+      // trigger, unless the action took it somewhere (a dialog, a field).
+      const held = listRef.current?.contains(document.activeElement) && document.activeElement;
+      if (held) requestAnimationFrame(() => {
+        if (document.activeElement === held || document.activeElement === document.body) triggerRef.current?.focus();
+      });
+      onOpenChange(false);
+    }
     action.onClick();
   };
 
