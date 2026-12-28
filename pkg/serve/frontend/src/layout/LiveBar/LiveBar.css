@@ -395,8 +395,16 @@
 .is-packed .zl-live-seg.is-next .zl-live-until { display: inline; }
 @container (max-width: 460px) {
   /* A count that waits on him is not the first to be clipped. */
-  .is-crowded .zl-live-n:not(.is-quiet) { order: -1; margin: 0 6px 0 0; }
+  .is-crowded .zl-live-n:not(.is-quiet) { order: -1; margin: 0 3px 0 0; }
+  .is-crowded .zl-live-seg + .zl-live-seg, .is-crowded .zl-live-seg + .zl-live-n { margin-left: 3px; }
   .is-crowded .zl-live-now > .zl-live-el { display: none; }
+  /* Whole words or none: what does not fit goes to a line that is not seen.
+     The first line keeps its height with only the dot left in it. */
+  .is-crowded .zl-live-now { flex-wrap: wrap; align-content: flex-start; height: 1.5em; line-height: 1.5; }
+  .is-crowded .zl-live-now::before { content: ""; height: 1.5em; margin-right: -8px; }
+  .is-crowded .zl-live-ended-title { flex: none; }
+  .is-crowded .zl-live-now > :is(.zl-live-txt, .ow-pending-reports) { flex: 1 0 auto; width: min-content; height: 1.5em; white-space: normal; }
+  .is-crowded .live-sentence-line, .is-crowded .live-sentence-line.is-shimmer::before { white-space: normal; }
   /* The words of the background are one tap away, in the panel. */
   .has-pins .zl-live-ended-summary { display: none; }
   .has-pins:not(.is-ended) .zl-live-seg.is-wait .zl-live-word { display: none; }

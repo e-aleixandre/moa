@@ -122,6 +122,23 @@ if (!skip) before(async () => {
             problems,
             announcing: !!bar.querySelector(".zl-live-notice, .zl-live-next"),
             words: [...bar.querySelectorAll(".zl-live-seg .zl-live-word")].filter((e) => seen(e)).map((e) => e.textContent),
+            // The words of the sentence that are painted, and any painted in part.
+            said: (() => {
+              const line = bar.querySelector(".live-sentence-line, .zl-live-ended-title, .ow-pending-reports");
+              const text = line.firstChild, box = seen(line), out = { whole: [], cut: [] };
+              // A cut line paints "…" over the letters it has no room for.
+              const style = getComputedStyle(line), pen = document.createElement("canvas").getContext("2d");
+              pen.font = style.font;
+              if (box && style.whiteSpace === "nowrap" && line.scrollWidth > line.clientWidth) box.right -= pen.measureText("…").width;
+              for (const m of text.data.matchAll(/\\S+/g)) {
+                const range = document.createRange();
+                range.setStart(text, m.index); range.setEnd(text, m.index + m[0].length);
+                const w = range.getBoundingClientRect(), mid = (w.top + w.bottom) / 2;
+                if (!box || mid < box.top || mid > box.bottom || w.left > box.right - 0.5) continue;
+                (w.right <= box.right + 0.5 ? out.whole : out.cut).push(m[0]);
+              }
+              return out;
+            })(),
             title: (() => { const e = bar.querySelector(".zl-live-ended-title"); return e && e.scrollWidth <= e.clientWidth + 1; })(),
           };
         };
@@ -182,4 +199,15 @@ run("the count's words go before the sentence is touched", async () => {
   const two = await at(393, { host: "phone", says: "ended", ...TWO });
   assert.deepEqual(two.words, ["questions", "request"]);
   assert.equal(two.title, true);
+});
+
+run("a full tally on a phone leaves whole words of the sentence, or none", async () => {
+  const running = await at(393, { host: "phone", says: "running", ...REPORTED });
+  assert.equal(running.said.whole[0], "Running");
+  for (const width of [320, 340, 360, 375, 393, 430]) for (const zoom of [1, 1.35]) for (const says of ["ended", "waiting", "running", "reports"]) {
+    for (const counts of [REPORTED, WORST, PARKED]) {
+      const { said } = await at(width, { host: "phone", says, zoom, ...counts });
+      assert.deepEqual(said.cut, [], `${width} x${zoom} ${says}: ${JSON.stringify(said)}`);
+    }
+  }
 });
