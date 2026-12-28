@@ -145,7 +145,7 @@ export function createErrorDetail(error) {
   if (/^invalid working directory/i.test(reason)) return "Check the folder and try again.";
   if (/^invalid model/i.test(reason)) return "That model isn’t available. Choose another model.";
   if (/no space left on device/i.test(reason)) return "There isn’t enough disk space to save a session.";
-  if (/failed to fetch|networkerror|load failed|timed out/i.test(reason)) return "Check your connection and try again.";
+  if (error?.unanswered || /failed to fetch|networkerror|load failed|timed out/i.test(reason)) return "Check your connection and try again.";
   if (error?.status === 401) return "Sign in again to create a session.";
   if (error?.status === 403) return "You don’t have permission to create a session.";
   // The endpoint also returns plain-text causes (e.g. provider errors).

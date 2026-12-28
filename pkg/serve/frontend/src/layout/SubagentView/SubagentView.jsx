@@ -19,6 +19,8 @@ import { fmtCost } from "../../data/util/usage-pills.js";
 import { fmtTokens, sessionTitle } from "../../data/util/format.js";
 import { turnFinalResponse } from "../../data/stream-model.js";
 import { useStore } from "../../hooks/useStore.js";
+import { linkShown } from "../../data/connection.js";
+import { LinkLine } from "../../components/LinkLine/LinkLine.jsx";
 import { cancelSubagent, promoteSubagent, recallSubagentQueue, redirectSubagentQueue } from "../../data/session-actions.js";
 import { QueuedTail } from "../../components/QueuedTail/QueuedTail.jsx";
 import { store, updateSession } from "../../data/store.js";
@@ -193,6 +195,8 @@ export function SubagentActions({ view, phone = false, onPromote }) {
 // It is `.zl-live` verbatim, the parent conversation's own bar, so stopping a
 // child is the same gesture in the same place as stopping the parent.
 export function SubagentLiveBar({ view, onStop, confirmCancel }) {
+  const link = useStore(linkShown);
+  if (link) return <div class="zl-live"><div class="zl-live-bar"><LinkLine link={link} /></div></div>;
   if (view.lifecycleUnverified) return null;
   if (!view.action && !view.elapsed && !onStop) return null;
   return (

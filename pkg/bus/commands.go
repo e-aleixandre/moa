@@ -42,6 +42,11 @@ var ErrVerifyRunning = errors.New("verify already running")
 // queued.
 var ErrNotIdle = errors.New("session is not idle")
 
+// ErrMessageAlreadyAccepted is returned for a prompt or steer sent Once whose
+// MsgID the session already took: it is in the history (any branch), queued, on
+// its way between the two, or was withdrawn from the queue. Nothing was sent.
+var ErrMessageAlreadyAccepted = errors.New("message already accepted")
+
 // ErrNothingToContinue is returned by ContinueRun when the conversation already
 // ends in the model's reply, so there is no work to resume.
 var ErrNothingToContinue = errors.New("nothing to continue")
@@ -81,6 +86,9 @@ type SendPrompt struct {
 	// It is honored only if free: the handler claims the identity atomically
 	// and re-mints a taken one, reporting the effective ID in AcceptedMsgID.
 	MsgID string
+	// Once makes MsgID the identity of the message itself, on every rail: a
+	// repeat fails with ErrMessageAlreadyAccepted instead of being re-minted.
+	Once bool
 	// AcceptedMsgID, when non-nil, receives the message ID the prompt was
 	// actually accepted under, so a caller that supplied MsgID learns whether it
 	// was re-minted and can reconcile its optimistic echo. Only written for the
@@ -148,6 +156,8 @@ type SendPromptWithContent struct {
 	// echo and with reconnect snapshots. Mirrors SendPrompt.MsgID, including the
 	// atomic claim and re-mint.
 	MsgID string
+	// Once mirrors SendPrompt.Once.
+	Once bool
 	// AcceptedMsgID mirrors SendPrompt.AcceptedMsgID.
 	AcceptedMsgID *string
 	// HumanMentions mirrors SendPrompt.HumanMentions.
@@ -173,6 +183,8 @@ type SteerAgent struct {
 	// MsgID, when set, is the ID the delivered user message lands under (see
 	// core.SteerItem.MsgID). Empty mints one at delivery.
 	MsgID string
+	// Once mirrors SendPrompt.Once.
+	Once bool
 	// Content, when non-nil, carries the full payload of the steer (text plus
 	// image/content blocks) so a mid-run message can include attachments. When
 	// nil the steer is plain text carried in Text.

@@ -1,4 +1,5 @@
 import { claimWakeLock } from './wake-lock.js';
+import { failureReason } from './request-error.js';
 
 export const MIN_RECORDING_MS = 400;
 export const MIN_BLOB_BYTES = 256;
@@ -342,7 +343,7 @@ export class VoiceCaptureController {
       if (text) this.callbacks.onTranscript?.(text);
       else this.reportError(attempt, 'No speech detected. Try again a bit closer to the mic.');
     } catch (error) {
-      this.reportError(attempt, 'Transcription error: ' + (error?.message || String(error)));
+      this.reportError(attempt, 'Not transcribed. ' + failureReason(error));
     } finally {
       if (this.isCurrent(attempt)) {
         this.notifyState(attempt, { recording: false, transcribing: false });

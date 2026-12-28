@@ -277,6 +277,11 @@ let state = {
   // session and may not exist yet when the choice is made — picking a saved
   // session resumes it first, and its composer mounts a beat later.
   composerDrops: {},
+
+  // The connection with the server (data/connection.js): null while it works.
+  link: null,
+  // Messages the server never confirmed (data/unsent.js).
+  unsent: [],
   quoteDrafts: {},
   // The element picked in Live Preview, waiting in a session's composer.
   previewRefs: {},

@@ -42,6 +42,7 @@ func registerRuntimeSubscriptions(sctx *SessionContext) {
 	// drop the claim, otherwise the claim map would grow for the whole life of
 	// the session (see reserveMsgID).
 	b.Subscribe(func(e UserMessageAppended) { sctx.releaseMsgID(e.MsgID) })
+	b.Subscribe(func(e Steered) { sctx.releaseMsgID(e.MsgID) })
 
 }
 
@@ -112,13 +113,16 @@ func registerRunControlHandlers(sctx *SessionContext) {
 		if cmd.RefuseQuestion && sctx.State != nil && sctx.State.Current() == StatePermission {
 			return ErrSessionQuestion
 		}
+		if sctx.alreadyAccepted(cmd.Once, cmd.MsgID) {
+			return ErrMessageAlreadyAccepted
+		}
 		// Centralize the ID invariant: every queued steer has a stable ID even
 		// if a caller (CLI, internal) forgot to mint one.
 		if cmd.ID == "" {
 			cmd.ID = core.NewSteerID()
 		}
 		item := core.SteerItem{ID: cmd.ID, Text: cmd.Text, Custom: cmd.Custom, MsgID: cmd.MsgID, Content: cmd.Content, Internal: cmd.Internal, Redirect: cmd.Redirect}
-		if err := trySteer(sctx.Agent, item); err != nil {
+		if err := sctx.steerOnce(cmd.Once, item); err != nil {
 			return err
 		}
 		announceIncoming(sctx, item)
@@ -243,6 +247,9 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		if cmd.RefuseQuestion && sctx.State != nil && sctx.State.Current() == StatePermission {
 			return ErrSessionQuestion
 		}
+		if sctx.alreadyAccepted(cmd.Once, cmd.MsgID) {
+			return ErrMessageAlreadyAccepted
+		}
 		// A typed prompt is a human attempt: after a failed compaction save it
 		// is what may resume the session, once its state is saved again.
 		if cmd.Custom == nil {
@@ -302,7 +309,10 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 				custom = core.HumanSessionMentionsCustom(cmd.HumanMentions)
 			}
 			item := core.SteerItem{ID: id, Text: cmd.Text, Custom: custom, MsgID: customMsgID(cmd), Redirect: cmd.Redirect}
-			if err := trySteer(sctx.Agent, item); err != nil {
+			if cmd.Once {
+				item.MsgID = cmd.MsgID
+			}
+			if err := sctx.steerOnce(cmd.Once, item); err != nil {
 				return err
 			}
 			announceIncoming(sctx, item)
@@ -351,7 +361,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		msgID := cmd.MsgID
 		// An event prompt carrying its own ID claims it too: it is announced, and
 		// the announcement is what releases the claim once it is in history.
-		claimed := cmd.Custom == nil || customMsgID(cmd) != ""
+		claimed := cmd.Custom == nil || customMsgID(cmd) != "" || (cmd.Once && cmd.MsgID != "")
 		if claimed {
 			msgID = sctx.reserveMsgID(msgID)
 			if cmd.AcceptedMsgID != nil {
@@ -408,6 +418,9 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 	b.OnCommand(func(cmd SendPromptWithContent) error {
 		sctx.abortMu.Lock()
 		defer sctx.abortMu.Unlock()
+		if sctx.alreadyAccepted(cmd.Once, cmd.MsgID) {
+			return ErrMessageAlreadyAccepted
+		}
 		if err := reconcileStorage(sctx); err != nil {
 			return err
 		}
@@ -422,7 +435,11 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 			// Carry the plain text alongside the content blocks: the Steered
 			// event (and every client rendering it) shows Text, so a queued
 			// send with attachments would otherwise surface as an empty chip.
-			if err := trySteer(sctx.Agent, core.SteerItem{ID: id, Text: contentText(cmd.Content), Content: cmd.Content, Custom: promptCustom(cmd.Custom, cmd.HumanMentions), Redirect: cmd.Redirect}); err != nil {
+			item := core.SteerItem{ID: id, Text: contentText(cmd.Content), Content: cmd.Content, Custom: promptCustom(cmd.Custom, cmd.HumanMentions), Redirect: cmd.Redirect}
+			if cmd.Once {
+				item.MsgID = cmd.MsgID
+			}
+			if err := sctx.steerOnce(cmd.Once, item); err != nil {
 				return err
 			}
 			if cmd.AcceptedSteerID != nil {

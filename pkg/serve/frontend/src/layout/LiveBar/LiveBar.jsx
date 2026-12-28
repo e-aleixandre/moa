@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { AlertTriangle, ClockAlert, Clock3, Inbox, LoaderCircle, Lock, MessageCircleQuestionMark, Square } from "lucide-preact";
 import { activityPhase, activityText, backgroundSummarizing, formatElapsed } from "../../data/util/activity.js";
 import { StateDot } from "../../primitives/StateDot/StateDot.jsx";
+import { LinkLine } from "../../components/LinkLine/LinkLine.jsx";
 import { PendingReports } from "../../components/Owners/PendingReports.jsx";
 import { LiveSentence } from "./LiveSentence.jsx";
 import { waitsOnYou } from "../../data/owners-model.js";
@@ -113,7 +114,10 @@ const SUMMARIZING_TEXT = "Summarizing context…";
 // ever represented by the tally and its panel. `tally.waiting` is what turns
 // the chip amber. Null means repose — no bar, the
 // transcript reclaims the space.
-export function liveBarModel(session, agents, nowMs, pins = null) {
+//
+// `link` is the connection while it is gone (data/connection.js): it takes the
+// sentence, since what the agent does now is not known.
+export function liveBarModel(session, agents, nowMs, pins = null, link = null) {
   const list = Array.isArray(agents) ? agents : [];
   const fg = foregroundLine(session, nowMs);
 
@@ -124,7 +128,9 @@ export function liveBarModel(session, agents, nowMs, pins = null) {
   const secondary = fg && summarizing && fg.phase !== "compacting" ? SUMMARIZING_TEXT : null;
 
   let sentence = null;
-  if (fg) {
+  if (link) {
+    sentence = { kind: "link", waiting: false, elapsed: "" };
+  } else if (fg) {
     sentence = { kind: "foreground", text: fg.text, waiting: fg.waiting, elapsed: fg.elapsed, phase: fg.phase };
   } else if (summarizing) {
     // Idle with a summary in flight: not a run (no timer, composer untouched),
@@ -150,7 +156,7 @@ export function liveBarModel(session, agents, nowMs, pins = null) {
       ...(pins ? { pins: pinsTally(pins, nowMs) } : {}),
     }
     : null;
-  return { sentence, tally, secondary };
+  return { sentence, tally, secondary: link ? null : secondary };
 }
 
 export function panelHasOverflow({ scrollHeight, clientHeight }) {
@@ -176,6 +182,7 @@ export function LiveBar({
   dense = false,
   forceCompact = false,
   pins = null,
+  link = null,
   phone = false,
   onOpenTask,
 }) {
@@ -264,7 +271,7 @@ export function LiveBar({
   const offered = usePresence(!!next, MOTION.exitBase);
   const lastNext = useRef(null);
   if (next) lastNext.current = next;
-  const own = liveBarModel(session, list, nowMs, pins);
+  const own = liveBarModel(session, list, nowMs, pins, link);
   const rowOf = useRef(null);
   if (offered.mounted) rowOf.current = session?.id;
   else if (own || rowOf.current !== session?.id) rowOf.current = null;
@@ -402,8 +409,8 @@ export function LiveBar({
       )}
 
       <div class="zl-live-bar">
-        <div class={`zl-live-slot${notice.on || next ? " is-noticing" : ""}`}>
-          {sentence.kind === "foreground" || sentence.kind === "summary" ? (
+        <div class={`zl-live-slot${!link && (notice.on || next) ? " is-noticing" : ""}`}>
+          {sentence.kind === "link" ? <LinkLine link={link} /> : sentence.kind === "foreground" || sentence.kind === "summary" ? (
             <div class={`zl-live-now${waiting ? " is-waiting" : ""}`} role="status" aria-live="polite">
               <span class={`zl-live-dot is-${sentence.phase || "working"}`} aria-hidden="true" />
               {/* LiveSentence owns the shimmer and the cross-fade: it keeps the
@@ -430,7 +437,7 @@ export function LiveBar({
               </span>
             </div>
           )}
-          {noticed.mounted && line && (
+          {!link && noticed.mounted && line && (
             <button
               type="button"
               class={`zl-live-notice${noticed.leaving ? " is-leaving" : ""}${line.reply ? " is-answer" : ""}`}
@@ -445,7 +452,7 @@ export function LiveBar({
               <span class="zl-live-notice-t">{line.reply ? "Answered: " : ""}{questionLine(line.item.questions[0].question)}</span>
             </button>
           )}
-          {offered.mounted && (
+          {!link && offered.mounted && (
             <NextQuestion
               next={lastNext.current} leaving={offered.leaving}
               onAll={() => { dropNextQuestion(); openForYouView(); }}

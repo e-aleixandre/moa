@@ -36,6 +36,8 @@ import { adoptNativeCall } from "./data/voice-call-session.js";
 import { loadModelCatalog, ensureModelCatalog } from "./data/model-catalog.js";
 import { afterFastLinkOrInit, afterPendingInits, getVersion, probeConnections, reconnectAll, syncConnections } from "./data/api.js";
 import { watchForeground } from "./data/foreground.js";
+import { watchLink } from "./data/connection.js";
+import { loadUnsent } from "./data/unsent.js";
 import { adoptBuild } from "./data/stale-build.js";
 import { addToast } from "./data/notifications.js";
 import { watchSecretSignal } from "./data/secret-signal.js";
@@ -208,6 +210,8 @@ function useBootstrap() {
   // The Android app asks the page what its Back button should do.
   useEffect(() => installNativeBack(), []);
   useEffect(() => watchSecretSignal(), []);
+  useEffect(() => watchLink(), []);
+  useEffect(() => { loadUnsent(); }, []);
 
   // Something shared into moa from another app arrives twice by design: the
   // service worker messages a live window, and its 303 redirect navigates to

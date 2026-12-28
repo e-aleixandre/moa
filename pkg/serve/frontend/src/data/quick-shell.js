@@ -1,5 +1,6 @@
 // Quick terminal keeps the prompt, cwd and scrollback only until close.
 import { REQUEST_HEADERS } from "./api.js";
+import { failureReason } from "./request-error.js";
 
 export const HISTORY_LIMIT = 20;
 export const ENTRY_LIMIT = 30;
@@ -180,7 +181,7 @@ export function createQuickShell({ post = postQuickShell, timeoutMs = REQUEST_TI
       });
     } catch (e) {
       if (mine !== gen) return;
-      const message = timedOut ? "The request timed out." : (e?.message || "Request failed.");
+      const message = timedOut ? "The request timed out." : (failureReason(e) || "Request failed.");
       state = { ...state, busy: false, ...retry };
       patchEntry(id, { running: false, live: null, error: message });
     } finally {

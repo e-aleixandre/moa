@@ -5,6 +5,7 @@ import { forYouSlice } from "../../data/for-you.js";
 import { ownersSlice } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
 import { sessionPins, waitingOn } from "../../data/session-pins.js";
+import { linkShown } from "../../data/connection.js";
 import { LiveBar } from "./LiveBar.jsx";
 
 // SessionLiveBar — a conversation's live bar with what it holds for the user:
@@ -19,7 +20,8 @@ export function SessionLiveBar(props) {
   const items = useStore((s) => forYouSlice(s).items);
   const sessions = useStore((s) => rosterSessions(s.sessions));
   const owners = useStore((s) => ownersSlice(s).list);
+  const link = useStore(linkShown);
   const ask = session?.pendingAsk;
   const waiting = useMemo(() => waitingOn({ session: { id, pendingAsk: ask }, items, sessions, owners }), [id, ask, items, sessions, owners]);
-  return <LiveBar {...props} pins={sessionPins({ waiting, held: ask?.with_owner ? ask : null, tasks, sessionId: id })} />;
+  return <LiveBar {...props} link={link} pins={sessionPins({ waiting, held: ask?.with_owner ? ask : null, tasks, sessionId: id })} />;
 }

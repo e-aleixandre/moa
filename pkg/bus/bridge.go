@@ -426,6 +426,29 @@ func (sctx *SessionContext) reserveMsgID(msgID string) string {
 	return fresh
 }
 
+// alreadyAccepted reports whether a message sent Once was already taken under
+// this ID. Callers hold abortMu, as every Once admission does, so two sends of
+// the same message cannot both read it as free.
+func (sctx *SessionContext) alreadyAccepted(once bool, msgID string) bool {
+	return once && msgID != "" && (sctx.msgIDReserved(msgID) || sctx.msgIDInHistory(msgID))
+}
+
+// steerOnce queues an item, claiming its MsgID when it is sent Once. The claim
+// covers the queue and the gap until the message is in the history, where the
+// Steered event drops it. An item withdrawn from the queue keeps its claim: a
+// late retry must not bring back what the user took out.
+func (sctx *SessionContext) steerOnce(once bool, item core.SteerItem) error {
+	if !once || item.MsgID == "" {
+		return trySteer(sctx.Agent, item)
+	}
+	sctx.reserveMsgID(item.MsgID)
+	if err := trySteer(sctx.Agent, item); err != nil {
+		sctx.releaseMsgID(item.MsgID)
+		return err
+	}
+	return nil
+}
+
 // releaseMsgID drops a claim taken by reserveMsgID. Called both when the send
 // never reached history (rejected before the run started) and when its message
 // did land there: from then on the history itself, not the claim, is what makes

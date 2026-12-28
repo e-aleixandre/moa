@@ -1,6 +1,8 @@
 // session-actions.js — API-backed session operations
 
 import { afterPendingInits, api, retryHistoryHydration } from './api.js';
+import { cutWhenLost } from './connection.js';
+import { UNREACHABLE } from './request-error.js';
 import { attentionNamespaceTransition, normalizeConversationProjection, normalizeHistory } from './ws-handlers.js';
 import { triggerAttention, triggerFailed, addToast } from './notifications.js';
 import { store, setState, updateSession, visibleSessionIds } from './store.js';
@@ -882,7 +884,11 @@ function adoptSteerRail(id, { optimisticMsg, effSteerId, images, text, sessionMe
 // when the current tool batch ends. It means nothing for an idle session (the
 // message starts a run either way), and the body omits it then and whenever it
 // is false, so a plain send's body is the one it has always been.
-export async function sendMessage(id, text, attachments = [], { sessionMentions = [], redirect = false, coldReturnVisible = false } = {}) {
+//
+// `retry` carries the ids of a send that got no answer (data/unsent.js, which
+// draws it meanwhile): the same message again, so it is not echoed here. A send
+// that fails says the ids it used in the error's `ids`.
+export async function sendMessage(id, text, attachments = [], { sessionMentions = [], redirect = false, coldReturnVisible = false, retry = null } = {}) {
   const state = store.get();
   const sess = state.sessions[id];
   if (!sess) return;
@@ -895,8 +901,8 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
   // message starts a run or joins the queue. It picks the identity for the rail
   // it actually used and reports it back, so either outcome lands under an ID
   // this client already knows.
-  const steerId = newSteerId();
-  const msgId = newSteerId();
+  const steerId = retry?.steerId || newSteerId();
+  const msgId = retry?.msgId || newSteerId();
   // Remember the live per-run token tally so a rejected send can restore it
   // (the optimistic patch below resets it to start the new run at zero).
   const prevTokensUp = sess.runTokensUp;
@@ -906,7 +912,9 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
   // doesn't bump the epoch): any change by the time the response lands means a
   // WS event owns the per-run fields now.
   const prevRunEpoch = sess.runEpoch || 0;
-  if (isIdle) {
+  if (retry) {
+    // Already on screen, at the end of the conversation.
+  } else if (isIdle) {
     // Attachment blocks first, text last — matches the order the server sends
     // to the agent (see Manager.Send).
     const content = attachments.map(attachmentToContent);
@@ -945,6 +953,8 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
     updateSession(id, { pendingSteers: [...steers, optimisticSteer] });
   }
 
+  const heavy = attachments.length > 0;
+  const cut = cutWhenLost(heavy);
   try {
     const res = await api('POST', `/api/sessions/${id}/send`, {
       text,
@@ -952,9 +962,18 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
       attachments: attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
       steer_id: steerId,
       msg_id: msgId,
+      once: true,
       ...(sessionMentions.length > 0 ? { session_mentions: sessionMentions } : {}),
       ...(redirect ? { redirect: true } : {}),
-    }, { timeoutMs: 0 });
+    }, { timeoutMs: 0, signal: cut.signal, heavy });
+    // It had arrived the first time. Its place is where the conversation has
+    // it, which may be above what this client missed: read it again rather than
+    // put it at the end.
+    if (res?.duplicate) {
+      const have = store.get().sessions[id]?.messages || [];
+      if (!have.some((m) => m._msg_id === msgId || m._steer_id === steerId)) retryHistoryHydration(id);
+      return 'send';
+    }
     // The response is authoritative about WHICH rail took the message: our
     // local prediction can be wrong in both directions (a run started between
     // our snapshot and the request, or the run we thought was live had ended).
@@ -1032,7 +1051,10 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
         updateSession(id, { pendingSteers: kept.length > 0 ? kept : null });
       }
     }
+    if (e && typeof e === 'object') e.ids = { msgId, steerId };
     throw e;
+  } finally {
+    cut.stop();
   }
 }
 
@@ -1106,7 +1128,7 @@ export async function sendVoiceMessage(id, {
       // No answer at all: the audio may or may not have arrived. Ask again
       // once the page is back; the msg_id makes the retry safe.
       if (attempt >= VOICE_SEND_RETRY_DELAYS_MS.length) {
-        const error = new Error(`Connection lost before moa answered (${e?.message || e}).`);
+        const error = new Error(UNREACHABLE);
         error.status = null;
         throw error;
       }

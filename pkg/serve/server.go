@@ -689,6 +689,11 @@ func handleSend(mgr *Manager) http.HandlerFunc {
 			// calls not yet started so this message is read first. Without
 			// it the message waits for the current tool batch.
 			Redirect bool `json:"redirect"`
+			// Once says msg_id identifies this message however it is delivered,
+			// so sending it again is the same message: the answer is then a
+			// success with "duplicate", and nothing is sent. Clients that omit
+			// it keep the older meaning, where a used msg_id is re-minted.
+			Once bool `json:"once"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, "invalid JSON", http.StatusBadRequest)
@@ -710,8 +715,12 @@ func handleSend(mgr *Manager) http.HandlerFunc {
 		if identity, ok := requestAuthIdentity(r); ok && identity.Kind == "mcp" {
 			via = remoteMCPCustom(identity.Client)
 		}
-		action, acceptedID, descriptors, err := mgr.sendHumanMessage(sessionID, body.Text, body.Attachments, body.SteerID, body.MsgID, mentions, body.Redirect, via, body.ColdReturnVisible)
+		action, acceptedID, descriptors, err := mgr.sendHumanMessage(sessionID, body.Text, body.Attachments, body.SteerID, body.MsgID, mentions, body.Redirect, via, body.ColdReturnVisible, body.Once)
 		switch {
+		case errors.Is(err, bus.ErrMessageAlreadyAccepted):
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"action": "send", "msg_id": body.MsgID, "duplicate": true, "attachments": []AttachmentDTO{},
+			})
 		case errors.Is(err, ErrNotFound):
 			http.Error(w, "not found", http.StatusNotFound)
 		case errors.Is(err, ErrBadAttachment):

@@ -17,6 +17,7 @@ import {
   SessionMessage,
   HistoryHydrationTail,
   historyHydrationTailVisible,
+  UnsentMessages,
   QueuedTail,
 } from "../../components/index.js";
 import { Prose } from "../../components/AssistantDocument/AssistantDocument.jsx";
@@ -381,6 +382,11 @@ export function ConversationStream({
   // Reading the past (data/history-window.js): `session` is then the window
   // streamSession drew, and nothing live is drawn below it.
   const pastWindow = session?.historyWindow || null;
+  // While the connection is in doubt or gone the live bar says it, once for
+  // everything; a conversation with nothing to show still explains itself.
+  const link = useStore((st) => st.link);
+  const linkSays = !!link && session?.messages?.length > 0 && (link.phase !== "doubt" || !!session.historyStale);
+  const unsentCount = useStore((st) => st.unsent.filter((e) => e.sessionId === session?.id).length);
   const { containerRef, contentRef, setScrollEl, checkScroll, scrollToBottom, placeReadAnchor, showNewBtn, stickToBottom } = useStreamScroll({
     session,
     sessionId: session?.id,
@@ -393,6 +399,7 @@ export function ConversationStream({
       session?.thinkingText,
       session?.historyPending,
       liveToolTailLen,
+      unsentCount,
     ],
   });
 
@@ -585,6 +592,7 @@ export function ConversationStream({
               <ColdReturnDivider session={session} />
               <ProviderErrorAction session={session} />
               {tail}
+              {quotable && <UnsentMessages session={session} render={(block) => <StreamBlock block={block} sessionId={session?.id} />} />}
               <QueuedTail
                 queue={session?.pendingSteers}
                 onBringBack={() => recallQueuedSteers(session?.id)}
@@ -592,7 +600,7 @@ export function ConversationStream({
               />
             </>
           )}
-          {!pastWindow && historyHydrationTailVisible(session) && (
+          {!pastWindow && !linkSays && historyHydrationTailVisible(session) && (
             <HistoryHydrationTail
               hasCachedTranscript={(session.messages || []).length > 0}
               stale={session.historyStale}

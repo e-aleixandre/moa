@@ -1,0 +1,31 @@
+/* An unsent message is the message itself, a step quieter, and one line under
+   it. Red is only on the words that say it did not go. */
+.unsent .zl-user-cell { opacity: 0.72; transition: opacity var(--motion-fast) var(--motion-ease); }
+.unsent.is-sending .zl-user-cell { opacity: 0.5; }
+.unsent .zl-user-foot { display: none; }
+.unsent-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 24px;
+  min-height: 32px;
+  margin-top: -14px;
+  padding-right: 2px;
+  margin-bottom: 12px;
+  font-size: var(--zl-fs-meta);
+  color: var(--zl-t3);
+}
+.unsent-what { color: var(--zl-red); }
+.unsent-foot button {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--zl-t1);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+}
+.unsent-foot button::after { content: ""; position: absolute; inset: -14px -12px; }
+.unsent-foot button:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 4px; border-radius: 4px; }
+@media (hover: hover) { .unsent-foot button:hover { text-decoration: underline; text-underline-offset: 3px; } }

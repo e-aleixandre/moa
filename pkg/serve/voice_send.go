@@ -272,7 +272,7 @@ func handleVoiceSend(mgr *Manager) http.HandlerFunc {
 			return
 		}
 
-		action, acceptedID, descriptors, err := mgr.sendHumanMessage(sessionID, joinVoiceText(before, transcript, after), atts, steerID, msgID, mentions, redirect, via, offerVisible)
+		action, acceptedID, descriptors, err := mgr.sendHumanMessage(sessionID, joinVoiceText(before, transcript, after), atts, steerID, msgID, mentions, redirect, via, offerVisible, false)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			reply(http.StatusNotFound, []byte("not found"))

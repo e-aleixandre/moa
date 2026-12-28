@@ -377,6 +377,12 @@ export function handleWsSteer(id, data) {
   if (already && data.timestamp && !messages[existingIndex].timestamp) {
     patch.messages = messages.map((m, i) => i === existingIndex ? { ...m, timestamp: data.timestamp } : m);
   }
+  // This client's own echo: it guessed the message would start a run, and it
+  // went through the queue instead. The echo is the delivered message now, and
+  // says so before the send's own answer can take it for a wrong guess.
+  if (already && messages[existingIndex]._optimistic) {
+    patch.messages = (patch.messages || messages).map((m, i) => i === existingIndex ? { ...m, _steer_id: data.id, _optimistic: false } : m);
+  }
   if (!already) {
     const secretBatch = secretBatchFromMessage(data);
     if (secretBatch) {

@@ -34,6 +34,8 @@ import {
   finishHistoryHydration, lastDurableHistoryAnchor,
 } from './history-hydration.js';
 import { recoverNativeAuthorization } from './native-auth.js';
+import { doubtLink, noteContact, setLinkCheck } from './connection.js';
+import { TOO_LONG, UNREACHABLE, fromGateway, unanswered } from './request-error.js';
 
 export const REQUEST_HEADERS = Object.freeze({ 'Content-Type': 'application/json', 'X-Moa-Request': '1' });
 export const DEFAULT_API_TIMEOUT_MS = 15000;
@@ -57,14 +59,21 @@ export const MCP_OAUTH_TIMEOUT_MS = 75000;
 // authoritative init may acknowledge its attention.
 export const INIT_IDLE_TIMEOUT_MS = 20000;
 export const FAST_LINK_OPEN_MS = 250;
+// A request that has waited this long is a reason to ask whether the server is
+// still there; it keeps waiting for its own deadline.
+const SLOW_REQUEST_MS = 5000;
+const UNOPENED_MS = 2000;
+// `heavy` requests carry files: they fill a weak uplink for as long as they
+// last, so a slow answer meanwhile means nothing.
+let uploads = 0;
 
-export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_MS, cache, headers, onResponseHeaders } = {}) {
+export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_MS, cache, headers, onResponseHeaders, signal, heavy = false } = {}) {
 	const controller = timeoutMs > 0 ? new AbortController() : null;
 	const reqHeaders = headers ? { ...REQUEST_HEADERS, ...headers } : REQUEST_HEADERS;
 	const opts = { method, headers: reqHeaders };
   if (body) opts.body = JSON.stringify(body);
   if (cache) opts.cache = cache;
-  if (controller) opts.signal = controller.signal;
+  if (controller || signal) opts.signal = controller?.signal || signal;
 
   let timedOut = false;
   let timer = null;
@@ -75,8 +84,20 @@ export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_
     }, timeoutMs);
   }
 
+  if (heavy) uploads++;
+  const slow = setTimeout(() => { if (!uploads) doubtLink(); }, SLOW_REQUEST_MS);
+  // No answer, or one cut short: nothing is known about what was asked for.
+  const answer = async (promise) => {
+    try {
+      return await promise;
+    } catch (e) {
+      if (!timedOut) doubtLink();
+      throw unanswered(UNREACHABLE, { name: e?.name });
+    }
+  };
+
   try {
-    const r = await fetch(path, opts);
+    const r = await answer(fetch(path, opts));
     if (timedOut) throw new Error('request aborted');
     if (!r.ok) {
       if (r.status === 401) void recoverNativeAuthorization();
@@ -84,29 +105,36 @@ export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_
       // the server actually answered (409 busy, 503 queue full) from a request
       // that never got an answer (aborted fetch, network failure), which proves
       // nothing about the operation's outcome.
-      const body = await r.text();
+      const body = await answer(r.text());
+      if (fromGateway(r.status, body)) {
+        doubtLink();
+        throw unanswered(UNREACHABLE, { status: r.status });
+      }
+      noteContact();
       const error = new Error(`${r.status}: ${body}`);
       error.status = r.status;
       attachStructuredError(error, body);
       throw error;
     }
+    noteContact();
     if (r.status === 204) {
       onResponseHeaders?.(r.headers);
       return null;
     }
-    const text = await r.text();
+    const text = await answer(r.text());
     const parsed = text ? JSON.parse(text) : null;
     onResponseHeaders?.(r.headers);
     return parsed;
   } catch (e) {
     if (timedOut) {
-      const error = new Error(`Request timed out after ${timeoutMs}ms: ${method} ${path}`);
-      error.name = 'TimeoutError';
-      throw error;
+      doubtLink();
+      throw unanswered(TOO_LONG, { name: 'TimeoutError' });
     }
     throw e;
   } finally {
     if (timer !== null) clearTimeout(timer);
+    clearTimeout(slow);
+    if (heavy) uploads--;
   }
 }
 
@@ -317,6 +345,20 @@ export function probeConnections(timeoutMs = PROBE_TIMEOUT_MS) {
   return Promise.all(probes).then((answers) => answers.every(Boolean));
 }
 
+// What a doubt about the connection asks, once: the live sockets if there are
+// any, and the server itself otherwise. The answer reaches noteContact on its
+// way in.
+setLinkCheck(async () => {
+  if (await probeConnections()) return;
+  await getVersion().catch(() => {});
+});
+
+// retryConnection — the user asked not to wait for the next automatic try.
+export function retryConnection() {
+  reconnectAll();
+  getVersion().catch(() => {});
+}
+
 export function acknowledgeVisibleAttentionThrough(sessionId, throughSeq, namespace = '') {
   const session = store.get().sessions[sessionId];
   const hidden = typeof document !== 'undefined' && document.hidden;
@@ -438,6 +480,7 @@ function noteInitProgress(sessionId, entry) {
   hydrationTimers.set(sessionId, setTimeout(() => {
     if (connections.get(sessionId) !== entry) return;
     connections.delete(sessionId);
+    doubtLink();
     failHistoryHydration(sessionId, true);
     try { entry.ws.close(); } catch (_) { /* already closing */ }
     scheduleReconnect(sessionId);
@@ -534,8 +577,12 @@ function openWs(sessionId, reason = 'open') {
   };
   connections.set(sessionId, entry);
   noteInitProgress(sessionId, entry);
+  // A socket the network swallows neither opens nor closes for many seconds.
+  const unopened = setTimeout(() => { if (connections.get(sessionId) === entry && ws.readyState === 0) doubtLink(); }, UNOPENED_MS);
 
   ws.onopen = () => {
+    clearTimeout(unopened);
+    noteContact();
     if (connections.get(sessionId) === entry && !entry.initDone) {
       entry.openLatencyMs = Math.max(0, Date.now() - createdAt);
       noteInitProgress(sessionId, entry);
@@ -545,6 +592,7 @@ function openWs(sessionId, reason = 'open') {
 
   ws.onmessage = (e) => {
     if (connections.get(sessionId)?.ws !== ws) return;
+    noteContact();
     let evt;
     if (entry.initDone) {
       if (typeof e.data !== 'string') {
@@ -592,6 +640,8 @@ function openWs(sessionId, reason = 'open') {
       });
       if (rejectedDelta) {
         forceFullInit.add(sessionId);
+        // The server is there: what earlier failures earned does not apply.
+        retryBackoff.delete(sessionId);
         ws.close();
         return;
       }
@@ -631,6 +681,7 @@ function openWs(sessionId, reason = 'open') {
   };
 
   ws.onclose = () => {
+    clearTimeout(unopened);
     const current = connections.get(sessionId);
     if (current?.ws !== ws) return; // superseded
     connections.delete(sessionId);
@@ -638,6 +689,7 @@ function openWs(sessionId, reason = 'open') {
     current.onTraffic = null;
     if (onTraffic) onTraffic(false);
     if (!wantedIds.has(sessionId)) return; // intentionally removed
+    doubtLink();
     failHistoryHydration(sessionId, retry && !current.initDone);
     scheduleReconnect(sessionId);
     flushAfterInits({ failed: true });

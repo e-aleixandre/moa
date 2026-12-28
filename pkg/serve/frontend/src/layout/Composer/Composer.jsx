@@ -23,6 +23,8 @@ import { consumeComposerDrop } from "../../data/share.js";
 import { subagentComposerKey, subagentQueue } from "../../data/subagent-queue.js";
 import { appendSharedText } from "../../data/share-target.js";
 import { addToast } from "../../data/notifications.js";
+import { failureReason } from "../../data/request-error.js";
+import { keepUnsent } from "../../data/unsent.js";
 import { coldOfferVisible } from "../../data/cold-offer.js";
 import { ownQueue, sendMayClear } from "../../data/composer-queue.js";
 import {
@@ -616,6 +618,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       }
     }
     if (drop.files?.length && !steer) addFiles(drop.files);
+    // Files this composer had already prepared once (an unsent message).
+    if (drop.attachments?.length && !steer) setAttachments((prev) => [...prev, ...drop.attachments].slice(0, MAX_ATTACHMENTS));
     if (drop.quotes?.length && !steer) {
       // A rewound or recalled message gets its quotes back as rows. The box
       // holds six; say so rather than drop the rest silently.
@@ -737,7 +741,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       } catch (e) {
         console.error('Steer failed:', e);
         if (steer.onRebound) steer.onRebound();
-        addToast({ sessionId, title: 'Steer not delivered', detail: String(e.message || e), type: 'error' });
+        addToast({ sessionId, title: 'Steer not delivered', detail: failureReason(e), type: 'error' });
       }
       return;
     }
@@ -779,6 +783,15 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       if (text) pushHistory(text);
       clearSentComposer();
     }
+
+    // A command nobody answered comes back to the box, unless the user is
+    // already writing something else there.
+    const restoreUnanswered = (e) => {
+      if (!e?.unanswered || el.value || textareaRef.current !== el) return;
+      writeComposer(el, text);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      setCmdSuggestions(null);
+    };
 
     // Detect slash commands.
     if (text.startsWith('/')) {
@@ -884,7 +897,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
         // the socket after a dead request. Other commands have no such terminal
         // event, so hiding their transport error would lose the only feedback.
         if (hasDeferredOutcome && e?.status == null) return;
-        addToast({ title: 'Command error', detail: e.message, type: 'error' });
+        restoreUnanswered(e);
+        addToast({ title: 'Command error', detail: failureReason(e), type: 'error' });
       }
       return;
     }
@@ -897,7 +911,8 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       try {
         await execShell(sessionId, command, silent);
       } catch (e) {
-        addToast({ title: 'Shell error', detail: e.message, type: 'error' });
+        restoreUnanswered(e);
+        addToast({ title: 'Shell error', detail: failureReason(e), type: 'error' });
       }
       return;
     }
@@ -924,10 +939,12 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       ...(sessionIds.length > 0 ? { sessionMentions: sessionIds } : {}),
       ...(redirect ? { redirect: true } : {}),
     };
+    const message = block ? body.replace(/\s+$/, '') + block : body;
+    const draft = { text, mentions: draftMentionsRef.current, quotes, previewRef };
     try {
       await sendMessage(
         sessionId,
-        block ? body.replace(/\s+$/, '') + block : body,
+        message,
         atts,
         ...(Object.keys(options).length > 0 ? [options] : []),
       );
@@ -938,9 +955,19 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       onSent?.();
     } catch (e) {
       console.error('Send failed:', e);
+      // No answer: the message stays in the conversation, where it says it was
+      // not sent. Live Preview's own box has no conversation in sight.
+      if (e?.unanswered && e.ids && !transformMessage) {
+        keepUnsent(sessionId, e.ids, { text: message, attachments: atts, options }, draft);
+        if (text) pushHistory(text);
+        clearSentComposer();
+        removeQuotes(sessionId, quotes.map((x) => x.key));
+        if (previewRef) clearPreviewRef(sessionId);
+        return;
+      }
       // sendMessage already rolled back the optimistic echo/chip; surface the
       // reason (e.g. a 400) so it's not silent.
-      addToast({ sessionId, title: 'Message not sent', detail: `${String(e.message || e)} Your text and attachments are still here; you can retry.`, type: 'error' });
+      addToast({ sessionId, title: 'Message not sent', detail: `${failureReason(e)} Your text and attachments are still here.`, type: 'error' });
     }
   }, [sessionId, sessionState, session?.kind, attachments, pushHistory, autoResize, steer, onSecret, transformMessage, onSent, setDraftMentions]);
 
@@ -1106,7 +1133,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       }
       for (const q of quotes) addQuote(sid, q);
       if (previewRef && !store.get().previewRefs?.[sid]) setPreviewRef(sid, previewRef);
-      addToast({ sessionId: sid, title: 'Voice message not sent', detail: String(e?.message || e), type: 'error' });
+      addToast({ sessionId: sid, title: 'Voice message not sent', detail: failureReason(e), type: 'error' });
     } finally {
       bumpVoiceSending(sid, -1);
     }

@@ -21,6 +21,7 @@ export { DiffBlock, parseUnifiedDiff } from "./DiffBlock/DiffBlock.jsx";
 export { DelegationBlock } from "./DelegationBlock/DelegationBlock.jsx";
 export { BashJobLog } from "./BashJobLog/BashJobLog.jsx";
 export { StreamingSkeleton, TypingDots } from "./StreamingSkeleton/StreamingSkeleton.jsx";
+export { UnsentMessages } from "./UnsentMessages/UnsentMessages.jsx";
 export { HistoryHydrationTail, historyHydrationTailVisible } from "./HistoryHydrationTail/HistoryHydrationTail.jsx";
 export { QueuedTail } from "./QueuedTail/QueuedTail.jsx";
 export { MentionSuggestions } from "./MentionSuggestions/MentionSuggestions.jsx";

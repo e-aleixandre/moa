@@ -208,6 +208,7 @@ export async function loadEvents() {
 // falls back to naming the request, never to an empty line.
 function eventLoadErrorMessage(e) {
   const message = String(e?.message || e || '').trim();
+  if (e?.unanswered) return message;
   return message ? `GET /api/events · ${message}` : 'GET /api/events failed';
 }
 

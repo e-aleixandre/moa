@@ -1564,7 +1564,7 @@ func (m *Manager) send(sessionID, text string, atts []Attachment, steerID, msgID
 // may resolve to a different persisted record when it is resumed. redirect is
 // SendHuman's: a busy session then withdraws its unstarted tool calls.
 func (m *Manager) sendValidated(sessionID, text string, atts []Attachment, steerID, msgID string, custom map[string]any, redirect bool, validate func(*ManagedSession) error) (action, id string, descriptors []attachment.Descriptor, err error) {
-	return m.sendCore(sessionID, text, atts, steerID, msgID, custom, nil, redirect, nil, validate)
+	return m.sendCore(sessionID, text, atts, steerID, msgID, custom, nil, redirect, nil, false, validate)
 }
 
 // SendHuman is Send for the human /send endpoint: mentions are the sessions the
@@ -1591,17 +1591,20 @@ func remoteMCPCustom(client string) map[string]any {
 // SendHumanVia is SendHuman for a message carrying an authorship stamp
 // (nil for the user's own typing).
 func (m *Manager) SendHumanVia(sessionID, text string, atts []Attachment, steerID, msgID string, mentions []string, redirect bool, custom map[string]any) (action, id string, descriptors []attachment.Descriptor, err error) {
-	return m.sendHumanMessage(sessionID, text, atts, steerID, msgID, mentions, redirect, custom, false)
+	return m.sendHumanMessage(sessionID, text, atts, steerID, msgID, mentions, redirect, custom, false, false)
 }
 
-func (m *Manager) sendHumanMessage(sessionID, text string, atts []Attachment, steerID, msgID string, mentions []string, redirect bool, custom map[string]any, offerVisible bool) (action, id string, descriptors []attachment.Descriptor, err error) {
+// sendHumanMessage delivers what the user wrote. With once, msgID is the
+// message's own identity on both rails and a repeat fails with
+// bus.ErrMessageAlreadyAccepted: nothing is sent, stored or told again.
+func (m *Manager) sendHumanMessage(sessionID, text string, atts []Attachment, steerID, msgID string, mentions []string, redirect bool, custom map[string]any, offerVisible, once bool) (action, id string, descriptors []attachment.Descriptor, err error) {
 	// nil: not a human send. False: human, but no visible offer; this still
 	// spends Keep. Only the composer can opt a send into a cold return.
 	var coldOffer *bool
 	if custom == nil {
 		coldOffer = &offerVisible
 	}
-	action, id, descriptors, err = m.sendCore(sessionID, text, atts, steerID, msgID, custom, mentions, redirect, coldOffer, nil)
+	action, id, descriptors, err = m.sendCore(sessionID, text, atts, steerID, msgID, custom, mentions, redirect, coldOffer, once, nil)
 	if err == nil {
 		said := userSaid{kind: owner.UserSaidMessage, text: userSaidMessageText(text, len(atts))}
 		if action == "send" {
@@ -1614,7 +1617,7 @@ func (m *Manager) sendHumanMessage(sessionID, text string, atts []Attachment, st
 	return action, id, descriptors, err
 }
 
-func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, msgID string, custom map[string]any, mentions []string, redirect bool, coldOffer *bool, validate func(*ManagedSession) error) (action, id string, descriptors []attachment.Descriptor, err error) {
+func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, msgID string, custom map[string]any, mentions []string, redirect bool, coldOffer *bool, once bool, validate func(*ManagedSession) error) (action, id string, descriptors []attachment.Descriptor, err error) {
 	sess, ok := m.Get(sessionID)
 	if !ok {
 		return "", "", nil, ErrNotFound
@@ -1649,6 +1652,26 @@ func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, m
 		}
 	}
 
+	once = once && sanitizeClientMsgID(msgID) != ""
+	// The bus decides for good under the lock that accepts the message. Asked
+	// here too, before the title or an attachment is touched.
+	alreadyAccepted := func() bool {
+		if !once {
+			return false
+		}
+		taken, _ := bus.QueryTyped[bus.MsgIDInUse, bool](sess.runtime.Bus, bus.MsgIDInUse{MsgID: msgID})
+		return taken
+	}
+	if alreadyAccepted() {
+		return "", "", nil, bus.ErrMessageAlreadyAccepted
+	}
+	// queuedMsgID is the identity a queued message lands under: only a send made
+	// once is known by its msg_id there. Any other keeps getting a fresh one.
+	queuedMsgID := ""
+	if once {
+		queuedMsgID = msgID
+	}
+
 retryAfterTerminalRun:
 	state := sess.runtime.State.Current()
 	busy := state == bus.StateRunning || state == bus.StatePermission || sess.runtime.Context().Agent.IsRunning()
@@ -1673,7 +1696,7 @@ retryAfterTerminalRun:
 			steerID = core.NewSteerID()
 		}
 		if len(atts) == 0 {
-			if err := sess.runtime.Bus.Execute(bus.SteerAgent{ID: steerID, Text: text, Custom: steerCustom(custom, mentions), Redirect: redirect}); err != nil {
+			if err := sess.runtime.Bus.Execute(bus.SteerAgent{ID: steerID, MsgID: queuedMsgID, Once: once, Text: text, Custom: steerCustom(custom, mentions), Redirect: redirect}); err != nil {
 				if errors.Is(err, agent.ErrSteerAdmissionClosed) && sess.runtime.WaitSettled(m.baseCtx) {
 					goto retryAfterTerminalRun
 				}
@@ -1684,6 +1707,12 @@ retryAfterTerminalRun:
 		// Serialize attachment processing per session so the on-disk quota check
 		// is atomic against concurrent /send requests (see the idle path below).
 		sess.attachMu.Lock()
+		// Another request with the same message may have stored its attachments
+		// while this one waited for the lock.
+		if alreadyAccepted() {
+			sess.attachMu.Unlock()
+			return "", "", nil, bus.ErrMessageAlreadyAccepted
+		}
 		priorNativeDoc := priorNativeDocBytes(sess)
 		content, writtenFiles, descriptors, err := buildAttachmentContentContext(sess.infra.sessionCtx, atts, sessionID, sess.pathPolicy, priorNativeDoc, m.attachStore)
 		if err != nil {
@@ -1693,7 +1722,7 @@ retryAfterTerminalRun:
 		if text != "" {
 			content = append(content, core.TextContent(text))
 		}
-		if err := sess.runtime.Bus.Execute(bus.SteerAgent{ID: steerID, Text: text, Content: content, Custom: steerCustom(custom, mentions), Redirect: redirect}); err != nil {
+		if err := sess.runtime.Bus.Execute(bus.SteerAgent{ID: steerID, MsgID: queuedMsgID, Once: once, Text: text, Content: content, Custom: steerCustom(custom, mentions), Redirect: redirect}); err != nil {
 			// The steer was rejected (e.g. full queue) — roll back any files
 			// written for it so they don't orphan and count against the quota.
 			for _, p := range writtenFiles {
@@ -1754,7 +1783,7 @@ retryAfterTerminalRun:
 	}
 	if len(atts) == 0 {
 		if err := sess.runtime.Bus.Execute(bus.SendPrompt{
-			Text: text, MsgID: msgID, AcceptedMsgID: &accepted,
+			Text: text, MsgID: msgID, Once: once, AcceptedMsgID: &accepted,
 			SteerID: steerID, AcceptedSteerID: &acceptedSteer, Custom: custom, HumanMentions: mentions,
 			Redirect: redirect, OnHumanAdmission: onAdmission,
 		}); err != nil {
@@ -1775,6 +1804,12 @@ retryAfterTerminalRun:
 	// prompt is accepted, so releasing this before Execute would let multiple
 	// requests each observe the same previous total.
 	sess.attachMu.Lock()
+	// Another request with the same message may have stored its attachments
+	// while this one waited for the lock.
+	if alreadyAccepted() {
+		sess.attachMu.Unlock()
+		return "", "", nil, bus.ErrMessageAlreadyAccepted
+	}
 	priorNativeDoc := priorNativeDocBytes(sess)
 	content, writtenFiles, descriptors, err := buildAttachmentContentContext(sess.infra.sessionCtx, atts, sessionID, sess.pathPolicy, priorNativeDoc, m.attachStore)
 	if err != nil {
@@ -1785,7 +1820,7 @@ retryAfterTerminalRun:
 		content = append(content, core.TextContent(text))
 	}
 	if err := sess.runtime.Bus.Execute(bus.SendPromptWithContent{
-		Content: content, MsgID: msgID, AcceptedMsgID: &accepted,
+		Content: content, MsgID: msgID, Once: once, AcceptedMsgID: &accepted,
 		SteerID: steerID, AcceptedSteerID: &acceptedSteer, Custom: custom, HumanMentions: mentions,
 		Redirect: redirect, OnHumanAdmission: onAdmission,
 	}); err != nil {
