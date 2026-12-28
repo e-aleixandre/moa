@@ -15,7 +15,13 @@ globalThis.window = Object.assign(globalThis, { innerWidth: 390, innerHeight: 84
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 1);
 globalThis.cancelAnimationFrame = clearTimeout;
-globalThis.fetch = async () => Response.json({});
+globalThis.fetch = async () => Response.json({ transcribe: true });
+globalThis.AudioContext = class { resume() { return Promise.resolve(); } close() { return Promise.resolve(); } };
+navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) };
+globalThis.MediaRecorder = class {
+  start() { this.state = "recording"; }
+  stop() { this.state = "inactive"; this.ondataavailable?.({ data: new Blob([new Uint8Array(4096)], { type: "audio/webm" }) }); this.onstop?.(); }
+};
 
 const { setState, store } = await import("../../../data/store.js");
 const { editUnsent } = await import("../../../data/unsent.js");
@@ -90,4 +96,70 @@ expect(left()).toEqual([]);
 edit(entry("more", {}, { quotes: quotes(2, "b") }));
 expect(left()).toEqual(["more"]);
 expect(store.get().quoteDrafts.s1).toHaveLength(5);
+act(() => { setState({ unsent: [], quoteDrafts: {} }); });
+
+// A mention of the draft keeps its target: two sessions can share a title.
+const type = (text) => act(() => { box().value = text; box().dispatch("input"); });
+const mention = (id) => ({ mentions: [{ kind: "session", label: "Twin", id }] });
+type("");
+edit(entry("first", {}, { text: "Ask @Twin", ...mention("a") }));
+expect(left()).toEqual([]);
+edit(entry("same", {}, { text: "Again @Twin", ...mention("a") }));
+expect(left()).toEqual([]);
+edit(entry("other", {}, { text: "Tell @Twin", ...mention("b") }));
+expect(left()).toEqual(["other"]);
+expect(box().value).not.toContain("Tell");
+type("Nobody now");
+edit(entry("other", {}, { text: "Tell @Twin", ...mention("b") }));
+expect(left()).toEqual([]);
+
+// Edit during another send waits for it, whether it goes out or not: what the
+// send clears on its way out must not take the photo along.
+const pause = (ms = 30) => act(() => new Promise((r) => setTimeout(r, ms)));
+const clear = () => { while (root.byClass("attach-chip-remove").length) act(() => root.byClass("attach-chip-remove")[0].dispatch("click")); type(""); };
+for (const outcome of ["sent", "refused", "unanswered"]) {
+  clear();
+  act(() => setState({ unsent: [], previewRefs: {}, quoteDrafts: {} }));
+  let answer;
+  globalThis.fetch = (path) => (path.endsWith("/send") ? new Promise((yes, no) => { answer = () => {
+    if (outcome === "sent") yes(Response.json({ action: "send" }, { status: 202 }));
+    else if (outcome === "refused") yes(new Response("queue full", { status: 503 }));
+    else no(new TypeError("Failed to fetch"));
+  }; }) : Promise.resolve(Response.json({})));
+  type("Another message");
+  act(() => root.byClass("zl-send")[0].dispatch("keydown", { key: "Enter" }));
+  await pause();
+  expect(answer).toBeTruthy();
+  edit(entry("photo", { text: "", attachments: [photo("kept.png")] }, { text: "" }));
+  expect([left(), chips()]).toEqual([["photo"], 0]);
+  answer();
+  await pause();
+  expect(left()).not.toContain("photo");
+  expect([outcome, chips()]).toEqual([outcome, 1]);
+  expect(box().value).toBe(outcome === "refused" ? "Another message" : "");
+}
+
+// The same with a voice message, which empties the box at once and puts its
+// own files back when it fails.
+clear();
+act(() => setState({ unsent: [] }));
+let failVoice;
+globalThis.fetch = (path) => (path.endsWith("/voice-send")
+  ? new Promise((yes) => { failVoice = () => yes(new Response("not understood", { status: 422 })); })
+  : Promise.resolve(Response.json({})));
+act(() => root.byClass("zl-mic")[0].dispatch("click"));
+await pause(600); // a shorter recording is a slip
+act(() => root.byClass("zl-dictation-send")[0].dispatch("click"));
+await pause();
+expect(failVoice).toBeTruthy();
+edit(entry("photo", { text: "", attachments: [photo("kept.png")] }, { text: "" }));
+expect([left(), chips()]).toEqual([["photo"], 0]);
+failVoice();
+await pause();
+expect([left(), chips()]).toEqual([[], 1]);
+
+// One sent or taken from elsewhere while Edit waited is not brought back.
+clear();
+act(() => setState({ unsent: [], composerDrops: { s1: { id: "late", unsentId: "gone", text: "Already sent", attachments: [photo("gone.png")] } } }));
+expect([box().value, chips()]).toEqual(["", 0]);
 process.exit(0);

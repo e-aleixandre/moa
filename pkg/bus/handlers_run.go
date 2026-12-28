@@ -860,6 +860,17 @@ func launchRun(sctx *SessionContext, label string, runFn func(ctx context.Contex
 	launchRunWithSettled(sctx, label, runFn, nil)
 }
 
+// beforeFirstRun runs the frontend's gate. A panic there is an error like any
+// other: the accepted prompt still has to land and release what it reserved.
+func beforeFirstRun(sctx *SessionContext, ctx context.Context) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("run panic: %v", r)
+		}
+	}()
+	return sctx.BeforeFirstRun(ctx)
+}
+
 // launchRunWithSettled behaves like launchRun and invokes settled after the
 // state has settled but before publishing RunEnded.
 func launchRunWithSettled(sctx *SessionContext, label string, runFn func(ctx context.Context) ([]core.AgentMessage, error), settled func(cancelled bool, err error)) {
@@ -910,7 +921,7 @@ func launchRunWithSettled(sctx *SessionContext, label string, runFn func(ctx con
 		var msgs []core.AgentMessage
 		var err error
 		if sctx.BeforeFirstRun != nil && !sctx.beforeFirstRunDone {
-			err = sctx.BeforeFirstRun(runCtx)
+			err = beforeFirstRun(sctx, runCtx)
 			if err == nil {
 				sctx.beforeFirstRunDone = true
 			}

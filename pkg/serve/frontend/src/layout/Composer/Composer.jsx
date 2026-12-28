@@ -200,6 +200,9 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   // next one.
   const redirectNextRef = useRef(false);
   const [contentSendPending, setContentSendPending] = useState(false);
+  // Voice messages on their way, per session: the server is transcribing and
+  // sending them.
+  const [voiceSending, setVoiceSending] = useState({});
   const compositionRef = useRef(newCompositionState());
   // The last normal DOM value lets us remove precisely one stale IME insertion
   // without erasing text typed for the next message after a successful send.
@@ -595,11 +598,16 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   const drop = useStore((s) => (dropKey ? s.composerDrops[dropKey] : null));
   useEffect(() => {
     if (!drop || !dropKey) return;
+    // A send that ends empties the box, or fills it again: Edit waits for it.
+    if (drop.unsentId && (contentSendActivationRef.current.sendInFlight || voiceSending[sessionId])) return;
     consumeComposerDrop(dropKey);
     if (drop.unsentId) {
+      if (!store.get().unsent.some((e) => e.id === drop.unsentId && e.state !== "sending")) return;
+      const written = textareaRef.current?.value || "";
       const fits = attachments.length + attachInFlightRef.current + drop.attachments.length <= MAX_ATTACHMENTS
         && (store.get().quoteDrafts?.[sessionId]?.length || 0) + (drop.quotes?.length || 0) <= MAX_QUOTES
-        && !(drop.previewRef && store.get().previewRefs?.[sessionId]);
+        && !(drop.previewRef && store.get().previewRefs?.[sessionId])
+        && !drop.mentions?.some((d) => draftMentionsRef.current.some((m) => m.label === d.label && m.id !== d.id && written.includes(`@${m.label}`)));
       if (!fits) { noRoomForUnsent(drop.unsentId); return; }
       if (drop.previewRef) setPreviewRef(sessionId, drop.previewRef);
       forgetUnsent([drop.unsentId]);
@@ -635,7 +643,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
       if (lost > 0) addToast({ sessionId, title: "Some quotes did not fit", detail: `${lost} more than the 6 a message can carry.`, type: "info" });
       if (drop.focus) textareaRef.current?.focus();
     }
-  }, [drop, dropKey, sessionId, steer, addFiles, autoResize, writeComposer, setDraftMentions]);
+  }, [drop, dropKey, sessionId, steer, addFiles, autoResize, writeComposer, setDraftMentions, contentSendPending, voiceSending]);
 
   const handlePaste = useCallback((e) => {
     const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'));
@@ -1027,9 +1035,6 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   // --- Voice / push-to-talk ---
   // The draft and caret when recording began, for the message ↑ sends.
   const voiceAnchorRef = useRef(null);
-  // Voice messages on their way, per session: the server is transcribing and
-  // sending them.
-  const [voiceSending, setVoiceSending] = useState({});
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
 

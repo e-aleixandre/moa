@@ -21,7 +21,7 @@ globalThis.WebSocket = class {
     else if (network !== 'swallow') setTimeout(() => this.onclose?.(), 20);
   }
   close() { if (this.readyState !== 3) { this.readyState = 3; this.onclose?.(); } }
-  send() { if (network === 'up') setTimeout(() => this.onmessage?.({ data: '{"type":"probe_ack"}' }), 20); }
+  send() { if (network === 'up' && !this.half) setTimeout(() => this.onmessage?.({ data: '{"type":"probe_ack"}' }), 20); }
   init(extra = {}) { this.onmessage?.({ data: JSON.stringify({ type: 'init', data: { state: 'idle', messages: [], last_seq: 1, attention_namespace: 'n:1', server_instance: 'n', attention_generation: 1, ...extra } }) }); }
 };
 globalThis.fetch = (path, opts) => {
@@ -33,7 +33,7 @@ globalThis.fetch = (path, opts) => {
 };
 
 const { setState, store } = await import('./store.js');
-const { api, doubtSockets, syncConnections, reconnectAll, retryConnection } = await import('./api.js');
+const { api, doubtSockets, probeConnections, syncConnections, reconnectAll, retryConnection } = await import('./api.js');
 const { LINK_GRACE_MS, LINK_LOST_MS, linkShown, watchLink, cutWhenLost } = await import('./connection.js');
 watchLink({ onOffline: doubtSockets, doc: page, win });
 
@@ -199,6 +199,34 @@ test('a half-open socket is found out by the request that gets no answer, and a 
   api('GET', '/api/slow').catch(() => {});
   await wait(12000);
   expect([said(), sockets.length]).toEqual([null, kept]);
+});
+
+// Two panes. Only the one that does not answer is reopened, and one that is
+// waiting for its retry does not keep the others from being asked.
+test('a pane that answers keeps its socket when another one is half-open', async () => {
+  const of = (id) => sockets.filter((s) => s.url.includes(`/sessions/${id}/`));
+  setState((s) => ({ sessions: { ...s.sessions, b: { id: 'b', messages: [], attentionNamespace: '' }, c: { id: 'c', messages: [], attentionNamespace: '' } } }));
+  syncConnections(['s', 'b', 'c']);
+  await wait(40);
+  network = 'http-only'; of('c')[0].close(); network = 'up';
+  of('b')[0].half = true;
+  doubtSockets();
+  await wait(3100);
+  expect([of('s').length, of('b').length]).toEqual([1, 2]);
+  expect(of('s')[0].readyState).toBe(1);
+  await wait(LINK_LOST_MS);
+  expect(said()).toBeNull();
+});
+
+test('two questions to one socket at once are both answered', async () => {
+  await live();
+  let foreground = null;
+  probeConnections().then((alive) => { foreground = alive; });
+  doubtSockets();
+  await wait(100);
+  expect(foreground).toBe(true);
+  await wait(4000);
+  expect(sockets).toHaveLength(1);
 });
 
 test('an outage asks nothing of its own, and Reconnect tries at once', async () => {

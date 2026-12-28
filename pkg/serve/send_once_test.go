@@ -683,3 +683,88 @@ func TestSendOnce_KeepsMentions(t *testing.T) {
 		}
 	}
 }
+
+// Fail the first gate, before the launch goroutine enters runFn. Exercise both
+// HTTP starts and the queue pump; the retry always comes through /send.
+func TestSendOnce_GateBeforeTheFirstRun(t *testing.T) {
+	for _, rail := range []string{"plain", "file", "pump"} {
+		for _, mode := range []string{"ok", "stop", "error", "panic"} {
+			t.Run(rail+"-"+mode, func(t *testing.T) {
+				h := newOnceHarness(t)
+				s := h.sess()
+				rt := s.runtime
+				sc := rt.Context()
+				body := onceMsg("NOT-THERE", "c-gate")
+				if rail == "file" {
+					body = withFile(body)
+				}
+				entered, release := make(chan struct{}), make(chan struct{})
+				ended := make(chan bus.RunEnded, 2)
+				rt.Bus.Subscribe(func(e bus.RunEnded) { ended <- e })
+				once := true
+				sc.BeforeFirstRun = func(ctx context.Context) error {
+					if !once {
+						return nil
+					}
+					once = false
+					close(entered)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-time.After(5 * time.Second):
+						return context.DeadlineExceeded
+					}
+					switch mode {
+					case "panic":
+						panic("gate before runFn")
+					case "error":
+						return context.Canceled
+					}
+					return nil
+				}
+				if rail == "pump" {
+					if err := rt.Bus.Execute(bus.SteerAgent{ID: "queued", MsgID: "c-gate", Once: true, Text: "NOT-THERE"}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					h.send(body)
+				}
+				awaitClosed(t, entered, "first-run gate")
+				h.duplicate(body)
+				if mode == "stop" {
+					if err := rt.Bus.Execute(bus.AbortRun{}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					close(release)
+				}
+				select {
+				case e := <-ended:
+					t.Logf("ended err=%v", e.Err)
+				case <-time.After(8 * time.Second):
+					t.Fatal("not ended")
+				}
+				if !rt.WaitSettled(context.Background()) {
+					t.Fatal("not settled")
+				}
+				rt.Bus.Drain(time.Second)
+				n := h.times("NOT-THERE")
+				taken, err := bus.QueryTyped[bus.MsgIDInUse, bool](rt.Bus, bus.MsgIDInUse{MsgID: "c-gate"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				q := sc.Agent.QueueLen()
+				inflight := sc.Agent.(interface{ HoldsMsgID(string) bool }).HoldsMsgID("c-gate")
+				r := h.send(body)
+				if !rt.WaitSettled(context.Background()) {
+					t.Fatal("not settled")
+				}
+				t.Logf("after gate: history=%d queue=%d heldByAgent=%v claimed=%v retry=%+v", n, q, inflight, taken, r)
+				if r.Duplicate != (n == 1) || h.times("NOT-THERE") != 1 {
+					t.Errorf("retry lost or doubled a message: history after retry=%d", h.times("NOT-THERE"))
+				}
+			})
+		}
+	}
+}

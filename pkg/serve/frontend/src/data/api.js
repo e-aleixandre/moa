@@ -333,17 +333,23 @@ export function probeConnections(timeoutMs = PROBE_TIMEOUT_MS) {
     if (!entry || !entry.initDone || entry.ws.readyState !== 1) return Promise.resolve(false);
     entries.push(entry);
   }
-  const probes = entries.map((entry) => new Promise((resolve) => {
+  return Promise.all(entries.map((entry) => probe(entry, timeoutMs))).then((answers) => answers.every(Boolean));
+}
+
+// probe asks one socket. A second question before the answer shares it.
+function probe(entry, timeoutMs = PROBE_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    const earlier = entry.onTraffic;
     const settle = (alive) => {
       clearTimeout(timer);
       if (entry.onTraffic === settle) entry.onTraffic = null;
       resolve(alive);
+      earlier?.(alive);
     };
     const timer = setTimeout(() => settle(false), timeoutMs);
     entry.onTraffic = settle;
     try { entry.ws.send(PROBE_FRAME); } catch (_) { settle(false); }
-  }));
-  return Promise.all(probes).then((answers) => answers.every(Boolean));
+  });
 }
 
 // A visible conversation is without a live socket from the moment one closes,
@@ -368,20 +374,21 @@ export function setAsleep(ids) {
 const tellLost = () => setDownSince(lost.size ? Math.min(...lost.values()) : null);
 
 // doubtSockets — something else got no answer. The sockets may be half-open,
-// which no event tells: ask them, once, and replace them if they are.
+// which no event tells: ask the open ones, and replace those that do not answer.
 let asking = false;
 export async function doubtSockets() {
-  const asked = [...connections.values()];
-  if (asking || lost.size || globalThis.document?.visibilityState === 'hidden' || !asked.length || asked.some((e) => !e.initDone)) return;
+  const asked = [...connections].filter(([, entry]) => entry.initDone && entry.ws.readyState === 1);
+  if (asking || globalThis.document?.visibilityState === 'hidden' || !asked.length) return;
   asking = true;
   const at = Date.now();
-  const alive = await probeConnections();
+  const alive = await Promise.all(asked.map(([, entry]) => probe(entry)));
   asking = false;
-  const now = [...connections.values()];
-  // Closed, or replaced by another conversation's, meanwhile: that says it all.
-  if (alive || lost.size || now.length !== asked.length || !asked.every((e) => now.includes(e))) return;
-  for (const id of connections.keys()) markLost(id, at);
-  reconnectAll();
+  asked.forEach(([id, entry], i) => {
+    // Closed or replaced meanwhile: that says it all.
+    if (alive[i] || connections.get(id) !== entry) return;
+    markLost(id, at);
+    retryHistoryHydration(id);
+  });
 }
 
 // retryConnection — the user asked not to wait for the next automatic try.
