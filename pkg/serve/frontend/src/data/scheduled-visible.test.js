@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { byProject, recurrenceWords } from "./scheduled-visible.js";
+import { byProject, dueWords, recurrenceWords, runTotals, scheduledView } from "./scheduled-visible.js";
 
 // Reviewer's reproductions of 50c0ce71 (tmp/scheduled-visible/REVIEW-50c0ce71.md, P2-2 and P2-3).
 const ny = "America/New_York";
@@ -32,4 +32,96 @@ test("projects with the same folder name stay apart and are told apart", () => {
   expect(groups.map((g) => [g.name, g.rows.map((t) => t.project_key)])).toEqual([
     ["customer-a/api", ["customer-a"]], ["customer-b/api", ["customer-b"]], ["moa", ["moa"]],
   ]);
+});
+
+// ── What Scheduled shows short ─────────────────────────────────────────────
+
+const now = Date.parse("2026-12-28T10:00:00Z");
+const HOUR = 3600000;
+const row = (id, over = {}) => ({
+  id, status: "pending", place: "you", tz: "UTC", schedule_state: "scheduled", project_key: "a", project_cwd: "/dev/a",
+  when: { kind: "repeat", rule: { freq: "daily", h: 9, mi: 0 } }, next: now + id * HOUR, ...over,
+});
+const once = (id, over = {}) => row(id, { when: { kind: "once", at: now + id * HOUR }, ...over });
+const late = (id) => row(id, { schedule_state: "late", late_count: 1 });
+const lastMissed = (id, ago = 1) => row(id, { schedule_state: "failed", run_stats: { ran: 3, first_at: 1, last: { due_at: now - ago * HOUR, state: "failed" } } });
+const neverSent = (id, ago = 1) => once(id, { when: { kind: "once", at: now - ago * HOUR }, next: 0, schedule_state: "failed" });
+const neverFinished = (id, ago = 1) => once(id, { when: { kind: "once", at: now - ago * HOUR }, next: 0 });
+const paused = (id) => row(id, { schedule_state: "paused", next: 0 });
+const ids = (rows) => rows.map((t) => t.id);
+
+test("what fires next comes first, soonest on top, up to the limit", () => {
+  const v = scheduledView([row(9), once(2), row(5), row(1), once(7), row(3), row(8)], { limit: 4 });
+  expect(ids(v.short)).toEqual([1, 2, 3, 5]);
+  expect(v.hidden).toBe(3);
+  expect(v.order).toEqual(v.short);
+});
+
+test("what waits for the user or was not sent goes first and is never behind Show more", () => {
+  const needs = [late(20), late(21), lastMissed(22, 2), neverSent(23, 1), neverSent(24, 50), lastMissed(25, 30)];
+  const v = scheduledView([row(1), row(2), row(3), ...needs], { limit: 4 });
+  expect(ids(v.short)).toEqual([20, 21, 23, 22, 25, 24]);
+  expect(v.waiting).toBe(2);
+  expect(v.hidden).toBe(3);
+});
+
+test("a recurring task whose last run is unsent needs the user even when the template looks scheduled", () => {
+  const t = { ...lastMissed(30), schedule_state: "scheduled" };
+  expect(ids(scheduledView([row(1), row(2), row(3), t], { limit: 1 }).short)).toEqual([30]);
+});
+
+test("a run waiting under a paused task still needs the user; a paused one that failed does not", () => {
+  const waits = { ...paused(40), late_count: 1 };
+  const quiet = { ...paused(41), run_stats: { ran: 1, first_at: 1, last: { due_at: 1, state: "failed" } } };
+  const v = scheduledView([quiet, row(1), row(2), row(3), waits], { limit: 2 });
+  expect(ids(v.short)).toEqual([40, 1]);
+  expect(v.hiddenPaused).toBe(1);
+});
+
+test("paused tasks go after what fires, and are counted when hidden", () => {
+  const v = scheduledView([paused(1), row(5), paused(2), row(4), row(3)], { limit: 3 });
+  expect(ids(v.short)).toEqual([3, 4, 5]);
+  expect(v.hiddenPaused).toBe(2);
+  expect(dueWords(paused(1), now, "UTC")).toBe("Paused");
+});
+
+test("a once task sent and never finished is history: last, apart, and not among what needs the user", () => {
+  const v = scheduledView([neverFinished(50, 9), neverFinished(51, 2), row(1)], { limit: 4 });
+  expect(ids(v.short)).toEqual([1]);
+  expect(ids(v.past)).toEqual([51, 50]);
+  expect(v.hidden).toBe(2);
+  expect(ids(scheduledView([neverFinished(50), row(1)], { all: true }).order)).toEqual([1, 50]);
+});
+
+test("one task shows alone, none shows nothing, and one row over the limit is not hidden", () => {
+  expect(scheduledView([row(1)], { limit: 4 })).toMatchObject({ total: 1, hidden: 0 });
+  expect(scheduledView([], { limit: 4 })).toMatchObject({ total: 0, short: [], hidden: 0 });
+  expect(scheduledView([row(1, { status: "done" })])).toMatchObject({ total: 0 });
+  expect(ids(scheduledView([1, 2, 3, 4, 5].map((i) => row(i)), { limit: 4 }).short)).toEqual([1, 2, 3, 4, 5]);
+});
+
+test("everything, by project: every task once, what needs the user first in its own", () => {
+  const b = { project_key: "b", project_cwd: "/dev/b" };
+  const list = [once(1), row(2), paused(3), neverSent(4), { ...row(5), ...b }, { ...late(6), ...b }, neverFinished(7)];
+  const v = scheduledView(list, { all: true, limit: 1 });
+  expect(v.groups.map((g) => [g.name, ids(g.rows)])).toEqual([["a", [4, 2, 1, 3]], ["b", [6, 5]]]);
+  expect(ids(v.order).sort()).toEqual([1, 2, 3, 4, 5, 6, 7]);
+});
+
+test("the next run reads in words within the hour and by the clock after", () => {
+  expect(dueWords(once(1, { next: now + 26 * 60000 }), now, "UTC")).toBe("in 26 min");
+  expect(dueWords(once(1, { next: now + 2 * HOUR }), now, "UTC")).toBe("Today 12:00");
+  expect(dueWords(row(1, { next: now + 23 * HOUR }), now, "UTC")).toBe("Tomorrow 09:00");
+});
+
+test("the detail counts one run as one, and shows a cost only when it was measured", () => {
+  const stats = { ran: 1, first_at: now, cost_usd: null };
+  expect(runTotals(row(1, { run_stats: stats }), "UTC")).toBe("1 run since 28 Dec");
+  expect(runTotals(row(1, { run_stats: { ...stats, ran: 2, cost_usd: 1.5 } }), "UTC")).toBe("2 runs since 28 Dec · $1.50");
+  expect(runTotals(row(1), "UTC")).toBe("");
+});
+
+test("a paused rule names its zone only when it is not the viewer's", () => {
+  expect(recurrenceWords(paused(1), "UTC")).toBe("Every day at 09:00");
+  expect(recurrenceWords(paused(1), "Europe/Madrid")).toBe("Every day at 09:00 UTC");
 });

@@ -1472,17 +1472,22 @@ before confirming. Choose an owner, an existing session or a new session.
 Agents can use `tasks create` with `when` to schedule work in their own
 session, not another destination.
 
-**Scheduled** stays at the top of Tasks, grouped by project. Every recurring
-task and every run waiting for you remains visible; upcoming one-off tasks
-can expand with **N more**. Rows show the next time, recurrence, who set it,
-last run and run count. Times are shown in your device's timezone where the
-rule can be represented faithfully; a monthly rule that crosses a calendar
-day is shown in its original, named timezone. **cost unknown** means cost is
-not recorded per run, not that it was free.
+**Scheduled** stays at the top of Tasks and never folds away. It shows every
+task that needs you (a run waiting for your OK, or one that was not sent),
+however many, and then what fires next, up to 4 on the phone and 6 on the
+desktop. **Show N more** lays out every scheduled task by project. A row says
+what it does, when it fires next, how often and in which project; who set it,
+its runs and, when it was measured, their cost are in its detail. Times are
+shown in your device's timezone where the rule can be represented faithfully;
+a monthly rule that crosses a calendar day is shown in its original, named
+timezone.
 
 Use **Pause / Resume** on a recurring row or **Delete** (with confirmation)
-to remove its schedule. One-off tasks that failed or were sent but never
-finished stay under **Didn't run**, folded, until you delete them. An owner's
+to remove its schedule: behind **⋯** on the phone, on the row under the
+pointer or the keyboard focus on the desktop. A one-off task that was not
+sent stays on top until you delete it or send it to another session; one that
+was sent and never finished asks for nothing and stays at the end of the full
+list, under **Never finished**, until you delete it. An owner's
 Tasks also shows the schedules filed under its project, including ones its
 sessions created; an agent's pause/resume/delete authority is still limited
 to schedules it created itself, never another session's or yours. Subagents

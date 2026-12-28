@@ -21,12 +21,6 @@ export function staleKind(t) {
   return '';
 }
 
-export function bucketOf(t) {
-  if (staleKind(t)) return 'stale';
-  if (isRepeat(t)) return 'recurring';
-  return 'upcoming';
-}
-
 // recurrenceWords — the rule in the viewer's clock: a daily run at 09:00 UTC
 // reads "Every day at 11:00" in Madrid. Day and time come together from the
 // next run, which the server computed in the template's zone, so a Monday
@@ -81,39 +75,45 @@ export function waitsForYou(t) {
   return stateOf(t) === 'late' || (t.late_count || 0) > 0;
 }
 
-// lastFailed — a recurring task whose last run was not sent.
-export function lastFailed(t) {
-  return isRepeat(t) && (stateOf(t) === 'failed' || t.run_stats?.last?.state === 'failed');
+// didNotRun — its last run was never sent: a once task, or a recurring one
+// that isn't paused. Something the user counted on did not happen.
+export function didNotRun(t) {
+  if (stateOf(t) === 'paused') return false;
+  return stateOf(t) === 'failed' || (isRepeat(t) && t.run_stats?.last?.state === 'failed');
 }
 
-const rank = (t) => (waitsForYou(t) ? 0 : lastFailed(t) ? 1 : stateOf(t) === 'paused' ? 3 : 2);
+const rank = (t) => (waitsForYou(t) ? 0 : didNotRun(t) ? 1 : stateOf(t) === 'paused' ? 3 : 2);
+const missedAt = (t) => (isRepeat(t) ? t.run_stats?.last?.due_at : t.when?.at) || 0;
 
 // scheduledView — what the Scheduled section of Tasks shows. Short, it is
-// what needs the user (always, however many) and what fires next, up to
-// `limit`, in one list; `all` lays out every task under its project and, last,
-// the once tasks that didn't run. `order` is the rows top to bottom, for the
-// keyboard.
+// every task that needs the user (waiting for them, or not sent), however
+// many, and what fires next up to `limit`, in one list; `all` lays out every
+// task under its project. A once task that was sent and never finished is
+// history: it asks for nothing and goes last, apart. `order` is the rows top
+// to bottom, for the keyboard.
 export function scheduledView(list, { all = false, limit = 6 } = {}) {
   const rows = openTemplates(list);
-  const live = rows.filter((t) => bucketOf(t) !== 'stale')
-    .sort((a, b) => rank(a) - rank(b) || (a.next || Infinity) - (b.next || Infinity) || a.id - b.id);
-  const stale = rows.filter((t) => bucketOf(t) === 'stale').sort((a, b) => (b.when?.at || 0) - (a.when?.at || 0));
+  const past = rows.filter((t) => staleKind(t) === 'unfinished').sort((a, b) => (b.when?.at || 0) - (a.when?.at || 0) || a.id - b.id);
+  const live = rows.filter((t) => staleKind(t) !== 'unfinished').sort((a, b) => {
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    if (rank(a) === 1 && missedAt(a) !== missedAt(b)) return missedAt(b) - missedAt(a);
+    return (a.next || Infinity) - (b.next || Infinity) || a.id - b.id;
+  });
   const needed = live.filter((t) => rank(t) < 2).length;
   let cut = Math.max(limit, needed);
   // "Show 1 more" would take the room of the row it hides.
-  if (live.length === cut + 1) cut = live.length;
+  if (!past.length && live.length === cut + 1) cut = live.length;
   const short = live.slice(0, cut);
-  const hidden = live.slice(cut);
   const groups = all ? byProject(live) : [];
   return {
     total: rows.length,
     waiting: rows.filter(waitsForYou).length,
     short,
     groups,
-    stale,
-    hidden: hidden.length,
-    hiddenPaused: hidden.filter((t) => stateOf(t) === 'paused').length,
-    order: all ? [...groups.flatMap((g) => g.rows), ...stale] : short,
+    past,
+    hidden: rows.length - short.length,
+    hiddenPaused: live.slice(cut).filter((t) => stateOf(t) === 'paused').length,
+    order: all ? [...groups.flatMap((g) => g.rows), ...past] : short,
   };
 }
 
@@ -152,19 +152,9 @@ export function runTotals(t, tz) {
   return runs && Number.isFinite(t.run_stats.cost_usd) ? `${runs} · ${costWords(t)}` : runs;
 }
 
-// staleWord, staleAt — what happened to a once task that won't run by itself,
-// and when it was due.
-export function staleWord(t) {
-  return staleKind(t) === 'failed' ? "Didn't run" : 'Never finished';
-}
-
-export function staleAt(t, now, tz) {
-  return t.when?.at ? whenShort(t.when.at, now, tz) : '';
-}
-
 // byProject — rows grouped under their project (its key: two folders with
-// the same name are two projects): what waits for you first, then recurring,
-// then by next run. A name shared by several projects carries its parent
+// the same name are two projects): what needs you first, then recurring, once and
+// paused, each by next run. A name shared by several projects carries its parent
 // folder to tell them apart.
 export function byProject(rows) {
   const m = new Map();
@@ -173,7 +163,7 @@ export function byProject(rows) {
     if (!m.has(k)) m.set(k, []);
     m.get(k).push(t);
   }
-  const order = (t) => (stateOf(t) === 'late' ? 0 : isRepeat(t) ? 1 : 2);
+  const order = (t) => (rank(t) < 2 ? rank(t) : stateOf(t) === 'paused' ? 4 : isRepeat(t) ? 2 : 3);
   const groups = [...m.entries()].map(([key, list]) => ({ key, name: projectOf(list[0]), rows: list.sort((a, b) => order(a) - order(b) || (a.next || Infinity) - (b.next || Infinity) || a.id - b.id) }));
   const seen = {};
   for (const g of groups) seen[g.name] = (seen[g.name] || 0) + 1;

@@ -7,7 +7,7 @@ import { installMiniDom } from "../../testing/mini-dom.js";
 const realHooks = { ...(await import("../../../node_modules/preact/hooks/dist/hooks.module.js")) };
 mock.module("preact/hooks", () => realHooks);
 const { setState, store } = await import("../../data/store.js");
-const { AgendaRow, RecurringWatch, ScheduledByProject, __resetScheduledFoldForTests } = await import("./ScheduledVisible.jsx?real-hooks");
+const { AgendaRow, RecurringWatch, ScheduledSection, useScheduledView, __resetScheduledFoldForTests } = await import("./ScheduledVisible.jsx?real-hooks");
 
 const DAY = 86400000;
 const now = Date.parse("2026-10-20T10:00:00Z");
@@ -30,7 +30,9 @@ beforeEach(() => {
   restore = installMiniDom();
   root = document.createElement("div");
   saved = { tasks: store.get().tasks, owners: store.get().owners };
-  frames = { raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame };
+  frames = { raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame, win: globalThis.window };
+  // The ⋯ menu measures the room under it.
+  globalThis.window ??= { innerHeight: 844 };
   globalThis.requestAnimationFrame ??= (fn) => setTimeout(fn, 0);
   globalThis.cancelAnimationFrame ??= (id) => clearTimeout(id);
 });
@@ -40,41 +42,105 @@ afterEach(() => {
   setState(saved);
   globalThis.requestAnimationFrame = frames.raf;
   globalThis.cancelAnimationFrame = frames.caf;
+  if (frames.win === undefined) delete globalThis.window;
   restore();
 });
 const text = () => root.textContent;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-test("a recurring row says what, when, how often, who set it, its runs, and that the cost is unknown", () => {
-  render(h(AgendaRow, { t: daily(), now, tz: "Europe/Madrid", owners: [{ name: "Winerim", session_id: "s-own" }] }), root);
+const Section = ({ list, phone, single, onSelect }) => h(ScheduledSection, { ...useScheduledView(list, phone), phone, single, onSelect });
+const rows = () => root.byClass("sv-row").map((r) => r.byClass("tk-row-title")[0].textContent);
+const calls = async (run) => {
+  const real = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = (url, init = {}) => { seen.push([init.method || "GET", url, init.body ? JSON.parse(init.body) : null]); return Promise.resolve(new Response("{}")); };
+  try { await run(); await flush(); await flush(); } finally { globalThis.fetch = real; }
+  return seen.filter(([m]) => m !== "GET");
+};
+
+test("a row says what, when, how often and where; the rest is in its detail", () => {
+  render(h(AgendaRow, { t: daily(), now, tz: "Europe/Madrid" }), root);
   expect(text()).toContain("Count new delivery notes");
-  expect(text()).toContain("Every day at 11:00");
+  expect(text()).toContain("Tomorrow 11:00");
+  expect(text()).toContain("Every day");
   expect(text()).toContain("winerim-backend");
-  expect(text()).toContain("Set by an agent");
-  expect(text()).toContain("17 runs since");
-  expect(text()).toContain("cost unknown");
-  expect(text()).not.toContain("$0");
-  expect(root.byClass("sv-act").map((b) => b.textContent)).toEqual(["Pause", "Delete"]);
+  for (const gone of ["Set by", "runs", "cost", "Last ran"]) expect(text()).not.toContain(gone);
 });
 
-test("Delete asks in place before deleting", async () => {
-  render(h(AgendaRow, { t: daily(), now, tz: "UTC", owners: [] }), root);
-  const del = root.byClass("is-del")[0];
-  del.dispatch("click");
-  await flush();
+test("on the phone a row is the title and one line under it", () => {
+  render(h(AgendaRow, { t: daily(), now, tz: "UTC", phone: true }), root);
+  expect(root.byClass("tk-row-main")[0].childNodes.length).toBe(2);
+  expect(root.byClass("tk-row-meta")[0].textContent).toBe("Tomorrow 09:00·Every day·winerim-backend");
+});
+
+test("desktop: Pause and Delete are named buttons, and Delete asks in place first", async () => {
+  render(h(AgendaRow, { t: daily(), now, tz: "UTC" }), root);
+  expect(root.byClass("sv-act").map((b) => [b.nodeName, b.getAttribute("aria-label")])).toEqual([
+    ["button", "Pause Count new delivery notes"], ["button", "Delete Count new delivery notes"],
+  ]);
+  expect(await calls(() => root.byClass("sv-act")[0].dispatch("click"))).toEqual([["POST", "/api/tasks/39/pause", { revision: 3 }]]);
+  expect(await calls(() => root.byClass("is-del")[0].dispatch("click"))).toEqual([]);
   expect(root.byClass("is-del")[0].textContent).toBe("Delete?");
+  expect((await calls(() => root.byClass("is-del")[0].dispatch("click"))).map(([m]) => m)).toEqual(["DELETE"]);
 });
 
-test("every recurring row shows, however many once tasks there are; the stale ones fold", () => {
+test("phone: one ⋯ holds Pause and Delete, never opens the task, and Delete asks inside", async () => {
+  let opened = 0;
+  render(h(AgendaRow, { t: daily(), now, tz: "UTC", phone: true, onSelect: () => { opened++; } }), root);
+  const items = () => root.byClass("action-menu-item");
+  root.byClass("sv-more-btn")[0].dispatch("click");
+  await flush();
+  expect(items().map((b) => b.textContent)).toEqual(["Pause", "Delete…"]);
+  expect(await calls(() => items()[1].dispatch("click"))).toEqual([]);
+  expect(items()[1].textContent).toBe("Delete it for good");
+  expect((await calls(() => items()[1].dispatch("click"))).map(([m]) => m)).toEqual(["DELETE"]);
+  expect(opened).toBe(0);
+});
+
+test("a paused task offers Resume; a once task has nothing to pause", async () => {
+  render(h(AgendaRow, { t: daily({ schedule_state: "paused", next: 0 }), now, tz: "UTC" }), root);
+  expect(text()).toContain("Paused");
+  expect(await calls(() => root.byClass("sv-act")[0].dispatch("click"))).toEqual([["POST", "/api/tasks/39/resume", { revision: 3 }]]);
+  render(h(AgendaRow, { t: once(1), now, tz: "UTC" }), root);
+  expect(root.byClass("sv-act").length).toBe(1);
+});
+
+test("Scheduled shows what needs the user and what fires next; Show more lays out every task by project", async () => {
   setState({ owners: { list: [] } });
-  const list = [once(1), once(2), once(3), once(4), once(5), daily(), once(6, { when: { kind: "once", at: now - 9 * DAY }, next: 0, schedule_state: "failed" })];
-  render(h(ScheduledByProject, { list }), root);
-  expect(text()).toContain("Count new delivery notes");
-  expect(text()).toContain("3 more in winerim-backend");
-  // A once task has nothing to pause: only Delete.
-  expect(root.byClass("sv-row").find((r) => r.textContent.includes("Once 1")).byClass("sv-act").map((b) => b.textContent)).toEqual(["Delete"]);
-  expect(text()).toContain("Didn't run");
-  expect(text()).not.toContain("Once 6");
+  const failed = once(6, { title: "Not sent", when: { kind: "once", at: now - 9 * DAY }, next: 0, schedule_state: "failed" });
+  const old = once(7, { title: "Old one", when: { kind: "once", at: now - 9 * DAY }, next: 0 });
+  const list = [once(1), once(2), once(3), once(4), once(5), daily({ schedule_state: "late", late_count: 1 }), failed, old];
+  render(h(Section, { list, phone: true }), root);
+  expect(rows()).toEqual(["Count new delivery notes", "Not sent", "Once 1", "Once 2"]);
+  expect(text()).toContain("1 waiting for you");
+  expect(text()).toContain("Show 4 more");
+  // Amber is only for what needs the user.
+  expect(root.byClass("sv-attn").map((n) => n.textContent)).toEqual(["Waiting for you", "Didn't run"]);
+  root.byClass("sv-all")[0].dispatch("click");
+  await flush();
+  expect(rows().sort()).toEqual(list.map((t) => t.title).sort());
+  expect(root.byClass("sv-proj-t").map((n) => n.textContent)).toEqual(["winerim-backend7", "Never finished1"]);
+  expect(root.byClass("sv-attn").length).toBe(2);
+  expect(text()).toContain("Show less");
+});
+
+test("one scheduled task has no Show more, none leaves the section out", () => {
+  setState({ owners: { list: [] } });
+  render(h(Section, { list: [once(1)] }), root);
+  expect(rows()).toEqual(["Once 1"]);
+  expect(root.byClass("sv-all").length).toBe(0);
+  render(h(Section, { list: [] }), root);
+  expect(text()).toBe("");
+});
+
+test("filtered to a project, rows and groups don't repeat its name", async () => {
+  setState({ owners: { list: [] } });
+  render(h(Section, { list: Array.from({ length: 9 }, (_, i) => once(i + 1)), single: true }), root);
+  expect(text()).not.toContain("winerim-backend");
+  root.byClass("sv-all")[0].dispatch("click");
+  await flush();
+  expect(rows().length).toBe(9);
+  expect(text()).not.toContain("winerim-backend");
 });
 
 test("For you asks about a recurring task an agent set once it ran 3 times, until it is kept", () => {
@@ -109,20 +175,4 @@ test("one or two recurring tasks are not folded, and a measured cost is kept", (
   render(h(RecurringWatch, {}), root);
   expect(text()).toContain("Keep running");
   expect(text()).toContain("$1.50");
-});
-
-test("Scheduled starts open; folded it keeps the summary and what waits for the user", async () => {
-  setState({ owners: { list: [] } });
-  const late = daily({ id: 50, title: "Needs OK", schedule_state: "late" });
-  const list = [daily(), late, once(1), once(6, { when: { kind: "once", at: now - 9 * DAY }, next: 0, schedule_state: "failed" })];
-  render(h(ScheduledByProject, { list }), root);
-  expect(text()).toContain("Count new delivery notes");
-  expect(text()).toContain("Once 1");
-  root.byClass("sv-head-fold")[0].dispatch("click");
-  await flush();
-  expect(text()).toContain("recurring");
-  expect(text()).toContain("Needs OK");
-  expect(text()).not.toContain("Count new delivery notes");
-  expect(text()).not.toContain("Once 1");
-  expect(text()).toContain("Didn't run");
 });

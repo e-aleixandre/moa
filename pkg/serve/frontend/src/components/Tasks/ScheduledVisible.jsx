@@ -5,10 +5,10 @@ import { addToast } from "../../data/notifications.js";
 import { ownersSlice } from "../../data/owners.js";
 import { deleteTaskAt, keepSchedule, pauseSchedule, resumeSchedule, tasksSlice } from "../../data/tasks.js";
 import { deletePath, errorText } from "../../data/tasks-model.js";
-import { deviceZone, isRepeat, lateRun, schedRight, stateOf } from "../../data/schedule-model.js";
+import { deviceZone, isRepeat, lateRun, schedRight, stateOf, whenShort } from "../../data/schedule-model.js";
 import {
-  costWords, creatorWords, daysWords, dueWords, lastFailed, nextWords, projectOf, recurrenceWords, scheduledView, staleAt, staleKind,
-  staleWord, waitsForYou, watchFolded, watchList,
+  costWords, creatorWords, daysWords, didNotRun, dueWords, nextWords, projectOf, recurrenceWords, scheduledView, staleKind,
+  waitsForYou, watchFolded, watchList,
 } from "../../data/scheduled-visible.js";
 import { useNow } from "./Scheduled.jsx";
 import { ActionMenu } from "../ActionMenu/ActionMenu.jsx";
@@ -99,17 +99,18 @@ function PhoneActions({ t }) {
 // does and when it fires next, then how often and where. The rest is in its
 // detail. What needs the user says so in amber, in words.
 export function AgendaRow({ t, phone, onSelect, selected, showProject = true, now, tz, details }) {
-  const stale = staleKind(t);
-  const waits = !stale && waitsForYou(t);
-  const failed = !stale && !waits && lastFailed(t);
+  const waits = waitsForYou(t);
+  const missed = !waits && didNotRun(t);
+  const past = staleKind(t) === "unfinished";
   const paused = stateOf(t) === "paused";
-  const I = stale || waits || failed ? AlertTriangle : paused ? Pause : isRepeat(t) ? Repeat : Clock3;
+  const I = waits || missed ? AlertTriangle : paused ? Pause : isRepeat(t) ? Repeat : Clock3;
   // A late run's own time comes with its detail; until then the words say it.
   const late = waits && (lateRun(details?.[t.id]) || !isRepeat(t)) ? schedRight({ ...t, schedule_state: "late" }, now, tz, lateRun(details?.[t.id])) : "";
-  const due = stale ? staleAt(t, now, tz) : waits ? late : dueWords(t, now, tz);
-  const attn = stale ? staleWord(t) : waits ? "Waiting for you" : failed ? "Last run not sent" : "";
+  const due = waits ? late : !isRepeat(t) && (missed || past) ? whenShort(t.when.at, now, tz) : dueWords(t, now, tz);
+  const attn = waits ? "Waiting for you" : !missed ? "" : isRepeat(t) ? "Last run not sent" : "Didn't run";
   const meta = [
     attn && <span class="sv-attn">{attn}</span>,
+    past && <span>Never finished</span>,
     !(phone && attn) && daysWords(t, tz) && <span class="sv-days">{daysWords(t, tz)}</span>,
     showProject && <span class="sv-where">{projectOf(t)}</span>,
   ].filter(Boolean);
@@ -168,7 +169,7 @@ export function ScheduledSection({ view, all, setAll, phone, onSelect, selected,
   const ctx = useCtx();
   if (!view.total) return null;
   const row = (t, showProject) => <AgendaRow key={t.id} t={t} phone={phone} onSelect={onSelect} selected={selected === t.id} showProject={showProject && !single} {...ctx} />;
-  const foldable = view.hidden > 0 || view.stale.length > 0;
+  const foldable = view.hidden > 0;
   const root = useRef(null);
   // Closing a long list from its end leaves the reader at the section, not
   // wherever the page happens to land.
@@ -176,7 +177,6 @@ export function ScheduledSection({ view, all, setAll, phone, onSelect, selected,
     setAll(!all);
     if (all) requestAnimationFrame(() => root.current?.scrollIntoView({ block: "nearest" }));
   };
-  const missed = view.stale.length > 0 && `${view.stale.length} didn't run`;
   return (
     <div class={`tk-list sch-list sv-list${phone ? " is-phone" : ""}`} role="listbox" aria-label="Scheduled" ref={root}>
       <section class="tk-sec" aria-label="Scheduled">
@@ -192,10 +192,10 @@ export function ScheduledSection({ view, all, setAll, phone, onSelect, selected,
             {g.rows.map((t) => row(t, false))}
           </div>
         ))}
-        {all && view.stale.length > 0 && (
-          <div class="sv-proj" role="group" aria-label="Didn't run">
-            <div class="sv-proj-t is-attn">Didn't run<span class="tk-data">{view.stale.length}</span></div>
-            {view.stale.map((t) => row(t, true))}
+        {all && view.past.length > 0 && (
+          <div class="sv-proj" role="group" aria-label="Never finished">
+            <div class="sv-proj-t is-past">Never finished<span class="tk-data">{view.past.length}</span></div>
+            {view.past.map((t) => row(t, true))}
           </div>
         )}
         {foldable && (
@@ -203,9 +203,8 @@ export function ScheduledSection({ view, all, setAll, phone, onSelect, selected,
             <ChevronDown size={14} class={all ? "is-open" : ""} aria-hidden="true" />
             {all ? "Show less" : (
               <span class="sv-all-t">
-                {view.hidden > 0 && <span>Show {view.hidden} more</span>}
+                <span>Show {view.hidden} more</span>
                 {view.hiddenPaused > 0 && <span class="sv-all-p"><span class="tk-sep">·</span><span>{view.hiddenPaused} paused</span></span>}
-                {missed && <>{view.hidden > 0 && <span class="tk-sep">·</span>}<span class="sv-attn">{missed}</span></>}
               </span>
             )}
           </button>

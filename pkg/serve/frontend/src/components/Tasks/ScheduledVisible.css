@@ -30,7 +30,7 @@
 .sv-proj + .sv-proj { margin-top: 10px; }
 .sv-proj-t { display: flex; gap: 8px; align-items: baseline; padding: 8px 14px 6px; font-size: var(--zl-fs-meta); font-weight: 600; color: var(--zl-t2); }
 .sv-proj-t .tk-data { color: var(--zl-t4); }
-.sv-proj-t.is-attn { color: var(--zl-yellow); }
+.sv-proj-t.is-past { color: var(--zl-t3); }
 .sv-all svg { transition: transform var(--motion-hover) ease; }
 .sv-all svg.is-open { transform: rotate(180deg); }
 .sv-all { color: var(--zl-t3); }
@@ -39,8 +39,7 @@
 .sv-all-t > span { flex: none; }
 .sv-all-p { display: inline-flex; gap: 6px; }
 /* On the narrowest phones the time stays whole and what is said elsewhere goes. */
-.sv-all.is-phone, .sv-row.is-phone .tk-row-main { container-type: inline-size; }
-@container (max-width: 300px) { .sv-all-p { display: none; } }
+.sv-row.is-phone .tk-row-main { container-type: inline-size; }
 @container (max-width: 250px) {
   .sv-attn ~ .sv-where, .sv-attn ~ .tk-sep:has(+ .sv-where) { display: none; }
 }
