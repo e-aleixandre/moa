@@ -8,7 +8,7 @@ import "./ToolMessage.css";
 export function ToolMessage({ target, text, result }) {
   return (
     <>
-      <div class="tmsg-to doc-mono">→ {target}</div>
+      {target && <div class="tmsg-to doc-mono">→ {target}</div>}
       <div class="tmsg-body zl-prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />
       {result && <div class="zl-lg-divider" />}
       {result && <CodeBlock className="flush" code={result} lang="bash" showHeader={false} />}

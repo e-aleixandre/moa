@@ -62,6 +62,9 @@ export function toolMessage(name, args) {
       } else if (a.action === 'done') {
         target = `#${a.id}`;
         text = str(a.note);
+      } else if (a.action === 'create') {
+        target = 'new task';
+        text = str(a.description);
       } else if (a.action === 'send') {
         target = str(a.to) || 'owner';
         text = titled(a);
@@ -71,6 +74,10 @@ export function toolMessage(name, args) {
       } else {
         return null;
       }
+      break;
+    case 'notify':
+      target = 'For you';
+      text = titled({ title: a.title, description: a.body });
       break;
     default:
       return null;

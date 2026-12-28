@@ -17,9 +17,9 @@ import { ownerMessageSummary, ownerMessageFolds } from "../../data/util/owner-me
 import { SessionChip, shortId } from "../SessionChip/SessionChip.jsx";
 import "./SessionMessage.css";
 
-// VERBS — the mono provenance line. It names the act, not the tool: `new` is
-// the only one that also created the session it is talking to.
-const VERBS = { send: "sent to", new: "started", answer: "answered in" };
+// VERBS — the act, in the words the ledger rows beside it use. `new` is the
+// only one that also created the session it is talking to.
+const VERBS = { send: "Wrote to", new: "Started session", answer: "Answered" };
 
 // Re-exported: callers and tests reached it through this module first.
 export { shortId };
@@ -61,7 +61,6 @@ export function SessionMessage({
         {queued && <span class="smsg-note">queued · read at its next step</span>}
       </div>
       {meta.length > 0 && <div class="smsg-meta">{meta.join(" · ")}</div>}
-      {askId && <div class="smsg-meta">question {askId}</div>}
       {folds && (
         <button
           type="button"
@@ -85,7 +84,9 @@ export function SessionMessage({
           {answers.map((answer, i) => <li key={i} dangerouslySetInnerHTML={{ __html: renderMarkdown(answer) }} />)}
         </ol>
       )}
-      {result && !folded && <div class="smsg-result">{result}</div>}
+      {/* Ids and the tool's acknowledgement: there for who opens the message, never
+          under a short one that is always in view. */}
+      {open && (result || askId) && <div class="smsg-result">{result || `question ${askId}`}</div>}
     </section>
   );
 }

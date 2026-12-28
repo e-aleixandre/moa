@@ -213,7 +213,7 @@
 
 .dlg-result-body {
   grid-column: 1 / -1;
-  max-height: 18rem;
+  max-height: min(60vh, 32rem);
   overflow: auto;
   margin: 0;
   padding: var(--space-3) var(--space-4);
@@ -232,6 +232,11 @@
 	overflow-wrap: anywhere;
 	font: inherit;
 }
+
+/* A result is prose a child wrote, so it reads as the prose it is. */
+.dlg-result-text.zl-prose { font-family: var(--font); font-size: 15px; line-height: 1.55; }
+.dlg-result-text.zl-prose :is(h1, h2, h3, h4) { margin: 1.2em 0 0.4em; font-size: 15px; line-height: 1.4; letter-spacing: 0; }
+.dlg-result-text.zl-prose > :first-child { margin-top: 0; }
 
 .dlg-result-label { color: var(--zl-t4); text-transform: uppercase; font-size: var(--zl-fs-meta); font-weight: var(--weight-semibold); letter-spacing: .08em; }
 
@@ -495,7 +500,7 @@
 .dlg-outcome-card.cancelled .outcome-mark { color: var(--overlay0); }
 .outcome-name { min-width: 0; color: var(--a); font-weight: var(--weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .outcome-time { color: var(--overlay0); font-family: var(--mono); font-size: var(--text-micro); white-space: nowrap; }
-.outcome-preview { margin-left: 26px; color: var(--subtext0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: var(--text-xs); }
+.outcome-preview { margin-left: 26px; color: var(--subtext0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 .outcome-sent { margin-left: 26px; margin-top: 2px; color: var(--zl-t4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: var(--text-xs); }
 .dlg-sent { color: var(--subtext1); }
 .dlg-outcome-card.failed .outcome-preview { color: var(--red); }

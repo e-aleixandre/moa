@@ -4,6 +4,7 @@ import "./DelegationBlock.css";
 import { Spinner } from "../../primitives/index.js";
 import { copyToClipboard } from "../../data/util/format.js";
 import { messagePreview } from "../../data/util/message-tools.js";
+import { renderMarkdown } from "../../data/util/markdown.js";
 import { ToolMessage } from "../ToolMessage/ToolMessage.jsx";
 
 // DelegationBlock — replaces FanoutBlock as the ONE surface for a wave of
@@ -173,9 +174,11 @@ function OutcomeAgentRow({ agent, onOpenAgent, onPromoteAgent }) {
 			{openAgent && <button type="button" onClick={() => openAgent(id)} aria-label={`Open ${name} conversation`}>Conversation <ChevronRight size={14} aria-hidden="true" /></button>}
 		</div>}
 		{expanded && <div class="dlg-result-body">
-			{message && <><span class="dlg-result-label">{message.target === "new subagent" ? "Task" : "Resumed with"}</span><div class="dlg-sent"><ToolMessage target={message.target} text={message.text} /></div></>}
-			{outcomeText && <><span class="dlg-result-label">{outcomeLabel}</span><pre>{outcomeText}</pre>
+			{outcomeText && <><span class="dlg-result-label">{outcomeLabel}</span>{failed
+				? <pre>{outcomeText}</pre>
+				: <div class="dlg-result-text zl-prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(outcomeText) }} />}
 			<button type="button" class="dlg-copy" onClick={() => copyToClipboard(outcomeText).then((ok) => { if (ok) { clearTimeout(copiedTimer.current); setCopied(true); copiedTimer.current = setTimeout(() => setCopied(false), 1200); } })}>{copied ? <><Check size={14} aria-hidden="true" /> Copied</> : `Copy ${outcomeLabel.toLowerCase()}`}</button></>}
+			{message && <><span class="dlg-result-label">{message.target === "new subagent" ? "Task" : "Resumed with"}</span><div class="dlg-sent"><ToolMessage target={message.target === "new subagent" ? "" : message.target} text={message.text} /></div></>}
 		</div>}
     </div>
   );

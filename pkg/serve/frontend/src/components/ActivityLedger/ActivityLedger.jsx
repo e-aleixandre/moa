@@ -5,6 +5,7 @@ import { usePresence } from "../../hooks/usePresence.js";
 import { MOTION, prefersReducedMotion } from "../../hooks/motion.js";
 import { useArrivals } from "./arrivals.js";
 import { useTailWindow } from "./tail-dwell.js";
+import { useStore } from "../../hooks/useStore.js";
 import { PatchFiles } from "../PatchFiles/PatchFiles.jsx";
 import "./ActivityLedger.css";
 
@@ -57,6 +58,8 @@ const ICONS = {
   // owner's record of the project, read and written as a book. Without it a
   // `book` row wore the unknown-tool wrench, which said nothing at all.
   book: <><path d="M8 4.4C6.9 3.4 5.3 2.9 3 2.9v8.6c2.3 0 3.9.5 5 1.5 1.1-1 2.7-1.5 5-1.5V2.9c-2.3 0-4.1.5-5 1.5z" {...STROKE} /><path d="M8 4.4v8.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></>,
+  // An inbox tray: what was left for the user to read in For you.
+  notify: <><path d="M2.6 8.8L4.4 3.4h7.2l1.8 5.4v3.8H2.6z" {...STROKE} /><path d="M2.8 8.9h3l.8 1.5h2.8l.8-1.5h3" {...STROKE} /></>,
   // The owner's handle on the sessions of its project: people, not files.
   sessions: <><circle cx="6" cy="5.6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M1.9 13c.5-2.3 2-3.5 4.1-3.5s3.6 1.2 4.1 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /><path d="M10.6 3.7a2 2 0 0 1 0 3.8M11.6 9.9c1.4.5 2.2 1.6 2.5 3.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></>,
 
@@ -118,6 +121,30 @@ function Chevron({ open }) {
   );
 }
 
+// LedgerSubject — the thing a row is about, by its current title when the row
+// only knows its id.
+function LedgerSubject({ arg, tail }) {
+  const { ref, said } = arg;
+  const known = useStore((state) => {
+    if (!ref) return "";
+    if (ref.kind === "session") return state.sessions?.[ref.id]?.title || "";
+    const tasks = state.tasks;
+    return tasks?.list?.find((t) => t.id === ref.id)?.title || tasks?.details?.[ref.id]?.title || "";
+  });
+  const name = known.trim() || arg.text;
+  return (
+    <span class={`zl-lg-arg${arg.prose ? " is-prose" : " zl-data"}${tail ? " is-tail" : ""}`} title={name || undefined}>
+      {name}
+      {said && <span class="zl-lg-said"> · {said}</span>}
+    </span>
+  );
+}
+
+function rowSubject(row, text) {
+  if (row.arg && (row.arg.ref || row.arg.prose)) return <LedgerSubject arg={row.arg} tail={row.argTail} />;
+  return <span class={`zl-lg-arg zl-data${row.argTail ? " is-tail" : ""}`}>{text}</span>;
+}
+
 function argParts(arg) {
   if (arg && typeof arg === "object") return { text: arg.text, detail: arg.detail };
   return { text: arg, detail: null };
@@ -169,7 +196,7 @@ function DoneRow({ row, arrive }) {
     <>
       <Tag
         type={hasDetail ? "button" : undefined}
-        class={`zl-lg-row${open ? " is-open" : ""}${row.message ? " is-message" : ""}${row._folding ? " is-folding" : ""}${arrive != null ? " is-arriving" : ""}`}
+        class={`zl-lg-row${open ? " is-open" : ""}${row.phrase ? " is-phrase" : row.message ? " is-message" : ""}${row._folding ? " is-folding" : ""}${arrive != null ? " is-arriving" : ""}`}
         style={arrive ? `--zl-lg-delay: calc(${arrive} * var(--motion-stagger))` : undefined}
         onClick={hasDetail ? () => setOpen((v) => !v) : undefined}
         aria-expanded={hasDetail ? open : undefined}
@@ -177,7 +204,7 @@ function DoneRow({ row, arrive }) {
         <ToolIcon tool={row.tool} />
         <span class="zl-lg-txt" title={fullLabel(row, text)}>
           <span class="zl-lg-tool">{row.toolLabel || row.tool}</span>
-          <span class={`zl-lg-arg zl-data${row.argTail ? " is-tail" : ""}`}>{text}</span>
+          {rowSubject(row, text)}
           {dim && <span class="zl-lg-dim"> · {dim}</span>}
         </span>
         {row.echo && (
@@ -281,7 +308,7 @@ function LiveRow({ row, arrive }) {
     <>
       <Tag
         type={expandable ? "button" : undefined}
-        class={`zl-lg-row is-live${expanded && expandable ? " is-open" : ""}${arrive != null ? " is-arriving" : ""}`}
+        class={`zl-lg-row is-live${row.phrase ? " is-phrase" : ""}${expanded && expandable ? " is-open" : ""}${arrive != null ? " is-arriving" : ""}`}
         style={arrive ? `--zl-lg-delay: calc(${arrive} * var(--motion-stagger))` : undefined}
         role={expandable ? undefined : "status"}
         aria-live={expandable ? undefined : "off"}
@@ -291,7 +318,7 @@ function LiveRow({ row, arrive }) {
         <ToolIcon tool={row.tool} />
         <span class="zl-lg-txt" title={fullLabel(row, text)}>
           <span class="zl-lg-tool">{row.toolLabel || row.tool}</span>
-          <span class={`zl-lg-arg zl-data${row.argTail ? " is-tail" : ""}`}>{text}</span>
+          {rowSubject(row, text)}
           {dim && <span class="zl-lg-dim"> · {dim}</span>}
         </span>
         {elapsed && <span class="zl-lg-out zl-data">{elapsed}</span>}
@@ -324,7 +351,7 @@ function summarizeRows(rows) {
   const order = [];
   const counts = {};
   for (const r of rows) {
-    const k = r.toolLabel || (r.tool || "tool").toLowerCase();
+    const k = r.countAs || r.toolLabel || (r.tool || "tool").toLowerCase();
     if (!(k in counts)) { counts[k] = 0; order.push(k); }
     counts[k]++;
   }

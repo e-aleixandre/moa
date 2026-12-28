@@ -1,0 +1,136 @@
+/* ReportRows — a report is a margin note, like every event (EventBlock.css):
+   no fill, no border, the glyph hanging in the gutter. What it adds is a
+   second line, so the row says what happened without being opened. */
+
+.rpts { margin: var(--space-3) 0; }
+
+.rpt { position: relative; padding-left: 22px; }
+.rpt + .rpt { box-shadow: inset 0 1px 0 var(--zl-line); }
+
+.rpt-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 52px;
+  padding: 7px 0;
+  border: 0;
+  background: transparent;
+  color: var(--zl-t3);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rpt-row:focus-visible,
+.rpt-act:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.rpt-glyph {
+  position: absolute;
+  left: 0;
+  top: 11px;
+  display: inline-flex;
+  color: var(--zl-t4);
+}
+
+.rpt-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.rpt-top { display: flex; align-items: baseline; gap: var(--space-3); }
+.rpt-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--zl-fs-body);
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--zl-t2);
+}
+.rpt-age { flex: none; font-size: var(--zl-fs-meta); color: var(--zl-t4); font-variant-numeric: tabular-nums; }
+.rpt-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--zl-t4);
+}
+.rpt-state { color: var(--zl-t3); }
+
+/* The one report that needs somebody: its words take the sidebar's colour, and
+   the question may use a second line. */
+.rpt.is-yellow .rpt-state, .rpt.is-yellow .rpt-glyph { color: var(--zl-yellow); }
+.rpt.is-red .rpt-state, .rpt.is-red .rpt-glyph { color: var(--zl-red); }
+.rpt.is-yellow .rpt-title, .rpt.is-red .rpt-title { color: var(--zl-t1); }
+.rpt.is-yellow .rpt-lead, .rpt.is-red .rpt-lead { color: var(--zl-t2); }
+.rpt.is-yellow .rpt-line, .rpt.is-red .rpt-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+.rpt-chev { flex: none; display: inline-flex; color: var(--zl-t4); transition: transform var(--duration) var(--ease); }
+.rpt.is-open .rpt-chev { transform: rotate(90deg); }
+.rpt.is-open .rpt-title { color: var(--zl-t1); overflow: visible; white-space: normal; }
+@media (hover: hover) {
+  .rpt-row:hover .rpt-title { color: var(--zl-t1); }
+  .rpt-row:hover .rpt-chev { color: var(--zl-t2); }
+  .rpt-act:hover { color: var(--zl-t1); }
+}
+/* Open, the text below says it whole. */
+.rpt.is-open .rpt-lead { display: none; }
+
+.rpt-detail { padding: 4px 0 8px; }
+.rpt-label {
+  margin: 0 0 4px;
+  font-size: var(--zl-fs-meta);
+  line-height: 1.45;
+  color: var(--zl-t4);
+  overflow-wrap: anywhere;
+}
+.rpt-prose + .rpt-label { margin-top: 14px; }
+.rpt-prose.zl-prose { font-size: 15px; line-height: 1.55; }
+.rpt-prose.zl-prose :is(h1, h2, h3, h4) {
+  margin: 1.2em 0 0.4em;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.rpt-prose.zl-prose > :first-child { margin-top: 0; }
+.rpt-cut {
+  margin: 12px 0;
+  padding: 8px 0;
+  border-block: 1px dashed var(--zl-line);
+  font-size: 13px;
+  color: var(--zl-t4);
+}
+.rpt-sessions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.rpt-foot { display: flex; gap: 20px; margin-top: 6px; }
+.rpt-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--zl-t4);
+  font: inherit;
+  font-size: var(--zl-fs-body);
+  cursor: pointer;
+}
+.rpt-act.is-open { color: var(--zl-t1); font-weight: 500; }
+
+.rpt-raw { overflow: hidden; border-radius: var(--zl-r-sm); background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1px var(--zl-line); }
+.rpt-raw .code.flush { max-height: 420px; overflow: auto; }
+.rpt-raw .code.flush, .rpt-raw pre, .rpt-raw code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rpt-chev { transition: none; }
+}

@@ -26,11 +26,9 @@
 }
 
 .smsg-verb {
-  font-family: var(--mono);
-  font-size: var(--zl-fs-micro);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--zl-t4);
+  font-size: var(--zl-fs-body);
+  font-weight: 560;
+  color: var(--zl-t1);
 }
 
 .smsg-note,

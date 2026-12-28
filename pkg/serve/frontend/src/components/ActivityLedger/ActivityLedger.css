@@ -92,6 +92,11 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
    the characters themselves are all LTR or neutral, so they stay in order, and
    the row's own `direction: ltr` is restored for everything else in the cell. */
 .zl-lg-arg.is-tail { direction: rtl; text-align: left; }
+/* A phrase names a thing, not a path: it reads in the interface's own voice,
+   and what was said to it follows a step quieter. */
+.zl-lg-arg.is-prose { font-size: var(--zl-fs-body); }
+.zl-ledger.is-dense .zl-lg-arg.is-prose { font-size: var(--zl-fs-meta); }
+.zl-lg-said { color: var(--zl-t3); }
 .zl-lg-dim { flex: none; color: var(--zl-t4); }
 
 /* A row that sent text to another agent: on a phone the one-line preview is a
@@ -107,6 +112,29 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
     -webkit-line-clamp: 2;
     white-space: normal;
   }
+}
+
+/* A phrase reads as a sentence: on a phone it wraps to a second line instead of
+   losing the title that makes one row different from the next. */
+@media (max-width: 720px) {
+  .zl-lg-row.is-phrase:not(.is-folding) { max-height: 84px; }
+  .zl-lg-row.is-phrase { min-height: 44px; padding-block: 8px; line-height: 1.4; }
+  .zl-lg-row.is-phrase .zl-lg-txt {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .zl-lg-row.is-phrase .zl-lg-tool { margin-right: 6px; }
+  .zl-lg-row.is-phrase :is(.zl-lg-echo.is-err, .zl-lg-echo.is-warn) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .zl-lg-row.is-phrase .zl-lg-arg { direction: ltr; }
 }
 
 /* The two right-hand cells, which used to be one.

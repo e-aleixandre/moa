@@ -11,6 +11,7 @@ import {
   ArtifactCard,
   CompactionCard,
   EventBlock,
+  ReportRows,
   VoiceCallBlock,
   SessionMessage,
   HistoryHydrationTail,
@@ -219,6 +220,10 @@ function StreamBlock({ reactionPills, reactionButton, block, onOpenSubagent, ses
     // wake-on-event: an event delivered into this conversation gets its own
     // block — it is not the owner's turn, so it is never a waypoint.
     case "event":
+      // Reports from the owner's sessions say who and what on their own rows.
+      if (block.reports?.length > 0) {
+        return <ReportRows reports={block.reports} latest={block.latest} time={block.time} onOpenSession={openSession} onExpand={onExpandBlock} />;
+      }
       return <EventBlock source={block.source} title={block.title} body={block.body} time={block.time} steer={block.steer} autorun={block.autorun} scheduledFor={block.scheduledFor} deliveredAt={block.deliveredAt} sessions={block.sessions} onOpenSession={openSession} />;
     // A voice call the owner had with the delegate: the questions it asked
     // this session and what this session answered, grouped as one exchange

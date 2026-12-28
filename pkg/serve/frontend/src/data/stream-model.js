@@ -175,6 +175,9 @@ import { parseFileCardData } from './util/file-card.js';
 import { parseUnifiedDiff } from './util/unified-diff.js';
 import { toolMessage, messagePreview, subagentTaskLine } from './util/message-tools.js';
 import { converseResultThread } from './util/converse-result.js';
+import { toolPhrase, taskTitleIn } from './util/tool-phrase.js';
+import { parseReports } from './util/owner-report.js';
+import { stripDecoration } from './util/owner-message.js';
 
 export const LIVE_FULL_MAX_LINES = 400;
 export const LIVE_FULL_MAX_CHARS = 20000;
@@ -283,6 +286,8 @@ export function projectStream(session) {
   // knows `resume`, while the call (hidden once the job exists) is whole.
   const subagentCalls = subagentCallMessages(messages, originToolCalls);
 
+  const taskTitles = taskTitlesOf(messages);
+
   // currentDoc = the document object for the turn currently being built; reset
   // to null at every user message (and system line) so the next assistant
   // content starts a fresh document. currentLedger = the open ledger inside
@@ -338,7 +343,7 @@ export function projectStream(session) {
       currentLedger = { type: 'ledger', id: blockID('ledger', msg, index), rows: [] };
       doc.blocks.push(currentLedger);
     }
-    currentLedger.rows.push(toLedgerRow(msg));
+    currentLedger.rows.push(toLedgerRow(msg, taskTitles));
   }
 
   function closeLedger() {
@@ -771,6 +776,9 @@ export function projectStream(session) {
           // One row per session: a batch can carry two reports of the same
           // session (it stopped twice), and the row is a door, not a log.
           sessions: uniqueBy(Array.isArray(msg.custom.sessions) ? msg.custom.sessions : [], (x) => x.id),
+          // What each session said, read from the text. Empty for a text in no
+          // known shape, which is then shown as it came.
+          reports: reportsOf(msg),
         });
         continue;
       }
@@ -941,8 +949,50 @@ export function projectStream(session) {
   // (all agents terminated) so the renderer auto-collapses them to the header
   // line (SUBAGENTS-REDESIGN-SPEC §1.3).
   finalizeDelegations(blocks);
+  markLatestReports(blocks);
 
   return withNoteTimes(withOwnerWrites(blocks));
+}
+
+// reportsOf reads a report message once: the transcript is projected again on
+// every streamed frame and the message does not change.
+const parsedReports = new WeakMap();
+function reportsOf(msg) {
+  let entries = parsedReports.get(msg);
+  if (!entries) {
+    entries = parseReports(joinText(msg.content), Array.isArray(msg.custom.sessions) ? msg.custom.sessions : []);
+    parsedReports.set(msg, entries);
+  }
+  return entries;
+}
+
+// markLatestReports says which is each session's last report that asked for
+// somebody: only that one can still be waiting. A later report does not settle
+// it — a session that left a question open keeps working and reporting.
+function markLatestReports(blocks) {
+  const seen = new Set();
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (!blocks[i].reports?.length) continue;
+    blocks[i].latest = blocks[i].reports.map(() => false);
+    for (let n = blocks[i].reports.length - 1; n >= 0; n--) {
+      const { id, waits } = blocks[i].reports[n];
+      if (!waits || seen.has(`${waits}:${id}`)) continue;
+      seen.add(`${waits}:${id}`);
+      blocks[i].latest[n] = true;
+    }
+  }
+}
+
+// taskTitlesOf maps the tasks this conversation names to their titles, for a
+// call that only carries the number.
+function taskTitlesOf(messages) {
+  const titles = new Map();
+  for (const msg of messages) {
+    if (msg?._type !== 'tool_start' || msg.tool_name !== 'tasks' || msg.status !== 'done') continue;
+    const found = taskTitleIn(msg.result);
+    if (found) titles.set(...found);
+  }
+  return titles;
 }
 
 // spanMessage records that message `index` ended up in the last block: blocks
@@ -1400,7 +1450,7 @@ function answerTitle(who, answers) {
 
 const ASYNC_ASK_ACK = /^Question\s+q_\S+\s+is open\./;
 
-function toLedgerRow(msg) {
+function toLedgerRow(msg, taskTitles = null) {
   const name = msg.tool_name || 'tool';
   // An answer given on the user's behalf starts with a label line for the
   // model; the row measures and quotes the answer itself.
@@ -1423,6 +1473,7 @@ function toLedgerRow(msg) {
   };
   if (msg.outputNotLoaded || status === 'unknown') {
     row.out = msg.outputNotLoaded ? 'Output not loaded' : 'Status unavailable';
+    applyPhrase(row, msg, taskTitles);
     return row;
   }
   const echo = deriveEcho(measured);
@@ -1541,6 +1592,7 @@ function toLedgerRow(msg) {
     }
   }
   if (body && !row.history) row.body = body;
+  applyPhrase(row, msg, taskTitles);
   // The tool currently in flight (status running/generating) is marked `live`
   // so ActivityLedger renders it as the unified card's live row (verb +
   // object + caret + elapsed) instead of a normal terminated row.
@@ -1595,6 +1647,53 @@ function toLedgerRow(msg) {
     }
   }
   return row;
+}
+
+// applyPhrase makes the row of one of moa's own tools say what it did. The
+// acknowledgement it answered with ("Created task #12: …") only repeats it, so
+// it leaves the row; a failure keeps its reason, and an answer keeps its words.
+function applyPhrase(row, msg, taskTitles) {
+  const args = typeof msg.args === 'string' ? tryParse(msg.args) : msg.args;
+  const phrase = toolPhrase(msg.tool_name, args, msg.status, msg.result);
+  if (!phrase) return;
+  row.toolLabel = phrase.label;
+  row.arg = { text: phrase.text };
+  if (phrase.ref) {
+    row.arg.ref = phrase.ref;
+    const title = phrase.ref.kind === 'task' && taskTitles?.get(phrase.ref.id);
+    if (title) row.arg.text = title;
+  }
+  if (row.message) row.message = { ...row.message, target: '' };
+  if (phrase.detail) row.arg.said = phrase.detail;
+  if (!phrase.code) row.arg.prose = true;
+  row.argTail = !!phrase.code && String(msg.tool_name).toLowerCase() === 'book';
+  row.phrase = true;
+  // What the fold counts it as, whatever each call did with it.
+  row.countAs = COUNT_AS[toolToken(msg.tool_name)] || toolToken(msg.tool_name);
+  if (msg.status === 'done') {
+    const answered = row.askUser && !row.askUser.posted;
+    if (!answered) {
+      delete row.echo;
+      row.out = searchCount(msg);
+    }
+    if (row.message) row.message = { ...row.message, result: '' };
+    // A one-line acknowledgement is not worth opening the row for.
+    if (row.body === msg.result && !String(msg.result || '').includes('\n')) delete row.body;
+  } else if (row.echo) {
+    row.echo = row.echo.replace(/^Error: /, '');
+  }
+}
+
+const COUNT_AS = {
+  tasks: 'task', sessions: 'session', book: 'book page', notify: 'post', ask_user: 'question',
+  converse: 'message', react: 'reaction', memory: 'memory note',
+};
+
+// searchCount is how much a search or a list found, when the tool says it.
+function searchCount(msg) {
+  if (/^(?:No |Nothing )/.test(msg.result || '')) return 'none';
+  const m = /^(?:Showing \d+ of )?(\d+)(?: matching)? (files?|sessions?|memories)\b/.exec(String(msg.result || '').replace(/\(s\)/, 's'));
+  return m ? `${m[1]} ${m[1] === '1' ? m[2].replace(/s$/, '').replace(/ie$/, 'y') : m[2]}` : '';
 }
 
 // liveFullTextLines retains the newest streaming content within a fixed DOM
@@ -1903,7 +2002,7 @@ function delegationDoneAgent(msg, accent, jobIDOverride, openable = true, entry 
   const outcome = msg.status === 'error' || msg.status === 'failed'
     ? (msg.error || msg.result)
     : msg.result;
-  const chip = outcome ? shortLabel(firstLine(outcome), 48) : '';
+  const chip = outcome ? shortLabel(stripDecoration(firstLine(outcome)), 120) : '';
   if (chip) agent.chip = chip;
   if (msg.result) agent.result = String(msg.result);
   if (msg.error || ((msg.status === 'error' || msg.status === 'failed') && msg.result)) {
