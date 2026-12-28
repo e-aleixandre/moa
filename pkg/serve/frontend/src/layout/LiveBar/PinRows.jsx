@@ -8,6 +8,7 @@ import { selectSessionDirectory } from "../../data/tasks.js";
 import { awaitingPermission } from "../../data/tasks-model.js";
 import { deviceZone, isRepeat, schedRight } from "../../data/schedule-model.js";
 import { foldRows, questionLine } from "../../data/session-pins.js";
+import { askRead, talkOf } from "../../data/ask-read.js";
 import "./PinRows.css";
 
 // PinRows — the live panel's first two groups: what asks something of you
@@ -40,12 +41,15 @@ export function WaitingRow({ item, onAnswer }) {
   const Icon = WAIT_ICON[item.kind] || MessageCircleQuestionMark;
   const more = (item.questions?.length || 1) - 1;
   const text = itemTitle(item);
+  const talk = talkOf(item, useStore(askRead));
   return (
     <div class="zl-pin-row is-ask" onClick={onAnswer}>
       <span class="zl-pin-ico is-amber"><Icon size={14} aria-hidden="true" /></span>
       <span class="zl-pin-main">
         <span class="zl-pin-t is-wrap">{questionLine(text, 130)}</span>
         <span class="zl-pin-needs">
+          {talk === "new" && <span class="is-new"><i class="ask-dot" aria-hidden="true" />New answer</span>}
+          {talk === "waiting" && <span>Answering you</span>}
           {item.from && <span class="zl-pin-from">{item.from}</span>}
           {item.missed && <span>{missedText(item.missed)}</span>}
           {more > 0 && <span class="zl-pin-more-q">and {more} more</span>}

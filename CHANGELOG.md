@@ -20,9 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   notification.
 - **Sessions with an error and late runs** are said beside that number, by name,
   instead of being added to it.
+- **[Ask](docs/serve.md#questions-and-decisions)** no longer opens a second
+  sheet: what you ask about a question slides over it, or stands beside it on a
+  computer. The question says when you have talked about it and when there is an
+  answer to read, and the conversation keeps one line that opens it, also once
+  the question is closed. Answers show their formatting.
 
 ### Fixed
 
+- **Sheets you type in** move with the phone's keyboard instead of jumping.
 - **[Ask](docs/serve.md#questions-and-decisions):** what you ask about a question
   stays on screen from the moment you send it. On a slow connection it could
   disappear until the next refresh. One that could not be sent now stays where

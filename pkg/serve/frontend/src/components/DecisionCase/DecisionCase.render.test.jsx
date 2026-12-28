@@ -5,11 +5,13 @@ import { installMiniDom } from "../../testing/mini-dom.js";
 // Real hooks in a real render, like Requests.render.test.jsx.
 const realHooks = { ...(await import("../../../node_modules/preact/hooks/dist/hooks.module.js")) };
 mock.module("preact/hooks", () => realHooks);
+// The sanitizer needs a browser; this keeps the markdown readable as text.
+mock.module("../../data/util/markdown.js", () => ({ renderMarkdown: (text) => `<p>${text.replace(/\*\*/g, "")}</p>` }));
 const { DecisionCase } = await import("./DecisionCase.jsx?real-hooks");
 const { setState } = await import("../../data/store.js");
 
 const data = {
-  id: "c1", askId: "c1", async: true, detailed: true, sessionId: "s1", session: "Flota", owner: null, project: "Norte", stopped: true, onlyYou: false,
+  id: "c1", askId: "c1", async: true, detailed: true, sessionId: "s1", session: "Flota", owner: null, project: "Norte", asker: { name: "Norte", owner: null }, stopped: true, onlyYou: false,
   ifNoAnswer: "", facts: [], attachments: [], thread: [], call: null, replaces: [], threadWaiting: false,
   questions: [{ question: "¿Qué mapas?", summary: "", multiple: false, options: [{ label: "Migrar", consequence: "", recommended: true, why: "" }, { label: "Negociar", consequence: "", recommended: false, why: "" }] }],
 };
@@ -27,8 +29,15 @@ const press = async (node) => { node.dispatch("click"); await flush(); };
 const options = () => root.byClass("dc-option").filter((n) => n.getAttribute("role") === "radio");
 const confirm = () => root.byClass("is-confirm")[0];
 
-beforeEach(() => { restore = installMiniDom(); root = document.createElement("div"); sent = []; setState({ askOutbox: [] }); });
-afterEach(() => { render(null, root); restore(); });
+// No motion, and never room for the talk beside the question.
+const noWindow = { window: globalThis.window, requestAnimationFrame: globalThis.requestAnimationFrame };
+beforeEach(() => {
+  globalThis.window = { innerWidth: 390, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: true }) };
+  globalThis.requestAnimationFrame = (f) => setTimeout(f);
+});
+
+beforeEach(() => { restore = installMiniDom(); root = document.createElement("div"); sent = []; setState({ askOutbox: [], askRead: {} }); });
+afterEach(() => { render(null, root); restore(); Object.assign(globalThis, noWindow); });
 
 test("nothing is chosen for the user, not even the recommended option", async () => {
   draw(); await flush();
@@ -68,9 +77,17 @@ test("a question that changes under the user cannot be answered until the new ve
   expect(sent).toEqual([["c2", ["Migrar"]]]);
 });
 
+// The talk is a page over the question.
+const talk = () => root.byClass("dc-talkpage")[0];
+const askField = () => talk().byClass("dc-field")[0];
+const answers = () => talk().byClass("dc-said").map((n) => n.innerHTML);
+const openTalk = async () => { if (!talk()) await press(root.byClass("is-ask")[0]); };
+
 test("the thread promises a reply only while one can come", async () => {
   const asked = { ...data, thread: [{ id: 1, role: "user", text: "¿Cuánto?" }] };
   draw({ data: { ...asked, threadWaiting: true } }); await flush();
+  expect(root.byClass("dc-talked")[0].textContent).toContain("Norte is answering you");
+  await openTalk();
   expect(root.textContent).toContain("Looking into it");
   draw({ data: asked }); await flush();
   expect(root.textContent).not.toContain("Looking into it");
@@ -78,7 +95,8 @@ test("the thread promises a reply only while one can come", async () => {
 });
 
 const say = async (text) => {
-  const field = root.byClass("dc-thread")[0].byClass("dc-field")[0];
+  await openTalk();
+  const field = askField();
   field.value = text; field.dispatch("input"); await flush();
   root.byClass("dc-send")[0].dispatch("click"); await flush(5);
 };
@@ -104,7 +122,7 @@ test("a message is on screen from the tap to its reply, whenever the thread brin
   draw({ data: { ...data, thread: [asked, { id: 8, role: "agent", text: "Dos horas." }] } }); await flush(5);
   expect(root.byClass("is-agent").length).toBe(1);
   expect(root.byClass("is-agent")[0] === line).toBe(true);
-  expect(line.textContent).toBe("Dos horas.");
+  expect(answers()).toEqual(["<p>Dos horas.</p>"]);
 });
 
 test("a message survives closing the question before the server has it", async () => {
@@ -112,6 +130,7 @@ test("a message survives closing the question before the server has it", async (
   await say("¿Cuánto?");
   render(null, root);
   draw(); await flush();
+  await openTalk();
   expect(root.byClass("is-you").map((n) => n.textContent)).toEqual(["¿Cuánto?"]);
 });
 
@@ -131,13 +150,14 @@ test("a message that could not be sent stays, and is tried again as the same one
   await say("¿Y si no?");
   await press(unsent()[1]);
   expect(root.byClass("is-you").length).toBe(1);
-  expect(root.byClass("dc-thread")[0].byClass("dc-field")[0].value).toBe("¿Y si no?");
+  expect(askField().value).toBe("¿Y si no?");
 });
 
 test("a question too long to send says so and keeps its text", async () => {
   const asked = [];
   draw({ onAsk: (t) => { asked.push(t); return Promise.resolve(); } }); await flush();
-  const field = root.byClass("dc-thread")[0].byClass("dc-field")[0];
+  await openTalk();
+  const field = askField();
   const type = async (text) => { field.value = text; field.dispatch("input"); await flush(); root.byClass("dc-send")[0].dispatch("click"); await flush(5); };
   const long = "ñ".repeat(4097);
   await type(long);
@@ -152,15 +172,12 @@ test("a question too long to send says so and keeps its text", async () => {
 
 test("a full conversation takes no more questions and says what to do", async () => {
   draw({ data: { ...data, thread: [{ id: 1, role: "agent", text: "Hecho" }], threadFull: true, threadOmitted: 3 } }); await flush();
+  expect(root.byClass("dc-talked")[0].textContent).toContain("4 messages");
+  await openTalk();
   expect(root.textContent).toContain("Choose an option, or write your own");
   expect(root.textContent).toContain("Earlier messages are in the conversation that asked");
   expect(root.byClass("dc-send").length).toBe(0);
   expect(options().length).toBe(2);
-  // Ask still leads to the conversation: to the notice, with no field left.
-  let shown = 0;
-  root.byClass("dc-thread-full")[0].scrollIntoView = () => { shown++; };
-  root.byClass("is-ask")[0].dispatch("click");
-  expect(shown).toBe(1);
 });
 
 test("a closed question says how it ended, drops the amber and the choice, and only leads out", async () => {
@@ -175,16 +192,78 @@ test("a closed question says how it ended, drops the amber and the choice, and o
 
 test("a plain question is the question, its options and the foot: no empty section", async () => {
   draw({ data: plain([ask("¿Publico hoy?", ["Sí", "No"])]) }); await flush();
-  for (const part of ["dc-summary", "dc-otherwise", "dc-evidence", "dc-ask-inline", "dc-hint", "dc-session"]) expect(root.byClass(part).length).toBe(0);
+  for (const part of ["dc-summary", "dc-otherwise", "dc-evidence", "dc-talked", "dc-talkpage", "dc-hint", "dc-session"]) expect(root.byClass(part).length).toBe(0);
   await press(options()[0]);
   await press(confirm());
   expect(sent).toEqual([["p1", ["Sí"]]]);
 });
 
-test("asking about a plain question brings its thread in", async () => {
-  draw({ data: plain([ask("¿Publico hoy?", ["Sí", "No"])]) }); await flush();
-  await press(root.byClass("is-ask")[0]);
-  expect(root.byClass("dc-thread").length).toBe(1);
+test("asking opens the talk in the same place, and coming back keeps both drafts and the choice", async () => {
+  draw({ data: plain([ask("¿Publico hoy?", ["Sí", "No"])], { id: "p7", askId: "p7" }) }); await flush();
+  await press(options()[1]);
+  await openTalk();
+  expect(root.byClass("sheet").length).toBe(0);
+  expect(root.byClass("dc").length).toBe(1);
+  const field = askField(); field.value = "¿Seguro?"; field.dispatch("input"); await flush();
+  await press(talk().byClass("zi-back")[0]); await until(() => !talk());
+  expect(talk()).toBeUndefined();
+  expect(options()[1].getAttribute("aria-checked")).toBe("true");
+  expect(root.byClass("is-ask")[0].textContent).toBe("Draft");
+  // Not even closing the question loses it.
+  render(null, root); draw({ data: plain([ask("¿Publico hoy?", ["Sí", "No"])], { id: "p7", askId: "p7" }) }); await flush();
+  await openTalk();
+  expect(askField().value).toBe("¿Seguro?");
+});
+
+test("an option touched from the talk is chosen in the question, never sent nor taken back", async () => {
+  draw(); await flush();
+  await openTalk();
+  const chip = (i) => talk().byClass("dc-chip")[i];
+  await press(chip(1)); await until(() => !talk());
+  expect(options().map((o) => o.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+  expect(sent).toEqual([]);
+  await openTalk();
+  expect(chip(1).getAttribute("aria-pressed")).toBe("true");
+  await press(chip(1)); await until(() => !talk());
+  expect(options()[1].getAttribute("aria-checked")).toBe("true");
+});
+
+test("touching a ticked option from the talk does not untick it", async () => {
+  draw({ data: plain([ask("¿Cuáles?", ["Uno", "Dos"], { multiple: true })], { id: "p8", askId: "p8" }) }); await flush();
+  await press(tick()[0]);
+  await openTalk();
+  await press(talk().byClass("dc-chip")[0]); await until(() => !talk());
+  expect(tick()[0].getAttribute("aria-checked")).toBe("true");
+});
+
+test("an answer is announced under the question until it is read, and says its first words plainly", async () => {
+  const thread = [{ id: 1, role: "user", text: "¿Cuánto?" }, { id: 2, role: "agent", text: "**Dos horas.** Sin `cortes`." }];
+  draw({ data: { ...data, thread } }); await flush();
+  const line = () => root.byClass("dc-talked")[0].textContent;
+  expect(line()).toContain("Norte answered you");
+  expect(line()).toContain("Dos horas. Sin cortes.");
+  await press(root.byClass("dc-talked")[0]);
+  await until(() => line().includes("You talked about this"));
+  expect(line()).toContain("2 messages");
+  expect(line()).not.toContain("Dos horas");
+});
+
+test("a question that closed or changed under the talk takes no more, and leads back", async () => {
+  draw(); await flush();
+  await openTalk();
+  draw({ data: { ...data, id: "c3", askId: "c3", replaces: ["c1"], questions: [{ ...data.questions[0], question: "¿Y ahora?" }] } }); await flush();
+  expect(talk().byClass("dc-field").length + talk().byClass("dc-chip").length).toBe(0);
+  await press(talk().byClass("dc-btn")[0]); await until(() => !talk());
+  expect(root.byClass("dc-question")[0].textContent).toBe("¿Y ahora?");
+  await openTalk();
+  draw({ data: null, onOutcome: () => Promise.resolve({ state: "dismissed" }) }); await flush();
+  expect(talk().textContent).toContain("This question is closed.");
+  expect(talk().byClass("dc-field").length).toBe(0);
+});
+
+test("opened from an answer, it opens on the talk", async () => {
+  draw({ talkFirst: true, data: { ...data, thread: [{ id: 1, role: "user", text: "¿Cuánto?" }, { id: 2, role: "agent", text: "Dos horas." }] } }); await flush();
+  expect(answers()).toEqual(["<p>Dos horas.</p>"]);
 });
 
 test("without options there is only the field, and what is written is the answer", async () => {

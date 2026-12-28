@@ -17,6 +17,15 @@ const row = (id, project, stopped, extra = {}, item = {}) => ({
   item: { kind: "question", async: true, id, session_id: `s-${id}`, questions: [{ question: `${id}?`, context: "Why.", options: ["Yes", "No"], case: { recommended: "Yes", why: "Cheaper", ...extra } }], ...item },
 });
 
+test("who is asked about a question is the conversation that posted it", () => {
+  const item = { kind: "question", id: "q", session_id: "s", async: true, questions: [{ question: "Ship?" }] };
+  const owner = { name: "Norte", session_id: "o" };
+  // The owner's own, also when it raised a session's: the owner answers.
+  expect(caseFromRow({ session: "Norte", owner, ownConversation: true, item }).asker).toEqual({ name: "Norte", owner });
+  // A session's own question that reached the user: its owner is not in it.
+  expect(caseFromRow({ session: "Etiquetas", owner, ownConversation: false, item }).asker).toEqual({ name: "Etiquetas", owner: null });
+});
+
 test("every question reads whole, with or without a brief, and nothing the agent left out is made up", () => {
   const plain = caseFromRow({ session: "Web", item: { kind: "question", id: "q", session_id: "s", async: true, questions: [{ question: "Ship?" }] } });
   expect(plain).toMatchObject({ id: "q", askId: "q", async: true, detailed: false, project: "Web", facts: [], attachments: [], thread: [], ifNoAnswer: "" });

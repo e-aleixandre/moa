@@ -252,6 +252,9 @@ type questionOutcome struct {
 	By     string `json:"by,omitempty"`
 	Name   string `json:"name,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Item is the question itself with what was said about it, as For you
+	// lists the open ones: the conversation links to it after it closed.
+	Item *ForYouItem `json:"item,omitempty"`
 }
 
 // handleQuestionOutcome serves GET .../questions/{qid}.
@@ -275,6 +278,15 @@ func handleQuestionOutcome(mgr *Manager) http.HandlerFunc {
 		if q.Responder.Kind == askuser.ResponderOwner {
 			out.Name = q.Responder.Name
 		}
+		thread, err := mgr.tasks.QuestionThread(r.Context(), q.ID)
+		if err != nil {
+			slog.Warn("questions: reading a question's thread failed", "question", q.ID, "error", err)
+			http.Error(w, "question store error", http.StatusInternalServerError)
+			return
+		}
+		item := mgr.questionItem(q, thread)
+		item.ThreadWaiting = item.ThreadWaiting && q.State == tasks.QuestionOpen
+		out.Item = &item
 		writeJSON(w, http.StatusOK, out)
 	}
 }

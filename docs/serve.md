@@ -1218,9 +1218,21 @@ what it checked, what follows from each option, the one it recommends, what
 happens if you don't answer, and images, pages or a comparison to look at. The
 material is a copy made when the question was asked.
 
-**Ask** opens a conversation about the question. Your message goes to the
-session that asked and its reply appears there, so you can leave and come
-back. A message that could not be sent stays there, with **Try again** and
+**Ask** opens a conversation about the question without leaving it. On a phone
+it slides over the question, with the options at the top: touching one takes
+you back with it chosen, still to be confirmed. **‹**, `Esc` or a
+swipe from the left edge take you back to the question; dragging the sheet down
+closes it. Where there is room it stands beside the question instead. What you
+have written, there or as your answer, is kept either way.
+
+Your message goes to the session that asked, and its answer appears in the same
+place, so you can leave and come back. For a question an owner asked on behalf
+of one of its sessions, the owner answers. A line under the question says that
+you have talked about it, how many messages there are and whether an answer is
+on its way or not read yet; For you and the live bar say the last two. What you
+have read is kept on each device. The conversation of the session keeps one
+line per question you asked about: it opens the question on what was said, also
+after it closed. A message that could not be sent stays there, with **Try again** and
 **Edit**. A question takes up to 20 messages; after that, choose an option or
 write your own. Asking never answers the question or authorizes anything, including
 questions only you can answer. If the session stops without replying, the question

@@ -55,7 +55,8 @@ function OpenQuestion({ open }) {
     const item = found && (found.kind ? found : { ...found, kind: "question", session_id: open.from });
     return item ? caseFromRow(joinItems([item], sessions, owners)[0]) : null;
   }, [found, sessions, owners]);
-  const known = useKnownCase(open.key, live);
+  const closed = useMemo(() => (open.item ? caseFromRow(joinItems([open.item], sessions, owners)[0]) : null), [open.item, sessions, owners]);
+  const known = useKnownCase(open.key, live) || closed;
   if (!known) return null;
   const actions = caseActions(known, { age: agoOf, openConversation: (id) => { closeQuestion(); openConversation(id); } });
   // Its row goes before the sheet: closing would give it back the focus, and
@@ -67,7 +68,7 @@ function OpenQuestion({ open }) {
         <button type="button" class="zl-x" onClick={closeQuestion} aria-label="Close"><X size={16} aria-hidden="true" /></button>
       </CaseHead>
       <DecisionCase
-        data={live} initial={known} phone={phone} shortcuts={!phone} covered={underLayer} {...actions}
+        data={live} initial={known} phone={phone} shortcuts={!phone} covered={underLayer} talkFirst={!!open.talk} {...actions}
         onOpenSession={known.sessionId === open.from ? undefined : actions.onOpenSession}
         onDone={done}
       />

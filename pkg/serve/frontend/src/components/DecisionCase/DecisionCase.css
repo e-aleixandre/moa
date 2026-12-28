@@ -111,7 +111,7 @@
 
 /* ── Without an answer ─────────────────────────────────────────────────── */
 .dc-otherwise { margin-top: 24px; text-wrap: pretty; }
-.dc :is(.dc-otherwise, .dc-ask-inline) h2 { color: var(--zl-t1); font-size: inherit; font-weight: 550; line-height: inherit; }
+.dc .dc-otherwise h2 { color: var(--zl-t1); font-size: inherit; font-weight: 550; line-height: inherit; }
 
 /* ── The evidence: rows that open ──────────────────────────────────────── */
 .dc-evidence { margin-top: 32px; border-bottom: 1px solid var(--zl-line); }
@@ -163,58 +163,6 @@
 .dc-shot:focus-visible { outline: none !important; }
 .dc-shot:focus-visible .dc-shot-frame { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
 
-/* ── The thread ────────────────────────────────────────────────────────── */
-.dc-ask-inline { margin-top: 32px; }
-.dc-asked { display: flex; flex-direction: column; width: 100%; margin-top: 24px; padding: 0; border: 0; background: none; color: inherit; font-size: inherit; line-height: inherit; text-align: left; cursor: pointer; }
-.dc-asked-h { display: flex; align-items: center; gap: 2px; color: var(--zl-t1); font-weight: 550; }
-.dc-asked-h svg { color: var(--zl-t4); }
-.dc-asked-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.dc-thread { display: flex; flex-direction: column; gap: 16px; color: var(--zl-t2); font-size: var(--zl-fs-body); line-height: 1.5; }
-.dc-thread p { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
-.dc-msgs { display: flex; flex-direction: column; gap: 16px; }
-.dc-thread-empty { color: var(--zl-t3); }
-.dc-ask-inline .dc-thread { margin-top: 4px; }
-.dc-ask-inline .dc-msgs:not(:has(.dc-thread-empty)) { margin-top: 8px; }
-.dc-msg { display: flex; gap: 12px; max-width: 100%; animation: dc-arrive var(--motion-fast) var(--motion-ease); }
-@keyframes dc-arrive { from { opacity: 0; transform: translateY(var(--motion-rise)); } }
-.dc-msg.is-you { align-self: flex-end; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 84%; }
-.dc-msg.is-you > p { padding: 8px 14px; border-radius: 18px; background: var(--zl-control); color: var(--zl-t1); transition: opacity var(--motion-fast) var(--motion-ease); }
-.dc-msg:not(.is-waiting) > p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.dc-msg.is-sending > p { opacity: 0.6; }
-.dc-msg.is-agent > p { animation: dc-appear var(--motion-fast) var(--motion-ease); }
-@keyframes dc-appear { from { opacity: 0; } }
-.dc-unsent { display: flex; align-items: center; gap: 12px; padding-right: 2px; color: var(--zl-red); }
-.dc-unsent button { position: relative; padding: 0; border: 0; background: none; color: var(--zl-t1); font-size: inherit; font-weight: 550; line-height: inherit; cursor: pointer; }
-.dc-unsent button::after { content: ""; position: absolute; inset: -12px -6px; }
-.dc-unsent button:disabled { color: var(--zl-t3); cursor: default; }
-.dc-msg.is-agent > p { padding-top: 1px; }
-.dc-msg.is-agent > :first-child:not(p) { flex: none; }
-.dc-msg.is-waiting { color: var(--zl-t3); }
-.dc-msg.is-waiting > p { animation-delay: var(--motion-base); animation-fill-mode: backwards; }
-.dc-composer { display: flex; align-items: flex-end; padding: 0 4px 0 14px; border-radius: 22px; background: var(--zl-control); cursor: text; }
-.dc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--zl-accent-line); }
-.dc-ask-inline .dc-composer { border-radius: var(--zl-r-md); background: var(--zl-raised); }
-.dc-composer .zl-mic { width: 44px; height: 44px; }
-.dc-send { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--zl-accent-ink); cursor: pointer; }
-.dc-send svg { box-sizing: content-box; padding: 7px; border-radius: 50%; background: var(--zl-accent); transition: background var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease); }
-.dc-send:disabled { cursor: default; }
-.dc-send:disabled svg { background: transparent; color: var(--zl-t4); }
-
-.sheet.dc-ask-sheet.is-bottom { height: min(72dvh, 640px); }
-.sheet-overlay[data-keyboard]:has(.dc-ask-sheet, .dc-sheet) { top: var(--kb-top); bottom: auto; height: var(--kb-height); }
-.sheet-overlay[data-keyboard] .dc-ask-sheet.is-bottom { height: calc(100% - 12px); }
-.sheet-overlay[data-keyboard] .dc-ask-sheet.is-bottom .sheet-body { padding-bottom: 8px; }
-.dc-ask-sheet .sheet-body { display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
-.sheet.dc-ask-sheet.is-bottom .sheet-head { padding-inline: 16px; }
-.dc-ask-sheet .sheet-head h3 { font-size: var(--zl-fs-title); }
-.dc-ask-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.dc-thread.is-docked { flex: 1; min-height: 0; gap: 0; }
-.dc-thread.is-docked .dc-msgs { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 16px; overscroll-behavior: contain; }
-.dc-thread-full { margin: 0; color: var(--zl-t2); outline: none; }
-.dc-thread.is-docked .dc-composer-wrap { flex: none; padding: 8px 16px calc(12px + var(--shell-bottom)); }
-.sheet-overlay[data-keyboard] .dc-composer-wrap { padding-bottom: 8px; }
-.dc-thread .dc-error { padding: 0 8px 8px; }
-
 /* ── The foot: always one row, never a panel ───────────────────────────── */
 .dc-foot { flex: none; position: relative; padding: 0 var(--dc-gutter); background: inherit; }
 .dc-foot::before { content: ""; position: absolute; inset: auto 0 100%; height: 24px; background: linear-gradient(to top, var(--dc-page, var(--zl-sheet)), transparent); pointer-events: none; }
@@ -241,6 +189,7 @@
 .dc.is-phone .dc-btn { height: 48px; border-radius: 14px; font-size: var(--zl-fs-title); }
 .dc.is-phone .dc-btn.is-quiet { margin-right: 0; padding: 0 12px; margin-left: -12px; }
 .dc.is-phone .dc-btn.is-ask { padding: 0 16px 0 14px; }
+.dc-btn.is-ask.has-draft { color: var(--zl-accent); }
 .dc.is-phone .dc-btn:is(.is-primary, .is-confirm) { flex: 1; min-width: 0; }
 /* The narrowest phones: what the answer's button says needs the room. */
 @media (max-width: 360px) {
@@ -251,15 +200,23 @@
 .dc-error { flex: 1 0 100%; color: var(--zl-red); }
 .dc.is-phone .dc-foot-note { flex-basis: 100%; }
 
-/* The sheet over a conversation: as tall as the question, up to the screen. */
+/* The sheet over a conversation: as tall as the question, up to the screen.
+   With a talk (data-tall) it is always as tall as it can be, so going from one
+   to the other never moves it, and it rides on the keyboard as it comes. */
 .sheet.dc-sheet { max-width: 704px; display: flex; flex-direction: column; overflow: hidden; }
-.sheet.dc-sheet .sheet-body { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.sheet.dc-sheet[data-wide] { max-width: 1072px; }
+.sheet.dc-sheet .sheet-body { position: relative; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .dc-sheet .dc, .dc-sheet .dc-scroll { flex: 0 1 auto; }
+.dc-sheet[data-tall] :is(.sheet-body, .dc, .dc-scroll) { flex: 1 1 auto; }
+.sheet.dc-sheet[data-tall] { height: min(85vh, 780px); }
 .dc-sheet .dc-head { width: 100%; padding: 16px 20px 0 32px; }
 .dc-sheet .dc:not(.is-phone) .dc-col { padding-top: 12px; padding-bottom: 28px; }
 .sheet.dc-sheet.is-bottom .dc-head { min-height: 44px; padding: 0 8px 0 16px; touch-action: none; }
 .sheet.dc-sheet.is-bottom .zl-x { width: 44px; height: 44px; background: none; box-shadow: none; }
-.sheet-overlay[data-keyboard] .sheet.dc-sheet { max-height: calc(100% - 12px); }
+.sheet-overlay.is-bottom:has(.dc-sheet) { inset: 0 0 auto; height: 100dvh; transition: height var(--motion-base) var(--motion-ease); }
+.sheet-overlay.is-bottom[data-keyboard]:has(.dc-sheet) { top: var(--kb-top); height: var(--kb-height); }
+.sheet.dc-sheet.is-bottom { max-height: min(88dvh, calc(100dvh - var(--shell-top, 0px) - 24px), calc(100% - 12px)); }
+.sheet.dc-sheet.is-bottom[data-tall] { height: min(88dvh, calc(100dvh - var(--shell-top, 0px) - 24px), calc(100% - 12px)); }
 
 /* A page of the phone that holds a case. */
 .dc-surface[data-keyboard] { top: var(--kb-top); bottom: auto; height: var(--kb-height); }

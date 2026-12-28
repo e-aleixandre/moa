@@ -8,6 +8,7 @@ import { ownersSlice } from "../../data/owners.js";
 import { ownerRows, ownerState } from "../../data/owners-model.js";
 import { rosterSessions } from "../../data/roster.js";
 import { navigate } from "../../data/router.js";
+import { askRead, talkOf } from "../../data/ask-read.js";
 import { renderMarkdown } from "../../data/util/markdown.js";
 import { resolvePermission, stopRun } from "../../data/session-actions.js";
 import { silentSessions, silenceAge, silentMinutes } from "../../data/silence.js";
@@ -161,6 +162,7 @@ export function Row({ row, open, phone, current, onToggle, onOpenCase, onLeave }
   const isQuestion = item.kind === "question";
   const more = (item.questions?.length || 0) - 1;
   const key = rowKey(item);
+  const talk = talkOf(item, useStore(askRead));
   return (
     <li class={`fy-row${isQuestion ? " is-question" : ""}${open ? " is-open" : ""}${current ? " is-current" : ""}`} data-item={key} data-flip={key}>
       <button type="button" class="fy-row-head" aria-expanded={isQuestion ? undefined : open} aria-current={current ? "true" : undefined} onClick={isQuestion ? () => onOpenCase?.(row) : onToggle}>
@@ -169,7 +171,8 @@ export function Row({ row, open, phone, current, onToggle, onOpenCase, onLeave }
           <span class={`fy-title${item.kind === "permission" && !open ? " is-line" : ""}`}>{open ? title(item) : <ClosedTitle item={item} />}</span>
           <span class="fy-meta">
             <span class="fy-mi fy-mi-who"><span class="fy-who">{owner ? owner.name : row.session}</span>{row.stopped && <span class="fy-sr">, stopped until you answer</span>}</span>
-            {row.working && <span class="fy-mi">Still working</span>}
+            {talk === "waiting" ? <span class="fy-mi">Answering you</span> : row.working && <span class="fy-mi">Still working</span>}
+            {talk === "new" && <span class="fy-mi is-new"><i class="ask-dot" aria-hidden="true" />New answer</span>}
             <span class="fy-mi fy-age">{age(item.since)}</span>
             {more > 0 && <span class="fy-mi">+{more} question{more > 1 ? "s" : ""}</span>}
             {item.call_state && item.call_state !== "pending" && <span class="fy-mi"><QuestionCall item={item} /></span>}

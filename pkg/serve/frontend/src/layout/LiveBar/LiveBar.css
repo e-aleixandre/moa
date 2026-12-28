@@ -401,6 +401,9 @@
   animation: zl-notice-in var(--motion-base) var(--motion-ease);
 }
 .zl-live-notice svg { flex: none; width: 14px; height: 14px; color: var(--zl-yellow); }
+.zl-live-notice .ask-dot { margin-inline: 3px; }
+.zl-live-tally { position: relative; }
+.zl-live .zl-live-tally > .ask-dot { position: absolute; top: -3px; right: -3px; box-shadow: 0 0 0 2px var(--zl-canvas); }
 .zl-live-notice.is-leaving { pointer-events: none; animation: zl-notice-out var(--motion-exit-base) var(--motion-ease-exit) forwards; }
 .zl-live-notice:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
 /* The clamp is on the span: WebKit ignores -webkit-line-clamp on a button. */

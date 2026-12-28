@@ -23,6 +23,7 @@ import { TurnFoot } from "../../components/AssistantDocument/TurnFoot.jsx";
 import { PreviewLinkPills } from "../../components/LivePreview/PreviewLinkPills.jsx";
 import { openLivePreview } from "../../data/preview-ref.js";
 import { VoiceMinutesForSession } from "../../components/VoiceCallBlock/VoiceMinutesBlock.jsx";
+import { TalkNote } from "../../components/TalkNote/TalkNote.jsx";
 import { OwnerNote } from "../../components/Owners/OwnerThread.jsx";
 import { openSessionPanel } from "../../data/session-panel.js";
 import { ownerThreadPage } from "../../data/owner-conversations.js";
@@ -232,6 +233,8 @@ export function StreamBlock({ reactionPills, reactionButton, block, onOpenSubage
     // An owner wrote to another owner, or another owner wrote to this one.
     case "owner_note":
       return <OwnerNote block={block} sessionId={sessionId} onOpen={(sid, otherId, threadId) => openSessionPanel(sid, ownerThreadPage(otherId, threadId))} />;
+    case "talk":
+      return <TalkNote block={block} sessionId={sessionId} />;
     case "voice_call":
       return <VoiceCallBlock exchanges={block.exchanges} time={block.time} />;
     // The record a call left at hangup, with its transcript to download.

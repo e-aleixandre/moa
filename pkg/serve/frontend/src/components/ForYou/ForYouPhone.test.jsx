@@ -49,6 +49,18 @@ test("the live panel's question says Only you can answer in words", () => {
   expect(text(QuestionNeeds({ item: tapItem }).props.children[0].type())).toContain("Only you can answer");
 });
 
+test("a question's row says when what was asked about it has an answer to read, or is on its way", async () => {
+  const { setState } = await import("../../data/store.js");
+  const thread = [{ id: 1, role: "user", text: "?" }, { id: 2, role: "agent", text: "!" }];
+  const live = (extra) => text(WaitingRow({ item: { ...tapItem, id: "talked", kind: "question", ...extra }, onAnswer() {} }));
+  setState({ askRead: {} });
+  expect(live({ thread })).toContain("New answer");
+  expect(live({ thread: thread.slice(0, 1), thread_waiting: true })).toContain("Answering you");
+  setState({ askRead: { talked: 2 } });
+  expect(live({ thread })).not.toContain("New answer");
+  setState({ askRead: {} });
+});
+
 test("the live panel's question is clamped on a span (WebKit ignores the clamp on a button), and any tap on the row answers", async () => {
   const { readFileSync } = await import("node:fs");
   let answered = 0;

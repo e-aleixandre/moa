@@ -1,0 +1,95 @@
+/* AskTalk — what the user asks about a question, over it or beside it. It
+   takes its type, ink and space from DecisionCase.css. */
+
+/* ── The line that says there is a talk ────────────────────────────────── */
+.dc-talked { position: relative; display: flex; align-items: flex-start; gap: 10px; box-sizing: border-box; width: calc(100% + 16px); min-height: 44px; margin: 8px -8px -4px; padding: 10px 8px; border: 0; border-radius: var(--zl-r-md); background: none; color: var(--zl-t3); font-size: var(--zl-fs-body); line-height: 24px; text-align: left; cursor: pointer; animation: dc-arrive var(--motion-base) var(--motion-ease); }
+.dc-talked:active { background: var(--zl-hi); }
+@media (hover: hover) { .dc-talked:hover { background: var(--zl-hi); } }
+.dc-talked-ico { flex: none; display: grid; place-items: center; width: 24px; height: 24px; }
+.dc-talked-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.dc-talked-t { display: flex; flex-wrap: wrap; column-gap: 8px; }
+.dc-talked-t b { color: var(--zl-t2); font-weight: 550; }
+.dc-talked.is-new .dc-talked-t b { color: var(--zl-t1); }
+.dc-talked.is-failed .dc-talked-t b { color: var(--zl-red); }
+.dc-talked-x { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--zl-t2); line-height: 1.45; }
+/* An answer not read yet, here and wherever else it is said. */
+.ask-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--zl-unseen); }
+.dc-talked > .ask-dot { margin-top: 8px; }
+.dc-talked-go { flex: none; margin-top: 4px; color: var(--zl-t4); }
+
+/* ── The messages ──────────────────────────────────────────────────────── */
+/* A size container: the last exchange fills it whatever the keyboard leaves,
+   so a question just sent stays at the top with room for its answer. */
+.dc-talk-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; container-type: size; scrollbar-width: thin; scrollbar-color: var(--zl-line-2) transparent; }
+.dc-talk-rows { box-sizing: border-box; max-width: calc(640px + 2 * var(--dc-gutter)); margin: 0 auto; padding: 16px var(--dc-gutter) 24px; }
+.dc-talk-rows, .dc-talk-last { display: flex; flex-direction: column; gap: 16px; }
+.dc-talk-last { min-height: calc(100cqh - 40px); }
+.dc-talk-hint { color: var(--zl-t3); }
+.dc-msg { display: flex; gap: 12px; max-width: 100%; animation: dc-arrive var(--motion-fast) var(--motion-ease); }
+@keyframes dc-arrive { from { opacity: 0; transform: translateY(var(--motion-rise)); } }
+.dc-msg.is-you { align-self: flex-end; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 84%; }
+.dc-msg.is-you > p { padding: 8px 14px; border-radius: 18px; background: var(--zl-control); color: var(--zl-t1); white-space: pre-wrap; transition: opacity var(--motion-fast) var(--motion-ease); }
+.dc-msg.is-sending > p { opacity: 0.6; }
+.dc-unsent { display: flex; align-items: center; gap: 12px; padding-right: 2px; color: var(--zl-red); }
+.dc-unsent button { position: relative; padding: 0; border: 0; background: none; color: var(--zl-t1); font-size: inherit; font-weight: 550; line-height: inherit; cursor: pointer; }
+.dc-unsent button::after { content: ""; position: absolute; inset: -12px -6px; }
+.dc-unsent button:disabled { color: var(--zl-t3); cursor: default; }
+.dc-msg.is-agent > :first-child:not(p, .dc-said) { flex: none; }
+.dc-msg.is-waiting { color: var(--zl-t3); }
+.dc-msg.is-waiting > p { padding-top: 1px; animation: dc-appear var(--motion-fast) var(--motion-ease) var(--motion-base) backwards; }
+@keyframes dc-appear { from { opacity: 0; } }
+.dc-said.zl-prose { flex: 1; min-width: 0; padding-top: 1px; color: var(--zl-t2); font-size: var(--zl-fs-body); line-height: 1.55; overflow-wrap: anywhere; animation: dc-appear var(--motion-fast) var(--motion-ease); }
+.dc-talkpage.is-phone .dc-said.zl-prose { font-size: 15px; }
+.dc-said.zl-prose :is(p, ol, ul) { margin: 0 0 0.8em; }
+.dc-said.zl-prose > :last-child { margin-bottom: 0; }
+
+/* ── Where the user asks ───────────────────────────────────────────────── */
+.dc-dock { flex: none; box-sizing: border-box; width: 100%; max-width: calc(640px + 2 * var(--dc-gutter)); margin: 0 auto; padding: 8px var(--dc-gutter) 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dc-dock .dc-foot-note { flex: 1 1 160px; }
+.dc-composer { flex: 1 0 100%; display: flex; align-items: flex-end; box-sizing: border-box; padding: 0 4px 0 14px; border-radius: 14px; background: var(--zl-control); cursor: text; }
+.dc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--zl-accent-line); }
+.dc-composer .zl-mic { width: 44px; height: 44px; }
+.dc-send { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--zl-accent-ink); cursor: pointer; }
+.dc-send svg { box-sizing: content-box; padding: 7px; border-radius: 50%; background: var(--zl-accent); transition: background var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease); }
+.dc-send:disabled { cursor: default; }
+.dc-send:disabled svg { background: transparent; color: var(--zl-t4); }
+.dc-talk-full { color: var(--zl-t2); outline: none; }
+
+/* ── The options in one line, while the talk covers them ───────────────── */
+.dc-strip { flex: none; display: flex; gap: 8px; box-sizing: border-box; width: 100%; max-width: calc(640px + 2 * var(--dc-gutter)); margin: 0 auto; padding: 8px var(--dc-gutter) 12px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; scroll-padding-inline: var(--dc-gutter); }
+.dc-strip::-webkit-scrollbar { display: none; }
+.dc-chip { position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; max-width: 232px; height: 36px; padding: 0 14px 0 6px; border: 0; border-radius: var(--zl-r-md); background: var(--zl-raised); color: var(--zl-t1); font-size: var(--zl-fs-body); font-weight: 550; cursor: pointer; transition: background var(--motion-hover) var(--motion-ease); }
+.dc-chip::after { content: ""; position: absolute; inset: -4px 0; }
+.dc-chip:active { background: var(--zl-hi); }
+.dc-chip-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-chip.is-on { background: var(--zl-accent-med); }
+.dc-chip.is-on .dc-key { background: var(--zl-accent); color: var(--zl-accent-ink); }
+
+/* ── A page of the same sheet ──────────────────────────────────────────── */
+.dc-talkpage { --dc-gutter: 32px; position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; background: var(--dc-page, var(--zl-sheet)); color: var(--zl-t2); font-family: var(--font); font-size: var(--zl-fs-body); line-height: 1.5; letter-spacing: -0.006em; animation: dc-push var(--motion-base) var(--motion-ease); }
+@keyframes dc-push { from { transform: translateX(100%); } }
+.dc-talkpage.is-phone { --dc-gutter: 16px; -webkit-tap-highlight-color: transparent; }
+.dc-talkpage.is-swiping { box-shadow: -1px 0 0 var(--zl-line), -12px 0 32px rgb(0 0 0 / 0.4); }
+.dc-talkpage :is(p, h1, h2) { margin: 0; overflow-wrap: anywhere; }
+.dc-talkpage button { font-family: inherit; letter-spacing: inherit; }
+.dc-talkpage button:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
+.dc-talkpage:not(.is-phone) .dc-head { padding: 16px 20px 0 24px; }
+.sheet.dc-sheet.is-bottom .dc-talkpage .dc-head { padding: 0 16px 0 0; }
+.sheet.dc-sheet.is-bottom .dc-talkpage .zi-back { width: 44px; height: 44px; margin: 0; }
+.dc-about { flex: none; display: block; box-sizing: border-box; width: 100%; max-width: calc(640px + 2 * var(--dc-gutter)); margin: 0 auto; padding: 0 var(--dc-gutter); border: 0; background: none; color: var(--zl-t2); font-size: var(--zl-fs-body); line-height: 1.4; text-align: left; cursor: pointer; }
+.dc-about span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.dc-about:last-of-type { padding-bottom: 8px; }
+.dc-talkpage .dc-talk-scroll { border-top: 1px solid var(--zl-line); }
+.dc-talkpage.is-phone .dc-composer { min-height: 48px; padding-block: 2px; border-radius: 24px; }
+.dc-talkpage.is-phone .dc-dock { padding-bottom: calc(12px + var(--shell-bottom)); }
+[data-keyboard] .dc-talkpage .dc-dock { padding-bottom: 8px; }
+
+/* ── Beside the question ───────────────────────────────────────────────── */
+.dc.is-talking { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 368px; }
+.dc.is-talking > .dc-scroll, .dc.is-talking > .dc-foot { grid-column: 1; }
+.dc-panel { --dc-gutter: 20px; grid-area: 1 / 2 / 3 / 3; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--zl-line); animation: dc-appear var(--motion-base) var(--motion-ease); }
+.dc-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 8px 0 20px; }
+.dc-panel-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--zl-t1); font-size: var(--zl-fs-title); font-weight: 600; letter-spacing: -0.012em; }
+.dc-panel-head button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: var(--zl-r-md); background: none; color: var(--zl-t3); cursor: pointer; }
+@media (hover: hover) { .dc-panel-head button:hover { color: var(--zl-t1); } }
+.fy-pane-case:has(> .dc.is-talking) > .dc-head { max-width: none; }

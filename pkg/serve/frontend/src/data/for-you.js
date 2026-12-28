@@ -166,10 +166,11 @@ export function setForYouCase(id) {
 
 // The question open over the conversation it was read from: { key, from }, with
 // the conversation's session id (components/ForYou/QuestionSheet.jsx). Nothing
-// under it changes, so closing it is being back.
+// under it changes, so closing it is being back. `talk` opens it on what was
+// said about it; `item` is the question itself when For you no longer has it.
 export const openQuestionOf = (state) => state?.openQuestion || null;
-export function openQuestion(key, from) {
-  setState({ openQuestion: { key, from } });
+export function openQuestion(key, from, { talk = false, item = null } = {}) {
+  setState({ openQuestion: { key, from, ...(talk && { talk }), ...(item && { item }) } });
 }
 export function closeQuestion() {
   if (openQuestionOf(store.get())) setState({ openQuestion: null });

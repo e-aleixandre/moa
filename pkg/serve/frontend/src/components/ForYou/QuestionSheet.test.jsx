@@ -15,7 +15,7 @@ test("one design: only a question that blocks the conversation, or is on a call,
 
 test("on the keyboard and at rest, the sheet's foot clears both forms", () => {
   const css = readFileSync(new URL("../DecisionCase/DecisionCase.css", import.meta.url), "utf8");
-  expect(css).toContain(".sheet-overlay[data-keyboard]:has(.dc-ask-sheet, .dc-sheet) { top: var(--kb-top); bottom: auto; height: var(--kb-height); }");
+  expect(css).toContain(".sheet-overlay.is-bottom[data-keyboard]:has(.dc-sheet) { top: var(--kb-top); height: var(--kb-height); }");
   expect(css).toContain(":is(.dc-surface, .sheet-overlay)[data-keyboard] .dc-foot-in { padding-bottom: 8px; }");
   expect(css).toContain(".dc.is-phone .dc-foot-in { padding-bottom: calc(12px + var(--shell-bottom)); }");
 });

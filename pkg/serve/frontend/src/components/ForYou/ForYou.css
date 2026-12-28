@@ -240,7 +240,8 @@
 .minbox > .fy-layer.is-under { transition-duration: var(--motion-base); }
 .fy-layer.is-swiping { will-change: transform; box-shadow: -1px 0 0 var(--zl-line), -12px 0 32px rgb(0 0 0 / 0.4); }
 @keyframes fy-push { from { transform: translateX(100%); } }
-.minbox > .fy-layer.dc-surface[data-keyboard] { top: var(--kb-top); bottom: auto; height: var(--kb-height); }
+.minbox > .fy-layer.dc-surface { bottom: auto; height: 100%; transition: transform var(--motion-exit-base) var(--motion-ease), height var(--motion-base) var(--motion-ease); }
+.minbox > .fy-layer.dc-surface[data-keyboard] { top: var(--kb-top); height: var(--kb-height); }
 
 /* ── The desktop's two columns ───────────────────────────────────────── */
 .fy-cols { flex: 1; min-height: 0; display: flex; }
@@ -264,11 +265,13 @@
 .fy-pane { flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--zl-sheet); }
 .fy-pane.is-empty { align-items: center; justify-content: center; color: var(--zl-t3); font-size: var(--zl-fs-body); }
 .fy-pane.is-empty p { margin: 0 0 8vh; }
-.fy-pane-case { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; animation: dcv-in var(--motion-fast) var(--motion-ease); }
+.fy-pane-case { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; animation: dcv-in var(--motion-fast) var(--motion-ease); }
 .fy-pane-case > .dc-head { box-sizing: border-box; width: 100%; max-width: 704px; margin: 0 auto; padding: 16px 32px 0; min-height: 56px; }
 .fy-pane-case .dc-col { padding-top: 12px; }
 
 .fy-rest > .fy-sec { margin-top: 22px; }
+.fy-mi.is-new { color: var(--zl-t1); }
+.fy-mi .ask-dot { margin-right: 6px; }
 .fy-row .fy-age { font-family: inherit; font-size: inherit; letter-spacing: inherit; }
 .fy-row.is-question:not(.is-open) .fy-title { -webkit-line-clamp: 3; }
 /* The closed dossier waits past the right edge; its shadow must not reach in. */

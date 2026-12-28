@@ -21,6 +21,8 @@
 .zl-pin-row.is-ask { align-items: flex-start; padding-block: 8px; }
 .zl-pin-needs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: var(--zl-fs-meta); color: var(--zl-t3); }
 .zl-pin-from { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--zl-t2); }
+.zl-pin-needs .is-new { color: var(--zl-t1); }
+.zl-pin-needs .ask-dot { margin-right: 6px; }
 .zl-pin-needs:empty { display: none; }
 .zl-pin-needs .qc-stop { padding-inline: 0; }
 .zl-pin-needs .qc-stop:hover { background: none; }

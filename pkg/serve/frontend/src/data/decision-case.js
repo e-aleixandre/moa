@@ -74,6 +74,11 @@ export function caseFromRow(row) {
     session: row.session || "",
     owner: row.owner || null,
     project: row.owner?.name || row.session || "",
+    // Who answers what is asked about it: the conversation that posted it,
+    // which is not its owner's when a session's own question reached the user.
+    asker: row.owner && row.ownConversation === false
+      ? { name: row.session || "The session", owner: null }
+      : { name: row.owner?.name || row.session || "The session", owner: row.owner || null },
     since: item.since || "",
     // With its owner, it does not stop for the user.
     stopped: !!row.stopped && !item.with_owner,

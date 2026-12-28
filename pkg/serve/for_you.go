@@ -132,6 +132,19 @@ func (m *Manager) openQuestionsBySession() openQuestions {
 	return out
 }
 
+// questionItem is a stored question with what was said about it, open or not.
+func (m *Manager) questionItem(q tasks.Question, thread []tasks.QuestionMessage) ForYouItem {
+	item := ForYouItem{
+		Kind: "question", ID: q.ID, SessionID: q.SessionID,
+		Since: time.UnixMilli(q.AskedAt), Async: true,
+		RequiresTap: q.RequiresTap, Questions: q.Questions,
+	}
+	item.Thread, item.ThreadWaiting = m.questionThreadView(q.SessionID, thread)
+	item.ThreadFull = threadFull(thread)
+	_, item.ThreadOmitted = threadTail(thread, maxThreadShownBytes)
+	return item
+}
+
 // ForYou lists everything waiting on the user across every session: what
 // stopped a session first, then the rest, each group oldest first. Blocking requests come from the loaded sessions' live state; open
 // asynchronous questions come from the question store, so they are listed
@@ -156,11 +169,8 @@ func (m *Manager) ForYou(ctx context.Context) []ForYouItem {
 				if q.WithOwner() {
 					continue // not asked of the user
 				}
-				item := ForYouItem{
-					Kind: "question", ID: q.ID, SessionID: q.SessionID,
-					Since: time.UnixMilli(q.AskedAt), Async: true,
-					RequiresTap: q.RequiresTap, Questions: q.Questions, Replaces: earlier[q.ID],
-				}
+				item := m.questionItem(q, threads[q.ID])
+				item.Replaces = earlier[q.ID]
 				if original, ok := byID[q.Raises]; ok {
 					item.Original = &ForYouOriginal{SessionID: original.SessionID, Title: m.sessionTitle(original.SessionID), Questions: questionTexts(original)}
 				}
@@ -169,9 +179,6 @@ func (m *Manager) ForYou(ctx context.Context) []ForYouItem {
 					item.Since = time.UnixMilli(q.OwnerAt)
 					item.Missed = m.missedQuestion(ctx, q)
 				}
-				item.Thread, item.ThreadWaiting = m.questionThreadView(q.SessionID, threads[q.ID])
-				item.ThreadFull = threadFull(threads[q.ID])
-				_, item.ThreadOmitted = threadTail(threads[q.ID], maxThreadShownBytes)
 				at, state := questionCallView(q)
 				if !at.IsZero() {
 					item.CallAt = &at

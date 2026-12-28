@@ -8,7 +8,8 @@ import { waitsOnYou } from "../../data/owners-model.js";
 import { ProviderWaitInfo } from './ProviderWaitInfo.jsx';
 import { MobileSheet } from "../mobile/MobileSheet/MobileSheet.jsx";
 import { TasksGlyph } from "../../components/Tasks/TasksGlyph.jsx";
-import { openForYouView, openQuestion } from "../../data/for-you.js";
+import { askRead, talkOf } from "../../data/ask-read.js";
+import { openForYouView, openQuestion, openQuestionOf } from "../../data/for-you.js";
 import { openTaskSession } from "../../components/Tasks/parts.jsx";
 import { pinsSpoken, pinsTally, questionLine } from "../../data/session-pins.js";
 import { useStore } from "../../hooks/useStore.js";
@@ -278,7 +279,18 @@ export function LiveBar({
     else if (heldOnly.current && expanded) setExpanded(false);
   }, [listed, list.length, expanded]);
 
-  const notice = useQuestionNotice({ sessionId: session?.id, askId: ask?.id, listed: openPanel, busy: offered.mounted });
+  // An answer to what the user asked is announced once, as a question is. Not
+  // while a question is open over this: the answer is read there.
+  const read = useStore(askRead);
+  const reading = useStore((s) => !!openQuestionOf(s));
+  const answered = waits.find((it) => talkOf(it, read) === "new") || null;
+  const reply = answered?.thread[answered.thread.length - 1];
+  const saying = answered || ask;
+  const notice = useQuestionNotice({ sessionId: session?.id, askId: reply ? `${answered.id}#${reply.id}` : ask?.id, listed: openPanel || reading, busy: offered.mounted });
+  // What it said stays in it while it leaves: by then it may have been read.
+  const said = useRef(null);
+  if (notice.on) said.current = { item: saying, reply: !!reply };
+  const line = said.current;
   const noticed = usePresence(notice.on, MOTION.exitBase);
 
   const [stopArmed, setStopArmed] = useState(false);
@@ -313,9 +325,9 @@ export function LiveBar({
   };
 
   // A question is read and answered over the conversation, which stays put.
-  const answer = (item = ask) => {
+  const answer = (item = ask, talk = false) => {
     notice.end();
-    if (item.kind === "question" && item.async) openQuestion(item.id, session.id);
+    if (item.kind === "question" && item.async) openQuestion(item.id, session.id, { talk });
     else if (item.session_id === session.id) setExpanded(false); // its card is right here
     else openTaskSession(item.session_id);
   };
@@ -418,19 +430,19 @@ export function LiveBar({
               </span>
             </div>
           )}
-          {noticed.mounted && ask && (
+          {noticed.mounted && line && (
             <button
               type="button"
-              class={`zl-live-notice${noticed.leaving ? " is-leaving" : ""}`}
-              onClick={() => answer()}
+              class={`zl-live-notice${noticed.leaving ? " is-leaving" : ""}${line.reply ? " is-answer" : ""}`}
+              onClick={() => answer(line.item, line.reply)}
               onPointerEnter={() => notice.hold(true)}
               onPointerLeave={() => notice.hold(false)}
               onFocus={() => notice.hold(true)}
               onBlur={() => notice.hold(false)}
-              aria-label={`Answer: ${ask.questions[0].question}`}
+              aria-label={`${line.reply ? "Read the answer about" : "Answer"}: ${line.item.questions[0].question}`}
             >
-              <MessageCircleQuestionMark size={14} aria-hidden="true" />
-              <span class="zl-live-notice-t">{questionLine(ask.questions[0].question)}</span>
+              {line.reply ? <i class="ask-dot" aria-hidden="true" /> : <MessageCircleQuestionMark size={14} aria-hidden="true" />}
+              <span class="zl-live-notice-t">{line.reply ? "Answered: " : ""}{questionLine(line.item.questions[0].question)}</span>
             </button>
           )}
           {offered.mounted && (
@@ -441,7 +453,7 @@ export function LiveBar({
             />
           )}
         </div>
-        <span class="zl-live-sr" role="status">{next ? `${next.n} more waiting` : notice.said && ask ? `New question: ${ask.questions[0].question}` : null}</span>
+        <span class="zl-live-sr" role="status">{next ? `${next.n} more waiting` : notice.said && saying ? `${reply ? "New answer about" : "New question"}: ${saying.questions[0].question}` : null}</span>
 
         {tally && (
           <button
@@ -450,8 +462,9 @@ export function LiveBar({
             onClick={toggle}
             aria-expanded={openPanel}
             aria-controls={openPanel ? panelId : undefined}
-            aria-label={`${spoken}${openPanel ? ", collapse" : ", expand"}`}
+            aria-label={`${answered ? "New answer, " : ""}${spoken}${openPanel ? ", collapse" : ", expand"}`}
           >
+            {answered && !openPanel && <i class="ask-dot" aria-hidden="true" />}
             {held?.waiting && (
               <span class="zl-live-seg is-wait">
                 <MessageCircleQuestionMark size={14} aria-hidden="true" />

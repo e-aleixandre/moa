@@ -285,6 +285,10 @@ func TestCaseThreadAsksWithoutAnswering(t *testing.T) {
 	if out.State != tasks.QuestionAnswered || out.By != "user" || len(out.Answers) != 1 || out.Answers[0] != "Move" {
 		t.Fatalf("outcome = %+v", out)
 	}
+	// The conversation still links to it, with what was said.
+	if it := out.Item; it == nil || it.ID != qid || len(it.Questions) == 0 || len(it.Thread) != 2 || it.ThreadWaiting {
+		t.Fatalf("the closed question is not readable: %+v", out.Item)
+	}
 	if code := askAbout(t, e, sess.ID, qid, "c2", "one more?"); code != http.StatusConflict {
 		t.Fatalf("asking about an answered question = %d", code)
 	}

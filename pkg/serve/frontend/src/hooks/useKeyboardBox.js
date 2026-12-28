@@ -20,11 +20,13 @@ export function useKeyboardBox(ref, on = true) {
       const open = window.innerHeight - vv.height > KEYBOARD_MIN;
       const shrank = vv.height < last - KEYBOARD_MIN;
       last = vv.height;
-      el.toggleAttribute("data-keyboard", open);
       if (open) {
         el.style.setProperty("--kb-top", `${vv.offsetTop}px`);
         el.style.setProperty("--kb-height", `${vv.height}px`);
       }
+      // After its size: reading the viewport lays the page out, and a box marked
+      // without one is "auto" for that moment, so it jumps instead of moving.
+      el.toggleAttribute("data-keyboard", open);
       // Where the layout shrinks too (Android) only the field needs finding.
       if (shrank && el.contains(document.activeElement)) {
         document.activeElement.scrollIntoView?.({ block: "nearest" });

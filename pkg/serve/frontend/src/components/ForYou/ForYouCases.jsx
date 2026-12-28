@@ -14,6 +14,7 @@ import { usePageEscape } from "../../hooks/usePageEscape.js";
 export function caseActions(c, { age, openConversation }) {
   return {
     age: age(c.since),
+    talkAge: age,
     onAnswer: (answers, id) => answerCase(c.sessionId, id, answers),
     onDismiss: (id) => dismissCase(c.sessionId, id),
     onAsk: (text, id, clientId) => askAboutCase(c.sessionId, id, text, clientId),
@@ -69,7 +70,7 @@ export function CaseStack({ store, waiting, children }) {
     after.current = null;
     then?.();
   };
-  const edge = useEdgeSwipeBack({ onBack: leave, parentRef, ignore: ".dc-shots, .dcv" });
+  const edge = useEdgeSwipeBack({ onBack: leave, parentRef, ignore: ".dc-shots, .dcv, .dc-talkpage" });
   useEffect(() => { setPlaceSub(!!over); }, [!!over]);
   useEffect(() => () => setPlaceSub(false), []);
   usePageEscape(!!over, edge.back);

@@ -14,6 +14,7 @@
 .dc-progress i { flex: 1; height: 2px; border-radius: 1px; background: var(--zl-line-2); transition: background var(--motion-base) var(--motion-ease); }
 .dc-progress i.is-done { background: var(--zl-t4); }
 .dc-progress i.is-now { background: var(--zl-t1); }
+.dc-review:not(.is-phone) .dc-stage { position: relative; }
 .dc-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: dc-next var(--motion-base) var(--motion-ease); }
 .dc-stage.is-leaving { animation: dc-away var(--motion-exit-fast) var(--motion-ease-exit) forwards; pointer-events: none; }
 @keyframes dc-next { from { opacity: 0; transform: translateX(calc(2 * var(--motion-push))); } }

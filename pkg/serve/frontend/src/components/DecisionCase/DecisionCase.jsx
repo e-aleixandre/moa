@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { flushSync } from "preact/compat";
 import { ArrowUpRight, Check, ChevronRight, Loader2, MessageCircle } from "lucide-preact";
-import { Sheet } from "../Sheet/Sheet.jsx";
 import { QuestionCall, StopQuestionCall } from "../ForYou/QuestionCall.jsx";
-import { Keycap, MOD_ENTER } from "../Tasks/parts.jsx";
+import { BackIcon, Keycap, MOD_ENTER } from "../Tasks/parts.jsx";
 import { tap } from "../../data/haptics.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
 import { hasOpenLayer } from "../../data/overlay-layers.js";
@@ -10,10 +10,12 @@ import { skipAnswers } from "../../data/ask-user-machine.js";
 import { NO_CHOICE, answerOf, caseSignature, closedText, keepUnits, nextBlank, pick, writeOwn } from "../../data/decision-case.js";
 import { askOutbox, forgetAsks, unseenAsks } from "../../data/ask-outbox.js";
 import { store } from "../../data/store.js";
+import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
 import { useKeyboardBox } from "../../hooks/useKeyboardBox.js";
 import { CaseOptions, LETTERS } from "./CaseOptions.jsx";
 import { CaseEvidence } from "./CaseEvidence.jsx";
-import { CaseThread } from "./CaseThread.jsx";
+import { AskField, AskedLine, OptionStrip, TalkRows, useAskTalk } from "./AskTalk.jsx";
+import { useSheetSize, useTalkRoom } from "./talk-place.js";
 import { CaseViewer } from "./CaseViewer.jsx";
 import "./DecisionCase.css";
 
@@ -55,9 +57,13 @@ function missingText([q], choice) {
 
 // DecisionCase — what an agent asks, read and answered on one page, whatever
 // it brings: the question, what is happening and the options; with a brief,
-// also what happens without an answer, the evidence and the thread. Several
-// questions asked together go one under the other and are sent at once. The
-// actions stay at its foot.
+// also what happens without an answer and the evidence. Several questions
+// asked together go one under the other and are sent at once. The actions stay
+// at its foot.
+//
+// What the user asks about it never opens anything else: the talk slides over
+// the question as a page of the same sheet, or stands beside it where there is
+// room, and a line under the question says there is one.
 //
 // It knows nothing about where the question comes from:
 //   data        the case as it is now (data/decision-case.js), or null once
@@ -71,9 +77,11 @@ function missingText([q], choice) {
 //   onOutcome   (id) => Promise of how a closed question ended
 //               (id is the version on screen, which may have been replaced)
 //   onDone      ("answered" | "dismissed" | "gone") when it is finished with
+//   talkAge     (iso) => how long ago, for the line about the talk
 //   doneLabel   what the button says when there is nothing left to answer
 //   shortcuts   the letters choose and ⌘↵ confirms (desktop)
 //   covered     () => whether something over it takes the keys
+//   talkFirst   opens on the talk instead of the question
 // Origin — who the question was first asked of: the session's own words under
 // the owner's, or why the owner's session reached the user directly.
 function Origin({ origin, onOpen }) {
@@ -90,7 +98,7 @@ function Origin({ origin, onOpen }) {
   );
 }
 
-export function DecisionCase({ data, initial = data, phone = false, shortcuts = false, covered = underLayer, age, doneLabel = "Close", onAnswer, onDismiss, onAsk, onOutcome, onOpenSession, onOpenOrigin, onDone }) {
+export function DecisionCase({ data, initial = data, phone = false, shortcuts = false, covered = underLayer, talkFirst = false, age, talkAge, doneLabel = "Close", onAnswer, onDismiss, onAsk, onOutcome, onOpenSession, onOpenOrigin, onDone }) {
   // What is on screen. It only follows the live case in what the user is not
   // deciding on; a changed question waits for them to ask for it.
   const [shown, setShown] = useState(initial);
@@ -106,18 +114,19 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
   const setAsk = (text) => { setAskText(text); keepDraft(c.id, { ask: text }); };
   const [status, setStatus] = useState("open"); // open | sending | sent | dismissing | dismissed
   const [error, setError] = useState(null); // { text, retry }
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(talkFirst);
   const [view, setView] = useState(null);
 
   const root = useRef(null);
   const ownRefs = useRef([]);
   const ownRef = (i) => (ownRefs.current[i] ||= { current: null });
   const askRef = useRef(null);
+  const askButton = useRef(null);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   const surface = useRef(null);
   useEffect(() => { surface.current = root.current.closest(".dc-surface, .sheet-overlay"); }, []);
-  useKeyboardBox(surface, phone && !asking);
+  useKeyboardBox(surface, phone);
 
   const settled = status === "sent" || status === "dismissed";
   const busy = status !== "open";
@@ -220,34 +229,37 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     const page = root.current?.querySelector(".dc-scroll");
     if (page) page.scrollTop = 0;
   };
-  const showThread = () => {
-    askRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-    askRef.current?.focus({ preventScroll: true });
-  };
-  const openAsk = () => {
-    if (phone || !threadHere) setAsking(true);
-    else showThread();
-  };
   // The conversation goes on whichever version is on screen.
   const live = data || c;
-  // On the desktop the thread is part of a case; under a plain question it
-  // only appears once there is something in it, or the user asks.
-  const threadHere = !phone && c.async && (c.detailed || asking || !!ask || live.thread.length > 0);
-  useEffect(() => { if (asking && !phone) showThread(); }, [asking]);
+  const { name, owner: asked } = c.asker;
+  const talk = useAskTalk({ live, draft: ask, onDraft: setAsk, onAsk: (text, clientId) => onAsk(text, c.askId, clientId) });
+  const room = useTalkRoom(root, phone);
+  const beside = asking && room;
+  const over = asking && !room;
+  // Beside the question it does not hide it, so it is there from the start.
+  useLayoutEffect(() => { if (room && initial.async && initial.thread.length > 0) setAsking(true); }, [room]);
+  useSheetSize(root, "data-tall", asking || talk.rows.length > 0, "height");
+  useSheetSize(root, "data-wide", beside, "width");
 
-  // Ask is the way to it only while its field, or the notice in its place, is
-  // out of sight.
-  const [askInView, setAskInView] = useState(false);
-  useEffect(() => {
-    setAskInView(false);
-    if (!threadHere || !askRef.current || !globalThis.IntersectionObserver) return undefined;
-    const seen = new IntersectionObserver(([entry]) => setAskInView(entry.isIntersecting), { root: root.current.querySelector(".dc-scroll") });
-    seen.observe(askRef.current);
-    return () => seen.disconnect();
-  }, [threadHere, data?.threadFull]);
+  const startAsk = () => {
+    // In the tap itself: later, iOS does not bring the keyboard up.
+    flushSync(() => setAsking(true));
+    askRef.current?.focus({ preventScroll: true });
+  };
+  const stopAsk = () => {
+    setAsking(false);
+    if (!phone) setTimeout(() => askButton.current?.focus({ preventScroll: true }));
+  };
+  const page = useEdgeSwipeBack({ onBack: stopAsk, parentRef: root, ignore: ".dc-strip" });
+  const chooseFromTalk = (i) => {
+    // Touching the one already chosen is going back to it.
+    if (!choices[0].picks.includes(i)) choose(0, i);
+    page.back();
+    requestAnimationFrame(() => root.current?.querySelectorAll(".dc-option")[i]?.scrollIntoView?.({ block: "nearest" }));
+  };
 
   const keys = useRef({});
-  keys.current = { confirm, choose, pickOwn, covered, at, options: c.questions[at]?.options.length || 0 };
+  keys.current = { confirm, choose, pickOwn, covered: () => over || covered(), at, options: c.questions[at]?.options.length || 0 };
   useEffect(() => {
     if (!shortcuts) return undefined;
     const onKey = (e) => {
@@ -265,11 +277,25 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     return () => window.removeEventListener("keydown", onKey);
   }, [shortcuts]);
 
+  // Escape takes one step back: from the talk to the question. On the window,
+  // before whatever holds the question reads it as leaving.
+  const escape = useRef(null);
+  escape.current = (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || covered()) return;
+    if (beside && !e.target?.closest?.(".dc-panel")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (over) page.back(); else stopAsk();
+  };
+  useEffect(() => {
+    if (!asking) return undefined;
+    const onKey = (e) => escape.current(e);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [asking]);
+
   const origin = useCallback((i) => root.current?.querySelector(`[data-shot="${i}"] img`), []);
   const closeView = useCallback(() => setView(null), []);
-  const thread = <CaseThread askIds={[c.askId, ...c.replaces]} messages={live.thread} pending={live.threadWaiting} blocked={live.blocked} full={live.threadFull} omitted={live.threadOmitted} project={c.project} closed={gone || changed} owner={c.owner} draft={ask} onDraft={setAsk} onAsk={(text, clientId) => onAsk(text, c.askId, clientId)} fieldRef={askRef} docked={phone} />;
-  const lastReply = live.thread[live.thread.length - 1];
-
   // A tap that began on a field can end on the foot, lifted there meanwhile by
   // the keyboard: only one that began here presses a button. The keyboard and
   // assistive technology click with no pointer (detail 0).
@@ -290,8 +316,24 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     </>
   );
 
+  const rows = <TalkRows talk={talk} owner={asked} name={name} closed={gone || changed} onRewrite={() => askRef.current?.focus()} />;
+  const dock = (
+    <div class="dc-dock">
+      {gone || changed ? (
+        <>
+          <p class="dc-foot-note" role="status">{gone ? "This question is closed." : "This question changed."}</p>
+          {over && <button type="button" class="dc-btn" onClick={() => { if (changed && !gone) showNew(); page.back(); }}>{gone ? "Back to the question" : "Show the new version"}</button>}
+        </>
+      ) : (
+        <AskField talk={talk} draft={ask} onDraft={setAsk} fieldRef={askRef} name={name} enterSends={!phone} onSent={() => { if (phone) askRef.current?.blur(); }} />
+      )}
+    </div>
+  );
+  const strip = !several && !locked && c.questions[0].options.length > 0;
+
   return (
-    <article class={`dc${phone ? " is-phone" : ""}`} ref={root} data-case={c.id} aria-busy={busy}>
+    <>
+    <article class={`dc${phone ? " is-phone" : ""}${beside ? " is-talking" : ""}`} ref={root} data-case={c.id} aria-busy={busy} inert={over || undefined}>
       <div class="dc-scroll">
         <div class={`dc-col${gone || (changed && !busy) ? " is-stale" : ""}`}>
           <h1 class={`dc-question${!several && c.questions[0].question.length > LONG ? " is-long" : ""}`}>{several ? `${c.questions.length} questions` : keepUnits(c.questions[0].question)}</h1>
@@ -305,6 +347,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
             {age && <span>{age}</span>}
             {c.onlyYou && <span>Only you can answer</span>}
           </div>
+          {!beside && <AskedLine talk={talk} owner={asked} name={name} age={talkAge} onOpen={() => setAsking(true)} />}
           {c.origin && <Origin origin={c.origin} onOpen={onOpenOrigin} />}
           {c.call && <div class="dc-call"><QuestionCall item={c.call} /><StopQuestionCall item={c.call} /></div>}
           {several ? c.questions.map((q, i) => (
@@ -323,17 +366,6 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
 
           <CaseEvidence facts={c.facts} attachments={c.attachments} onView={(attachment, index) => setView({ attachment, index })} />
 
-          {phone ? (lastReply && (
-            <button type="button" class="dc-asked" onClick={openAsk}>
-              <span class="dc-asked-h">{lastReply.role === "user" ? "You asked" : `${c.project} answered`}<ChevronRight size={16} aria-hidden="true" /></span>
-              <span class="dc-asked-t">{keepUnits(lastReply.text)}</span>
-            </button>
-          )) : threadHere && (
-            <section class="dc-ask-inline" aria-label="Ask about this">
-              <h2>Ask about this</h2>
-              {thread}
-            </section>
-          )}
         </div>
       </div>
 
@@ -357,8 +389,8 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
               <button type="button" class="dc-btn is-quiet" disabled={busy} onClick={dismiss}>
                 {quiet[status === "dismissing" ? 1 : status === "dismissed" ? 2 : 0]}
               </button>
-              {c.async && !askInView && <button type="button" class="dc-btn is-ask" disabled={busy} onClick={openAsk} aria-label="Ask about this" title={phone ? undefined : "Ask about this"}>
-                <MessageCircle size={phone ? 18 : 16} aria-hidden="true" /><span class="dc-ask-word">Ask</span>
+              {c.async && !beside && <button type="button" class={`dc-btn is-ask${ask ? " has-draft" : ""}`} ref={askButton} disabled={busy} onClick={startAsk} aria-label={ask ? "Ask about this: not sent yet" : "Ask about this"} title={phone ? undefined : "Ask about this"}>
+                <MessageCircle size={phone ? 18 : 16} aria-hidden="true" /><span class="dc-ask-word">{ask ? "Draft" : "Ask"}</span>
               </button>}
               <button type="button" class={`dc-btn is-confirm${left && several ? "" : " is-primary"}${settled ? " is-settled" : ""}`} disabled={(!!left && !several && !busy) || status === "dismissing" || status === "dismissed"} aria-disabled={busy} aria-label={left && several && !busy ? `${left} left to answer, go to the next one` : undefined} onClick={confirm}>
                 {status === "sending" && <><Loader2 size={16} class="spin" aria-hidden="true" />Sending…</>}
@@ -373,21 +405,32 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
         </div>
       </footer>
 
-      {phone && c.async && (
-        <Sheet open={asking} onClose={() => setAsking(false)} title="Ask about this" class="dc-ask-sheet">
-          <AskSheetBody>{thread}</AskSheetBody>
-        </Sheet>
+      {beside && (
+        <section class="dc-panel" aria-label={`Ask ${name}`}>
+          <header class="dc-panel-head">
+            <h2>Ask {name}</h2>
+            <button type="button" onClick={stopAsk} aria-label="Hide what you talked about"><ChevronRight size={18} aria-hidden="true" /></button>
+          </header>
+          {rows}
+          {dock}
+        </section>
       )}
       <CaseViewer view={view} origin={origin} onIndex={(index) => setView((v) => v && { ...v, index })} onClose={closeView} />
     </article>
+    {over && (
+      <section class={`dc-talkpage${phone ? " is-phone" : ""}${page.dragging ? " is-swiping" : ""}`} aria-label={`Ask ${name}`} ref={page.screenRef} {...(phone ? page.swipeBind : null)}>
+        <header class="dc-head">
+          <button type="button" class="zi-back" onClick={page.back} aria-label="Back to the question"><BackIcon /></button>
+          <span class="dc-head-t"><span>Ask {name}</span></span>
+        </header>
+        <button type="button" class="dc-about" onClick={page.back} aria-label="Back to the question">
+          <span>{several ? `${c.questions.length} questions` : keepUnits(c.questions[0].question)}</span>
+        </button>
+        {strip && <OptionStrip q={c.questions[0]} choice={choices[0]} onPick={chooseFromTalk} />}
+        {rows}
+        {dock}
+      </section>
+    )}
+    </>
   );
-}
-
-// The sheet's own keyboard box: the composer stays above the keys.
-function AskSheetBody({ children }) {
-  const ref = useRef(null);
-  const sheet = useRef(null);
-  useEffect(() => { sheet.current = ref.current?.closest(".sheet-overlay"); }, []);
-  useKeyboardBox(sheet, true);
-  return <div class="dc-ask-body" ref={ref}>{children}</div>;
 }
