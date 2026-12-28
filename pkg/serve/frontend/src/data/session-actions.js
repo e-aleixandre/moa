@@ -29,9 +29,13 @@ import { closeHistoryWindow } from './history-window.js';
 let nextRosterRequest = 0;
 let lastAppliedRosterRequest = 0;
 let lastRosterRevision = '';
+let lastInfos = new Map();
 
 store.subscribe((s) => {
-  if (!s.sessions || Object.keys(s.sessions).length === 0) lastRosterRevision = '';
+  if (!s.sessions || Object.keys(s.sessions).length === 0) {
+    lastRosterRevision = '';
+    lastInfos = new Map();
+  }
 });
 
 // newSteerId mints a client-side stable ID for an optimistic steer chip. The
@@ -360,9 +364,9 @@ export async function loadSessions() {
     }
     lastAppliedRosterRequest = request;
     lastRosterRevision = responseRev || (isDelta ? (res.revision || '') : '');
-    if (isDelta && res.upserted.length === 0 && res.deleted.length === 0) {
-      return;
-    }
+    if (!isDelta) lastInfos = new Map();
+    else for (const id of res.deleted) lastInfos.delete(id);
+    for (const info of isDelta ? res.upserted : res) lastInfos.set(info.id, info);
     // Read the store AFTER the round-trip: WS handlers may have updated
     // sessions while the request was in flight, and rebuilding from a
     // pre-await snapshot would silently revert those (lost messages, perms).
@@ -381,7 +385,14 @@ export async function loadSessions() {
           sessionsChanged = true;
         }
       }
-      for (const info of res.upserted) {
+      // Re-normalize every non-saved session from its latest server SessionInfo
+      // even on an empty delta: while a session was visible, normalizeSessionInfo
+      // dropped WS-owned fields from an earlier delta, and once the user leaves
+      // that session (or an optimistic local close was not mirrored on the
+      // server) the retained SessionInfo must take effect.
+      const fresh = new Set(res.upserted);
+      for (const info of lastInfos.values()) {
+        if (!fresh.has(info) && info.state === 'saved' && prev[info.id]?.state === 'saved') continue;
         const existing = prev[info.id];
         const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
         if (samePolledSession(existing, next)) {

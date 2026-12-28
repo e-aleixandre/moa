@@ -33,19 +33,6 @@ type SummaryCache struct {
 	entries map[string]cachedSummary
 }
 
-const maxSummaryWorkers = 8
-
-type dirSweepResult struct {
-	sums   []Summary
-	cached []cachedPathSummary
-	err    error
-}
-
-type cachedPathSummary struct {
-	path  string
-	entry cachedSummary
-}
-
 // ListAll returns exactly what the package-level ListAll returns for the
 // current disk state.
 func (c *SummaryCache) ListAll(baseDir string) ([]Summary, error) {
@@ -68,62 +55,21 @@ func (c *SummaryCache) ListAll(baseDir string) ([]Summary, error) {
 		return nil, err
 	}
 
-	var dirs []string
-	for _, e := range entries {
-		if e.IsDir() {
-			dirs = append(dirs, e.Name())
-		}
-	}
-
-	prev := c.entries
-	results := make([]dirSweepResult, len(dirs))
-	if len(dirs) <= 1 {
-		for i, name := range dirs {
-			sums, cached, err := listDirSnapshot(filepath.Join(baseDir, name), start, prev)
-			if err != nil {
-				err = fmt.Errorf("%s: %w", name, err)
-			}
-			results[i] = dirSweepResult{sums: sums, cached: cached, err: err}
-		}
-	} else {
-		workers := min(len(dirs), maxSummaryWorkers)
-		jobs := make(chan int, len(dirs))
-		for i := range dirs {
-			jobs <- i
-		}
-		close(jobs)
-		var wg sync.WaitGroup
-		wg.Add(workers)
-		for w := 0; w < workers; w++ {
-			go func() {
-				defer wg.Done()
-				for i := range jobs {
-					name := dirs[i]
-					sums, cached, err := listDirSnapshot(filepath.Join(baseDir, name), start, prev)
-					if err != nil {
-						err = fmt.Errorf("%s: %w", name, err)
-					}
-					results[i] = dirSweepResult{sums: sums, cached: cached, err: err}
-				}
-			}()
-		}
-		wg.Wait()
-	}
-
 	// Rebuilt each sweep so entries for vanished files (or unreadable
 	// directories) are dropped.
-	next := make(map[string]cachedSummary, len(prev))
+	next := make(map[string]cachedSummary, len(c.entries))
 	var all []Summary
 	var errs []error
-	for _, r := range results {
-		if r.err != nil {
-			errs = append(errs, r.err)
+	for _, e := range entries {
+		if !e.IsDir() {
 			continue
 		}
-		for _, kv := range r.cached {
-			next[kv.path] = kv.entry
+		sums, err := c.listDir(filepath.Join(baseDir, e.Name()), start, next)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", e.Name(), err))
+			continue
 		}
-		all = append(all, r.sums...)
+		all = append(all, sums...)
 	}
 	c.entries = next
 
@@ -133,13 +79,12 @@ func (c *SummaryCache) ListAll(baseDir string) ([]Summary, error) {
 	return all, errors.Join(errs...)
 }
 
-func listDirSnapshot(dir string, start time.Time, prev map[string]cachedSummary) ([]Summary, []cachedPathSummary, error) {
+func (c *SummaryCache) listDir(dir string, start time.Time, next map[string]cachedSummary) ([]Summary, error) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("session: list error: %w", err)
+		return nil, fmt.Errorf("session: list error: %w", err)
 	}
 	var sums []Summary
-	var cached []cachedPathSummary
 	for _, f := range files {
 		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
 			continue
@@ -150,8 +95,8 @@ func listDirSnapshot(dir string, start time.Time, prev map[string]cachedSummary)
 			continue
 		}
 		size, mtime := info.Size(), info.ModTime().UnixNano()
-		if hit, ok := prev[path]; ok && hit.size == size && hit.mtimeNS == mtime {
-			cached = append(cached, cachedPathSummary{path: path, entry: hit})
+		if hit, ok := c.entries[path]; ok && hit.size == size && hit.mtimeNS == mtime {
+			next[path] = hit
 			sums = append(sums, hit.sum)
 			continue
 		}
@@ -160,12 +105,12 @@ func listDirSnapshot(dir string, start time.Time, prev map[string]cachedSummary)
 			continue
 		}
 		if info.ModTime().Before(start.Add(-racyWindow)) {
-			cached = append(cached, cachedPathSummary{path: path, entry: cachedSummary{size: size, mtimeNS: mtime, sum: sum}})
+			next[path] = cachedSummary{size: size, mtimeNS: mtime, sum: sum}
 		}
 		sums = append(sums, sum)
 	}
 	sort.Slice(sums, func(i, j int) bool {
 		return sums[i].Updated.After(sums[j].Updated)
 	})
-	return sums, cached, nil
+	return sums, nil
 }

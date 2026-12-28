@@ -9,7 +9,7 @@
 // own: the inbox names the sessions an event can be sent to, so refreshing the
 // two apart would let them disagree about what is open.
 
-import { api, NOT_MODIFIED } from './api.js';
+import { api } from './api.js';
 import { store, setState, visibleSessionIds } from './store.js';
 import { requestMessageJump } from './message-search.js';
 import { loadSessions, resumeSession } from './session-actions.js';
@@ -123,14 +123,12 @@ export function eventCreateActionLabel(event, { specs = [], defaultModel = '' } 
 // user is opening the app to read.
 let knownIds = null;
 let burst = null; // { toastId, count, at } — the 60 s coalescing window
-let lastEventsEtag = '';
 
 const BURST_WINDOW_MS = 60000;
 
 export function __resetEventAnnouncementsForTests() {
   knownIds = null;
   burst = null;
-  lastEventsEtag = '';
 }
 
 // announceArrivals toasts what just arrived. Delivered events point at their
@@ -184,15 +182,7 @@ export function announceArrivals(arrivals, { visible = [], now = Date.now() } = 
 //                   is stale data, worth showing, but not worth trusting)
 export async function loadEvents() {
   try {
-    const ifNoneMatch = store.get().eventsLoaded && knownIds !== null ? lastEventsEtag : '';
-    const events = await api('GET', '/api/events', null, {
-      ifNoneMatch,
-      onResponseHeaders: (h) => { lastEventsEtag = h?.get?.('ETag') || ''; },
-    });
-    if (events === NOT_MODIFIED) {
-      setState({ eventsLoaded: true, eventsError: null, eventsCheckedAt: Date.now() });
-      return;
-    }
+    const events = await api('GET', '/api/events');
     const list = Array.isArray(events) ? events : [];
     const first = knownIds === null;
     const previous = knownIds || new Set();

@@ -577,9 +577,12 @@ func handleListSessions(mgr *Manager) http.HandlerFunc {
 		opts := ListOptions{IncludeOwners: r.URL.Query().Get("include") == "owners"}
 		since := strings.TrimSpace(r.Header.Get("X-Moa-Sessions-Since"))
 		tracker := mgr.sessionRosterTracker(opts.IncludeOwners)
-		list, rev, upserted, deleted, isDelta, _ := tracker.observe(since, func() ([]SessionInfo, error) {
+		list, rev, upserted, deleted, isDelta, err := tracker.observe(r.Context(), since, func() ([]SessionInfo, error) {
 			return mgr.ListWith(opts), nil
 		})
+		if err != nil {
+			return
+		}
 		w.Header().Set("X-Moa-Sessions-Rev", rev)
 		w.Header().Add("Vary", "X-Moa-Sessions-Since")
 		if isDelta {

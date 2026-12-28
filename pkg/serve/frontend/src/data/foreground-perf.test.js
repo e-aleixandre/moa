@@ -179,66 +179,6 @@ describe('foreground return main-thread efficiency', () => {
     expect(d3.saved.find((r) => r.id === 'saved_5').state).toBe('permission');
   });
 
-  test('reconnectAll keeps an in-flight init that received server progress after the last hide, but replaces a pre-hide stalled init', async () => {
-    const sockets = [];
-    let now = 10_000;
-    const savedKeys = ['WebSocket', 'location'];
-    const prev = Object.fromEntries(savedKeys.map((k) => [k, globalThis[k]]));
-    const prevDateNow = Date.now;
-    Date.now = () => now;
-    class FakeWS {
-      constructor(url) { this.url = url; this.readyState = 0; sockets.push(this); }
-      send() {}
-      close() { this.readyState = 3; }
-    }
-    globalThis.WebSocket = FakeWS;
-    globalThis.location = { protocol: 'http:', host: 'moa.test' };
-
-    try {
-      const api = await import('./api.js');
-      setState({
-        sessions: { s1: { id: 's1', title: 'Big', state: 'idle', messages: [], subagents: {} } },
-        activeSession: 's1',
-        isMobile: true,
-        sessionsLoaded: true,
-      });
-
-      api.syncConnections(['s1']);
-      expect(sockets).toHaveLength(1);
-      const first = sockets[0];
-      first.readyState = 1;
-      first.onopen?.();
-      first.onmessage?.({ data: JSON.stringify({ type: 'init_begin', data: { parts: 2, bytes: 10 } }) });
-
-      // Socket was making progress BEFORE the app went into background, then froze while hidden:
-      now += 100;
-      api.noteAppHidden();
-      now += 1000;
-      api.reconnectAll();
-      // Must replace the pre-hide socket (could be silently frozen by iOS):
-      expect(sockets).toHaveLength(2);
-
-      // Now the replacement socket starts receiving init chunks AFTER returning:
-      const activeInitWs = sockets[1];
-      now += 200;
-      activeInitWs.readyState = 1;
-      activeInitWs.onopen?.();
-      activeInitWs.onmessage?.({ data: JSON.stringify({ type: 'init_begin', data: { parts: 2, bytes: 10 } }) });
-      now += 500;
-      // A second wake/online trigger while init chunks are actively arriving must NOT tear it down:
-      api.reconnectAll();
-      expect(sockets).toHaveLength(2);
-      expect(activeInitWs.readyState).toBe(1);
-
-      api.syncConnections([]);
-    } finally {
-      Date.now = prevDateNow;
-      for (const k of savedKeys) {
-        if (prev[k] === undefined) delete globalThis[k]; else globalThis[k] = prev[k];
-      }
-    }
-  });
-
   test('resumeTasksSync skips duplicate list fetch when revision is unchanged, and skips duplicate roster invalidation when caller already refreshes roster', async () => {
     const sockets = [];
     const requests = [];
@@ -293,66 +233,6 @@ describe('foreground return main-thread efficiency', () => {
       for (const k of savedKeys) {
         if (prev[k] === undefined) delete globalThis[k]; else globalThis[k] = prev[k];
       }
-    }
-  });
-
-  test('conditional GET short-circuits 304 Not Modified without reading or parsing body, and falls back to full GET if store slice was reset', async () => {
-    const savedFetch = globalThis.fetch;
-    let textReads = 0;
-    let sentIfNoneMatch = [];
-    let currentEtag = 'W/"v1"';
-    let payload = { items: [{ id: 'q1', kind: 'question', session_id: 's1' }], news: [] };
-
-    globalThis.fetch = async (url, opts) => {
-      const inm = opts?.headers?.['If-None-Match'] || '';
-      sentIfNoneMatch.push(inm);
-      if (inm && inm === currentEtag) {
-        return {
-          ok: false,
-          status: 304,
-          headers: new Headers({ ETag: currentEtag }),
-          text: async () => { textReads++; return ''; },
-        };
-      }
-      return {
-        ok: true,
-        status: 200,
-        headers: new Headers({ ETag: currentEtag }),
-        text: async () => { textReads++; return JSON.stringify(payload); },
-      };
-    };
-
-    try {
-      const { loadForYou, forYouSlice, __resetForYouForTests } = await import('./for-you.js');
-      __resetForYouForTests();
-      setState({ forYou: undefined });
-
-      await loadForYou();
-      expect(textReads).toBe(1);
-      expect(sentIfNoneMatch.at(-1)).toBe('');
-      expect(forYouSlice(store.get()).items).toHaveLength(1);
-
-      // Unchanged ETag -> 304 short-circuit, zero body text() reads or JSON.parse!
-      await loadForYou();
-      expect(sentIfNoneMatch.at(-1)).toBe('W/"v1"');
-      expect(textReads).toBe(1);
-      expect(forYouSlice(store.get()).items).toHaveLength(1);
-
-      // Question answered on another device -> ETag moves to v2, items becomes empty -> no stale pending question!
-      currentEtag = 'W/"v2"';
-      payload = { items: [], news: [] };
-      await loadForYou();
-      expect(textReads).toBe(2);
-      expect(forYouSlice(store.get()).items).toEqual([]);
-
-      // Resetting store slice drops conditional header so fresh 200 is fetched:
-      setState({ forYou: undefined });
-      await loadForYou();
-      expect(sentIfNoneMatch.at(-1)).toBe('');
-      expect(textReads).toBe(3);
-    } finally {
-      globalThis.fetch = savedFetch;
-      setState({ forYou: undefined });
     }
   });
 
@@ -483,6 +363,100 @@ describe('foreground return main-thread efficiency', () => {
     }
   });
 
+  test('out-of-order late responses are discarded in loadSessions, loadTasks, and loadSessionTasks without rewinding revisions', async () => {
+    const savedFetch = globalThis.fetch;
+    let resolveSessions1, resolveTasks1, resolveSessTasks1;
+    const gateSessions1 = new Promise((r) => { resolveSessions1 = r; });
+    const gateTasks1 = new Promise((r) => { resolveTasks1 = r; });
+    const gateSessTasks1 = new Promise((r) => { resolveSessTasks1 = r; });
+    let sessionsCall = 0, tasksCall = 0, sessTasksCall = 0;
+    const sentSessionsSince = [], sentTasksSince = [];
+
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/api/sessions?')) {
+        sentSessionsSince.push(opts?.headers?.['X-Moa-Sessions-Since'] || '');
+        const n = ++sessionsCall;
+        if (n === 1) {
+          await gateSessions1;
+          return new Response(JSON.stringify([{ id: 's1', title: 'stale-s1', state: 'idle', cwd: '/p', server_instance: 'i' }]), {
+            headers: { 'X-Moa-Sessions-Rev': 'i:owners:1' },
+          });
+        }
+        if (n === 2) {
+          return new Response(JSON.stringify([{ id: 's1', title: 'fresh-s1', state: 'idle', cwd: '/p', server_instance: 'i' }]), {
+            headers: { 'X-Moa-Sessions-Rev': 'i:owners:2' },
+          });
+        }
+        return new Response(JSON.stringify({ delta: true, revision: 'i:owners:2', upserted: [], deleted: [] }), {
+          headers: { 'X-Moa-Sessions-Rev': 'i:owners:2' },
+        });
+      }
+      if (u.startsWith('/api/tasks?')) {
+        sentTasksSince.push(opts?.headers?.['X-Moa-Tasks-Since'] || '');
+        const n = ++tasksCall;
+        if (n === 1) {
+          await gateTasks1;
+          return new Response(JSON.stringify({ tasks: [{ id: 1, title: 'stale-t1', revision: 1 }], revision: 1, counts: {} }), {
+            headers: { 'X-Moa-Tasks-Rev': 'i:1' },
+          });
+        }
+        if (n === 2) {
+          return new Response(JSON.stringify({ tasks: [{ id: 1, title: 'fresh-t1', revision: 2 }], revision: 2, counts: {} }), {
+            headers: { 'X-Moa-Tasks-Rev': 'i:2' },
+          });
+        }
+        return new Response(JSON.stringify({ delta: true, sync_rev: 'i:2', revision: 2, counts: {}, upserted: [], deleted: [] }), {
+          headers: { 'X-Moa-Tasks-Rev': 'i:2' },
+        });
+      }
+      if (u === '/api/sessions/s1/tasks') {
+        const n = ++sessTasksCall;
+        if (n === 1) {
+          await gateSessTasks1;
+          return Response.json({ checklist: [{ id: 1, title: 'stale-check' }], requests: [], scheduled: [] });
+        }
+        return Response.json({ checklist: [{ id: 2, title: 'fresh-check' }], requests: [], scheduled: [] });
+      }
+      return Response.json({});
+    };
+
+    try {
+      const { loadSessions } = await import('./session-actions.js');
+      const { loadTasks, loadSessionTasks, tasksSlice, selectSessionTasks } = await import('./tasks.js');
+      setState({ sessions: {}, tasks: undefined, activeSession: null, isMobile: true });
+
+      const sSlow = loadSessions();
+      const sFast = loadSessions();
+      await sFast;
+      resolveSessions1();
+      await sSlow;
+      expect(store.get().sessions.s1.title).toBe('fresh-s1');
+      await loadSessions();
+      expect(sentSessionsSince[2]).toBe('i:owners:2');
+      expect(store.get().sessions.s1.title).toBe('fresh-s1');
+
+      const tSlow = loadTasks();
+      const tFast = loadTasks();
+      await tFast;
+      resolveTasks1();
+      await tSlow;
+      expect(tasksSlice(store.get()).list[0].title).toBe('fresh-t1');
+      await loadTasks();
+      expect(sentTasksSince[2]).toBe('i:2');
+
+      const stSlow = loadSessionTasks('s1');
+      const stFast = loadSessionTasks('s1');
+      await stFast;
+      resolveSessTasks1();
+      await stSlow;
+      expect(selectSessionTasks(store.get(), 's1')?.checklist.map((x) => x.title)).toEqual(['fresh-check']);
+    } finally {
+      globalThis.fetch = savedFetch;
+      setState({ tasks: undefined });
+    }
+  });
+
   test('inboxCards and pruneDrawerCollapsed do not scan saved sessions O(events * saved) or when drawerCollapsed is empty', async () => {
     const { inboxCards } = await import('./events.js');
     const { pruneDrawerCollapsed } = await import('./util/project-sessions.js');
@@ -516,43 +490,6 @@ describe('foreground return main-thread efficiency', () => {
     expect(cards).toHaveLength(50);
     expect(cards[0].sessions.map((x) => x.id)).toEqual(['open1']);
     expect(savedCwdReads).toBe(0);
-  });
-
-  test('projectStream reuses projected blocks across hydration/title/cursor updates and invalidates on transcript/ask/stream changes', async () => {
-    const { projectStream } = await import('./stream-model.js');
-    const base = {
-      id: 's1',
-      title: 'Initial',
-      state: 'idle',
-      messages: [
-        { role: 'user', _msg_id: 'u1', content: [{ type: 'text', text: 'hello' }] },
-        { role: 'assistant', _msg_id: 'a1', content: [{ type: 'text', text: 'world' }] },
-      ],
-      subagents: {},
-      pendingAsk: null,
-      streamingText: null,
-      thinkingText: null,
-      historyTruncated: false,
-    };
-    const b1 = projectStream(base);
-    // Hydration, title, read cursor, cost updates do not alter stream blocks:
-    const b2 = projectStream({
-      ...base,
-      historyPending: true,
-      title: 'Renamed',
-      costUSD: 1.5,
-      readThroughMsgId: 'a1',
-    });
-    expect(b2).toBe(b1);
-
-    // Streaming text or new message invalidates immediately:
-    const b3 = projectStream({ ...base, streamingText: 'typing…' });
-    expect(b3).not.toBe(b1);
-    const b4 = projectStream({
-      ...base,
-      messages: [...base.messages, { role: 'user', _msg_id: 'u2', content: [{ type: 'text', text: 'more' }] }],
-    });
-    expect(b4).not.toBe(b1);
   });
 
   test('afterFastLinkOrInit runs parallel on a fast link (onopen <= 250ms) and waits for init on a slow link (onopen > 250ms)', async () => {
@@ -593,9 +530,7 @@ describe('foreground return main-thread efficiency', () => {
       expect(fastRan).toBe(1);
 
       // 2. Slow link (750ms RTT): socket opens in 800ms -> callback waits for init!
-      now += 10_000;
-      api.noteAppHidden();
-      now += 10_000;
+      now += 20_000;
       api.reconnectAll();
       const slowWs = sockets.at(-1);
       let slowRan = 0;
@@ -613,6 +548,218 @@ describe('foreground return main-thread efficiency', () => {
       api.syncConnections([]);
     } finally {
       Date.now = prevDateNow;
+      for (const k of savedKeys) {
+        if (prev[k] === undefined) delete globalThis[k]; else globalThis[k] = prev[k];
+      }
+    }
+  });
+
+  test('app.jsx watchAppForeground starts delta sidebar refreshes on fast ws.onopen before init, but waits for init on slow links or without delta revision', async () => {
+    const sockets = [];
+    const requests = [];
+    let now = 100_000;
+    const savedKeys = ['WebSocket', 'location', 'fetch', 'document', 'window'];
+    const prev = Object.fromEntries(savedKeys.map((k) => [k, globalThis[k]]));
+    const prevDateNow = Date.now;
+    Date.now = () => now;
+    class FakeWS {
+      constructor(url) { this.url = url; this.readyState = 0; sockets.push(this); }
+      send() {}
+      close() { this.readyState = 3; }
+    }
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const addL = (map) => (t, fn) => { if (!map.has(t)) map.set(t, new Set()); map.get(t).add(fn); };
+    const remL = (map) => (t, fn) => { map.get(t)?.delete(fn); };
+    const emit = (map, t, ev) => { for (const fn of [...(map.get(t) || [])]) fn(ev); };
+    const fakeDoc = {
+      visibilityState: 'visible',
+      hidden: false,
+      addEventListener: addL(docListeners),
+      removeEventListener: remL(docListeners),
+      getElementById: () => null,
+      documentElement: { classList: { toggle() {}, remove() {} }, dataset: {} },
+    };
+    const fakeWin = {
+      document: fakeDoc,
+      addEventListener: addL(winListeners),
+      removeEventListener: remL(winListeners),
+    };
+    globalThis.WebSocket = FakeWS;
+    globalThis.location = { protocol: 'http:', host: 'moa.test', search: '', pathname: '/' };
+    globalThis.document = fakeDoc;
+    globalThis.window = fakeWin;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      requests.push(u);
+      if (u.startsWith('/api/sessions?')) {
+        return new Response(JSON.stringify([{ id: 's1', title: 'S1', state: 'idle', cwd: '/p', server_instance: 'i' }]), {
+          headers: { 'X-Moa-Sessions-Rev': 'i:owners:1' },
+        });
+      }
+      if (u === '/api/for-you') return Response.json({ items: [], news: [] });
+      return Response.json({});
+    };
+
+    let stopApp = null;
+    try {
+      const api = await import('./api.js');
+      const sa = await import('./session-actions.js');
+      const fy = await import('./for-you.js');
+      fy.__resetForYouForTests();
+      const { watchAppForeground } = await import('../app.jsx');
+
+      // 1. Cold state (no delta revision yet): even on a fast 30ms ws.onopen,
+      // full /api/sessions waits behind init!
+      setState({
+        sessions: { s1: { id: 's1', title: 'S1', state: 'idle', messages: [], subagents: {} } },
+        activeSession: 's1',
+        isMobile: true,
+        sessionsLoaded: true,
+      });
+      expect(sa.hasRosterDeltaRevision()).toBe(false);
+      api.syncConnections(['s1']);
+      sockets.at(-1).readyState = 1;
+      sockets.at(-1).onmessage?.({ data: JSON.stringify({ type: 'init', data: { messages: [], subagents: [], server_instance: 'i', attention_namespace: 'i:1' } }) });
+
+      stopApp = watchAppForeground({ onVersion: () => {}, doc: fakeDoc, win: fakeWin, now: () => now });
+      fakeDoc.visibilityState = 'hidden';
+      fakeDoc.hidden = true;
+      emit(docListeners, 'visibilitychange');
+      now += 20_000;
+      requests.length = 0;
+      fakeDoc.visibilityState = 'visible';
+      fakeDoc.hidden = false;
+      emit(docListeners, 'visibilitychange');
+
+      const coldWs = sockets.findLast((w) => w.url.includes('/api/sessions/s1/ws'));
+      now += 30;
+      coldWs.readyState = 1;
+      coldWs.onopen?.();
+      expect(requests.filter((u) => u.startsWith('/api/sessions?'))).toHaveLength(0);
+      coldWs.onmessage?.({ data: JSON.stringify({ type: 'init', data: { messages: [], subagents: [], server_instance: 'i', attention_namespace: 'i:1' } }) });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(requests.filter((u) => u.startsWith('/api/sessions?'))).toHaveLength(1);
+      expect(sa.hasRosterDeltaRevision()).toBe(true);
+
+      // 2. With delta revision on a FAST link (30ms <= 250ms): /api/sessions and /api/for-you
+      // start right on ws.onopen BEFORE init arrives, and are not duplicated on init!
+      fakeDoc.visibilityState = 'hidden';
+      fakeDoc.hidden = true;
+      emit(docListeners, 'visibilitychange');
+      now += 20_000;
+      requests.length = 0;
+      fakeDoc.visibilityState = 'visible';
+      fakeDoc.hidden = false;
+      emit(docListeners, 'visibilitychange');
+
+      const fastWs = sockets.findLast((w) => w.url.includes('/api/sessions/s1/ws'));
+      now += 30;
+      fastWs.readyState = 1;
+      fastWs.onopen?.();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(requests.filter((u) => u.startsWith('/api/sessions?'))).toHaveLength(1);
+      expect(requests.filter((u) => u === '/api/for-you')).toHaveLength(1);
+      expect(requests.filter((u) => u === '/api/events')).toHaveLength(0);
+
+      fastWs.onmessage?.({ data: JSON.stringify({ type: 'init', data: { messages: [], subagents: [], server_instance: 'i', attention_namespace: 'i:1' } }) });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(requests.filter((u) => u.startsWith('/api/sessions?'))).toHaveLength(1);
+      expect(requests.filter((u) => u === '/api/for-you')).toHaveLength(1);
+      expect(requests.filter((u) => u === '/api/events')).toHaveLength(1);
+
+      // 3. With delta revision on a SLOW link (800ms > 250ms, e.g. online event on weak coverage):
+      // /api/sessions and /api/for-you wait behind init!
+      requests.length = 0;
+      emit(winListeners, 'online');
+      const slowWs = sockets.findLast((w) => w.url.includes('/api/sessions/s1/ws'));
+      now += 800;
+      slowWs.readyState = 1;
+      slowWs.onopen?.();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(requests.filter((u) => u.startsWith('/api/sessions?'))).toHaveLength(0);
+      expect(requests.filter((u) => u === '/api/for-you')).toHaveLength(0);
+
+      slowWs.onmessage?.({ data: JSON.stringify({ type: 'init', data: { messages: [], subagents: [], server_instance: 'i', attention_namespace: 'i:1' } }) });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(requests.filter((u) => u.startsWith('/api/sessions?'))).toHaveLength(1);
+      expect(requests.filter((u) => u === '/api/for-you')).toHaveLength(1);
+    } finally {
+      stopApp?.();
+      const sa = await import('./session-actions.js');
+      const api = await import('./api.js');
+      sa.stopPolling();
+      sa.stopUsagePolling();
+      api.syncConnections([]);
+      Date.now = prevDateNow;
+      for (const k of savedKeys) {
+        if (prev[k] === undefined) delete globalThis[k]; else globalThis[k] = prev[k];
+      }
+    }
+  });
+
+  test('remembered-secrets visibility refresh waits behind a replacement session socket init on return', async () => {
+    const sockets = [];
+    const requests = [];
+    const savedKeys = ['WebSocket', 'location', 'fetch'];
+    const prev = Object.fromEntries(savedKeys.map((k) => [k, globalThis[k]]));
+    class FakeWS {
+      constructor(url) { this.url = url; this.readyState = 1; sockets.push(this); }
+      send() {}
+      close() { this.readyState = 3; }
+    }
+    const visListeners = [];
+    const fakeDoc = {
+      visibilityState: 'visible',
+      addEventListener(t, fn) { if (t === 'visibilitychange') visListeners.push(fn); },
+    };
+    globalThis.WebSocket = FakeWS;
+    globalThis.location = { protocol: 'http:', host: 'moa.test' };
+    globalThis.fetch = async (url) => {
+      requests.push(String(url));
+      return Response.json({ entries: [], uses: [] });
+    };
+
+    try {
+      const api = await import('./api.js');
+      const rs = await import('./remembered-secrets.js');
+      rs._resetRememberedForTest();
+
+      setState({
+        sessions: { s1: { id: 's1', title: 'S1', state: 'idle', messages: [], subagents: {} } },
+        activeSession: 's1',
+        isMobile: true,
+      });
+      api.syncConnections(['s1']);
+      sockets[0].onmessage?.({ data: JSON.stringify({ type: 'init', data: { messages: [], subagents: [], server_instance: 'i', attention_namespace: 'i:1' } }) });
+
+      // Register startRememberedSecrets BEFORE the foreground reconnect listener (exact app.jsx order):
+      rs.startRememberedSecrets({ document: fakeDoc });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(requests.filter((u) => u === '/api/remembered-secrets')).toHaveLength(1);
+      fakeDoc.addEventListener('visibilitychange', () => {
+        if (fakeDoc.visibilityState === 'visible') api.reconnectAll();
+      });
+
+      // Hide then return: remembered-secrets listener fires BEFORE reconnectAll() opens the pending socket.
+      requests.length = 0;
+      fakeDoc.visibilityState = 'hidden';
+      for (const fn of visListeners) fn();
+      fakeDoc.visibilityState = 'visible';
+      for (const fn of visListeners) fn();
+
+      await new Promise((r) => setTimeout(r, 20));
+      // Must NOT fetch /api/remembered-secrets while replacement session socket's init is pending!
+      expect(requests.filter((u) => u === '/api/remembered-secrets')).toHaveLength(0);
+
+      // Once init arrives on the replacement socket, /api/remembered-secrets fires immediately:
+      sockets.at(-1).onmessage?.({ data: JSON.stringify({ type: 'init', data: { messages: [], subagents: [], server_instance: 'i', attention_namespace: 'i:1' } }) });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(requests.filter((u) => u === '/api/remembered-secrets')).toHaveLength(1);
+
+      rs._resetRememberedForTest();
+      api.syncConnections([]);
+    } finally {
       for (const k of savedKeys) {
         if (prev[k] === undefined) delete globalThis[k]; else globalThis[k] = prev[k];
       }

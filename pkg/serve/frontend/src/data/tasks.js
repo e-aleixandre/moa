@@ -99,37 +99,69 @@ export function loadTaskProjects() {
 }
 
 const sessionLoads = new Set();
+const sessionSeq = new Map();
+const taskSeq = new Map();
+const failedSessions = new Set();
+const failedTasks = new Set();
+const failedThreads = new Set();
 
 export function loadSessionTasks(sessionId) {
   if (!sessionId) return Promise.resolve();
+  const seq = (sessionSeq.get(sessionId) || 0) + 1;
+  sessionSeq.set(sessionId, seq);
   sessionLoads.add(sessionId);
   return api('GET', `/api/sessions/${encodeURIComponent(sessionId)}/tasks`)
-    .then((res) => patch((t) => ({
-      bySession: { ...t.bySession, [sessionId]: { requests: res?.requests || [], checklist: res?.checklist || [], scheduled: res?.scheduled || [], loaded: true } },
-    })))
-    .catch(() => {})
-    .finally(() => sessionLoads.delete(sessionId));
+    .then((res) => {
+      if (sessionSeq.get(sessionId) !== seq) return;
+      failedSessions.delete(sessionId);
+      patch((t) => ({
+        bySession: { ...t.bySession, [sessionId]: { requests: res?.requests || [], checklist: res?.checklist || [], scheduled: res?.scheduled || [], loaded: true } },
+      }));
+    })
+    .catch(() => {
+      if (sessionSeq.get(sessionId) !== seq) return;
+      failedSessions.add(sessionId);
+    })
+    .finally(() => {
+      if (sessionSeq.get(sessionId) === seq) sessionLoads.delete(sessionId);
+    });
 }
 
 export function loadTask(id) {
   if (!id) return Promise.resolve(null);
+  const seq = (taskSeq.get(id) || 0) + 1;
+  taskSeq.set(id, seq);
   return api('GET', `/api/tasks/${id}`)
     .then((rec) => {
+      if (taskSeq.get(id) !== seq) return rec;
+      failedTasks.delete(id);
       storeTask(rec);
       return rec;
     })
     .catch((error) => {
-      if (error?.status === 404) patch((t) => ({ details: { ...t.details, [id]: { id, gone: true } } }));
+      if (taskSeq.get(id) !== seq) return null;
+      if (error?.status === 404) {
+        failedTasks.delete(id);
+        patch((t) => ({ details: { ...t.details, [id]: { id, gone: true } } }));
+      } else {
+        failedTasks.add(id);
+      }
       return null;
     });
 }
 
 function storeTask(rec) {
   if (!rec?.id) return;
-  patch((t) => ({
-    details: { ...t.details, [rec.id]: rec },
-    list: t.list.some((x) => x.id === rec.id) ? t.list.map((x) => (x.id === rec.id ? { ...x, ...rec } : x)) : t.list,
-  }));
+  patch((t) => {
+    const curDetail = t.details[rec.id];
+    const curRow = t.list.find((x) => x.id === rec.id);
+    const knownRev = Math.max(curDetail?.revision || 0, curRow?.revision || 0);
+    if (rec.revision != null && rec.revision < knownRev) return {};
+    return {
+      details: { ...t.details, [rec.id]: rec },
+      list: curRow ? t.list.map((x) => (x.id === rec.id ? { ...x, ...rec } : x)) : t.list,
+    };
+  });
 }
 
 // ── What stays fresh ─────────────────────────────────────────────────────
@@ -195,9 +227,10 @@ let started = false;
 let onRosterChange;
 let firstRead = null;
 let greetingPending = false;
+let bootstrapGreeting = false;
 let skipNextGreetingRoster = false;
 
-function connect({ skipGreetingRoster = false } = {}) {
+function connect({ skipGreetingRoster = false, bootstrap = false } = {}) {
   clearTimeout(retry);
   if (typeof WebSocket === 'undefined' || typeof location === 'undefined') return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -210,6 +243,7 @@ function connect({ skipGreetingRoster = false } = {}) {
   }
   socket = ws;
   greetingPending = true;
+  bootstrapGreeting = bootstrap;
   skipNextGreetingRoster = skipGreetingRoster;
   ws.onmessage = (e) => {
     if (socket !== ws) return;
@@ -224,13 +258,27 @@ function connect({ skipGreetingRoster = false } = {}) {
     // The same database also holds questions, requests and news.
     if (greetingPending) {
       greetingPending = false;
+      const isBootstrap = bootstrapGreeting;
+      bootstrapGreeting = false;
       const skipRoster = skipNextGreetingRoster;
       skipNextGreetingRoster = false;
       Promise.resolve(firstRead).then(() => {
         const slice = tasksSlice(store.get());
-        if (!slice.loaded || slice.revision !== evt.revision) {
+        if (!slice.loaded || slice.error || slice.revision !== evt.revision) {
           refreshTasks();
           if (!skipRoster) onRosterChange?.();
+          return;
+        }
+        for (const id of watchedSessions.keys()) {
+          if ((!slice.bySession?.[id]?.loaded || failedSessions.has(id)) && !(isBootstrap && sessionLoads.has(id))) {
+            loadSessionTasks(id);
+          }
+        }
+        for (const id of watchedTasks.keys()) {
+          if (!slice.details?.[id] || failedTasks.has(id)) loadTask(id);
+        }
+        for (const id of watchedThreads.keys()) {
+          if (!slice.threads?.[id]?.loaded || failedThreads.has(id)) loadThread(id);
         }
       });
       return;
@@ -261,7 +309,7 @@ export function startTasksSync(invalidateRoster) {
   onRosterChange = invalidateRoster;
   patch({ newSince: readSeen() });
   firstRead = loadTasks();
-  connect({ skipGreetingRoster: false });
+  connect({ skipGreetingRoster: false, bootstrap: true });
 }
 
 // Back in the foreground or on the network: dial a new socket at once. The
@@ -333,10 +381,14 @@ export function loadThread(id) {
     .then((res) => {
       const comments = Array.isArray(res?.comments) ? res.comments : [];
       if (seq !== threadSeq.get(id)) return comments;
+      failedThreads.delete(id);
       patch((t) => ({ threads: { ...(t.threads || {}), [id]: { comments, loaded: true } } }));
       return comments;
     })
-    .catch(() => null);
+    .catch(() => {
+      if (seq === threadSeq.get(id)) failedThreads.add(id);
+      return null;
+    });
 }
 
 export function postComment(id, body) {

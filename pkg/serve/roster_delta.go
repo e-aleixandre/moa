@@ -2,12 +2,14 @@ package serve
 
 import (
 	"cmp"
+	"context"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 )
 
@@ -61,10 +63,16 @@ func (d *deltaTracker[K, V]) parseRev(header string) (uint64, bool) {
 
 // observe builds the authoritative snapshot under d.mu (so concurrent readers
 // are observed in strict causal order) and either computes the delta since
-// sinceHeader or reports ok=false so the caller serves the full snapshot.
-func (d *deltaTracker[K, V]) observe(sinceHeader string, build func() ([]V, error)) (full []V, rev string, upserted []V, deleted []K, isDelta bool, err error) {
+// sinceHeader or reports isDelta=false so the caller serves the full snapshot.
+func (d *deltaTracker[K, V]) observe(ctx context.Context, sinceHeader string, build func() ([]V, error)) (full []V, rev string, upserted []V, deleted []K, isDelta bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", nil, nil, false, err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, "", nil, nil, false, err
+	}
 
 	list, err := build()
 	if err != nil {
@@ -143,16 +151,14 @@ func (d *deltaTracker[K, V]) pruneTombstonesLocked() {
 		all = append(all, tomb{k: k, at: at})
 	}
 	slices.SortFunc(all, func(a, b tomb) int { return cmp.Compare(a.at, b.at) })
-	drop := len(all) / 2
-	var maxDropped uint64
-	for i := 0; i < drop; i++ {
-		if all[i].at > maxDropped {
-			maxDropped = all[i].at
+	maxDropped := all[len(all)-maxDeltaTombstones/2-1].at
+	for k, at := range d.deleted {
+		if at <= maxDropped {
+			delete(d.deleted, k)
 		}
-		delete(d.deleted, all[i].k)
 	}
-	if maxDropped+1 > d.minRev {
-		d.minRev = maxDropped + 1
+	if maxDropped > d.minRev {
+		d.minRev = maxDropped
 	}
 }
 
@@ -182,7 +188,7 @@ func sameSessionInfo(a, b SessionInfo) bool {
 		a.MCP == nil && b.MCP == nil &&
 		a.Activity == nil && b.Activity == nil &&
 		a.KeepAlive == nil && b.KeepAlive == nil &&
-		a.ProviderExecution == (b.ProviderExecution) {
+		a.ProviderExecution == (core.ProviderExecution{}) && b.ProviderExecution == (core.ProviderExecution{}) {
 		return a.ID == b.ID &&
 			a.Updated.Equal(b.Updated) &&
 			a.Title == b.Title &&
@@ -260,11 +266,6 @@ func (m *Manager) tasksListTracker(variant string) *deltaTracker[int64, tasks.Re
 	}
 	t := m.taskTrackers[variant]
 	if t == nil {
-		if len(m.taskTrackers) >= 16 {
-			// Bound filter-key cardinality if callers pass ad-hoc project filters;
-			// resetting falls back to a full response once.
-			clear(m.taskTrackers)
-		}
 		t = newDeltaTracker(
 			m.serverInstance+":"+variant+":",
 			func(r tasks.Record) int64 { return r.ID },

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/askuser"
+	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/session"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 )
@@ -272,6 +273,127 @@ func TestTasksListIncrementalDelta(t *testing.T) {
 	}
 }
 
+func TestTasksDeltaCarriesScheduledLastRunTransitions(t *testing.T) {
+	repo := tasks.New(filepath.Join(t.TempDir(), "tasks.sqlite"))
+	t.Cleanup(func() { _ = repo.Close() })
+	mgr := &Manager{serverInstance: "inst", tasks: repo}
+	srv := httptest.NewServer(handleListTasks(mgr))
+	defer srv.Close()
+	ctx := context.Background()
+	control, err := mgr.tasks.Create(ctx, tasks.CreateInput{Title: "untouched", Place: tasks.PlaceBacklog, ProjectKey: "p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dueMs := time.Now().Add(1 * time.Hour).UnixMilli()
+	const sessA = "abcdef0123456789abcdef01"
+	const sessB = "abcdef0123456789abcdef02"
+	mkOnce := func(title, sid, savedPolicy string) tasks.Record {
+		rec, err := mgr.tasks.Create(ctx, tasks.CreateInput{
+			Title:      title,
+			Place:      tasks.PlaceYou,
+			ProjectKey: "p1",
+			ProjectCWD: "/work/p1",
+			Schedule: &tasks.ScheduleDef{
+				When:     tasks.When{Kind: tasks.WhenOnce, At: dueMs},
+				TZ:       "UTC",
+				Target:   tasks.Target{Kind: tasks.TargetSession, ID: sid},
+				Delivery: tasks.Delivery{Busy: tasks.BusyWait, Saved: savedPolicy, Late: tasks.LateRun},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	tRun := mkOnce("once-run", sessA, tasks.DeliverHold)
+	tHeld := mkOnce("once-held", sessB, tasks.DeliverHold)
+
+	const path = "/api/tasks?include_owners=1"
+	first := getWithSinceHeader(t, srv, path, "X-Moa-Tasks-Since", "")
+	_ = readMaybeGzipBody(t, first)
+	first.Body.Close() //nolint:errcheck
+	rev1 := first.Header.Get("X-Moa-Tasks-Rev")
+	if rev1 == "" {
+		t.Fatal("missing initial X-Moa-Tasks-Rev")
+	}
+
+	readDelta := func(since string) (string, map[int64]tasks.Record) {
+		t.Helper()
+		resp := getWithSinceHeader(t, srv, path, "X-Moa-Tasks-Since", since)
+		body := readMaybeGzipBody(t, resp)
+		resp.Body.Close() //nolint:errcheck
+		var d struct {
+			Delta    bool           `json:"delta"`
+			SyncRev  string         `json:"sync_rev"`
+			Upserted []tasks.Record `json:"upserted"`
+		}
+		if err := json.Unmarshal([]byte(body), &d); err != nil || !d.Delta {
+			t.Fatalf("delta decode since %q: err=%v body=%s", since, err, body)
+		}
+		got := make(map[int64]tasks.Record, len(d.Upserted))
+		for _, r := range d.Upserted {
+			if r.ID == control.ID {
+				t.Fatalf("untouched control task #%d unexpectedly resent in delta", control.ID)
+			}
+			got[r.ID] = r
+		}
+		return d.SyncRev, got
+	}
+
+	// 1. Trigger and assign tRun to sessA (not yet admitted -> Waiting to start):
+	occRun, err := mgr.tasks.RunNow(ctx, tRun.ID, tRun.Revision, tRun.Next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignedRun, err := mgr.tasks.AssignOccurrence(ctx, occRun.ID, tasks.Destination{SessionID: sessA, ProjectKey: "p1", ProjectCWD: "/work/p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev2, up2 := readDelta(rev1)
+	if last := up2[tRun.ID].RunStats.Last; last == nil || last.State != tasks.OccAssigned || last.SessionID != sessA || last.AdmittedAt != 0 || last.Withdrawn {
+		t.Fatalf("after assign delta last = %+v, want assigned to %s without admission", last, sessA)
+	}
+
+	// 2. Admit notice into sessA (AdmittedAt > 0 -> Running while sessA runs):
+	if ok, err := mgr.tasks.SetNoticeState(ctx, assignedRun.NoticeID, tasks.NoticeChange{
+		From: []string{tasks.NoticePending, tasks.NoticeHeld}, State: tasks.NoticeSent, Admitted: true,
+	}); err != nil || !ok {
+		t.Fatalf("SetNoticeState admitted: ok=%v err=%v", ok, err)
+	}
+	rev3, up3 := readDelta(rev2)
+	if last := up3[tRun.ID].RunStats.Last; last == nil || last.SessionID != sessA || last.AdmittedAt == 0 || last.Withdrawn {
+		t.Fatalf("after admission delta last = %+v, want AdmittedAt > 0", last)
+	}
+
+	// 3. Assign tHeld, then complete and reopen its child (Withdrawn == true -> history):
+	occHeld, err := mgr.tasks.RunNow(ctx, tHeld.ID, tHeld.Revision, tHeld.Next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignedHeld, err := mgr.tasks.AssignOccurrence(ctx, occHeld.ID, tasks.Destination{SessionID: sessB, ProjectKey: "p1", ProjectCWD: "/work/p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev4, up4 := readDelta(rev3)
+	if last := up4[tHeld.ID].RunStats.Last; last == nil || last.Withdrawn {
+		t.Fatalf("held before withdraw delta last = %+v", last)
+	}
+	for _, st := range []string{tasks.StatusDone, tasks.StatusPending} {
+		child, err := mgr.tasks.Get(ctx, assignedHeld.ChildTaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := st
+		if _, err := mgr.tasks.Update(ctx, child.ID, child.Revision, tasks.Patch{Status: &s}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, up5 := readDelta(rev4)
+	if last := up5[tHeld.ID].RunStats.Last; last == nil || !last.Withdrawn || last.AdmittedAt != 0 {
+		t.Fatalf("after withdrawn delivery delta last = %+v, want Withdrawn=true", last)
+	}
+}
+
 func TestForYouOpenTaskRequestsEquivalenceAndNoFullScan(t *testing.T) {
 	_, mgr, cancel := newTestServer(t)
 	defer cancel()
@@ -368,6 +490,248 @@ func TestSetTitleKeepsSavedCache(t *testing.T) {
 	// And mgr.List() + mgr.sessionTitle() reflect the new title from the live session immediately:
 	if got := mgr.sessionTitle(sess.ID); got != "after" {
 		t.Fatalf("sessionTitle = %q, want after", got)
+	}
+}
+
+func TestRVReusedRevision(t *testing.T) {
+	m := &Manager{serverInstance: "i"}
+	list := []tasks.Record{{ID: 1, Title: "a0"}, {ID: 2, Title: "b0"}}
+	get := func(since string) (string, []tasks.Record, bool) {
+		_, rev, up, _, d, _ := m.tasksListTracker("main").observe(context.Background(), since, func() ([]tasks.Record, error) {
+			return append([]tasks.Record(nil), list...), nil
+		})
+		return rev, up, d
+	}
+	get("")
+	list[0].Title = "a1"
+	rev, _, _ := get("") // phone sleeps holding rev 2
+	list[1].Title = "b1" // changes while it sleeps
+	for i := 0; i < 16; i++ {
+		m.tasksListTracker(fmt.Sprint("p", i))
+	}
+	get("") // another client, tracker reborn at 1
+	for i := 0; i < 2; i++ {
+		list[0].Title = fmt.Sprint("a", i+2)
+		get("")
+	}
+	r, up, delta := get(rev)
+	t.Logf("phone since=%s -> rev=%s delta=%v upserted=%v", rev, r, delta, up)
+	if delta && len(up) != 2 {
+		t.Fatal("incomplete delta: task 2 (b1) never reaches the phone")
+	}
+}
+
+func TestTasksProjectFilterSkipsDelta(t *testing.T) {
+	srv, mgr, cancel := newTestServer(t)
+	defer cancel()
+	if mgr.tasks == nil {
+		repo := tasks.New(filepath.Join(t.TempDir(), "tasks.sqlite"))
+		t.Cleanup(func() { _ = repo.Close() })
+		mgr.tasks = repo
+	}
+	ctx := context.Background()
+	if _, err := mgr.tasks.Create(ctx, tasks.CreateInput{Title: "p1-task", Place: tasks.PlaceBacklog, ProjectKey: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	first := getWithSinceHeader(t, srv, "/api/tasks?project=p1&include_owners=1", "X-Moa-Tasks-Since", "")
+	_ = readMaybeGzipBody(t, first)
+	first.Body.Close() //nolint:errcheck
+	if rev := first.Header.Get("X-Moa-Tasks-Rev"); rev != "" {
+		t.Fatalf("filtered /api/tasks?project=p1 emitted X-Moa-Tasks-Rev=%q, want none", rev)
+	}
+	mgr.deltaTrackersMu.Lock()
+	nTrackers := len(mgr.taskTrackers)
+	mgr.deltaTrackersMu.Unlock()
+	if nTrackers != 0 {
+		t.Fatalf("filtered /api/tasks?project=p1 allocated %d delta trackers, want 0", nTrackers)
+	}
+}
+
+func TestDeltaTrackerTombstonePruning(t *testing.T) {
+	ctx := context.Background()
+	tr := newDeltaTracker("inst:", func(v int) int { return v }, func(a, b int) bool { return a == b })
+	const total = maxDeltaTombstones + 200
+	items := make([]int, total)
+	for i := range items {
+		items[i] = i + 1
+	}
+	_, rev1, _, _, _, err := tr.observe(ctx, "", func() ([]int, error) {
+		return slices.Clone(items), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Delete > maxDeltaTombstones in a single revision: tombstones must be pruned
+	// AND clients already at rev2 must STILL get deltas (minRev must not exceed rev).
+	items = items[maxDeltaTombstones+50:]
+	_, rev2, _, _, _, err := tr.observe(ctx, "", func() ([]int, error) {
+		return slices.Clone(items), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.deleted) > maxDeltaTombstones/2 {
+		t.Fatalf("len(deleted) after single-batch prune = %d, want <= %d", len(tr.deleted), maxDeltaTombstones/2)
+	}
+	// Old client at rev1 (before pruned tombstones) must fall back to full list:
+	full, _, _, _, isDelta, err := tr.observe(ctx, rev1, func() ([]int, error) {
+		return slices.Clone(items), nil
+	})
+	if err != nil || isDelta || !slices.Equal(full, items) {
+		t.Fatalf("stale rev1 after prune: isDelta=%v len(full)=%d err=%v, want full fallback", isDelta, len(full), err)
+	}
+	// Client at rev2 must still receive delta=true (not get stuck in full snapshots):
+	_, _, up, del, isDelta, err := tr.observe(ctx, rev2, func() ([]int, error) {
+		return slices.Clone(items), nil
+	})
+	if err != nil || !isDelta || len(up) != 0 || len(del) != 0 {
+		t.Fatalf("current rev2 after prune: isDelta=%v up=%v del=%v err=%v, want empty delta", isDelta, up, del, err)
+	}
+
+	// Also verify gradual deletions across many revisions: clients >= minRev still receive exact deltas.
+	tr2 := newDeltaTracker("inst:", func(v int) int { return v }, func(a, b int) bool { return a == b })
+	grad := make([]int, maxDeltaTombstones+20)
+	for i := range grad {
+		grad[i] = i + 1
+	}
+	_, oldRev, _, _, _, _ := tr2.observe(ctx, "", func() ([]int, error) { return slices.Clone(grad), nil })
+	var recentRev string
+	var recentExpected []int
+	for i := 0; i < maxDeltaTombstones+5; i++ {
+		removed := grad[0]
+		grad = grad[1:]
+		_, rev, _, _, _, _ := tr2.observe(ctx, "", func() ([]int, error) { return slices.Clone(grad), nil })
+		if i == maxDeltaTombstones-10 {
+			recentRev = rev
+		} else if recentRev != "" {
+			recentExpected = append(recentExpected, removed)
+		}
+	}
+	if len(tr2.deleted) != maxDeltaTombstones/2+4 {
+		t.Fatalf("gradual prune len(deleted) = %d, want %d", len(tr2.deleted), maxDeltaTombstones/2+4)
+	}
+	_, _, _, _, oldIsDelta, _ := tr2.observe(ctx, oldRev, func() ([]int, error) { return slices.Clone(grad), nil })
+	if oldIsDelta {
+		t.Fatalf("oldRev=%s before minRev should fall back to full list", oldRev)
+	}
+	_, _, _, recentDel, recentIsDelta, _ := tr2.observe(ctx, recentRev, func() ([]int, error) { return slices.Clone(grad), nil })
+	if !recentIsDelta || !slices.Equal(recentDel, recentExpected) {
+		t.Fatalf("recentRev delta=%v deleted=%v, want true %v", recentIsDelta, recentDel, recentExpected)
+	}
+}
+
+func TestObserveSkipsBuildWhenContextCanceled(t *testing.T) {
+	tr := newDeltaTracker("inst:", func(v int) int { return v }, func(a, b int) bool { return a == b })
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		_, _, _, _, _, _ = tr.observe(context.Background(), "", func() ([]int, error) {
+			close(started)
+			<-release
+			return []int{1}, nil
+		})
+	}()
+	<-started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var cancelledBuilds atomic.Int32
+	done2 := make(chan error, 1)
+	go func() {
+		_, _, _, _, _, err := tr.observe(ctx, "", func() ([]int, error) {
+			cancelledBuilds.Add(1)
+			return []int{1, 2}, nil
+		})
+		done2 <- err
+	}()
+	// Let goroutine 2 queue on d.mu.Lock(), then cancel its context before releasing goroutine 1.
+	time.Sleep(15 * time.Millisecond)
+	cancel()
+	close(release)
+	<-done1
+	if err := <-done2; err == nil {
+		t.Fatal("observe with canceled context returned nil error, want context.Canceled")
+	}
+	if n := cancelledBuilds.Load(); n != 0 {
+		t.Fatalf("canceled observe called build() %d times, want 0", n)
+	}
+}
+
+func TestRVEveryField(t *testing.T) {
+	base := SessionInfo{ID: "s", State: StateSaved}
+	rt := reflect.TypeFor[SessionInfo]()
+	for i := 0; i < rt.NumField(); i++ {
+		x := base
+		f := reflect.ValueOf(&x).Elem().Field(i)
+		if !f.CanSet() {
+			continue
+		}
+		switch f.Kind() {
+		case reflect.Bool:
+			f.SetBool(!f.Bool())
+		case reflect.String:
+			f.SetString("zz")
+		case reflect.Int:
+			f.SetInt(9)
+		case reflect.Uint64:
+			f.SetUint(9)
+		case reflect.Float64:
+			f.SetFloat(9)
+		case reflect.Pointer:
+			f.Set(reflect.New(f.Type().Elem()))
+		case reflect.Slice:
+			f.Set(reflect.MakeSlice(f.Type(), 1, 1))
+		case reflect.Struct:
+			if f.Type() == reflect.TypeFor[time.Time]() {
+				f.Set(reflect.ValueOf(time.Now()))
+			} else {
+				x.ProviderExecution = core.ProviderExecution{}
+				f.Field(0).Set(func() reflect.Value {
+					if f.Field(0).Kind() == reflect.Pointer {
+						return reflect.New(f.Field(0).Type().Elem())
+					}
+					v := reflect.New(f.Field(0).Type()).Elem()
+					if v.Kind() == reflect.String {
+						v.SetString("q")
+					}
+					return v
+				}())
+			}
+		}
+		if sameSessionInfo(base, x) {
+			t.Errorf("%s not compared", rt.Field(i).Name)
+		}
+	}
+}
+
+func benchInfos() ([]SessionInfo, []SessionInfo) {
+	a := make([]SessionInfo, 5400)
+	for i := range a {
+		a[i] = SessionInfo{ID: fmt.Sprintf("0123456789abcdef%08d", i), Title: "Some ordinary conversation title", State: StateSaved, CWD: "/home/x/dev/project", Model: "claude-opus-5-5", OwnerID: "owner", OwnerName: "Moa", Created: time.Now(), Updated: time.Now(), ServerInstance: "inst"}
+	}
+	return a, append([]SessionInfo(nil), a...)
+}
+
+func BenchmarkRVFast(b *testing.B) {
+	x, y := benchInfos()
+	for b.Loop() {
+		for i := range x {
+			if !sameSessionInfo(x[i], y[i]) {
+				b.Fatal()
+			}
+		}
+	}
+}
+
+func BenchmarkRVDeepEqual(b *testing.B) {
+	x, y := benchInfos()
+	for b.Loop() {
+		for i := range x {
+			if !reflect.DeepEqual(x[i], y[i]) {
+				b.Fatal()
+			}
+		}
 	}
 }
 

@@ -6,7 +6,7 @@
 // own endpoints, never through here.
 
 import { questionKey } from './decision-case.js';
-import { api, NOT_MODIFIED } from './api.js';
+import { api } from './api.js';
 import { sweepWords } from './question-words.js';
 import { setState, store } from './store.js';
 import { navigate } from './router.js';
@@ -19,7 +19,6 @@ export function forYouSlice(state) {
 }
 
 let inflight = null;
-let lastEtag = '';
 // closing holds the task requests being closed from here: hidden at once,
 // and kept hidden from any GET until the tasks API has answered.
 const closing = new Set();
@@ -30,14 +29,9 @@ let changes = 0;
 export function loadForYou() {
   if (inflight) return inflight;
   const seen = changes;
-  const current = forYouSlice(store.get());
-  const ifNoneMatch = current.loaded && closing.size === 0 ? lastEtag : '';
-  inflight = api('GET', '/api/for-you', null, {
-    ifNoneMatch,
-    onResponseHeaders: (h) => { lastEtag = h?.get?.('ETag') || ''; },
-  })
+  inflight = api('GET', '/api/for-you')
     .then((res) => {
-      if (seen !== changes || res === NOT_MODIFIED) return;
+      if (seen !== changes) return;
       const items = (Array.isArray(res?.items) ? res.items : []).filter((it) => !closing.has(it.id));
       setState((s) => {
         const prev = forYouSlice(s);
@@ -64,7 +58,6 @@ export function reloadAfterChange() {
 // __resetForYouForTests forgets a load another test left in flight.
 export function __resetForYouForTests() {
   inflight = null;
-  lastEtag = '';
 }
 
 // forgetForYouItem drops an item the user just answered, so the row leaves at

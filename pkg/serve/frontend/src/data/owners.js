@@ -19,7 +19,7 @@
 // load that never succeeded.
 
 import { forgetBookDraft, storeBookDraft } from './book-draft.js';
-import { api, NOT_MODIFIED } from './api.js';
+import { api } from './api.js';
 import { store, setState, OWNERS_INITIAL } from './store.js';
 import { addToast } from './notifications.js';
 import { openSession } from './tile-actions.js';
@@ -50,27 +50,16 @@ export function ownersHealth(state) {
 // is dropped whole: the projection already holds the write, and the next
 // load brings the rest. Revoking never waits for a GET.
 let rosterGeneration = 0;
-let lastOwnersEtag = '';
 
 export function noteOwnerWriteConfirmed() {
   rosterGeneration += 1;
-  lastOwnersEtag = '';
 }
 
 export async function loadOwners() {
   const started = rosterGeneration;
   try {
-    const current = ownersSlice(store.get());
-    const ifNoneMatch = current.loaded ? lastOwnersEtag : '';
-    const list = await api('GET', '/api/owners', null, {
-      ifNoneMatch,
-      onResponseHeaders: (h) => { lastOwnersEtag = h?.get?.('ETag') || ''; },
-    });
+    const list = await api('GET', '/api/owners');
     if (rosterGeneration !== started) return;
-    if (list === NOT_MODIFIED) {
-      if (current.error || current.retrying) patch({ error: null, retrying: false });
-      return;
-    }
     patch({ list: Array.isArray(list) ? list : [], loaded: true, error: null, retrying: false });
   } catch (e) {
     // The previous list keeps saying what is still true; only the health moves.

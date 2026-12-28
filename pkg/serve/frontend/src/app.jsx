@@ -34,7 +34,7 @@ import { requestIdFromSearch } from "./data/call-requests-model.js";
 import { VoiceCallScreen } from "./components/VoiceCall/VoiceCall.jsx";
 import { adoptNativeCall } from "./data/voice-call-session.js";
 import { loadModelCatalog, ensureModelCatalog } from "./data/model-catalog.js";
-import { afterFastLinkOrInit, afterPendingInits, getVersion, noteAppHidden, probeConnections, reconnectAll, syncConnections } from "./data/api.js";
+import { afterFastLinkOrInit, afterPendingInits, getVersion, probeConnections, reconnectAll, syncConnections } from "./data/api.js";
 import { watchForeground } from "./data/foreground.js";
 import { adoptBuild } from "./data/stale-build.js";
 import { addToast } from "./data/notifications.js";
@@ -57,6 +57,126 @@ import {
 // view — selects the screen. Absence (or an unknown value) shows the conversation.
 // `?view=grid` opens the pane grid. The value lives in the store (seeded from
 // the URL) so the conversation ⇄ grid hop flips it in place via the router.
+
+// watchAppForeground wires foreground/background + online lifecycle: pause
+// polling while away; on return, keep what still works after a short absence
+// and rebuild the rest.
+export function watchAppForeground({
+  onVersion = checkBuild,
+  doc = globalThis.document,
+  win = globalThis.window,
+  now,
+} = {}) {
+  // Everything after a long absence (or when a short one turns out to have
+  // broken the link): every socket may be dead, nothing on screen is fresh.
+  const rebuild = () => {
+    reconnectAll();
+    startPolling();
+    // When the client already holds a roster revision, /api/sessions is a
+    // ~1 KB delta: start it (and /api/for-you) as soon as the socket handshake
+    // proves a fast link (<=250ms), while still holding them behind init on a
+    // weak high-latency mobile link (750ms RTT, 2.5 KB/s) so init never shares
+    // a narrow pipe.
+    const fastSidebar = hasRosterDeltaRevision();
+    if (fastSidebar) {
+      afterFastLinkOrInit("foreground-sidebar", () => {
+        if (doc.visibilityState !== "visible") return;
+        loadSessions();
+        reloadForYou();
+      });
+    }
+    afterPendingInits("foreground", () => {
+      if (doc.visibilityState !== "visible") return;
+      if (!fastSidebar) {
+        loadSessions();
+        reloadForYou();
+      }
+      loadEvents(); // wake-on-event: an event may have arrived while away
+      loadProviderStatus();
+      resumeTasksSync({ skipGreetingRoster: true });
+      resumeCallRequestsSync();
+      loadOwners();
+      // Also restarts the usage timer, and refreshes immediately so the
+      // status line is not showing a number from before the app was hidden.
+      startUsagePolling();
+      // Retry a catalog that never arrived; a ready one costs nothing.
+      ensureModelCatalog();
+      // Returning to a backgrounded PWA is when a user expects to see the
+      // interface that was deployed meanwhile, and on iOS it is the only
+      // moment an installed app re-reads anything at all. A deploy restarts
+      // the server and closes every socket, so a short absence across one
+      // fails its probe and lands here too.
+      getVersion().then(onVersion).catch(() => {});
+    });
+  };
+  let returns = 0;
+  const stopWatching = watchForeground({
+    doc,
+    win,
+    ...(now ? { now } : {}),
+    onHide: () => {
+      stopPolling();
+      // Without this the usage timer kept polling every minute in the
+      // background: battery and data spent on a screen nobody is looking at.
+      stopUsagePolling();
+    },
+    onReturn: ({ short }) => {
+      const current = ++returns;
+      afterVisibilityChange();
+      // A call started while the page was away (from CarPlay) shows here
+      // too; one already shown is left alone.
+      adoptNativeCall();
+      if (!short) {
+        rebuild();
+        return;
+      }
+      // A few seconds away: the sockets delivered whatever changed, if they
+      // still work. The polled lists were read under one period ago, so
+      // their cadence simply resumes.
+      probeConnections().then((alive) => {
+        if (current !== returns || doc.visibilityState !== "visible") return;
+        if (!alive) {
+          rebuild();
+          return;
+        }
+        startPolling({ resume: true });
+        startUsagePolling({ resume: true });
+        resumeTasksSync({ keep: true });
+        resumeCallRequestsSync({ keep: true });
+      });
+    },
+  });
+  const onOnline = () => {
+    if (doc.visibilityState !== "visible") return;
+    returns++;
+    reconnectAll();
+    const fastSidebar = hasRosterDeltaRevision();
+    if (fastSidebar) {
+      afterFastLinkOrInit("online-sidebar", () => {
+        if (doc.visibilityState !== "visible") return;
+        loadSessions();
+        reloadForYou();
+      });
+    }
+    afterPendingInits("online", () => {
+      if (doc.visibilityState !== "visible") return;
+      startPolling();
+      if (!fastSidebar) {
+        loadSessions();
+        reloadForYou();
+      }
+      resumeTasksSync({ skipGreetingRoster: true });
+      resumeCallRequestsSync();
+      startUsagePolling();
+      ensureModelCatalog();
+    });
+  };
+  win?.addEventListener?.("online", onOnline);
+  return () => {
+    stopWatching();
+    win?.removeEventListener?.("online", onOnline);
+  };
+}
 
 // checkBuild reacts to a /api/version response: reload when the page is running
 // a bundle the server has replaced, and fall back to telling the user when even
@@ -223,115 +343,7 @@ function useBootstrap() {
 
   // Foreground/background + online lifecycle: pause polling while away; on
   // return, keep what still works after a short absence and rebuild the rest.
-  useEffect(() => {
-    // Everything after a long absence (or when a short one turns out to have
-    // broken the link): every socket may be dead, nothing on screen is fresh.
-    const rebuild = () => {
-      reconnectAll();
-      startPolling();
-      // When the client already holds a roster revision, /api/sessions is a
-      // ~1 KB delta and /api/for-you is a conditional 304 / small snapshot:
-      // start them as soon as the socket handshake proves a fast link (<=250ms),
-      // while still holding them behind init on a weak high-latency mobile link
-      // (750ms RTT, 2.5 KB/s) so init never shares a narrow pipe.
-      const fastSidebar = hasRosterDeltaRevision();
-      if (fastSidebar) {
-        afterFastLinkOrInit("foreground-sidebar", () => {
-          if (document.visibilityState !== "visible") return;
-          loadSessions();
-          reloadForYou();
-        });
-      }
-      afterPendingInits("foreground", () => {
-        if (document.visibilityState !== "visible") return;
-        if (!fastSidebar) {
-          loadSessions();
-          reloadForYou();
-        }
-        loadEvents(); // wake-on-event: an event may have arrived while away
-        loadProviderStatus();
-        resumeTasksSync({ skipGreetingRoster: true });
-        resumeCallRequestsSync();
-        loadOwners();
-        // Also restarts the usage timer, and refreshes immediately so the
-        // status line is not showing a number from before the app was hidden.
-        startUsagePolling();
-        // Retry a catalog that never arrived; a ready one costs nothing.
-        ensureModelCatalog();
-        // Returning to a backgrounded PWA is when a user expects to see the
-        // interface that was deployed meanwhile, and on iOS it is the only
-        // moment an installed app re-reads anything at all. A deploy restarts
-        // the server and closes every socket, so a short absence across one
-        // fails its probe and lands here too.
-        getVersion().then(checkBuild).catch(() => {});
-      });
-    };
-    let returns = 0;
-    const stopWatching = watchForeground({
-      onHide: () => {
-        noteAppHidden();
-        stopPolling();
-        // Without this the usage timer kept polling every minute in the
-        // background: battery and data spent on a screen nobody is looking at.
-        stopUsagePolling();
-      },
-      onReturn: ({ short }) => {
-        const current = ++returns;
-        afterVisibilityChange();
-        // A call started while the page was away (from CarPlay) shows here
-        // too; one already shown is left alone.
-        adoptNativeCall();
-        if (!short) {
-          rebuild();
-          return;
-        }
-        // A few seconds away: the sockets delivered whatever changed, if they
-        // still work. The polled lists were read under one period ago, so
-        // their cadence simply resumes.
-        probeConnections().then((alive) => {
-          if (current !== returns || document.visibilityState !== "visible") return;
-          if (!alive) {
-            rebuild();
-            return;
-          }
-          startPolling({ resume: true });
-          startUsagePolling({ resume: true });
-          resumeTasksSync({ keep: true });
-          resumeCallRequestsSync({ keep: true });
-        });
-      },
-    });
-    const onOnline = () => {
-      if (document.visibilityState !== "visible") return;
-      returns++;
-      reconnectAll();
-      const fastSidebar = hasRosterDeltaRevision();
-      if (fastSidebar) {
-        afterFastLinkOrInit("online-sidebar", () => {
-          if (document.visibilityState !== "visible") return;
-          loadSessions();
-          reloadForYou();
-        });
-      }
-      afterPendingInits("online", () => {
-        if (document.visibilityState !== "visible") return;
-        startPolling();
-        if (!fastSidebar) {
-          loadSessions();
-          reloadForYou();
-        }
-        resumeTasksSync({ skipGreetingRoster: true });
-        resumeCallRequestsSync();
-        startUsagePolling();
-        ensureModelCatalog();
-      });
-    };
-    window.addEventListener("online", onOnline);
-    return () => {
-      stopWatching();
-      window.removeEventListener("online", onOnline);
-    };
-  }, []);
+  useEffect(() => watchAppForeground({ onVersion: checkBuild }), []);
 
   // Re-fill tiles / re-select mobile when the layout, the session count or the
   // set of live conversations changes (watchLanding).
@@ -528,4 +540,5 @@ function App() {
 // frame and then move everything. It cannot change while running.
 applyShell(detectShell());
 
-render(<App />, document.getElementById("root"));
+const root = typeof document !== "undefined" ? document.getElementById?.("root") : null;
+if (root) render(<App />, root);

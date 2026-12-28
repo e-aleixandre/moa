@@ -59,38 +59,27 @@ export function groupChildren(children = []) {
 // subset that has stopped until someone answers, which is the only number that
 // should ever pull the eye.
 export function childrenSummary(children = []) {
-  let locked = 0;
-  let failed = 0;
-  let live = 0;
-  let working = 0;
-  let waiting = 0;
-  let unread = 0;
-  for (let i = 0; i < children.length; i++) {
-    const c = children[i];
-    const st = c?.state || "idle";
-    if (st !== "saved") live++;
-    const grp = childGroup(c);
-    if (grp === "waiting") {
-      waiting++;
-      if (c.lock) locked++;
-      if (st === "error") failed++;
-    } else if (grp === "working") {
-      working++;
-    } else if (grp === "unread") {
-      unread++;
-    }
-  }
+  const live = children.filter((c) => (c.state || "idle") !== "saved");
+  const waiting = children.filter((c) => childGroup(c) === "waiting");
+  const unread = children.filter((c) => childGroup(c) === "unread");
+  // Working counts every child that runs, read or not: an unseen result on a
+  // running session does not stop it moving. `state` is the display dot, which
+  // folds running+unseen into "unseen", so the row carries `running` apart.
+  // A child idle with live background jobs counts too: the LiveBar tally lists it.
+  const working = children.filter((c) => childGroup(c) === "working");
+  const locked = waiting.filter((c) => c.lock);
+  const failed = waiting.filter((c) => c.state === "error");
   return {
-    locked,
-    failed,
-    live,
-    working,
-    waiting,
-    unread,
+    locked: locked.length,
+    failed: failed.length,
+    live: live.length,
+    working: working.length,
+    waiting: waiting.length,
+    unread: unread.length,
     // The reason line is coloured by what it says, exactly as the session row
     // does it (SessionRow.css `.zl-row-brief.tone-*`): yellow only when
     // something has stopped, mauve for a result nobody has read.
-    tone: waiting > 0 ? "yellow" : unread > 0 ? "mauve" : "neutral",
+    tone: waiting.length > 0 ? "yellow" : unread.length > 0 ? "mauve" : "neutral",
   };
 }
 
@@ -269,46 +258,8 @@ export function waitingChildren(owner, max = 3) {
    its age) comes from the very projection the session list uses, so the two
    surfaces can never disagree about which session is waiting. */
 
-const savedChildRowCache = new WeakMap();
-
 // ownerChildRow is one child in the owner's surfaces, in the SessionRow shape.
 export function ownerChildRow(sess, now = Date.now()) {
-  const when = relAge(sess.updated, now);
-  if (sess.state === "saved") {
-    const cached = savedChildRowCache.get(sess);
-    if (
-      cached
-      && cached.when === when
-      && cached.title === sess.title
-      && cached.updated === sess.updated
-      && cached.unseen === !!sess.unseen
-      && cached.questionIds === sess.questionIds
-      && cached.secretIds === sess.secretIds
-      && cached.ownerQuestion === sess.ownerQuestion
-    ) {
-      return cached.row;
-    }
-    const reason = sessionRowReason(sess, now);
-    const row = {
-      id: sess.id,
-      title: sessionTitle(sess),
-      state: sessionDisplayDotState(sess),
-      running: false,
-      background: false,
-      unseen: !!sess.unseen,
-      when,
-      brief: reason?.text || "",
-      briefTone: reason?.tone || "",
-      lock: !!reason?.lock,
-      updated: sess.updated || 0,
-    };
-    savedChildRowCache.set(sess, {
-      when, title: sess.title, updated: sess.updated, unseen: !!sess.unseen,
-      questionIds: sess.questionIds, secretIds: sess.secretIds, ownerQuestion: sess.ownerQuestion,
-      row,
-    });
-    return row;
-  }
   const reason = sessionRowReason(sess, now);
   return {
     id: sess.id,
@@ -317,7 +268,7 @@ export function ownerChildRow(sess, now = Date.now()) {
     running: sess.state === "running",
     background: idleWithBackgroundJobs(sess),
     unseen: !!sess.unseen,
-    when,
+    when: relAge(sess.updated, now),
     brief: reason?.text || "",
     briefTone: reason?.tone || "",
     lock: !!reason?.lock,

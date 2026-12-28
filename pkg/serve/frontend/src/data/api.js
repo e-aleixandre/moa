@@ -56,18 +56,14 @@ export const MCP_OAUTH_TIMEOUT_MS = 75000;
 // init — and then keeps the cached transcript legible but marked stale. Only an
 // authoritative init may acknowledge its attention.
 export const INIT_IDLE_TIMEOUT_MS = 20000;
-export const INIT_ACTIVE_PROGRESS_MS = 5000;
 export const FAST_LINK_OPEN_MS = 250;
-export const NOT_MODIFIED = Symbol('not-modified');
 
-export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_MS, cache, headers, ifNoneMatch = '', onResponseHeaders } = {}) {
+export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_MS, cache, headers, onResponseHeaders } = {}) {
 	const controller = timeoutMs > 0 ? new AbortController() : null;
-	const reqHeaders = { ...REQUEST_HEADERS, ...headers };
-	if (ifNoneMatch) reqHeaders['If-None-Match'] = ifNoneMatch;
+	const reqHeaders = headers ? { ...REQUEST_HEADERS, ...headers } : REQUEST_HEADERS;
 	const opts = { method, headers: reqHeaders };
   if (body) opts.body = JSON.stringify(body);
   if (cache) opts.cache = cache;
-  else if (ifNoneMatch) opts.cache = 'no-store';
   if (controller) opts.signal = controller.signal;
 
   let timedOut = false;
@@ -82,9 +78,6 @@ export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_
   try {
     const r = await fetch(path, opts);
     if (timedOut) throw new Error('request aborted');
-    if (ifNoneMatch && (r.status === 304 || (r.ok && r.headers?.get?.('ETag') === ifNoneMatch))) {
-      return NOT_MODIFIED;
-    }
     if (!r.ok) {
       if (r.status === 401) void recoverNativeAuthorization();
       // Carry the HTTP status on the error: a caller can then tell a REJECTION
@@ -97,11 +90,14 @@ export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_
       attachStructuredError(error, body);
       throw error;
     }
-    onResponseHeaders?.(r.headers);
-    if (r.status === 204) return null;
+    if (r.status === 204) {
+      onResponseHeaders?.(r.headers);
+      return null;
+    }
     const text = await r.text();
-    if (!text) return null;
-    return JSON.parse(text);
+    const parsed = text ? JSON.parse(text) : null;
+    onResponseHeaders?.(r.headers);
+    return parsed;
   } catch (e) {
     if (timedOut) {
       const error = new Error(`Request timed out after ${timeoutMs}ms: ${method} ${path}`);
@@ -266,25 +262,12 @@ function flushAfterInits({ failed = false } = {}) {
   for (const fn of callbacks) fn();
 }
 
-let lastHiddenAt = -Infinity;
-
-export function noteAppHidden() {
-  lastHiddenAt = Date.now();
-}
-
-function isInitActivelyAdvancing(entry) {
-  if (!entry || entry.initDone || entry.ws.readyState !== 1) return false;
-  if (!(entry.serverProgressAt > lastHiddenAt)) return false;
-  return Date.now() - entry.serverProgressAt < INIT_ACTIVE_PROGRESS_MS;
-}
-
 // reconnectAll tears down every live socket and reopens the wanted ones
 // immediately, keeping the retry backoff earned by earlier failures. Call it
 // when the app returns to the foreground or regains network: a socket may be
 // silently half-open (no close event ever fired), so the normal
 // onclose→backoff path would never trigger and the session would sit frozen
-// until a manual reload. A socket whose chunked init is already actively
-// advancing since the last hide is kept so its progress is not discarded.
+// until a manual reload.
 export function reconnectAll() {
   const ids = [...wantedIds];
   // Remove ownership before close so an asynchronous onclose cannot schedule
@@ -295,25 +278,15 @@ export function reconnectAll() {
   // visible through both queued and in-flight retries until an accepted init.
   batchUpdates(() => {
     const stale = id => !!store.get().sessions[id]?.historyStale;
-    const kept = new Set();
-    for (const [id, entry] of connections) {
-      if (wantedIds.has(id) && isInitActivelyAdvancing(entry)) {
-        kept.add(id);
-        continue;
-      }
-      settleAndClose(id, entry, { stale: stale(id) });
-    }
+    for (const [id, entry] of connections) settleAndClose(id, entry, { stale: stale(id) });
     for (const id of pendingTimers.keys()) cancelReconnect(id, { stale: stale(id) });
-    for (const id of ids) {
-      if (!kept.has(id)) openWs(id, stale(id) ? 'automatic' : 'reconnect');
-    }
+    for (const id of ids) openWs(id, stale(id) ? 'automatic' : 'reconnect');
   });
 }
 
 // How long a probed socket has to show it still carries traffic. A live one
-// answers within a round trip (1.5 s covers a 750 ms weak mobile link), while
-// catching a silently frozen socket 1.2 s earlier on short foreground hops.
-export const PROBE_TIMEOUT_MS = 1800;
+// answers within a round trip, or sooner with whatever was queued for it.
+export const PROBE_TIMEOUT_MS = 3000;
 const PROBE_FRAME = JSON.stringify({ type: 'probe' });
 
 // probeConnections checks, without reopening anything, that every wanted
@@ -485,7 +458,6 @@ function readInitTransport(sessionId, entry, data) {
     if (!parts || bytes.byteLength === 0 || parts.received + bytes.byteLength > parts.bytes) return reject();
     parts.chunks.push(bytes);
     parts.received += bytes.byteLength;
-    entry.serverProgressAt = Date.now();
     if (parts.chunks.length < parts.expected) {
       noteInitProgress(sessionId, entry);
       return null;
@@ -507,7 +479,6 @@ function readInitTransport(sessionId, entry, data) {
     const total = evt.data?.bytes;
     if (parts || !Number.isInteger(expected) || expected < 1 || !Number.isInteger(total) || total < expected) return reject();
     entry.initParts = { expected, bytes: total, received: 0, chunks: [] };
-    entry.serverProgressAt = Date.now();
     noteInitProgress(sessionId, entry);
     return null;
   }
@@ -559,7 +530,6 @@ function openWs(sessionId, reason = 'open') {
     attentionNamespace: '',
     initDone: false,
     initParts: null,
-    serverProgressAt: -Infinity,
     openLatencyMs: Infinity,
   };
   connections.set(sessionId, entry);
@@ -567,9 +537,7 @@ function openWs(sessionId, reason = 'open') {
 
   ws.onopen = () => {
     if (connections.get(sessionId) === entry && !entry.initDone) {
-      const now = Date.now();
-      entry.serverProgressAt = now;
-      entry.openLatencyMs = Math.max(0, now - createdAt);
+      entry.openLatencyMs = Math.max(0, Date.now() - createdAt);
       noteInitProgress(sessionId, entry);
       flushAfterFastOpens();
     }
