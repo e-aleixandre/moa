@@ -114,7 +114,7 @@ export function Switch({ on, onChange, label, disabled }) {
       aria-checked={on}
       aria-label={label}
       disabled={disabled}
-      onClick={() => onChange && onChange(!on)}
+      onClick={(event) => onChange && onChange(!on, event)}
     >
       <i aria-hidden="true" />
     </button>

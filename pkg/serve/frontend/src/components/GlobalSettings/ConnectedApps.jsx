@@ -267,7 +267,7 @@ export function ConnectedAppsPage({ remote }) {
       <StaleNote failed={failed} />
       <div class="zl-set-card is-page">
         <Row label="Remote control" hint="Connected apps act as you. Off cuts them all at once.">
-          <Switch on={state.enabled} disabled={writing} onChange={(next) => steady(() => setEnabled(next))()} label="Remote control" />
+          <Switch on={state.enabled} disabled={writing} onChange={(next, event) => steady(() => setEnabled(next))(event)} label="Remote control" />
         </Row>
         {state.url && (
           <Row label="Address for the app" hint={<span class="zl-set-rm-url zl-data" title={state.url}>{state.url}</span>}>

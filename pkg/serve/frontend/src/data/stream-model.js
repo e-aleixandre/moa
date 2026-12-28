@@ -1628,9 +1628,12 @@ function secretStateLabel(tool, msg, session) {
   const browser = tool === 'browser_fill_secret';
   if (msg.status === 'generating') return say.unknown;
   if (msg.status === 'running') {
-    const pending = (session?.pendingSecrets || []).filter((r) => (r.kind === 'browser') === browser);
-    // A call id belongs to one conversation: some providers count from one.
-    const mine = (r) => r.toolCallId === msg.tool_call_id && (r.requester !== 'main') === !!session?.isSubagent;
+    // A call id belongs to one conversation (some providers count from one), so
+    // only what this one asked for counts. The names are the server's:
+    // secretaction.Requester.
+    const requester = session?.secretRequester ?? 'main';
+    const pending = (session?.pendingSecrets || []).filter((r) => (r.kind === 'browser') === browser && r.requester === requester);
+    const mine = (r) => r.toolCallId === msg.tool_call_id;
     if (pending.some((r) => r.toolCallId && mine(r))) return say.needed;
     return pending.some((r) => !r.toolCallId) ? say.unknown : say.using;
   }

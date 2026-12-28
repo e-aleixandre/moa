@@ -365,6 +365,24 @@ test("revoking an app revokes that one, and the second tap does not reach the ne
   expect(sent.map((r) => r.path)).toEqual(["/api/remote-mcp/clients/a/revoke", "/api/remote-mcp/clients/b/revoke"]);
 });
 
+// The keyboard and a screen reader click with detail 0, on the button they name.
+test("a click with no pointer behind it is never ignored", async () => {
+  await open({ "/api/remote-mcp": { ...REMOTE, clients: APPS } }, { initialPage: "connected-apps" });
+  await eventually(() => expect(button("Revoke Alpha")).toBeTruthy());
+  onWrite = () => { answers["/api/remote-mcp"] = { ...REMOTE, clients: [APPS[1]] }; return {}; };
+  await press("Revoke Alpha");
+  await eventually(() => expect(off(button("Revoke Beta"))).toBe(false));
+  // The layout has just changed, for the switch and for the row alike.
+  button("Remote control").dispatch("click", { detail: 1 });
+  await settle();
+  expect(sent).toHaveLength(1);
+  button("Remote control").dispatch("click", { detail: 0 });
+  await eventually(() => expect(sent.at(-1)).toMatchObject({ method: "PATCH", body: { enabled: false } }));
+  await eventually(() => expect(off(button("Revoke Beta"))).toBe(false));
+  button("Revoke Beta").dispatch("click", { detail: 0 });
+  await eventually(() => expect(sent.at(-1).path).toBe("/api/remote-mcp/clients/b/revoke"));
+});
+
 const WATCH = (id, extra = {}) => ({ id, webhook_id: "w1", events: ["session.done"], client: "Grok", state: "active", ...extra });
 
 test("deleting a watch deletes that one, and the second tap does not reach the next", async () => {

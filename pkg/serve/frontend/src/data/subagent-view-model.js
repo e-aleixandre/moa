@@ -204,7 +204,7 @@ export function subagentView(session, jobId) {
       thinkingText: sub.thinkingText,
       // The parent holds every pending request, its subagents' included.
       pendingSecrets: session.pendingSecrets,
-      isSubagent: true,
+      secretRequester: `subagent · ${jobId}`,
     }),
     usage: sub.usage || null,
     // How full the CHILD's own window is (0-100), or -1 when its model has no

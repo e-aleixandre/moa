@@ -93,6 +93,23 @@ test('the same command in a parent and its subagent: only the one that asks says
   expect(labels('subagent · j1')).toEqual(['Using a password', 'Password needed']);
 });
 
+// The requester's name is written in Go and compared here: this reads it from
+// there (TestRequesterFromContext holds the other end).
+test('two subagents with the same call id: only the one that asks says so', () => {
+  const go = readFileSync(new URL('../../../../secretaction/broker.go', import.meta.url), 'utf8');
+  const [, prefix, main] = go.match(/^func Requester\([\s\S]*?return "([^"]+)" \+ id[\s\S]*?return "([^"]+)"\n\}/m);
+  const asking = (requester) => {
+    const session = { messages: running(), pendingSecrets: [normalizeSecretRequest(request({ requester }))], subagents: {} };
+    for (const id of ['a', 'b']) session.subagents[id] = { jobId: id, status: 'running', messages: running() };
+    const child = (id) => subagentView(session, id).blocks.flatMap((b) => b.blocks || []).flatMap((b) => b.rows || [])[0].toolLabel;
+    return [labelOf(session), child('a'), child('b')];
+  };
+  const [yes, no] = ['Password needed', 'Using a password'];
+  expect(asking(main)).toEqual([yes, no, no]);
+  expect(asking(`${prefix}a`)).toEqual([no, yes, no]);
+  expect(asking(`${prefix}b`)).toEqual([no, no, yes]);
+});
+
 test('the request keeps the call it belongs to when it arrives', () => {
   expect(normalizeSecretRequest({ id: 's', toolCallId: 't1' }).toolCallId).toBe('t1');
 });
