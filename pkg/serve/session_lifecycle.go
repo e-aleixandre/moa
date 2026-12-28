@@ -1106,6 +1106,7 @@ func (m *Manager) deleteSession(id string) (err error) {
 		err := session.RemoveSideFiles(savedDir, id)
 		m.readCursorMu.Unlock()
 		m.invalidateSavedCache()
+		m.recordSessionTrackerDelete(id)
 		m.rosterChanged()
 		if err != nil {
 			return err
@@ -1243,6 +1244,7 @@ func (m *Manager) deleteSession(id string) (err error) {
 		}
 	}
 	m.invalidateSavedCache()
+	m.recordSessionTrackerDelete(id)
 	m.rosterChanged()
 	if err := removeSessionAttachDir(id); err != nil && !os.IsNotExist(err) {
 		deleteErrs = append(deleteErrs, err)

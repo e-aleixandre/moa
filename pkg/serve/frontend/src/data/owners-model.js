@@ -265,6 +265,7 @@ export function ownerChildRow(sess, now = Date.now()) {
     id: sess.id,
     title: sessionTitle(sess),
     state: sessionDisplayDotState(sess),
+    saved: sess.state === "saved",
     running: sess.state === "running",
     background: idleWithBackgroundJobs(sess),
     unseen: !!sess.unseen,
@@ -297,7 +298,7 @@ function relAge(updated, now) {
 //
 // `waitingFor` is how many things of each owner's team For you lists
 // (for-you-session.js waitingByOwner): the one number, never counted here.
-export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToTalk = null, waitingFor = null) {
+export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToTalk = null, waitingFor = null, savedByOwner = null) {
   const byOwner = new Map();
   for (const sess of Object.values(sessions || {})) {
     if ((sess?.kind || "") === "owner") {
@@ -324,11 +325,13 @@ export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToT
     if (state === "error" && !waiting) {
       reason = asks ? null : sessionRowReason({ state }, now);
     }
+    const savedMeta = savedByOwner?.[own.id] || null;
     return {
       ...own,
       pendingReports: mine ? mine.pendingReports : own.pending_reports,
       session_state: asks ? "permission" : state,
       children: byOwner.get(own.id) || [],
+      ...(savedMeta ? { savedChildrenCount: savedMeta.count, lastChildUpdated: savedMeta.latestUpdated || 0 } : {}),
       unseen: mine ? !!mine.unseen : !!own.unseen,
       waitingCount: waitingFor?.get(own.id) || 0,
       ownReason: reason?.text || "",
@@ -355,7 +358,7 @@ export function isDormantOwner(owner, now = Date.now()) {
   if (ownerState(owner) !== "idle" || owner.wantsToTalk || owner.pendingReports?.count > 0) return false;
   const summary = childrenSummary(owner.children || []);
   if (summary.waiting + summary.unread + summary.working > 0) return false;
-  const last = Math.max(owner.updated || 0, ...(owner.children || []).map((c) => c.updated || 0));
+  const last = Math.max(owner.updated || 0, owner.lastChildUpdated || 0, ...(owner.children || []).map((c) => c.updated || 0));
   // No timestamp at all means nothing is known about it: it stays visible.
   return last > 0 && now - last > DORMANT_AFTER_MS;
 }

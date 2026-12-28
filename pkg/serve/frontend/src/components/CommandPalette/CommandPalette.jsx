@@ -23,8 +23,9 @@ import { openTasksView } from "../../data/tasks-view.js";
 import { openGlobalSettings } from "../../data/providers.js";
 import { fuzzyMatch, fuzzyMatchIndices } from "../../data/fuzzy.js";
 import {
-  configureSession, createSession, execCommand, resumeSession,
+  configureSession, createSession, execCommand, hasDeferredSavedSessions, resumeSession,
 } from "../../data/session-actions.js";
+import { useSavedSessions } from "../../hooks/useEnsureSession.js";
 import { assignToTile, openSession } from "../../data/tile-actions.js";
 import { navigate } from "../../data/router.js";
 import { allTileIds, findTile } from "../../data/tileTree.js";
@@ -196,7 +197,10 @@ function Highlight({ text, query }) {
 
 const PAGE_SIZE = 8;
 
-const PALETTE_CLOSED = Object.freeze({ sessions: {}, tileTree: null, focusedTile: null, owners: null });
+const PALETTE_CLOSED = Object.freeze({
+  sessions: {}, tileTree: null, focusedTile: null, owners: null,
+  savedCounts: null, savedSessionsLoaded: false, savedSessionsLoading: false, savedSessionsError: null,
+});
 
 // shareSummary — the one line that says WHAT is being placed, so the list of
 // sessions is not a question without a subject. Names the files (the useful
@@ -244,6 +248,8 @@ export function CommandPalette({
   const live = useStore((s) => (presence.mounted ? s : null));
   const state = live || PALETTE_CLOSED;
   const sharing = !!share;
+  const savedDeferred = hasDeferredSavedSessions(state);
+  useSavedSessions(open);
 
   const [step, setStep] = useState(initialStep);
   const [query, setQuery] = useState("");
@@ -681,6 +687,11 @@ export function CommandPalette({
       out.push(...messageRows);
     }
 
+    const waitingSaved = showSessions && savedDeferred && !state.savedSessionsError;
+    const failedSaved = showSessions && savedDeferred && !!state.savedSessionsError;
+    if (q && (waitingSaved || failedSaved)) out.push({ kind: "note", error: failedSaved,
+      text: failedSaved ? "Couldn’t load saved sessions. Try again in a moment." : "Loading saved sessions…" });
+
     const waiting = messageQuery.length >= MIN_QUERY_CHARS && messageHits.q !== messageQuery;
     const failed = messageQuery && messageHits.q === messageQuery && messageHits.failed;
     if (waiting || failed) out.push({ kind: "note", error: failed,
@@ -694,14 +705,14 @@ export function CommandPalette({
     // Empty state (spec §7): zero session AND zero action hits → one selectable
     // "create from query" row (CORE fallback = open create with the query).
     const hasHits = (showSessions && (matches.names.length || matches.other.length)) || ctxShown.length > 0 || actRows.length > 0 || messageRows.length > 0;
-    if (q && !hasHits && !waiting) {
-      if (!sharing && !failed) out.push({ kind: "note", text: "No results. Try a different name or phrase." });
+    if (q && !hasHits && !waiting && !waitingSaved) {
+      if (!sharing && !failed && !failedSaved) out.push({ kind: "note", text: "No results. Try a different name or phrase." });
       out.push(sharing
         ? { kind: "note", text: `No session matches “${query}”` }
         : { kind: "create-from-query", query });
     }
     return out;
-  }, [step, matches, terms, pages, state.sessions, state.owners, state.tileTree, query, actions, contextActions, activeOwner, scope, sharing, messageHits, messageQuery, showMore]);
+  }, [step, matches, terms, pages, state.sessions, state.owners, state.tileTree, savedDeferred, state.savedSessionsError, query, actions, contextActions, activeOwner, scope, sharing, messageHits, messageQuery, showMore]);
 
   // ── Build the flat item list for the CREATE step ───────────────────────────
   const createItems = useMemo(() => {

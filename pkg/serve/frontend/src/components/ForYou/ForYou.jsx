@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { RememberedBlock } from "../RememberedSecrets/RememberedSecrets.jsx";
 import { ArrowUp, ArrowUpRight, Check, ChevronRight, Info, KeyRound, MessageCircleQuestionMark, SquareTerminal, TriangleAlert, Hourglass } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
+import { useEnsureSession } from "../../hooks/useEnsureSession.js";
 import { forYouSlice, forgetForYouItem, forYouCaseId, isStopped, isWorking, isWaitingItem, loadForYou, markNewsRead, newsExcerpt, openQuestion, orderWaiting } from "../../data/for-you.js";
 import { forYouScopeIds } from "../../data/for-you-session.js";
 import { ownersSlice } from "../../data/owners.js";
@@ -248,6 +249,7 @@ const NEWS_ICON = { done: Check, deployed: ArrowUp, problem: TriangleAlert, info
 // A news item without a session is moa's own (a restart's summary): it names
 // the conversations in its body and has none to open.
 export function NewsRow({ n, open, phone, onToggle, onLeave }) {
+  useEnsureSession(n.session_id);
   const sessions = useStore((s) => rosterSessions(s.sessions));
   const owners = useStore((s) => ownersSlice(s).list);
   const { owner, who } = n.session_id ? whoOf(n.session_id, sessions, owners) : { owner: null, who: "moa" };

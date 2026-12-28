@@ -155,6 +155,13 @@ let state = {
   // returned no visible session). Set by the App bootstrap.
   sessionsLoaded: false,
 
+  // Cold start omits parked saved sessions until a surface needs the full archive.
+  savedSessionsLoaded: false,
+  savedSessionsLoading: false,
+  savedSessionsError: null,
+  savedCounts: null,
+  missingSessions: {},
+
   usage: null, // global plan usage snapshot from /api/usage (null until first poll)
 
   // modelCatalog — the shared /api/models resource (see data/model-catalog.js).
@@ -306,7 +313,8 @@ function commitStateChange(previous) {
   // A stream token replaces `sessions` without touching anything a folder is
   // made of, so the prune only runs when the roster itself changed.
   if (state.sessions !== previous.sessions && rosterChanged(previous.sessions, state.sessions)) {
-    const drawerCollapsed = pruneDrawerCollapsed(state.drawerCollapsed, Object.values(state.sessions));
+    const savedByProject = !state.savedSessionsLoaded ? state.savedCounts?.byProject : null;
+    const drawerCollapsed = pruneDrawerCollapsed(state.drawerCollapsed, Object.values(state.sessions), savedByProject);
     if (Object.keys(drawerCollapsed).length !== Object.keys(state.drawerCollapsed).length) state = { ...state, drawerCollapsed };
   }
   if (
@@ -396,6 +404,18 @@ export function attentionCount(s) {
   return Object.values(s.sessions).filter(
     sess => isOrdinarySession(sess) && (sess.state === 'permission' || sess.state === 'error')
   ).length;
+}
+
+export const PARTIAL_SESSIONS = Symbol('partial-sessions');
+
+export function hasDeferredSavedSessions(s = state) {
+  return !s?.savedSessionsLoaded && s?.savedCounts !== null;
+}
+
+export function isSessionResolving(id, s = state) {
+  if (!id || s?.sessions?.[id]) return false;
+  if (s?.savedSessionsLoaded || s?.savedCounts === null) return false;
+  return !s?.missingSessions?.[id];
 }
 
 export function getTileCount() {

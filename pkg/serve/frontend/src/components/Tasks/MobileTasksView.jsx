@@ -3,6 +3,7 @@ import { Plus } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
 import { addToast } from "../../data/notifications.js";
+import { useSavedSessions } from "../../hooks/useEnsureSession.js";
 import { ownersSlice } from "../../data/owners.js";
 import {
   loadTask, endListVisit, listMark, loadTaskProjects, markListSeen, patchTask, rawMark, peekDraft, selectSessionDirectory, setDraftDest, setTasksAgents, setTasksSession, tasksSlice, watchSessionTasks,
@@ -30,6 +31,7 @@ export function MobileTasksView({ onBack }) {
   const [doneOpen, setDoneOpen] = useState({});
   const checks = useRowChecks(completesInline);
   const lookup = useTaskLookup();
+  useSavedSessions();
   useEffect(() => { loadTaskProjects(); }, []);
 
   const top = stack[stack.length - 1] || null;

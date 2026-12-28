@@ -22,6 +22,8 @@ import { OwnerRow, SectionHead } from "../../components/Owners/OwnerRow.jsx";
 import { TasksGlyph } from "../../components/Tasks/TasksGlyph.jsx";
 import { attentionLabel, useProviderStatus } from "../../data/providers.js";
 import { forYouCount, toggleForYouView, unreadNewsCount } from "../../data/for-you.js";
+import { ensureSavedSessions, hasDeferredSavedSessions } from "../../data/session-actions.js";
+import { useSavedSessions } from "../../hooks/useEnsureSession.js";
 import { ForYouDoor } from "../../components/ForYou/ForYouDoor.jsx";
 import { OwnersDoor, OwnersLevel, SavedDoor, SavedLevel } from "./SidebarLevel.jsx";
 import "./Sidebar.css";
@@ -465,6 +467,10 @@ export function Sidebar({
   const forYouNews = useStore(unreadNewsCount);
   const forYouOn = useStore((s) => s.view === "foryou");
   const settingsOn = useStore((s) => s.view === "settings");
+  const savedDeferred = useStore(hasDeferredSavedSessions);
+  const savedCounts = useStore((s) => (hasDeferredSavedSessions(s) ? s.savedCounts : null));
+  const savedLoading = useStore((s) => !!s.savedSessionsLoading);
+  const savedError = useStore((s) => s.savedSessionsError || null);
   const ownerCall = (owner) => (!voiceCall?.active ? ""
     : voiceCall.sessionId === owner.session_id ? "here" : "elsewhere");
   const callable = !!onCallOwner && voiceCallSupported();
@@ -516,24 +522,32 @@ export function Sidebar({
     return openSessions.filter(failed).length
       + owners.reduce((n, o) => n + (o.session_state === "error" ? 1 : (o.children || []).filter(failed).length), 0);
   }, [openSessions, owners]);
+  const savedTotal = savedDeferred ? (savedCounts?.total || 0) : savedSessions.length;
   // By project keeps the same rule: a project is here while something of it is
   // open. Its own saved sessions are one door inside its group.
   const { projectSections, savedInProject } = useMemo(() => {
     if (!groupByProject) return { projectSections: [], savedInProject: new Map() };
     const inUse = new Set(topOwners.map((o) => o.id));
     const counts = new Map();
-    for (const s of savedSessions) counts.set(projectKey(s.cwd), (counts.get(projectKey(s.cwd)) || 0) + 1);
+    if (savedDeferred && savedCounts?.byProject) {
+      for (const [k, v] of Object.entries(savedCounts.byProject)) {
+        if (v > 0) counts.set(k, v);
+      }
+    } else {
+      for (const s of savedSessions) counts.set(projectKey(s.cwd), (counts.get(projectKey(s.cwd)) || 0) + 1);
+    }
     return {
       projectSections: groupProjectSessions(openSessions, owners)
         .filter((section) => section.sessions.length > 0 || inUse.has(section.ownerId)),
       savedInProject: counts,
     };
-  }, [groupByProject, openSessions, savedSessions, owners, topOwners]);
+  }, [groupByProject, openSessions, savedSessions, savedDeferred, savedCounts, owners, topOwners]);
 
   // The level on screen: null (this list), { kind: "owners" } or
   // { kind: "saved", project }. It slides over the list, which stays mounted
   // under it and so keeps its scroll.
   const [level, setLevel] = useState(null);
+  useSavedSessions(level?.kind === "saved");
   const rootRef = useRef(null);
   const doorRef = useRef(null); // the row that opened it: the focus goes back there
   const openingRef = useRef(null); // the row chosen in it, until it is on screen
@@ -741,7 +755,7 @@ export function Sidebar({
             <div class="zl-order-row"><OrderSwitch mode={mode} onMode={onMode} /></div>
           )}
 
-          {openSessions.length + savedSessions.length === 0 && (
+          {openSessions.length + savedTotal === 0 && (
             <button type="button" class="zl-empty-new" onClick={onNewSession}>
               + New session
             </button>
@@ -884,10 +898,10 @@ export function Sidebar({
               )}
             </>
           )}
-          {(savedSessions.length > 0 || (groupByProject && awayOwners.length > 0)) && (
+          {(savedTotal > 0 || (groupByProject && awayOwners.length > 0)) && (
             <div class="sl-doors">
               {groupByProject && ownersDoor}
-              {savedSessions.length > 0 && <SavedDoor n={savedSessions.length} onOpen={enter({ kind: "saved" })} />}
+              {savedTotal > 0 && <SavedDoor n={savedTotal} onOpen={enter({ kind: "saved" })} />}
             </div>
           )}
         </div>
@@ -917,6 +931,10 @@ export function Sidebar({
           waiting={forYouN}
           failed={failedN}
           sessions={levelSaved}
+          totalCount={savedDeferred ? (level.project !== undefined ? (savedCounts?.byProject?.[level.project] || 0) : savedTotal) : undefined}
+          loading={savedDeferred && (savedLoading || !savedError)}
+          error={savedDeferred ? savedError : null}
+          onRetry={ensureSavedSessions}
           project={level.name}
           renderRow={renderSaved}
           onOpen={openSaved}

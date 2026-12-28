@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -732,6 +733,481 @@ func BenchmarkRVDeepEqual(b *testing.B) {
 				b.Fatal()
 			}
 		}
+	}
+}
+
+func TestSessionRosterLiteSavedCountsAndDeltas(t *testing.T) {
+	dir := t.TempDir()
+	projA := filepath.Join(dir, "proj-a")
+	projB := filepath.Join(dir, "proj-b")
+	if err := os.MkdirAll(projA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(projB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sessionBase := filepath.Join(dir, "sessions")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	prov := newMockProvider(simpleResponseHandler("ok"))
+	repo := tasks.New(filepath.Join(dir, "tasks.sqlite"))
+	t.Cleanup(func() { _ = repo.Close() })
+
+	mgr := startTestManager(t, ctx, ManagerConfig{
+		ProviderFactory: func(_ core.Model) (core.Provider, error) { return prov, nil },
+		DefaultModel:    core.Model{ID: "test-model", Provider: "mock"},
+		WorkspaceRoot:   projA,
+		MoaCfg:          core.MoaConfig{DisableSandbox: true},
+		ConfigLoader:    isolatedTestConfigLoader(t, core.MoaConfig{DisableSandbox: true}),
+		SessionBaseDir:  sessionBase,
+		Tasks:           repo,
+	})
+	srv := httptest.NewServer(NewServer(mgr))
+	defer srv.Close()
+
+	storeA, err := session.NewFileStore(sessionBase, projA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeB, err := session.NewFileStore(sessionBase, projB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	saveOnDisk := func(st *session.FileStore, cwd, title, kind, origin string, updated time.Time) *session.Session {
+		s := st.Create()
+		s.Title = title
+		s.SetRuntimeMetadata("test-model", cwd, "yolo", "medium")
+		if kind != "" {
+			s.Metadata[session.MetaKind] = kind
+		}
+		if origin != "" {
+			s.Metadata[session.MetaOrigin] = origin
+		}
+		s.Created = updated.Add(-time.Hour)
+		s.Updated = updated
+		if err := st.SaveKeepingUpdated(s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	// 1 closed owner conversation + 20 user-origin saved sessions (only 12 recent should enter lite)
+	closedOwner := saveOnDisk(storeA, projA, "Closed Owner A", session.KindOwner, "", now.Add(-100*time.Hour))
+	var savedOrdinary []*session.Session
+	for i := 0; i < 20; i++ {
+		st, cwd := storeA, projA
+		if i%2 == 1 {
+			st, cwd = storeB, projB
+		}
+		s := saveOnDisk(st, cwd, fmt.Sprintf("saved-%02d", i), "", "", now.Add(-time.Duration(i+1)*time.Hour))
+		savedOrdinary = append(savedOrdinary, s)
+	}
+	// Old saved session with an open question, one with unseen=true, and one referenced by News:
+	savedAsking := saveOnDisk(storeA, projA, "saved-asking", "", "", now.Add(-80*time.Hour))
+	insertOpenQuestion(t, repo, savedAsking.ID, askuser.Question{Text: "Approve?"})
+
+	savedUnseen := saveOnDisk(storeB, projB, "saved-unseen", "", "", now.Add(-85*time.Hour))
+	mgr.unseenMu.Lock()
+	if mgr.unseen == nil {
+		mgr.unseen = make(map[string]bool)
+	}
+	mgr.unseen[savedUnseen.ID] = true
+	mgr.unseenMu.Unlock()
+
+	savedNews := saveOnDisk(storeA, projA, "saved-news", "", "", now.Add(-90*time.Hour))
+	if _, err := repo.PublishNews(ctx, tasks.NewsInput{
+		SessionID: savedNews.ID, Key: "k1", Kind: "done", Title: "News item", Body: "body", Origin: "m:t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Active session whose Updated timestamp is older than the 12 recent saved sessions:
+	openOld, err := mgr.CreateSession(CreateOpts{Title: "open-old", CWD: projA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openOld.mu.Lock()
+	openOld.Updated = now.Add(-72 * time.Hour)
+	openOld.mu.Unlock()
+	mgr.invalidateSavedCache()
+
+	// 1. Cold lite GET: omits bulk parked saved sessions, keeps active + closed owner + 12 recent + asking + unseen + news, and reports exact counts.
+	const litePath = "/api/sessions?include=owners&saved=counts"
+	r1 := getWithSinceHeader(t, srv, litePath, "X-Moa-Sessions-Since", "")
+	b1 := readMaybeGzipBody(t, r1)
+	r1.Body.Close() //nolint:errcheck
+	rev1 := r1.Header.Get("X-Moa-Sessions-Rev")
+	if r1.StatusCode != http.StatusOK || !strings.Contains(rev1, ":owners-lite:") {
+		t.Fatalf("cold lite status=%d rev=%q", r1.StatusCode, rev1)
+	}
+	var lite sessionRosterLite
+	if err := json.Unmarshal([]byte(b1), &lite); err != nil {
+		t.Fatalf("unmarshal lite: %v\nbody=%s", err, b1)
+	}
+	gotIDs := make(map[string]SessionInfo, len(lite.Sessions))
+	for _, s := range lite.Sessions {
+		gotIDs[s.ID] = s
+	}
+	for _, must := range []string{openOld.ID, closedOwner.ID, savedAsking.ID, savedUnseen.ID, savedNews.ID, savedOrdinary[0].ID} {
+		if _, ok := gotIDs[must]; !ok {
+			t.Fatalf("lite response missing required session %s", must)
+		}
+	}
+	// Old parked saved sessions beyond top-12 limit must be omitted!
+	for _, omitted := range []*session.Session{savedOrdinary[15], savedOrdinary[18], savedOrdinary[19]} {
+		if _, ok := gotIDs[omitted.ID]; ok {
+			t.Fatalf("lite response included parked old saved session %s (%s)", omitted.ID, omitted.Title)
+		}
+	}
+	// Total ordinary saved: 20 savedOrdinary + savedAsking + savedUnseen + savedNews = 23 AllOrdinary;
+	// savedAsking waits on user, so Total parked saved = 22 (11 in projA: 10 even + savedNews; 11 in projB: 10 odd + savedUnseen).
+	if lite.SavedCounts.AllOrdinary != 23 || lite.SavedCounts.Total != 22 {
+		t.Fatalf("SavedCounts = %+v, want Total=22 AllOrdinary=23", lite.SavedCounts)
+	}
+	if lite.SavedCounts.ByProject[projA] != 11 || lite.SavedCounts.ByProject[projB] != 11 {
+		t.Fatalf("ByProject = %+v, want projA=11 projB=11", lite.SavedCounts.ByProject)
+	}
+
+	// 2. Closing openOld (whose Updated is 72h old) MUST emit openOld in upserted as StateSaved (NEVER in deleted!) and increment SavedCounts.Total!
+	if err := mgr.CloseSession(openOld.ID); err != nil {
+		t.Fatal(err)
+	}
+	r2 := getWithSinceHeader(t, srv, litePath, "X-Moa-Sessions-Since", rev1)
+	b2 := readMaybeGzipBody(t, r2)
+	r2.Body.Close() //nolint:errcheck
+	var d2 sessionRosterDelta
+	if err := json.Unmarshal([]byte(b2), &d2); err != nil || !d2.Delta || d2.SavedCounts == nil {
+		t.Fatalf("d2 decode: err=%v body=%s", err, b2)
+	}
+	if slices.Contains(d2.Deleted, openOld.ID) {
+		t.Fatalf("closing openOld emitted it in deleted=%v instead of upserted as saved", d2.Deleted)
+	}
+	var closedInfo *SessionInfo
+	for i := range d2.Upserted {
+		if d2.Upserted[i].ID == openOld.ID {
+			closedInfo = &d2.Upserted[i]
+		}
+	}
+	if closedInfo == nil || closedInfo.State != StateSaved {
+		t.Fatalf("openOld in upserted = %+v, want StateSaved", closedInfo)
+	}
+	if d2.SavedCounts.Total != 23 {
+		t.Fatalf("SavedCounts.Total after close = %d, want 23", d2.SavedCounts.Total)
+	}
+
+	// 3. Reopening an omitted old saved session (savedOrdinary[18]) emits it in upserted as StateIdle and decrements SavedCounts.Total!
+	reopenedID := savedOrdinary[18].ID
+	resResp := apiReq(t, srv, http.MethodPost, "/api/sessions/"+reopenedID+"/resume", "")
+	resResp.Body.Close() //nolint:errcheck
+	if resResp.StatusCode != http.StatusOK {
+		t.Fatalf("resume status=%d", resResp.StatusCode)
+	}
+	r3 := getWithSinceHeader(t, srv, litePath, "X-Moa-Sessions-Since", d2.Revision)
+	b3 := readMaybeGzipBody(t, r3)
+	r3.Body.Close() //nolint:errcheck
+	var d3 sessionRosterDelta
+	if err := json.Unmarshal([]byte(b3), &d3); err != nil || !d3.Delta || d3.SavedCounts == nil {
+		t.Fatalf("d3 decode: err=%v body=%s", err, b3)
+	}
+	var reopenedInfo *SessionInfo
+	for i := range d3.Upserted {
+		if d3.Upserted[i].ID == reopenedID {
+			reopenedInfo = &d3.Upserted[i]
+		}
+	}
+	if reopenedInfo == nil || reopenedInfo.State != StateIdle {
+		t.Fatalf("reopened omitted session in upserted = %+v, want StateIdle", reopenedInfo)
+	}
+	if d3.SavedCounts.Total != 22 {
+		t.Fatalf("SavedCounts.Total after reopen = %d, want 22", d3.SavedCounts.Total)
+	}
+
+	// 4. Deleting another omitted old saved session (savedOrdinary[19]) emits its ID in deleted and decrements SavedCounts.Total!
+	deletedOmittedID := savedOrdinary[19].ID
+	if err := mgr.Delete(deletedOmittedID); err != nil {
+		t.Fatal(err)
+	}
+	r4 := getWithSinceHeader(t, srv, litePath, "X-Moa-Sessions-Since", d3.Revision)
+	b4 := readMaybeGzipBody(t, r4)
+	r4.Body.Close() //nolint:errcheck
+	var d4 sessionRosterDelta
+	if err := json.Unmarshal([]byte(b4), &d4); err != nil || !d4.Delta || d4.SavedCounts == nil {
+		t.Fatalf("d4 decode: err=%v body=%s", err, b4)
+	}
+	if !slices.Contains(d4.Deleted, deletedOmittedID) {
+		t.Fatalf("deleting omitted saved session %s did not emit it in deleted=%v", deletedOmittedID, d4.Deleted)
+	}
+	if d4.SavedCounts.Total != 21 {
+		t.Fatalf("SavedCounts.Total after delete = %d, want 21", d4.SavedCounts.Total)
+	}
+
+	// 5. Legacy full GET /api/sessions?include=owners remains a plain []SessionInfo array with all 24 remaining sessions.
+	rFull := getWithSinceHeader(t, srv, "/api/sessions?include=owners", "X-Moa-Sessions-Since", d4.Revision)
+	bFull := readMaybeGzipBody(t, rFull)
+	rFull.Body.Close() //nolint:errcheck
+	var fullArr []SessionInfo
+	if err := json.Unmarshal([]byte(bFull), &fullArr); err != nil || len(fullArr) != 24 {
+		t.Fatalf("full endpoint with lite revision header must fall back to full []SessionInfo (24), got err=%v len=%d", err, len(fullArr))
+	}
+}
+
+func TestGetSessionAndListByIDsResolveSavedSessions(t *testing.T) {
+	dir := t.TempDir()
+	sessionBase := filepath.Join(dir, "sessions")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	prov := newMockProvider(simpleResponseHandler("ok"))
+	repo := tasks.New(filepath.Join(dir, "tasks.sqlite"))
+	t.Cleanup(func() { _ = repo.Close() })
+
+	mgr := startTestManager(t, ctx, ManagerConfig{
+		ProviderFactory: func(_ core.Model) (core.Provider, error) { return prov, nil },
+		DefaultModel:    core.Model{ID: "test-model", Provider: "mock"},
+		WorkspaceRoot:   dir,
+		MoaCfg:          core.MoaConfig{DisableSandbox: true},
+		ConfigLoader:    isolatedTestConfigLoader(t, core.MoaConfig{DisableSandbox: true}),
+		SessionBaseDir:  sessionBase,
+		Tasks:           repo,
+	})
+	srv := httptest.NewServer(NewServer(mgr))
+	defer srv.Close()
+
+	st, err := session.NewFileStore(sessionBase, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := st.Create()
+	saved.Title = "deep-linked-saved"
+	saved.SetRuntimeMetadata("test-model", dir, "yolo", "medium")
+	if err := st.Save(saved); err != nil {
+		t.Fatal(err)
+	}
+	qid := insertOpenQuestion(t, repo, saved.ID, askuser.Question{Text: "Question on saved?"})
+	active, err := mgr.CreateSession(CreateOpts{Title: "live-one", CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// GET /api/sessions/{id} only resolves active loaded sessions (404 for saved or unknown):
+	mgr.invalidateSavedCache()
+	respSaved404 := apiReq(t, srv, http.MethodGet, "/api/sessions/"+saved.ID, "")
+	respSaved404.Body.Close() //nolint:errcheck
+	if respSaved404.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /api/sessions/{saved} status = %d, want 404", respSaved404.StatusCode)
+	}
+	resp404 := apiReq(t, srv, http.MethodGet, "/api/sessions/does-not-exist-0000", "")
+	resp404.Body.Close() //nolint:errcheck
+	if resp404.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /api/sessions/missing status = %d, want 404", resp404.StatusCode)
+	}
+
+	// Single-id ?ids= with cold savedCache == nil (FindSessionSummaryReadOnly fast path):
+	respCold := apiReq(t, srv, http.MethodGet, "/api/sessions?include=owners&ids="+saved.ID, "")
+	defer respCold.Body.Close() //nolint:errcheck
+	if respCold.StatusCode != http.StatusOK {
+		t.Fatalf("cold GET /api/sessions?ids={saved} status = %d, want 200", respCold.StatusCode)
+	}
+	var gotCold []SessionInfo
+	if err := json.NewDecoder(respCold.Body).Decode(&gotCold); err != nil || len(gotCold) != 1 {
+		t.Fatalf("cold ?ids= len=%d err=%v, want 1", len(gotCold), err)
+	}
+	if gotCold[0].ID != saved.ID || gotCold[0].State != StateSaved || gotCold[0].Title != "deep-linked-saved" || !slices.Equal(gotCold[0].OpenQuestionIDs, []string{qid}) {
+		t.Fatalf("cold ?ids= got %+v", gotCold[0])
+	}
+
+	// Batch ?ids= resolves both active and saved (with warm savedCache too) and ignores unknown IDs:
+	_ = mgr.cachedSavedSessions()
+	respBatch := apiReq(t, srv, http.MethodGet, "/api/sessions?include=owners&ids="+saved.ID+","+active.ID+",missing-id", "")
+	defer respBatch.Body.Close() //nolint:errcheck
+	if respBatch.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/sessions?ids=... status = %d", respBatch.StatusCode)
+	}
+	var batch []SessionInfo
+	if err := json.NewDecoder(respBatch.Body).Decode(&batch); err != nil || len(batch) != 2 {
+		t.Fatalf("batch len=%d err=%v, want 2", len(batch), err)
+	}
+}
+
+func newLiteRosterTestFixture(t *testing.T) (*Manager, *httptest.Server, func(title, origin string, age time.Duration) *session.Session) {
+	t.Helper()
+	dir := t.TempDir()
+	repo := tasks.New(filepath.Join(dir, "tasks.sqlite"))
+	t.Cleanup(func() { _ = repo.Close() })
+	prov := newMockProvider(simpleResponseHandler("ok"))
+	mgr := startTestManager(t, context.Background(), ManagerConfig{
+		ProviderFactory: func(_ core.Model) (core.Provider, error) { return prov, nil },
+		DefaultModel:    core.Model{ID: "test-model", Provider: "mock"},
+		WorkspaceRoot:   dir,
+		MoaCfg:          core.MoaConfig{DisableSandbox: true},
+		ConfigLoader:    isolatedTestConfigLoader(t, core.MoaConfig{DisableSandbox: true}),
+		SessionBaseDir:  filepath.Join(dir, "sessions"),
+		Tasks:           repo,
+	})
+	srv := httptest.NewServer(NewServer(mgr))
+	t.Cleanup(srv.Close)
+	st, err := session.NewFileStore(filepath.Join(dir, "sessions"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	return mgr, srv, func(title, origin string, age time.Duration) *session.Session {
+		s := st.Create()
+		s.Title = title
+		s.SetRuntimeMetadata("test-model", dir, "yolo", "medium")
+		if origin != "" {
+			s.Metadata[session.MetaOrigin] = origin
+		}
+		s.Updated = now.Add(-age)
+		if err := st.SaveKeepingUpdated(s); err != nil {
+			t.Fatal(err)
+		}
+		mgr.invalidateSavedCache()
+		return s
+	}
+}
+
+func TestSessionRosterLiteRecentSavedIncludesOwnerlessOrdinarySessions(t *testing.T) {
+	mgr, _, save := newLiteRosterTestFixture(t)
+	want := save("detached child", "owner", time.Minute)
+	for i := 0; i < 14; i++ {
+		save(fmt.Sprintf("s%d", i), "", time.Duration(i+1)*time.Hour)
+	}
+	list, _ := mgr.ListLiteWith(context.Background(), ListOptions{IncludeOwners: true}, nil)
+	for _, s := range list {
+		if s.ID == want.ID {
+			return
+		}
+	}
+	t.Fatal("the most recent ordinary saved session is missing from the cold-start list")
+}
+
+func TestSessionRosterLiteKeepIDPreventsFalseDeletionWhenPushedOutOfRecents(t *testing.T) {
+	mgr, srv, save := newLiteRosterTestFixture(t)
+	old := save("held by the client", "", 100*time.Hour)
+	path := "/api/sessions?include=owners&saved=counts"
+	r := getWithSinceHeader(t, srv, path, "X-Moa-Sessions-Since", "")
+	r.Body.Close() //nolint:errcheck
+	for i := 0; i < 15; i++ {
+		save(fmt.Sprintf("newer %d", i), "", time.Duration(i)*time.Hour)
+	}
+	mgr.invalidateSavedCache()
+	r = getWithSinceHeader(t, srv, path, "X-Moa-Sessions-Since", r.Header.Get("X-Moa-Sessions-Rev"))
+	defer r.Body.Close() //nolint:errcheck
+	var d sessionRosterDelta
+	if err := json.Unmarshal([]byte(readMaybeGzipBody(t, r)), &d); err != nil || !d.Delta {
+		t.Fatal(err, d)
+	}
+	if slices.Contains(d.Deleted, old.ID) {
+		t.Fatal("a saved session that exists was announced as deleted")
+	}
+}
+
+func TestListByIDsMatchesListWithProjectionAndRejectsTraversal(t *testing.T) {
+	mgr, _, save := newLiteRosterTestFixture(t)
+	var ids []string
+	for i := 0; i < 20; i++ {
+		ids = append(ids, save(fmt.Sprintf("s%d", i), "", time.Duration(i)*time.Hour).ID)
+	}
+	live, err := mgr.CreateSession(CreateOpts{Title: "live"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids = append(ids, live.ID)
+	want := map[string]string{}
+	for _, s := range mgr.ListWith(ListOptions{IncludeOwners: true}) {
+		b, _ := json.Marshal(s)
+		want[s.ID] = string(b)
+	}
+	for _, cold := range []bool{true, false} {
+		for i := 0; i < len(ids); i += 7 {
+			if cold {
+				mgr.invalidateSavedCache()
+			}
+			for _, s := range mgr.ListByIDs(ids[i:min(i+7, len(ids))], ListOptions{IncludeOwners: true}) {
+				if b, _ := json.Marshal(s); string(b) != want[s.ID] {
+					t.Errorf("cold=%v\n ids  %s\n list %s", cold, b, want[s.ID])
+				}
+			}
+		}
+	}
+	if got := mgr.ListByIDs(strings.Split("../../x,..,%2e%2e/a,/etc/passwd", ","), ListOptions{IncludeOwners: true}); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestSessionRosterLiteAndFullConcurrentPollsAndDeletes(t *testing.T) {
+	mgr, srv, save := newLiteRosterTestFixture(t)
+	var ids []string
+	for i := 0; i < 40; i++ {
+		ids = append(ids, save(fmt.Sprintf("s%d", i), "", time.Duration(i)*time.Hour).ID)
+	}
+	done := make(chan struct{}, 6)
+	for w := 0; w < 6; w++ {
+		w := w
+		go func() {
+			defer func() { done <- struct{}{} }()
+			path := "/api/sessions?include=owners"
+			if w%2 == 0 {
+				path += "&saved=counts"
+			}
+			have, since := map[string]bool{}, ""
+			for i := 0; i < 25; i++ {
+				req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+				req.Header.Set("X-Moa-Request", "1")
+				if since != "" {
+					req.Header.Set("X-Moa-Sessions-Since", since)
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				since = resp.Header.Get("X-Moa-Sessions-Rev")
+				var raw json.RawMessage
+				_ = json.NewDecoder(resp.Body).Decode(&raw)
+				resp.Body.Close() //nolint:errcheck
+				var d struct {
+					Delta              bool
+					Sessions, Upserted []SessionInfo
+					Deleted            []string
+				}
+				if raw[0] == '[' {
+					_ = json.Unmarshal(raw, &d.Sessions)
+				} else {
+					_ = json.Unmarshal(raw, &d)
+				}
+				if !d.Delta {
+					have = map[string]bool{}
+				}
+				for _, s := range append(d.Sessions, d.Upserted...) {
+					have[s.ID] = true
+				}
+				for _, id := range d.Deleted {
+					delete(have, id)
+				}
+			}
+			for _, id := range ids[30:35] {
+				if have[id] {
+					t.Errorf("client %d still lists deleted %s", w, id)
+				}
+			}
+			if !have[ids[0]] {
+				t.Errorf("client %d lost %s", w, ids[0])
+			}
+		}()
+	}
+	for _, id := range ids[30:35] {
+		if err := mgr.Delete(id); err != nil {
+			t.Error(err)
+		}
+		mgr.ListByIDs(ids, ListOptions{IncludeOwners: true})
+	}
+	for i := 0; i < 6; i++ {
+		<-done
 	}
 }
 

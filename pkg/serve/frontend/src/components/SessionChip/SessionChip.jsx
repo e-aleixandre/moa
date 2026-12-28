@@ -10,6 +10,8 @@
 // session this client has not loaded keeps the caller's fallback name and
 // state, and its chip does not offer to open what cannot be opened.
 import { useStore } from "../../hooks/useStore.js";
+import { useEnsureSession } from "../../hooks/useEnsureSession.js";
+import { ensureSession, isSessionResolving } from "../../data/session-actions.js";
 import { StateDot } from "../../primitives/StateDot/StateDot.jsx";
 import { sessionDotState } from "../../data/util/format.js";
 import "./SessionChip.css";
@@ -23,15 +25,22 @@ export function shortId(id) {
 }
 
 export function SessionChip({ sessionId, title = "", fallbackState = "saved", onOpen }) {
+  useEnsureSession(sessionId);
   const session = useStore((state) => (sessionId ? state.sessions[sessionId] : null));
+  const resolving = useStore((state) => (sessionId ? isSessionResolving(sessionId, state) : false));
   const name = (session?.title || "").trim() || String(title || "").trim() || shortId(sessionId);
-  const openable = !!session && !!onOpen;
+  const openable = (!!session || resolving) && !!onOpen;
+  const handleClick = () => {
+    if (!openable) return;
+    if (session) onOpen(sessionId);
+    else ensureSession(sessionId).then((loaded) => { if (loaded) onOpen(sessionId); });
+  };
   return (
     <button
       type="button"
       class="session-chip"
       disabled={!openable}
-      onClick={() => openable && onOpen(sessionId)}
+      onClick={handleClick}
       title={openable ? `Open ${name}` : name}
     >
       <StateDot state={session ? sessionDotState(session) : fallbackState} size={7} />

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1865,59 +1866,94 @@ func (m *Manager) ListWith(opts ListOptions) []SessionInfo {
 	list := make([]SessionInfo, 0)
 	activity := m.activityIndex()
 	for _, s := range active {
-		if s == nil {
-			continue // nil placeholder during ResumeSession
+		if info, ok := m.activeInfo(s, activity, opts.IncludeOwners); ok {
+			list = append(list, info)
 		}
-		if s.Kind == session.KindOwner && !opts.IncludeOwners {
-			continue
-		}
-		info := s.info()
-		info.Unseen, info.UnseenSeq, info.AttentionNamespace = m.attentionState(s)
-		info.Activity = activity[s.ID]
-		list = append(list, m.withOwnerRef(info))
 	}
 
 	// Merge saved sessions from all project directories (cached).
 	saved := m.cachedSavedSessions()
-	m.unseenMu.RLock()
-	var unseenIDs map[string]bool
-	if len(m.unseen) > 0 {
-		unseenIDs = make(map[string]bool, len(m.unseen))
-		for id, u := range m.unseen {
-			if u {
-				unseenIDs[id] = true
-			}
-		}
-	}
-	m.unseenMu.RUnlock()
+	unseenIDs := m.unseenSnapshot()
 	for _, sum := range saved {
 		if _, isActive := active[sum.ID]; isActive {
 			continue
 		}
-		model, _ := sum.Metadata["model"].(string)
-		cwd, _ := sum.Metadata["cwd"].(string)
-		origin, _ := sum.Metadata[session.MetaOrigin].(string)
-		kind, _ := sum.Metadata[session.MetaKind].(string)
-		if kind == session.KindOwner && !opts.IncludeOwners {
-			continue
+		if info, ok := m.savedInfoFromSummary(sum, unseenIDs[sum.ID], opts.IncludeOwners); ok {
+			list = append(list, info)
 		}
-		list = append(list, m.withOwnerRef(SessionInfo{
-			ID:             sum.ID,
-			Title:          sum.Title,
-			State:          StateSaved,
-			Model:          model,
-			CWD:            cwd,
-			Origin:         nonUserOrigin(origin),
-			Kind:           kind,
-			ownerDetached:  session.OwnerDetachedIn(sum.Metadata),
-			codebaseKey:    session.CodebaseKeyIn(sum.Metadata),
-			Created:        sum.Created,
-			Updated:        sum.Updated,
-			Unseen:         unseenIDs[sum.ID],
-			ServerInstance: m.serverInstance,
-		}))
 	}
 
+	m.finalizeRosterList(list, opts)
+	return list
+}
+
+const liteRecentSavedLimit = 12
+
+func sessionProjectKey(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	if trimmed := strings.TrimRight(cwd, "/"); trimmed != "" {
+		return trimmed
+	}
+	return "/"
+}
+
+func isOrdinarySessionInfo(info SessionInfo) bool {
+	return info.Kind != session.KindOwner && (info.Origin != "owner" || info.OwnerID == "")
+}
+
+func (m *Manager) activeInfo(s *ManagedSession, activity map[string]*attention.SessionActivity, includeOwners bool) (SessionInfo, bool) {
+	if s == nil || (s.Kind == session.KindOwner && !includeOwners) {
+		return SessionInfo{}, false
+	}
+	info := s.info()
+	info.Unseen, info.UnseenSeq, info.AttentionNamespace = m.attentionState(s)
+	info.Activity = activity[s.ID]
+	return m.withOwnerRef(info), true
+}
+
+func (m *Manager) unseenSnapshot() map[string]bool {
+	m.unseenMu.RLock()
+	defer m.unseenMu.RUnlock()
+	if len(m.unseen) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(m.unseen))
+	for id, u := range m.unseen {
+		if u {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func (m *Manager) savedInfoFromSummary(sum session.Summary, unseen bool, includeOwners bool) (SessionInfo, bool) {
+	model, _ := sum.Metadata["model"].(string)
+	cwd, _ := sum.Metadata["cwd"].(string)
+	origin, _ := sum.Metadata[session.MetaOrigin].(string)
+	kind, _ := sum.Metadata[session.MetaKind].(string)
+	if kind == session.KindOwner && !includeOwners {
+		return SessionInfo{}, false
+	}
+	return m.withOwnerRef(SessionInfo{
+		ID:             sum.ID,
+		Title:          sum.Title,
+		State:          StateSaved,
+		Model:          model,
+		CWD:            cwd,
+		Origin:         nonUserOrigin(origin),
+		Kind:           kind,
+		ownerDetached:  session.OwnerDetachedIn(sum.Metadata),
+		codebaseKey:    session.CodebaseKeyIn(sum.Metadata),
+		Created:        sum.Created,
+		Updated:        sum.Updated,
+		Unseen:         unseen,
+		ServerInstance: m.serverInstance,
+	}), true
+}
+
+func (m *Manager) finalizeRosterList(list []SessionInfo, opts ListOptions) {
 	if open := m.openQuestionsBySession(); open.user != nil {
 		for i := range list {
 			list[i].OpenQuestionIDs, list[i].OwnerQuestion = open.user[list[i].ID], open.owner[list[i].ID]
@@ -1928,7 +1964,6 @@ func (m *Manager) ListWith(opts ListOptions) []SessionInfo {
 			list[i].PendingReports = m.ownerPendingReports(list[i])
 		}
 	}
-
 	// The ID tie-break keeps the order (and so the roster's ETag) stable when
 	// two sessions share an Updated stamp; map iteration order is random.
 	sort.Slice(list, func(i, j int) bool {
@@ -1937,7 +1972,142 @@ func (m *Manager) ListWith(opts ListOptions) []SessionInfo {
 		}
 		return list[i].ID < list[j].ID
 	})
-	return list
+}
+
+// ListByIDs resolves a specific set of session IDs (active or saved) without
+// building or transferring the full saved archive.
+func (m *Manager) ListByIDs(ids []string, opts ListOptions) []SessionInfo {
+	wanted := make(map[string]struct{}, len(ids))
+	for _, raw := range ids {
+		if id := strings.TrimSpace(raw); id != "" {
+			wanted[id] = struct{}{}
+		}
+	}
+	if len(wanted) == 0 {
+		return []SessionInfo{}
+	}
+
+	out := make([]SessionInfo, 0, len(wanted))
+	activity := m.activityIndex()
+	remaining := make(map[string]struct{}, len(wanted))
+	for id := range wanted {
+		if s, ok := m.Get(id); ok {
+			if info, keep := m.activeInfo(s, activity, opts.IncludeOwners); keep {
+				out = append(out, info)
+			}
+		} else {
+			remaining[id] = struct{}{}
+		}
+	}
+
+	if len(remaining) > 0 {
+		unseenIDs := m.unseenSnapshot()
+		m.savedCacheMu.Lock()
+		warm := m.savedCache != nil && time.Since(m.savedCacheAt) < m.savedCacheTTL
+		m.savedCacheMu.Unlock()
+
+		if warm || len(remaining) > 16 {
+			for _, sum := range m.cachedSavedSessions() {
+				if _, want := remaining[sum.ID]; want {
+					if info, ok := m.savedInfoFromSummary(sum, unseenIDs[sum.ID], opts.IncludeOwners); ok {
+						out = append(out, info)
+					}
+				}
+			}
+		} else if m.sessionBaseDir != "" {
+			for id := range remaining {
+				if sum, _, err := session.FindSessionSummaryReadOnly(m.sessionBaseDir, id); err == nil {
+					if info, ok := m.savedInfoFromSummary(sum, unseenIDs[id], opts.IncludeOwners); ok {
+						out = append(out, info)
+					}
+				}
+			}
+		}
+	}
+
+	m.finalizeRosterList(out, opts)
+	return out
+}
+
+func (m *Manager) forYouReferencedSessionIDs(ctx context.Context) map[string]bool {
+	if m.tasks == nil {
+		return nil
+	}
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out := make(map[string]bool)
+	if reqs, err := m.tasks.OpenTaskRequests(qctx); err == nil {
+		for _, r := range reqs {
+			if r.RequesterSessionID != "" {
+				out[r.RequesterSessionID] = true
+			}
+		}
+	}
+	if news, err := m.tasks.ListNews(qctx); err == nil {
+		for _, n := range news {
+			if n.ReadAt == 0 && n.SessionID != "" {
+				out[n.SessionID] = true
+			}
+		}
+	}
+	return out
+}
+
+// ListLiteWith builds the cold-start / polling roster without the bulk of
+// parked saved sessions, returning the active + needed sessions along with the
+// exact saved counts for the sidebar, project groups and owner overviews.
+func (m *Manager) ListLiteWith(ctx context.Context, opts ListOptions, keepID func(string) bool) ([]SessionInfo, savedSessionCounts) {
+	all := m.ListWith(opts)
+	forYouIDs := m.forYouReferencedSessionIDs(ctx)
+	counts := savedSessionCounts{
+		ByProject: make(map[string]int),
+	}
+	var byOwner map[string]savedOwnerCount
+	included := make([]SessionInfo, 0, 256)
+	recentSaved := 0
+
+	for _, info := range all {
+		if info.State != StateSaved {
+			included = append(included, info)
+			continue
+		}
+		if info.Kind != session.KindOwner && info.OwnerID != "" {
+			if byOwner == nil {
+				byOwner = make(map[string]savedOwnerCount)
+			}
+			cur := byOwner[info.OwnerID]
+			cur.Count++
+			if info.Updated.After(cur.LatestUpdated) {
+				cur.LatestUpdated = info.Updated
+			}
+			byOwner[info.OwnerID] = cur
+		}
+		waitsOnUser := len(info.OpenQuestionIDs) > 0
+		if isOrdinarySessionInfo(info) {
+			counts.AllOrdinary++
+			if !waitsOnUser {
+				counts.Total++
+				counts.ByProject[sessionProjectKey(info.CWD)]++
+			}
+		}
+		needsInclude := info.Kind == session.KindOwner ||
+			waitsOnUser ||
+			info.Unseen ||
+			info.OwnerQuestion != nil ||
+			forYouIDs[info.ID] ||
+			(keepID != nil && keepID(info.ID))
+		if !needsInclude && isOrdinarySessionInfo(info) && recentSaved < liteRecentSavedLimit {
+			recentSaved++
+			needsInclude = true
+		} else if needsInclude && isOrdinarySessionInfo(info) && !waitsOnUser {
+			recentSaved++
+		}
+		if needsInclude {
+			included = append(included, info)
+		}
+	}
+	counts.ByOwner = byOwner
+	return included, counts
 }
 
 // cachedSavedSessions returns saved sessions from disk, using a TTL cache.

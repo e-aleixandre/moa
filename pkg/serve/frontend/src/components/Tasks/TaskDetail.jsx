@@ -17,6 +17,7 @@ import {
   CheckRing, CloseIcon, CompleteNote, CompletionFlow, DeliverChoice, Keycap, MOD_ENTER, MoveList, OpenSessionButton, OwnerMark, useEscape, useNotifyGesture,
 } from "./parts.jsx";
 import { loadOwners, ownersSlice } from "../../data/owners.js";
+import { isSessionResolving } from "../../data/store.js";
 import { Thread, ThreadComposer, useThread } from "./Thread.jsx";
 import { isScheduled, schedEyebrow, targetFromDest } from "../../data/schedule-model.js";
 import { SchedDetail, WhenEditor } from "./Scheduled.jsx";
@@ -313,7 +314,7 @@ export function TaskDetail({
   // The session this task belongs to (its assignee) or that asked for it:
   // a way there, unless it is the one already showing.
   const listener = isNew ? '' : listenerOf(task);
-  const openable = !!listener && !!sessions[listener] && listener !== hereSessionId && !!onOpenSession;
+  const openable = !!listener && (!!sessions[listener] || isSessionResolving(listener)) && listener !== hereSessionId && !!onOpenSession;
   const moveTask = isNew ? { place: dest.place, project_key: dest.key, assignee_session_id: dest.sessionId } : task;
   const from = handoff ? handoffSide(task, "from", owners) : null;
   const to = handoff ? handoffSide(task, "to", owners) : null;

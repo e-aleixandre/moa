@@ -3,7 +3,11 @@
 import { afterPendingInits, api, retryHistoryHydration } from './api.js';
 import { attentionNamespaceTransition, normalizeConversationProjection, normalizeHistory } from './ws-handlers.js';
 import { triggerAttention, triggerFailed, addToast } from './notifications.js';
-import { store, setState, updateSession, visibleSessionIds } from './store.js';
+import {
+  store, setState, updateSession, visibleSessionIds,
+  hasDeferredSavedSessions, isSessionResolving,
+} from './store.js';
+export { hasDeferredSavedSessions, isSessionResolving };
 import {
   assignToTile, setActiveSession, afterVisibilityChange, autoFillTiles, openSession,
   autoSelectMobile,
@@ -29,12 +33,65 @@ import { closeHistoryWindow } from './history-window.js';
 let nextRosterRequest = 0;
 let lastAppliedRosterRequest = 0;
 let lastRosterRevision = '';
+let lastRosterMode = ''; // 'lite' | 'full' | ''
+let lastServerInstance = '';
+let wantFullSaved = false;
+let savedConsumers = 0;
+let fullSavedInFlight = null;
 let lastInfos = new Map();
+let adHocLoadedIds = new Set();
+let adHocPollTicks = 0;
+let failedLookupIds = new Set();
+let pendingIdPromises = new Map();
+let pendingIdResolvers = new Map();
+let queuedBatchIds = new Set();
+let batchScheduled = false;
+let rosterClock = 0;
+let fullSnapshotClock = 0;
+let instanceResetClock = 0;
+let idRosterClock = new Map();
 
+function resetRosterTracking() {
+  lastRosterRevision = '';
+  lastRosterMode = '';
+  lastServerInstance = '';
+  wantFullSaved = false;
+  fullSavedInFlight = null;
+  lastInfos = new Map();
+  adHocLoadedIds.clear();
+  adHocPollTicks = 0;
+  failedLookupIds.clear();
+  pendingIdPromises.clear();
+  pendingIdResolvers.clear();
+  queuedBatchIds.clear();
+  batchScheduled = false;
+}
+
+export function __resetSessionsForTests() {
+  nextRosterRequest = 0;
+  lastAppliedRosterRequest = 0;
+  savedConsumers = 0;
+  rosterClock = 0;
+  fullSnapshotClock = 0;
+  instanceResetClock = 0;
+  idRosterClock.clear();
+  resetRosterTracking();
+  setState({
+    savedSessionsLoaded: false,
+    savedSessionsLoading: false,
+    savedSessionsError: null,
+    savedCounts: null,
+    missingSessions: {},
+  });
+}
+
+let prevSessionsRef = store.get().sessions;
 store.subscribe((s) => {
-  if (!s.sessions || Object.keys(s.sessions).length === 0) {
-    lastRosterRevision = '';
-    lastInfos = new Map();
+  const prevWasNonEmpty = prevSessionsRef && Object.keys(prevSessionsRef).length > 0;
+  prevSessionsRef = s.sessions;
+  const nowEmpty = !s.sessions || Object.keys(s.sessions).length === 0;
+  if (nowEmpty && !s.savedCounts && !s.savedSessionsLoading && (prevWasNonEmpty || !s.savedSessionsLoaded)) {
+    resetRosterTracking();
   }
 });
 
@@ -335,14 +392,48 @@ function normalizeSessionInfo(info, existing, visible, requested = existing) {
   return { session: next, transcriptReset };
 }
 
-export function hasRosterDeltaRevision() {
-  return !!lastRosterRevision && Object.keys(store.get().sessions).length > 0;
+function normalizeSavedCounts(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const total = Number.isFinite(raw.total) ? Math.max(0, raw.total) : 0;
+  const allOrdinary = Number.isFinite(raw.all_ordinary) ? Math.max(0, raw.all_ordinary) : total;
+  const byProject = {};
+  for (const k of Object.keys(raw.by_project || {}).sort()) {
+    const v = raw.by_project[k];
+    if (Number.isFinite(v) && v > 0) byProject[k] = v;
+  }
+  const byOwner = {};
+  for (const ownerId of Object.keys(raw.by_owner || {}).sort()) {
+    const entry = raw.by_owner[ownerId];
+    if (!entry || typeof entry !== 'object') continue;
+    byOwner[ownerId] = {
+      count: Number.isFinite(entry.count) ? Math.max(0, entry.count) : 0,
+      latestUpdated: entry.latest_updated ? (Date.parse(entry.latest_updated) || 0) : 0,
+    };
+  }
+  return { total, allOrdinary, byProject, byOwner };
 }
 
-export async function loadSessions() {
+function sameSavedCounts(a, b) {
+  return a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b));
+}
+
+export function hasRosterDeltaRevision() {
+  const s = store.get();
+  return !!lastRosterRevision && (Object.keys(s.sessions).length > 0 || s.savedCounts !== null);
+}
+
+export async function loadSessions({ throwOnError = false } = {}) {
   const request = ++nextRosterRequest;
-  const requested = store.get().sessions;
-  const sinceRev = lastRosterRevision && Object.keys(requested).length > 0 ? lastRosterRevision : '';
+  const preState = store.get();
+  const requested = preState.sessions;
+  const requestFull = wantFullSaved
+    || preState.savedSessionsLoaded
+    || (savedConsumers > 0 && preState.savedCounts !== null);
+  const reqMode = requestFull ? 'full' : 'lite';
+  const canDelta = lastRosterRevision
+    && lastRosterMode === reqMode
+    && (Object.keys(requested).length > 0 || preState.savedCounts !== null);
+  const sinceRev = canDelta ? lastRosterRevision : '';
   let responseRev = '';
   try {
     // WITH the owners: an owner's conversation is a session you open, stream
@@ -350,79 +441,118 @@ export async function loadSessions() {
     // is an owner among the ordinary sessions, and that is a filter on `kind`
     // at each projection rather than a hole in the roster — a roster missing a
     // session the user is reading would have it vanish on the next poll.
+    const headers = {};
+    if (!requestFull) headers['X-Moa-Sessions-Saved'] = 'counts';
+    if (sinceRev) headers['X-Moa-Sessions-Since'] = sinceRev;
     const res = await api('GET', '/api/sessions?include=owners', null, {
-      ...(sinceRev ? { headers: { 'X-Moa-Sessions-Since': sinceRev }, cache: 'no-store' } : {}),
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(sinceRev ? { cache: 'no-store' } : { timeoutMs: 30000 }),
       onResponseHeaders: (h) => { responseRev = h?.get?.('X-Moa-Sessions-Rev') || ''; },
     });
     // Polls are allowed to overlap. Once a newer response has updated the
     // roster, an older snapshot is stale in every field, including the
     // process-scoped attention namespace.
     if (request < lastAppliedRosterRequest) return;
-    const isDelta = !Array.isArray(res) && res?.delta === true && Array.isArray(res.upserted) && Array.isArray(res.deleted);
-    if (!isDelta && !Array.isArray(res)) {
-      throw new TypeError('/api/sessions response is neither an array nor a delta');
+
+    const isArray = Array.isArray(res);
+    const isLiteFull = !isArray && res && Array.isArray(res.sessions) && res.saved_counts != null;
+    const isDelta = !isArray && !isLiteFull && res?.delta === true && Array.isArray(res.upserted) && Array.isArray(res.deleted);
+    if (!isArray && !isLiteFull && !isDelta) {
+      throw new TypeError('/api/sessions response is neither an array, a lite snapshot, nor a delta');
     }
+
     lastAppliedRosterRequest = request;
-    lastRosterRevision = responseRev || (isDelta ? (res.revision || '') : '');
-    if (!isDelta) lastInfos = new Map();
-    else for (const id of res.deleted) lastInfos.delete(id);
-    for (const info of isDelta ? res.upserted : res) lastInfos.set(info.id, info);
+    const appliedAt = ++rosterClock;
+    // An older server ignores X-Moa-Sessions-Saved and answers with the full array.
+    const effectiveMode = isArray ? 'full' : (isLiteFull ? 'lite' : reqMode);
+    if (effectiveMode === 'full') {
+      wantFullSaved = true;
+      fullSnapshotClock = appliedAt;
+      adHocLoadedIds.clear();
+      failedLookupIds.clear();
+    }
+    const nextRev = responseRev || (isDelta || isLiteFull ? (res.revision || '') : '');
+    const sampleInfo = isArray ? res[0] : isLiteFull ? res.sessions[0] : res.upserted[0];
+    const srvInstance = sampleInfo?.server_instance || (nextRev ? nextRev.split(':')[0] : lastServerInstance);
+    const instanceChanged = !!(lastServerInstance && srvInstance && srvInstance !== lastServerInstance);
+    if (srvInstance) lastServerInstance = srvInstance;
+    if (instanceChanged) {
+      instanceResetClock = appliedAt;
+      adHocLoadedIds.clear();
+    }
+
+    lastRosterMode = effectiveMode;
+    lastRosterRevision = nextRev;
+
+    if (!isDelta) {
+      const kept = new Map();
+      if (effectiveMode === 'lite' && !instanceChanged) {
+        for (const id of adHocLoadedIds) if (lastInfos.has(id)) kept.set(id, lastInfos.get(id));
+      }
+      lastInfos = kept;
+    } else {
+      for (const id of res.deleted) {
+        idRosterClock.set(id, appliedAt);
+        lastInfos.delete(id);
+        adHocLoadedIds.delete(id);
+      }
+    }
+    for (const info of isDelta ? res.upserted : (isArray ? res : res.sessions)) {
+      idRosterClock.set(info.id, appliedAt);
+      lastInfos.set(info.id, info);
+      adHocLoadedIds.delete(info.id);
+    }
+
     // Read the store AFTER the round-trip: WS handlers may have updated
     // sessions while the request was in flight, and rebuilding from a
     // pre-await snapshot would silently revert those (lost messages, perms).
     const state = store.get();
     const prev = state.sessions;
     const visible = new Set(visibleSessionIds(state));
-    let sessions;
+    const sessions = isDelta ? { ...prev } : {};
     const replacedVisibleSessions = [];
     let sessionsChanged = false;
     const changedIds = [];
     if (isDelta) {
-      sessions = { ...prev };
       for (const delId of res.deleted) {
         if (Object.prototype.hasOwnProperty.call(sessions, delId)) {
           delete sessions[delId];
           sessionsChanged = true;
         }
       }
-      // Re-normalize every non-saved session from its latest server SessionInfo
-      // even on an empty delta: while a session was visible, normalizeSessionInfo
-      // dropped WS-owned fields from an earlier delta, and once the user leaves
-      // that session (or an optimistic local close was not mirrored on the
-      // server) the retained SessionInfo must take effect.
-      const fresh = new Set(res.upserted);
-      for (const info of lastInfos.values()) {
-        if (!fresh.has(info) && info.state === 'saved' && prev[info.id]?.state === 'saved') continue;
-        const existing = prev[info.id];
-        const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
-        if (samePolledSession(existing, next)) {
-          sessions[info.id] = existing;
-        } else {
-          sessions[info.id] = next;
-          sessionsChanged = true;
-          changedIds.push(info.id);
-        }
-        if (transcriptReset && visible.has(info.id) && existing?.state !== 'saved') {
-          replacedVisibleSessions.push(info.id);
+    }
+    // Re-normalize every non-saved session from its latest server SessionInfo
+    // even on an empty delta: while a session was visible, normalizeSessionInfo
+    // dropped WS-owned fields from an earlier delta, and once the user leaves
+    // that session (or an optimistic local close was not mirrored on the
+    // server) the retained SessionInfo must take effect.
+    const fresh = isDelta ? new Set(res.upserted) : null;
+    for (const info of lastInfos.values()) {
+      if (fresh && !fresh.has(info) && info.state === 'saved' && prev[info.id]?.state === 'saved') continue;
+      const existing = prev[info.id];
+      const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
+      if (samePolledSession(existing, next)) {
+        sessions[info.id] = existing;
+      } else {
+        sessions[info.id] = next;
+        sessionsChanged = true;
+        changedIds.push(info.id);
+      }
+      if (transcriptReset && visible.has(info.id) && existing?.state !== 'saved') {
+        replacedVisibleSessions.push(info.id);
+      }
+    }
+    // A full lite snapshot omits parked saved sessions outside the 12 recent
+    // ordinary ones (including after a server restart, when every session is
+    // saved). Keep visible conversations in place while resolving them by id.
+    if (!isDelta) {
+      if (effectiveMode === 'lite') {
+        for (const visId of visible) {
+          if (!sessions[visId] && prev[visId]) sessions[visId] = prev[visId];
         }
       }
-    } else {
-      const list = res;
-      sessions = {};
-      sessionsChanged = Object.keys(prev).length !== list.length;
-      for (const info of list) {
-        const existing = prev[info.id];
-        const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
-        if (samePolledSession(existing, next)) {
-          sessions[info.id] = existing;
-        } else {
-          sessions[info.id] = next;
-          sessionsChanged = true;
-          changedIds.push(info.id);
-        }
-        if (transcriptReset && visible.has(info.id) && existing?.state !== 'saved') {
-          replacedVisibleSessions.push(info.id);
-        }
+      if (!sessionsChanged && Object.keys(prev).length !== Object.keys(sessions).length) {
+        sessionsChanged = true;
       }
     }
     // Detect attention transitions (hidden sessions only)
@@ -440,21 +570,57 @@ export async function loadSessions() {
         }
       }
     }
-		if (sessionsChanged) {
-			setState({ sessions });
-		}
+
+    const storePatch = {};
+    if (sessionsChanged) storePatch.sessions = sessions;
+    let countsChanged = false;
+    if (effectiveMode === 'full') {
+      if (!state.savedSessionsLoaded) storePatch.savedSessionsLoaded = true;
+      if (state.savedSessionsLoading) storePatch.savedSessionsLoading = false;
+      if (state.savedSessionsError !== null) storePatch.savedSessionsError = null;
+      if (state.savedCounts !== null) storePatch.savedCounts = null;
+      if (state.missingSessions && Object.keys(state.missingSessions).length > 0) storePatch.missingSessions = {};
+    } else {
+      const rawCounts = res.saved_counts;
+      if (rawCounts != null) {
+        const nextCounts = normalizeSavedCounts(rawCounts);
+        if (!sameSavedCounts(state.savedCounts, nextCounts)) {
+          storePatch.savedCounts = nextCounts;
+          countsChanged = true;
+        }
+      }
+      let nextMissing = instanceChanged ? {} : null;
+      if (isDelta && res.deleted.length > 0) {
+        for (const delId of res.deleted) {
+          if (!(nextMissing || state.missingSessions)?.[delId]) {
+            if (!nextMissing) nextMissing = { ...(state.missingSessions || {}) };
+            nextMissing[delId] = true;
+          }
+        }
+      }
+      if (nextMissing && (!instanceChanged || Object.keys(state.missingSessions || {}).length > 0 || Object.keys(nextMissing).length > 0)) {
+        storePatch.missingSessions = nextMissing;
+      }
+    }
+    if (Object.keys(storePatch).length > 0) {
+      setState(storePatch);
+    }
+
     // An existing socket belongs to the superseded runtime incarnation and
     // cannot restore the transcript authority that the roster just revoked.
     // Replace it rather than waiting for the old transport to notice the reset.
     for (const id of replacedVisibleSessions) retryHistoryHydration(id);
     // Clean deleted sessions from tile tree
     const validIds = new Set(Object.keys(sessions));
-    retainAttentionArrivals(validIds);
-    // The roster is authoritative and still lists saved/closed conversations,
-    // so an owner missing from it was deleted — possibly by another client.
-    // Its references are gone, and the shared drawer must not keep showing
-    // them under a conversation this client no longer has.
-    closeArtifactsForMissingOwner(validIds);
+    if (effectiveMode === 'full') {
+      retainAttentionArrivals(validIds);
+      closeArtifactsForMissingOwner(validIds);
+    } else if (isDelta) {
+      for (const delId of res.deleted) {
+        forgetAttentionArrival(delId);
+        closeArtifactsForSession(delId);
+      }
+    }
     const currentState = store.get();
     let tree = currentState.tileTree;
     let treeChanged = false;
@@ -466,9 +632,238 @@ export async function loadSessions() {
     }
     if (treeChanged) setState({ tileTree: tree });
     if (sessionsChanged || treeChanged) afterVisibilityChange();
+
+    if (effectiveMode === 'lite') {
+      const followUps = [];
+      for (const visId of visibleSessionIds(store.get())) {
+        if (store.get().sessions[visId] && !lastInfos.has(visId)) {
+          followUps.push(ensureSession(visId, { revalidate: true }));
+        }
+      }
+      if (failedLookupIds.size > 0) {
+        const retry = [...failedLookupIds];
+        failedLookupIds.clear();
+        for (const id of retry) followUps.push(ensureSession(id));
+      }
+      if (isDelta && adHocLoadedIds.size > 0 && (countsChanged || ++adHocPollTicks >= 3)) {
+        adHocPollTicks = 0;
+        for (const id of adHocLoadedIds) followUps.push(ensureSession(id, { revalidate: true }));
+      }
+      if (followUps.length > 0) await Promise.all(followUps);
+    }
   } catch (e) {
     console.error('loadSessions failed:', e);
+    if (throwOnError) throw e;
   }
+}
+
+export function retainSavedSessions() {
+  savedConsumers += 1;
+  if (hasDeferredSavedSessions()) ensureSavedSessions();
+  const unsub = store.subscribe((s) => {
+    if (!s.savedSessionsLoaded && s.savedCounts !== null && !s.savedSessionsLoading && !s.savedSessionsError) {
+      ensureSavedSessions();
+    }
+  });
+  return () => {
+    unsub();
+    savedConsumers = Math.max(0, savedConsumers - 1);
+  };
+}
+
+// ensureSavedSessions loads the complete saved session archive on demand (when
+// entering Saved, opening ⌘K, viewing Owner Overview, or opening Tasks/EventHooks)
+// and switches future delta polls to the full roster tracker.
+export function ensureSavedSessions() {
+  if (store.get().savedSessionsLoaded) return Promise.resolve(true);
+  if (fullSavedInFlight) return fullSavedInFlight;
+  wantFullSaved = true;
+  setState({ savedSessionsLoading: true, savedSessionsError: null });
+  fullSavedInFlight = loadSessions({ throwOnError: true })
+    .then(() => {
+      if (!store.get().savedSessionsLoaded) {
+        setState({ savedSessionsLoading: false });
+        return false;
+      }
+      return true;
+    })
+    .catch((e) => {
+      if (!store.get().savedSessionsLoaded) {
+        wantFullSaved = false;
+        setState({
+          savedSessionsLoading: false,
+          savedSessionsError: String(e?.userMessage || e?.message || e || 'Could not load saved sessions'),
+        });
+      }
+      return false;
+    })
+    .finally(() => {
+      fullSavedInFlight = null;
+    });
+  return fullSavedInFlight;
+}
+
+async function flushQueuedSessionIds() {
+  batchScheduled = false;
+  const ids = [...queuedBatchIds];
+  queuedBatchIds.clear();
+  if (ids.length === 0) return;
+
+  const startedAt = rosterClock;
+  const resolveId = (id, val) => {
+    const list = pendingIdResolvers.get(id);
+    pendingIdResolvers.delete(id);
+    pendingIdPromises.delete(id);
+    if (list) for (const r of list) r(val);
+  };
+
+  if (store.get().savedSessionsLoaded) {
+    const cur = store.get().sessions;
+    for (const id of ids) resolveId(id, cur[id] || null);
+    return;
+  }
+
+  try {
+    const foundInfos = [];
+    for (let i = 0; i < ids.length; i += 40) {
+      const chunk = ids.slice(i, i + 40);
+      const query = chunk.map(encodeURIComponent).join(',');
+      const res = await api('GET', `/api/sessions?include=owners&ids=${query}`, null, { cache: 'no-store' });
+      if (Array.isArray(res)) foundInfos.push(...res);
+    }
+
+    const wantedSet = new Set(ids);
+    const byId = new Map();
+    for (const info of foundInfos) {
+      if (info?.id && wantedSet.has(info.id)) byId.set(info.id, info);
+    }
+
+    const state = store.get();
+    const visible = new Set(visibleSessionIds(state));
+    let nextSessions = null;
+    let nextMissing = null;
+    const replacedVisible = [];
+    const confirmedDeleted = [];
+
+    for (const id of ids) {
+      if (
+        state.savedSessionsLoaded
+        || fullSnapshotClock > startedAt
+        || instanceResetClock > startedAt
+        || (idRosterClock.get(id) || 0) > startedAt
+      ) {
+        continue;
+      }
+      const info = byId.get(id);
+      if (info) {
+        lastInfos.set(id, info);
+        adHocLoadedIds.add(id);
+        const existing = (nextSessions || state.sessions)[id];
+        const { session, transcriptReset } = normalizeSessionInfo(info, existing, visible, existing);
+        if (!samePolledSession(existing, session)) {
+          if (!nextSessions) nextSessions = { ...state.sessions };
+          nextSessions[id] = session;
+        }
+        if (transcriptReset && visible.has(id) && existing?.state !== 'saved') {
+          replacedVisible.push(id);
+        }
+        if ((nextMissing || state.missingSessions)?.[id]) {
+          if (!nextMissing) nextMissing = { ...state.missingSessions };
+          delete nextMissing[id];
+        }
+      } else {
+        lastInfos.delete(id);
+        adHocLoadedIds.delete(id);
+        if ((nextSessions || state.sessions)[id]) {
+          if (!nextSessions) nextSessions = { ...state.sessions };
+          delete nextSessions[id];
+          confirmedDeleted.push(id);
+        }
+        if (!(nextMissing || state.missingSessions)?.[id]) {
+          if (!nextMissing) nextMissing = { ...(state.missingSessions || {}) };
+          nextMissing[id] = true;
+        }
+      }
+    }
+
+    let tileTree = state.tileTree;
+    let activeSession = state.activeSession;
+    let layoutChanged = false;
+    for (const id of confirmedDeleted) {
+      const nextTree = clearSession(tileTree, id);
+      if (nextTree !== tileTree) {
+        tileTree = nextTree;
+        layoutChanged = true;
+      }
+      if (activeSession === id) {
+        activeSession = null;
+        layoutChanged = true;
+      }
+      forgetAttentionArrival(id);
+      closeArtifactsForSession(id);
+      closeSessionPanelForSession(id);
+    }
+
+    if (nextSessions || nextMissing || layoutChanged) {
+      setState({
+        ...(nextSessions ? { sessions: nextSessions } : {}),
+        ...(nextMissing ? { missingSessions: nextMissing } : {}),
+        ...(layoutChanged ? { tileTree, activeSession } : {}),
+      });
+    }
+    for (const id of replacedVisible) retryHistoryHydration(id);
+    if (layoutChanged) afterVisibilityChange();
+
+    const after = store.get().sessions;
+    for (const id of ids) resolveId(id, after[id] || null);
+  } catch {
+    const cur = store.get();
+    if (!cur.savedSessionsLoaded) {
+      for (const id of ids) {
+        if (!cur.sessions[id] && !cur.missingSessions?.[id] && failedLookupIds.size < 200) {
+          failedLookupIds.add(id);
+        }
+      }
+    }
+    for (const id of ids) resolveId(id, cur.sessions[id] || null);
+  }
+}
+
+// ensureSession resolves a single session (active or saved) into state.sessions,
+// coalescing all IDs requested in the same microtask into one ?ids=... call.
+export function ensureSession(id, { revalidate = false } = {}) {
+  const clean = typeof id === 'string' ? id.trim() : '';
+  if (!clean) return Promise.resolve(null);
+  const state = store.get();
+  if (!revalidate) {
+    if (state.sessions[clean]) return Promise.resolve(state.sessions[clean]);
+    if (state.savedSessionsLoaded || state.missingSessions?.[clean]) return Promise.resolve(null);
+    if (pendingIdPromises.has(clean)) return pendingIdPromises.get(clean);
+  } else if (state.savedSessionsLoaded) {
+    return Promise.resolve(state.sessions[clean] || null);
+  }
+
+  const p = new Promise((resolve) => {
+    const list = pendingIdResolvers.get(clean);
+    if (list) list.push(resolve);
+    else pendingIdResolvers.set(clean, [resolve]);
+  });
+  pendingIdPromises.set(clean, p);
+  queuedBatchIds.add(clean);
+  if (!batchScheduled) {
+    batchScheduled = true;
+    queueMicrotask(flushQueuedSessionIds);
+  }
+  return p;
+}
+
+// openOrLoadSession opens a session immediately when present in state.sessions,
+// or fetches its SessionInfo on demand and opens (and auto-resumes if saved) it.
+export async function openOrLoadSession(id) {
+  if (!id) return false;
+  if (openSession(id)) return true;
+  const loaded = await ensureSession(id);
+  return loaded ? openSession(id) : false;
 }
 
 // cadence runs fn every `ms`. start() begins a full period from now, for a
@@ -616,9 +1011,17 @@ export async function createSession(opts) {
   lastAppliedRosterRequest = ++nextRosterRequest;
   const state = store.get();
   const id = sess.id;
+  idRosterClock.set(id, ++rosterClock);
+  lastInfos.set(id, sess);
   const visible = new Set(visibleSessionIds(state));
   const { session } = normalizeSessionInfo(sess, state.sessions[id], visible);
-  setState({ sessions: { ...state.sessions, [id]: session } });
+  const nextPatch = { sessions: { ...state.sessions, [id]: session } };
+  if (state.missingSessions?.[id]) {
+    const missing = { ...state.missingSessions };
+    delete missing[id];
+    nextPatch.missingSessions = missing;
+  }
+  setState(nextPatch);
   if (state.isMobile) {
     setActiveSession(id);
   } else {
@@ -642,6 +1045,10 @@ export async function deleteSession(id) {
   // Fence it before publishing local cleanup, as createSession does for a
   // pre-create roster snapshot.
   lastAppliedRosterRequest = ++nextRosterRequest;
+  idRosterClock.set(id, ++rosterClock);
+  lastInfos.delete(id);
+  adHocLoadedIds.delete(id);
+  failedLookupIds.delete(id);
   // Read the store after the await so concurrent WS updates to other
   // sessions aren't clobbered by a stale pre-request snapshot.
   const state = store.get();
@@ -658,6 +1065,7 @@ export async function deleteSession(id) {
   closeSessionPanelForSession(id);
   setState({ sessions, tileTree, activeSession });
   afterVisibilityChange();
+  if (hasDeferredSavedSessions()) await loadSessions();
 }
 
 // closeSession "closes" a session: unlike deleteSession it keeps the
@@ -686,6 +1094,7 @@ export async function closeSession(id) {
     throw e;
   }
   markSessionClosedLocally(id);
+  if (hasDeferredSavedSessions()) await loadSessions();
 }
 
 // markSessionClosedLocally reflects a close the server already committed, so
@@ -1663,6 +2072,8 @@ export async function setOwnerDetached(id, detached) {
     // A roster GET started before this change still has the old owner fields.
     // Fence it before publishing this authoritative response.
     lastAppliedRosterRequest = ++nextRosterRequest;
+    idRosterClock.set(id, ++rosterClock);
+    if (lastInfos.has(id)) lastInfos.set(id, { ...lastInfos.get(id), ...res });
     updateSession(id, {
       ownerId: res.owner_id || '',
       ownerName: res.owner_name || '',

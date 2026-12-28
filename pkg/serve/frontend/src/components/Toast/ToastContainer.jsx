@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "preact/hooks";
 import { usePresenceList } from "../../hooks/usePresence.js";
 import { useFlip } from "../../hooks/useFlip.js";
 import { getToasts, subscribeToasts, removeToast } from "../../data/notifications.js";
-import { openSession } from "../../data/tile-actions.js";
+import { openOrLoadSession } from "../../data/session-actions.js";
 import { Toast } from "./Toast.jsx";
 import "./ToastContainer.css";
 
@@ -33,7 +33,7 @@ export function ToastContainer() {
 
   const handleClick = useCallback((toast) => {
     if (toast.onOpen) toast.onOpen();
-    else if (toast.sessionId) openSession(toast.sessionId);
+    else if (toast.sessionId) openOrLoadSession(toast.sessionId);
     removeToast(toast.id);
   }, []);
 

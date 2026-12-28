@@ -9,11 +9,13 @@
 // mention into a chip without re-rendering the transcript.
 import { render } from "preact";
 import { useStore } from "../../hooks/useStore.js";
+import { useEnsureSession } from "../../hooks/useEnsureSession.js";
 import { SESSION_REF_CLASS } from "../../data/util/markdown.js";
 import { SessionChip } from "./SessionChip.jsx";
 import "./SessionChip.css";
 
 export function SessionMention({ sessionId, onOpen }) {
+  useEnsureSession(sessionId);
   const known = useStore((state) => !!state.sessions[sessionId]);
   if (!known) return <code>{sessionId}</code>;
   return <SessionChip sessionId={sessionId} onOpen={onOpen} />;

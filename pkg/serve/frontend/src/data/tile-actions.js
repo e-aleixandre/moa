@@ -287,7 +287,7 @@ export function releaseStaleSaved() {
   if (changed) patch.tileTree = tree;
 
   const active = state.activeSession;
-  if (active && state.sessions[active]?.state === 'saved') {
+  if (active && (!state.sessions[active] || state.sessions[active]?.state === 'saved')) {
     patch.activeSession = null;
   }
 

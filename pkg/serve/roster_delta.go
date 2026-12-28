@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/tasks"
@@ -59,6 +60,23 @@ func (d *deltaTracker[K, V]) parseRev(header string) (uint64, bool) {
 		return 0, false
 	}
 	return seq, true
+}
+
+func (d *deltaTracker[K, V]) hasEntryLocked(k K) bool {
+	_, ok := d.entries[k]
+	return ok
+}
+
+func (d *deltaTracker[K, V]) recordDelete(k K) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.rev == 0 {
+		return
+	}
+	d.rev++
+	delete(d.entries, k)
+	d.deleted[k] = d.rev
+	d.pruneTombstonesLocked()
 }
 
 // observe builds the authoritative snapshot under d.mu (so concurrent readers
@@ -162,11 +180,30 @@ func (d *deltaTracker[K, V]) pruneTombstonesLocked() {
 	}
 }
 
+type savedOwnerCount struct {
+	Count         int       `json:"count"`
+	LatestUpdated time.Time `json:"latest_updated,omitzero"`
+}
+
+type savedSessionCounts struct {
+	Total       int                        `json:"total"`
+	AllOrdinary int                        `json:"all_ordinary"`
+	ByProject   map[string]int             `json:"by_project"`
+	ByOwner     map[string]savedOwnerCount `json:"by_owner,omitempty"`
+}
+
+type sessionRosterLite struct {
+	Sessions    []SessionInfo      `json:"sessions"`
+	Revision    string             `json:"revision"`
+	SavedCounts savedSessionCounts `json:"saved_counts"`
+}
+
 type sessionRosterDelta struct {
-	Delta    bool          `json:"delta"`
-	Revision string        `json:"revision"`
-	Upserted []SessionInfo `json:"upserted"`
-	Deleted  []string      `json:"deleted"`
+	Delta       bool                `json:"delta"`
+	Revision    string              `json:"revision"`
+	Upserted    []SessionInfo       `json:"upserted"`
+	Deleted     []string            `json:"deleted"`
+	SavedCounts *savedSessionCounts `json:"saved_counts,omitempty"`
 }
 
 type tasksListDelta struct {
@@ -236,15 +273,18 @@ func sameSessionInfo(a, b SessionInfo) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-func (m *Manager) sessionRosterTracker(includeOwners bool) *deltaTracker[string, SessionInfo] {
+func (m *Manager) sessionRosterTracker(includeOwners, lite bool) *deltaTracker[string, SessionInfo] {
 	variant := "ordinary"
 	if includeOwners {
 		variant = "owners"
 	}
+	if lite {
+		variant += "-lite"
+	}
 	m.deltaTrackersMu.Lock()
 	defer m.deltaTrackersMu.Unlock()
 	if m.sessionTrackers == nil {
-		m.sessionTrackers = make(map[string]*deltaTracker[string, SessionInfo], 2)
+		m.sessionTrackers = make(map[string]*deltaTracker[string, SessionInfo], 4)
 	}
 	t := m.sessionTrackers[variant]
 	if t == nil {
@@ -256,6 +296,18 @@ func (m *Manager) sessionRosterTracker(includeOwners bool) *deltaTracker[string,
 		m.sessionTrackers[variant] = t
 	}
 	return t
+}
+
+func (m *Manager) recordSessionTrackerDelete(id string) {
+	m.deltaTrackersMu.Lock()
+	trackers := make([]*deltaTracker[string, SessionInfo], 0, len(m.sessionTrackers))
+	for _, t := range m.sessionTrackers {
+		trackers = append(trackers, t)
+	}
+	m.deltaTrackersMu.Unlock()
+	for _, t := range trackers {
+		t.recordDelete(id)
+	}
 }
 
 func (m *Manager) tasksListTracker(variant string) *deltaTracker[int64, tasks.Record] {

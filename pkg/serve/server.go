@@ -574,10 +574,23 @@ func handleListSessions(mgr *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Owner conversations are hidden by default: they are not work waiting
 		// for the user. ?include=owners is for the client that shows them.
-		opts := ListOptions{IncludeOwners: r.URL.Query().Get("include") == "owners"}
+		q := r.URL.Query()
+		opts := ListOptions{IncludeOwners: q.Get("include") == "owners"}
+		if rawIDs := strings.TrimSpace(q.Get("ids")); rawIDs != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, mgr.ListByIDs(strings.Split(rawIDs, ","), opts))
+			return
+		}
+		lite := q.Get("saved") == "counts" || strings.TrimSpace(r.Header.Get("X-Moa-Sessions-Saved")) == "counts"
 		since := strings.TrimSpace(r.Header.Get("X-Moa-Sessions-Since"))
-		tracker := mgr.sessionRosterTracker(opts.IncludeOwners)
+		tracker := mgr.sessionRosterTracker(opts.IncludeOwners, lite)
+		var counts savedSessionCounts
 		list, rev, upserted, deleted, isDelta, err := tracker.observe(r.Context(), since, func() ([]SessionInfo, error) {
+			if lite {
+				var items []SessionInfo
+				items, counts = mgr.ListLiteWith(r.Context(), opts, tracker.hasEntryLocked)
+				return items, nil
+			}
 			return mgr.ListWith(opts), nil
 		})
 		if err != nil {
@@ -585,13 +598,26 @@ func handleListSessions(mgr *Manager) http.HandlerFunc {
 		}
 		w.Header().Set("X-Moa-Sessions-Rev", rev)
 		w.Header().Add("Vary", "X-Moa-Sessions-Since")
+		w.Header().Add("Vary", "X-Moa-Sessions-Saved")
 		if isDelta {
 			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, http.StatusOK, sessionRosterDelta{
+			delta := sessionRosterDelta{
 				Delta:    true,
 				Revision: rev,
 				Upserted: upserted,
 				Deleted:  deleted,
+			}
+			if lite {
+				delta.SavedCounts = &counts
+			}
+			writeJSON(w, http.StatusOK, delta)
+			return
+		}
+		if lite {
+			writeJSONConditional(w, r, sessionRosterLite{
+				Sessions:    list,
+				Revision:    rev,
+				SavedCounts: counts,
 			})
 			return
 		}

@@ -193,6 +193,7 @@ export function ownersSig(list) {
     o.id, o.name, o.session_state || "", o.unseen ? 1 : 0, o.wantsToTalk ? 1 : 0, o.updated || 0, o.ownReason || "", o.waitingCount || 0,
     o.avatar?.shape || "", o.avatar?.color || "", o.avatar?.tone || "",
     o.pendingReports?.count, o.pendingReports?.due_at,
+    o.savedChildrenCount ?? "", o.lastChildUpdated || 0,
     (o.children || []).map((c) => c.id + c.state + (c.unseen ? 1 : 0) + (c.background ? "b" : "") + (c.brief || "")).join(","),
   ].join("\0")).join("\n");
 }
@@ -225,13 +226,13 @@ function desktopChromeEqual(a, b) {
 // so it is recomputed only when a roster, the owners, the calls asking to
 // talk, the events, the grid's panes or the wall-clock bucket (the rows print
 // ages) change; a stream token changes none of them.
-const desktopRoster = memoRefs((roster, paneTree, ownersList, callList, events, items) => {
+const desktopRoster = memoRefs((roster, paneTree, ownersList, callList, events, items, savedByOwner) => {
   const { active, saved } = spineSessions(roster, paneTree ? paneBadges(paneTree) : undefined);
   // The owners, joined with their children out of the roster this same
   // snapshot holds: one projection, so the dossier, the list and the inbox's
   // "send to the owner" destination can never disagree about which session
   // is waiting.
-  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList), waitingByOwner(items, roster, ownersList));
+  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList), waitingByOwner(items, roster, ownersList), savedByOwner);
   const inbox = inboxCards(roster, events, owners); // wake-on-event
   return { active, saved, owners, inbox, inboxPending: inboxPendingCount(inbox) };
 });
@@ -241,8 +242,10 @@ const desktopRoster = memoRefs((roster, paneTree, ownersList, callList, events, 
 // previous object (Object.is) and DesktopShell does not re-render.
 export function selectDesktopChrome(state) {
   const inGrid = state.view === "grid";
+  const savedByOwner = !state.savedSessionsLoaded ? state.savedCounts?.byOwner : null;
+  const missingSessions = !state.savedSessionsLoaded ? state.missingSessions : null;
   const { active, saved, owners, inbox, inboxPending } = desktopRoster(
-    rosterSessions(state.sessions), inGrid ? state.tileTree : null, ownersSlice(state).list, state.callRequests?.list, state.events, forYouSlice(state).items, clockBucket(),
+    rosterSessions(state.sessions), inGrid ? state.tileTree : null, ownersSlice(state).list, state.callRequests?.list, state.events, forYouSlice(state).items, savedByOwner, missingSessions, clockBucket(),
   );
   const next = {
     active,

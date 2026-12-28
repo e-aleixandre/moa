@@ -6,6 +6,7 @@ import { useStore } from "../../hooks/useStore.js";
 import { api } from "../../data/api.js";
 import { addToast } from "../../data/notifications.js";
 import { ownersSlice } from "../../data/owners.js";
+import { isSessionResolving } from "../../data/store.js";
 import { ensureModelCatalog, modelCatalog } from "../../data/model-catalog.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
 import {
@@ -353,7 +354,7 @@ function Runs({ detail, stats, sessions, tz, onOpenSession }) {
       <div class="tk-block-h">Runs{stats && <span class="sch-runs-n">{stats}</span>}</div>
       {rows.map((r) => {
         const sid = r.run ? runOpenSession(r.run) : "";
-        const go = sid && sessions[sid] && onOpenSession && (r.word === "Done" || r.word === "Working");
+        const go = sid && (sessions[sid] || isSessionResolving(sid)) && onOpenSession && (r.word === "Done" || r.word === "Working");
         return (
           <div class={`sch-run${r.id === "next" ? " is-next" : ""}`} key={r.id}>
             <span class="sch-run-at tk-data">{dateLabel(r.at, tz)}</span>
@@ -444,7 +445,7 @@ export function SchedDetail({
 
   const task = isNew ? null : (rec || base);
   const tSession = targetSessionId(draft.target, owners);
-  const openable = !!tSession && !!sessions[tSession] && tSession !== hereSessionId && !!onOpenSession;
+  const openable = !!tSession && (!!sessions[tSession] || isSessionResolving(tSession)) && tSession !== hereSessionId && !!onOpenSession;
   const keysRef = useRef({});
   keysRef.current = { open: openable ? () => onOpenSession(tSession) : null };
   useEffect(() => {
@@ -625,7 +626,7 @@ export function SchedDetail({
             <dd class="tk-anchor sch-prop-dd">
               <button type="button" class={`tk-prop-btn${draft.target ? "" : " sch-empty"}`} aria-expanded={pop === "target"} onClick={openTarget}>
                 {draft.target?.kind === "owner" && <span class="sch-kind">Owner</span>}
-                <span class={`tk-prop-v${draft.target?.kind === "session" && !sessions[draft.target.id] ? " sch-gone" : ""}`}>{tName}</span>
+                <span class={`tk-prop-v${draft.target?.kind === "session" && !sessions[draft.target.id] && !isSessionResolving(draft.target.id) ? " sch-gone" : ""}`}>{tName}</span>
                 <ChevronDown size={13} aria-hidden="true" />
               </button>
               {openable && <OpenSessionButton sessions={sessions} id={tSession} phone={phone} onOpen={onOpenSession} />}

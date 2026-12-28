@@ -5,6 +5,8 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ArrowUpRight, ChevronRight, Clock3 } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
+import { useEnsureSession } from "../../hooks/useEnsureSession.js";
+import { ensureSession, isSessionResolving } from "../../data/session-actions.js";
 import { factState } from "../../data/util/heartbeat.js";
 import { CodeBlock } from "../CodeBlock/CodeBlock.jsx";
 import { eventAge } from "../EventBlock/EventBlock.jsx";
@@ -13,7 +15,13 @@ import "./ReportRows.css";
 const nameOf = (fact, sessions) => (fact.id && (sessions[fact.id]?.title || "").trim()) || fact.title;
 
 function Fact({ fact, sessions, onOpenSession }) {
-  const door = fact.id && sessions[fact.id] && onOpenSession;
+  const resolving = useStore((s) => (fact.id ? isSessionResolving(fact.id, s) : false));
+  const door = fact.id && (sessions[fact.id] || resolving) && onOpenSession;
+  const open = () => {
+    if (!onOpenSession || !fact.id) return;
+    if (sessions[fact.id]) onOpenSession(fact.id);
+    else ensureSession(fact.id).then((loaded) => { if (loaded) onOpenSession(fact.id); });
+  };
   const body = (
     <>
       <span class="rpt-title">{nameOf(fact, sessions)}</span>
@@ -22,7 +30,7 @@ function Fact({ fact, sessions, onOpenSession }) {
   );
   if (!door) return <div class="rpt-fact"><span class="rpt-id">{body}</span></div>;
   return (
-    <button type="button" class="rpt-fact" onClick={() => onOpenSession(fact.id)}>
+    <button type="button" class="rpt-fact" onClick={open}>
       <span class="rpt-id">{body}</span>
       <ArrowUpRight size={14} aria-hidden="true" />
     </button>
@@ -33,6 +41,7 @@ export function HeartbeatRow({ facts = [], count = 0, body = "", time, onOpenSes
   const [open, setOpen] = useState(false);
   const [original, setOriginal] = useState(false);
   const rowRef = useRef(null);
+  useEnsureSession(facts.map((f) => f.id).filter(Boolean));
   const sessions = useStore((state) => state.sessions) || {};
   const age = eventAge(time);
   useLayoutEffect(() => {

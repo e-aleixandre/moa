@@ -7,6 +7,7 @@ import { useArrivals } from "./arrivals.js";
 import { useTailWindow } from "./tail-dwell.js";
 import { ackOf } from "../../data/util/tool-phrase.js";
 import { useStore } from "../../hooks/useStore.js";
+import { useEnsureSession } from "../../hooks/useEnsureSession.js";
 import { PatchFiles } from "../PatchFiles/PatchFiles.jsx";
 import "./ActivityLedger.css";
 
@@ -136,6 +137,7 @@ function taskTitle(tasks, id) {
 // only knows its id.
 function LedgerSubject({ arg, tail }) {
   const { ref, said } = arg;
+  useEnsureSession(ref?.kind === "session" ? ref.id : "");
   const known = useStore((state) => {
     if (!ref) return "";
     if (ref.kind === "session") return state.sessions?.[ref.id]?.title || "";

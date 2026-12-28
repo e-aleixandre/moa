@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { useStore } from "../../hooks/useStore.js";
+import { useSavedSessions } from "../../hooks/useEnsureSession.js";
 import { ownersSlice } from "../../data/owners.js";
 import { addToast } from "../../data/notifications.js";
 import { parsePanelPage, taskDepsPanelPage, taskMovePanelPage, taskPanelPage } from "../../data/session-panel.js";
@@ -21,6 +22,7 @@ export function SessionTasksPage({ session, page, sheet, goPage }) {
   const { kind, id } = parsePanelPage(page);
   const checks = useRowChecks(completesInline);
   const lookup = useTaskLookup();
+  useSavedSessions();
   useEffect(() => watchSessionTasks(session.id), [session.id]);
   useEffect(() => { if (kind === "taskMove" || kind === "taskNewMove") loadTaskProjects(); }, [kind]);
 

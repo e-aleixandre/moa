@@ -13,6 +13,8 @@ import { moveIndex, moveSearch } from "../../data/tasks-move.js";
 import { isTargetHere } from "../../data/schedule-model.js";
 import { projectName } from "../../data/util/format.js";
 import { openSession } from "../../data/tile-actions.js";
+import { hasDeferredSavedSessions, openOrLoadSession } from "../../data/session-actions.js";
+import { useSavedSessions } from "../../hooks/useEnsureSession.js";
 import { openOwnerConversation, ownersSlice } from "../../data/owners.js";
 import { store } from "../../data/store.js";
 import { ownerState } from "../../data/owners-model.js";
@@ -639,7 +641,12 @@ export function openTaskSession(id) {
   if (!id) return false;
   if (openSession(id)) return true;
   const own = ownersSlice(store.get()).list.find((o) => o.session_id === id);
-  return own ? openOwnerConversation(own) : false;
+  if (own) return openOwnerConversation(own);
+  if (hasDeferredSavedSessions(store.get())) {
+    openOrLoadSession(id);
+    return true;
+  }
+  return false;
 }
 
 // OpenSessionButton — the way from a task to the session it belongs to (its
@@ -720,6 +727,7 @@ export function MoveList({
   }, [pending, phone, savedTarget]);
 
   const index = useMemo(() => moveIndex({ sessions, owners, projects }), [sessions, owners, projects]);
+  useSavedSessions();
   // A new level starts at its top (its back row, its backlog), not where the
   // list above it was scrolled to.
   const root = useRef(null);

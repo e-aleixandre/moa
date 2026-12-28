@@ -16,6 +16,8 @@ import { filterOverviewChildren, groupChildren, overviewFilterCounts, ownerLine,
 import { AVATAR_COLORS, AVATAR_SHAPES, OwnerAvatar, OwnerAvatarFor, ownerAvatar, proposeAvatar, storedAvatar } from "./OwnerAvatar.jsx";
 import { ownersSlice, updateOwner } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
+import { hasDeferredSavedSessions } from "../../data/session-actions.js";
+import { useSavedSessions } from "../../hooks/useEnsureSession.js";
 import { openSession } from "../../data/tile-actions.js";
 import { panelPageParent, setSessionPanelPage } from "../../data/session-panel.js";
 import { OwnerBookPage } from "./OwnerBook.jsx";
@@ -533,17 +535,31 @@ function ChildRow({ child, onOpen }) {
 
 export function OwnerOverview({ owner, onOpenChild, onEdit, headerHasEdit = false }) {
   const children = owner?.children || [];
+  const savedDeferred = useStore(hasDeferredSavedSessions);
+  const savedError = useStore((s) => s.savedSessionsError || null);
   const [filter, setFilter] = useState("all");
   const [showIdle, setShowIdle] = useState(false);
 
-  const counts = overviewFilterCounts(children);
+  useSavedSessions();
+
+  const loadedSaved = useMemo(() => children.filter((c) => c.saved).length, [children]);
+  const unloadedSaved = savedDeferred && Number.isFinite(owner?.savedChildrenCount)
+    ? Math.max(0, owner.savedChildrenCount - loadedSaved)
+    : 0;
+
+  const baseCounts = overviewFilterCounts(children);
+  const counts = unloadedSaved > 0
+    ? { ...baseCounts, all: baseCounts.all + unloadedSaved, idle: baseCounts.idle + unloadedSaved }
+    : baseCounts;
   const effectiveFilter = resolveOverviewFilter(filter, counts);
   const { waiting, working, idleChildren, unreadCount, hasActive } = filterOverviewChildren(children, effectiveFilter);
+  const showIdleSection = (effectiveFilter === "all" || effectiveFilter === "idle") && (idleChildren.length + unloadedSaved > 0);
+  const totalIdleCount = idleChildren.length + unloadedSaved;
   const idleExpanded = effectiveFilter === "idle" || !hasActive || showIdle;
 
   return (
     <div class="ow-page ow-overview">
-      {children.length === 0 ? (
+      {children.length === 0 && unloadedSaved === 0 ? (
         <>
           <OwnerStateSummary owner={owner} />
           <p class="ow-quiet">No session has run in this project yet.</p>
@@ -621,7 +637,7 @@ export function OwnerOverview({ owner, onOpenChild, onEdit, headerHasEdit = fals
 
           <OwnerThreadsSection ownerId={owner.id} onOpen={(otherId, threadId) => setSessionPanelPage(ownerThreadPage(otherId, threadId))} />
 
-          {idleChildren.length > 0 && (
+          {showIdleSection && (
             <div class="ow-cgroup">
               {effectiveFilter === "all" && hasActive ? (
                 <button
@@ -631,7 +647,7 @@ export function OwnerOverview({ owner, onOpenChild, onEdit, headerHasEdit = fals
                   onClick={() => setShowIdle((v) => !v)}
                 >
                   <span>
-                    Idle &amp; finished · {idleChildren.length}
+                    Idle &amp; finished · {totalIdleCount}
                     {unreadCount > 0 ? ` (${unreadCount} unread)` : ""}
                   </span>
                   <ChevronDown
@@ -641,11 +657,16 @@ export function OwnerOverview({ owner, onOpenChild, onEdit, headerHasEdit = fals
                   />
                 </button>
               ) : (
-                <Group label="Idle & finished" n={idleChildren.length} />
+                <Group label="Idle & finished" n={totalIdleCount} />
               )}
               {idleExpanded && (
                 <div class="ow-cgroup-card">
                   {idleChildren.map((child) => <ChildRow child={child} onOpen={onOpenChild} key={child.id} />)}
+                  {unloadedSaved > 0 && (
+                    <p class="ow-quiet" role={savedError ? "alert" : "status"}>
+                      {savedError ? "Couldn’t load saved sessions." : "Loading saved sessions…"}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -671,7 +692,8 @@ function OwnerStateSummary({ owner }) {
 export function OwnerPanelPage({ session, page, phone = false, headerHasEdit = false }) {
   const slice = useStore(ownersSlice);
   const sessions = useStore((s) => rosterSessions(s.sessions));
-  const owner = ownerRows(slice.list, sessions).find((row) => row.session_id === session?.id) || null;
+  const savedByOwner = useStore((s) => (hasDeferredSavedSessions(s) ? s.savedCounts?.byOwner : null));
+  const owner = ownerRows(slice.list, sessions, undefined, null, null, savedByOwner).find((row) => row.session_id === session?.id) || null;
   const ownerId = owner?.id || null;
 
   if (!owner) return null;

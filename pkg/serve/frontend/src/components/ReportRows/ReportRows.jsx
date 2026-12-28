@@ -10,6 +10,8 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ArrowUpRight, ChevronRight, Import } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
+import { useEnsureSession } from "../../hooks/useEnsureSession.js";
+import { ensureSession, isSessionResolving } from "../../data/session-actions.js";
 import { renderMarkdown, splitBookDeltaTokens } from "../../data/util/markdown.js";
 import { asksUser } from "../../data/util/format.js";
 import { SessionChip } from "../SessionChip/SessionChip.jsx";
@@ -43,9 +45,15 @@ function Prose({ text }) {
   return <div class="rpt-prose zl-prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />;
 }
 
-function ReportDetail({ entry, session, onOpenSession }) {
+function ReportDetail({ entry, session, resolving = false, onOpenSession }) {
   const [original, setOriginal] = useState(false);
   const body = entry.said.map((piece, i) => (i === entry.said.length - 1 ? reportBody(piece) : piece)).filter((t) => t.trim());
+  const canOpen = !!onOpenSession && (!!session || resolving);
+  const handleOpen = () => {
+    if (!onOpenSession || !entry.id) return;
+    if (session) onOpenSession(entry.id);
+    else ensureSession(entry.id).then((loaded) => { if (loaded) onOpenSession(entry.id); });
+  };
   return (
     <div class="rpt-detail">
       {entry.question && <p class="rpt-label">{entry.question}</p>}
@@ -65,8 +73,8 @@ function ReportDetail({ entry, session, onOpenSession }) {
         </div>
       )}
       <div class="rpt-foot">
-        {session && onOpenSession && (
-          <button type="button" class="rpt-act is-open" onClick={() => onOpenSession(entry.id)}>
+        {canOpen && (
+          <button type="button" class="rpt-act is-open" onClick={handleOpen}>
             Open session <ArrowUpRight size={14} aria-hidden="true" />
           </button>
         )}
@@ -82,7 +90,9 @@ function ReportDetail({ entry, session, onOpenSession }) {
 function ReportRow({ entry, latest, age, onOpenSession, onExpand }) {
   const [open, setOpen] = useState(false);
   const rowRef = useRef(null);
+  useEnsureSession(entry.id);
   const session = useStore((state) => (entry.id ? state.sessions?.[entry.id] || null : null));
+  const resolving = useStore((state) => (entry.id ? isSessionResolving(entry.id, state) : false));
   const state = stateOf(entry, session, latest);
   const title = (session?.title || "").trim() || entry.title || "Session";
   useLayoutEffect(() => {
@@ -104,7 +114,7 @@ function ReportRow({ entry, latest, age, onOpenSession, onExpand }) {
         </span>
         <span class="rpt-chev" aria-hidden="true"><ChevronRight size={14} /></span>
       </button>
-      {open && <ReportDetail entry={entry} session={session} onOpenSession={onOpenSession} />}
+      {open && <ReportDetail entry={entry} session={session} resolving={resolving} onOpenSession={onOpenSession} />}
     </div>
   );
 }

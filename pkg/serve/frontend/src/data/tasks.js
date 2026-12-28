@@ -8,7 +8,7 @@
 // while its conversation or panel is showing, a task's detail while it is open.
 
 import { api } from './api.js';
-import { store, setState, TASKS_INITIAL } from './store.js';
+import { store, setState, TASKS_INITIAL, PARTIAL_SESSIONS } from './store.js';
 import { conflictCurrent, sessionRecords } from './tasks-model.js';
 import { rosterSessions } from './roster.js';
 
@@ -578,12 +578,16 @@ export function isNewRequest(task, newSince) {
 // the owners roster fills them in, named after the owner, so a task never
 // calls one of them a deleted session.
 
-let directory = { sessions: null, owners: null, sig: '', value: {} };
+let directory = { sessions: null, owners: null, partial: false, missing: null, sig: '', value: {} };
 
 export function selectSessionDirectory(state) {
   const sessions = rosterSessions(state?.sessions || {});
   const owners = state?.owners?.list || [];
-  if (sessions === directory.sessions && owners === directory.owners) return directory.value;
+  const partial = !state?.savedSessionsLoaded && (state?.savedCounts !== null || !state?.sessionsLoaded);
+  const missing = partial ? (state?.missingSessions || null) : null;
+  if (sessions === directory.sessions && owners === directory.owners && partial === directory.partial && missing === directory.missing) {
+    return directory.value;
+  }
   const ownerOf = new Map(owners.filter((o) => o?.session_id).map((o) => [o.session_id, o]));
   const entry = (s) => {
     const own = ownerOf.get(s.id);
@@ -597,13 +601,14 @@ export function selectSessionDirectory(state) {
     if (!sessions[own.session_id]) all.push({ ...entry({ id: own.session_id }), state: own.session_state || 'saved' });
   }
   const rows = all.map((s) => [s.id, s.title, s.state, s.cwd, s.kind, s.updated]);
-  const sig = JSON.stringify(rows);
+  const sig = `${partial ? 1 : 0}:${missing ? Object.keys(missing).sort().join(',') : ''}:${JSON.stringify(rows)}`;
   if (sig !== directory.sig) {
     const value = {};
     for (const s of all) value[s.id] = s;
-    directory = { sessions, owners, sig, value };
+    if (partial) Object.defineProperty(value, PARTIAL_SESSIONS, { value: missing || true });
+    directory = { sessions, owners, partial, missing, sig, value };
   } else {
-    directory = { ...directory, sessions, owners };
+    directory = { ...directory, sessions, owners, partial, missing };
   }
   return directory.value;
 }

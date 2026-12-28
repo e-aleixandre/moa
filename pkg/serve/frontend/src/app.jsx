@@ -14,7 +14,7 @@ import { isPulsePairingOpen, subscribePulsePairing, closePulsePairing } from "./
 import { hasBlockingOverlay, registerOverlay } from "./data/overlays.js";
 import { globalPaletteContext, isDesktopGridShortcut, shouldLockMobileDocument } from "./data/app-layout.js";
 import {
-  hasRosterDeltaRevision, loadSessions, invalidateRoster, startPolling, stopPolling,
+  ensureSession, hasRosterDeltaRevision, loadSessions, invalidateRoster, startPolling, stopPolling,
   startUsagePolling, stopUsagePolling,
 } from "./data/session-actions.js";
 import { loadEvents, openInbox } from "./data/events.js"; // wake-on-event
@@ -195,7 +195,7 @@ function checkBuild(result) {
 // useBootstrap wires the app to the data engine: session loading, polling,
 // version, mobile breakpoint, and foreground/background lifecycle. Ported from
 // the old SPA's App (pkg/serve/frontend/src/app.jsx).
-function useBootstrap() {
+export function useBootstrap() {
   const [version, setVersion] = useState(null);
 
   // Warm notification taps use the same openSession behavior as a cold
@@ -253,15 +253,24 @@ function useBootstrap() {
   // Initial session load + selection, polling.
   useEffect(() => {
     let mounted = true;
+    const bootView = store.get().view;
+    const bootSearch = location.search;
+    if (bootView === "foryou") loadForYou();
+    if (bootView === "tasks") startTasksSync(invalidateRoster);
+    if (new URLSearchParams(bootSearch).get("inbox") === "1") loadEvents();
+
     // Both lists before deciding between the empty state and a landing: a
     // live child only points at its owner once the owners have answered.
     // loadOwners never rejects — a failed owners load lands as before.
-    loadForYou();
     Promise.all([loadSessions(), loadOwners()])
-      .then(() => {
+      .then(async () => {
         if (!mounted) return; // unmounted mid-flight: don't touch the store/view
         const params = new URLSearchParams(location.search);
         const wanted = params.get("session");
+        if (wanted && !store.get().sessions[wanted]) {
+          await ensureSession(wanted);
+          if (!mounted) return;
+        }
         const wantedInbox = params.get("inbox") === "1";
         const wantedCall = requestIdFromSearch(location.search);
         const wantedShare = shareIdFromLocation(location.search);
@@ -304,30 +313,28 @@ function useBootstrap() {
       })
       .catch(() => {})
       .finally(() => {
-        if (mounted) setStoreState({ sessionsLoaded: true });
+        if (!mounted) return;
+        setStoreState({ sessionsLoaded: true });
         // A call the iOS app kept through a reload shows again, named.
-        if (mounted) adoptNativeCall();
+        adoptNativeCall();
+        // Hold secondary bootstrap fetches behind the landing conversation's
+        // WS init (identical to watchAppForeground) so they neither starve
+        // /api/sessions + init on weak mobile links nor block the main thread
+        // before the active conversation paints. When no WS init is pending
+        // (empty state or a non-conversation place), afterPendingInits runs now.
+        afterPendingInits("bootstrap", () => {
+          if (!mounted) return;
+          if (bootView !== "foryou") loadForYou();
+          startUsagePolling();
+          loadModelCatalog();
+          if (new URLSearchParams(bootSearch).get("inbox") !== "1") loadEvents();
+          loadProviderStatus();
+          if (bootView !== "tasks") startTasksSync(invalidateRoster);
+          startCallRequestsSync();
+          startRememberedSecrets();
+        });
       });
     startPolling();
-    startUsagePolling();
-    // The model catalog is what turns a backend effort into the position the
-    // thinking meters draw, so it is loaded with the first roster instead of
-    // waiting for someone to open a model selector. No polling: it only
-    // changes when the server does.
-    loadModelCatalog();
-    loadEvents(); // wake-on-event: paint the inbox on first load, not one tick later
-    // The Settings gear's provider badge, before the first poll tick.
-    loadProviderStatus();
-    // Tasks: the sidebar's count and every open task view read one slice,
-    // kept fresh by /api/tasks/ws (an invalidation; each one re-reads).
-    startTasksSync(invalidateRoster);
-    // Owners asking to talk: the incoming call card reads this slice.
-    startCallRequestsSync();
-    // Secrets the owner chose to remember: the strip that lists them.
-    startRememberedSecrets();
-    // The owners are read with the first roster above and again on return,
-    // like the model catalog: an owner is created by hand and their number is
-    // one per project, so nothing is gained by polling them.
     // Reconcile the browser's actual push state on load (/next relies on the
     // root /sw.js, no SW registration here). Guarded internally for unsupported.
     refreshPushState();

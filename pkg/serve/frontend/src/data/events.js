@@ -10,9 +10,9 @@
 // two apart would let them disagree about what is open.
 
 import { api } from './api.js';
-import { store, setState, visibleSessionIds } from './store.js';
+import { store, setState, visibleSessionIds, isSessionResolving } from './store.js';
 import { requestMessageJump } from './message-search.js';
-import { loadSessions, resumeSession } from './session-actions.js';
+import { ensureSession, loadSessions, resumeSession } from './session-actions.js';
 import { openSession } from './tile-actions.js';
 import { navigate } from './router.js';
 import { isPlaceView } from './places.js';
@@ -267,6 +267,9 @@ export function loadEventDetail(id) {
 
 // Like a palette result, let the stream land locally or load ?around=.
 export async function openEventSession(id, messageId) {
+  if (!store.get().sessions[id]) {
+    await ensureSession(id);
+  }
   if (store.get().sessions[id]?.state === 'saved') {
     try {
       await resumeSession(id);
@@ -480,7 +483,7 @@ export function inboxCards(sessions, events, owners = []) {
       projectName: event.project ? basename(event.project) : '',
       routedToTitle: routedOwner?.name || (routedTo ? sessionTitle(routedTo) : ''),
       routedToOwner: Boolean(routedOwner || routedTo?.kind === 'owner'),
-      routedToAvailable: Boolean(routedTo),
+      routedToAvailable: Boolean(routedTo || routedOwner || (sessionId && isSessionResolving(sessionId))),
     };
   });
 }

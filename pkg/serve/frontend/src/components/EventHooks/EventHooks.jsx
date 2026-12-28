@@ -5,6 +5,7 @@ import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
 import { setPlaceSub } from "../../data/places.js";
 import { store } from "../../data/store.js";
+import { useSavedSessions } from "../../hooks/useEnsureSession.js";
 import { ownersSlice } from "../../data/owners.js";
 import { ownerState } from "../../data/owners-model.js";
 import { ordinarySessions } from "../../data/util/project-sessions.js";
@@ -487,9 +488,17 @@ function TargetPage({ target, broken, owners, onPick }) {
   const [kind, setKind] = useState(target?.kind && !broken ? target.kind : target?.kind === "project" ? "project" : "owner");
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
-  // Read once: a list that reorders under the finger picks the wrong row.
-  const [sessions] = useState(() => ordinarySessions(Object.values(store.get().sessions || {}))
+  const savedLoaded = useStore((s) => !!s.savedSessionsLoaded);
+  useSavedSessions();
+  // Read once per archive readiness: a list that reorders under the finger picks the wrong row.
+  const [sessions, setSessions] = useState(() => ordinarySessions(Object.values(store.get().sessions || {}))
     .sort((a, b) => (b.updated || 0) - (a.updated || 0)));
+  useEffect(() => {
+    if (savedLoaded) {
+      setSessions(ordinarySessions(Object.values(store.get().sessions || {}))
+        .sort((a, b) => (b.updated || 0) - (a.updated || 0)));
+    }
+  }, [savedLoaded]);
   const open = sessions.filter((s) => s.state !== "saved");
   const pick = async (next) => {
     setBusy(true);

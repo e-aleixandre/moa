@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Plus } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
+import { useSavedSessions } from "../../hooks/useEnsureSession.js";
 import { ownersSlice } from "../../data/owners.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
 import { addToast } from "../../data/notifications.js";
@@ -33,6 +34,7 @@ export function TasksScreen() {
   const listRef = useRef(null);
   const lookup = useTaskLookup();
 
+  useSavedSessions();
   useEffect(() => { loadTaskProjects(); }, []);
   // Narrowed to a session: its own tasks, read (and kept fresh) per session.
   const only = slice.session;

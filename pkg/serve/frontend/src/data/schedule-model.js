@@ -8,6 +8,7 @@
 
 import { quoteSummary } from './quotes.js';
 import { projectName, sessionTitle } from './util/format.js';
+import { isSessionResolving, PARTIAL_SESSIONS } from './store.js';
 
 export const DEFAULT_DELIVERY = Object.freeze({ busy: 'steer', saved: 'wake', late: 'ask' });
 
@@ -261,7 +262,10 @@ export function targetName(target, sessions = {}, owners = []) {
   if (target.kind === 'owner') return owners.find((o) => o.id === target.id)?.name || 'Owner';
   if (target.kind === 'new') return `New session · ${projectName(target.cwd || '') || target.project || ''}`;
   const s = sessions[target.id];
-  return s ? sessionTitle(s) : 'Deleted session';
+  if (s) return sessionTitle(s);
+  const partial = sessions?.[PARTIAL_SESSIONS];
+  if ((partial && !(typeof partial === 'object' && partial[target.id])) || isSessionResolving(target.id)) return 'Session';
+  return 'Deleted session';
 }
 
 // targetFromDest — the Send to picker speaks the Move picker's levels. An

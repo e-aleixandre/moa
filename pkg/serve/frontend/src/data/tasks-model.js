@@ -14,6 +14,7 @@
 
 import { projectName, sessionTitle } from './util/format.js';
 import { deviceZone, isScheduled, scheduleVerdict } from './schedule-model.js';
+import { isSessionResolving, PARTIAL_SESSIONS } from './store.js';
 
 export const isOpen = (t) => !!t && t.status !== 'done';
 export const isRequest = (t) => !!t && t.place === 'you' && !!t.requester_session_id;
@@ -98,7 +99,10 @@ export function deliverFields(choice) {
 export function sessionName(sessions, id) {
   if (!id) return '';
   const s = sessions?.[id];
-  return s ? sessionTitle(s) : 'Deleted session';
+  if (s) return sessionTitle(s);
+  const partial = sessions?.[PARTIAL_SESSIONS];
+  if ((partial && !(typeof partial === 'object' && partial[id])) || isSessionResolving(id)) return 'Session';
+  return 'Deleted session';
 }
 
 export function taskProjectName(task) {
