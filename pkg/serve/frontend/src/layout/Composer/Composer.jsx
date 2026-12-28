@@ -24,7 +24,7 @@ import { subagentComposerKey, subagentQueue } from "../../data/subagent-queue.js
 import { appendSharedText } from "../../data/share-target.js";
 import { addToast } from "../../data/notifications.js";
 import { failureReason } from "../../data/request-error.js";
-import { keepUnsent } from "../../data/unsent.js";
+import { forgetUnsent, keepUnsent, noRoomForUnsent } from "../../data/unsent.js";
 import { coldOfferVisible } from "../../data/cold-offer.js";
 import { ownQueue, sendMayClear } from "../../data/composer-queue.js";
 import {
@@ -60,7 +60,7 @@ import { QuoteTray } from "../../components/Quote/Quote.jsx";
 import { PreviewRefTray } from "../../components/LivePreview/PreviewRefTray.jsx";
 import { clearPreviewRef, setPreviewRef } from "../../data/preview-ref.js";
 import { feedbackMessage } from "../../data/util/preview-reference.js";
-import { serializeQuotes, clearQuotes, removeQuotes, addQuote, hydrateQuotes } from "../../data/quotes.js";
+import { MAX_QUOTES, serializeQuotes, clearQuotes, removeQuotes, addQuote, hydrateQuotes } from "../../data/quotes.js";
 import "./Composer.css";
 
 // Composer — the conversation input. Markup and CSS are the catalogue's
@@ -596,6 +596,14 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
   useEffect(() => {
     if (!drop || !dropKey) return;
     consumeComposerDrop(dropKey);
+    if (drop.unsentId) {
+      const fits = attachments.length + attachInFlightRef.current + drop.attachments.length <= MAX_ATTACHMENTS
+        && (store.get().quoteDrafts?.[sessionId]?.length || 0) + (drop.quotes?.length || 0) <= MAX_QUOTES
+        && !(drop.previewRef && store.get().previewRefs?.[sessionId]);
+      if (!fits) { noRoomForUnsent(drop.unsentId); return; }
+      if (drop.previewRef) setPreviewRef(sessionId, drop.previewRef);
+      forgetUnsent([drop.unsentId]);
+    }
     if (drop.text) {
       const el = textareaRef.current;
       if (el) {
@@ -619,7 +627,7 @@ export function Composer({ sessionId, session, shortPlaceholder = false, compact
     }
     if (drop.files?.length && !steer) addFiles(drop.files);
     // Files this composer had already prepared once (an unsent message).
-    if (drop.attachments?.length && !steer) setAttachments((prev) => [...prev, ...drop.attachments].slice(0, MAX_ATTACHMENTS));
+    if (drop.attachments?.length && !steer) setAttachments((prev) => [...prev, ...drop.attachments]);
     if (drop.quotes?.length && !steer) {
       // A rewound or recalled message gets its quotes back as rows. The box
       // holds six; say so rather than drop the rest silently.

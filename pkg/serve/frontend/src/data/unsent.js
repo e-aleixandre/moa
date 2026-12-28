@@ -9,11 +9,9 @@
 // same ids (`once`: the server takes a message once) and a message the
 // conversation already shows drops its copy here.
 
-import { api } from './api.js';
 import { newSteerId, sendMessage } from './session-actions.js';
 import { addToast } from './notifications.js';
 import { failureReason } from './request-error.js';
-import { setPreviewRef } from './preview-ref.js';
 import { setState, store } from './store.js';
 
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -55,10 +53,16 @@ function put(entry) {
   }));
 }
 
+// A record this version cannot draw is left alone: one bad entry must not take
+// the conversation down.
+const readable = (e) => ['id', 'steerId', 'sessionId', 'text'].every((k) => typeof e?.[k] === 'string')
+  && typeof e.at === 'number' && typeof e.draft?.text === 'string'
+  && Array.isArray(e.attachments) && e.attachments.every((a) => typeof a?.data === 'string' && typeof a.name === 'string' && typeof a.mime === 'string');
+
 // sync takes what the device has: other tabs write there too. What is only
 // here (it could not be saved) or on its way stays as it is.
 async function sync() {
-  const kept = await records('readonly', (s) => s.getAll());
+  const kept = (await records('readonly', (s) => s.getAll())).filter(readable);
   setState((s) => ({
     unsent: [
       ...kept.map((e) => s.unsent.find((x) => x.id === e.id) || { ...e, state: 'failed', saved: true }),
@@ -73,11 +77,9 @@ export async function loadUnsent() {
     tabs.onmessage = () => { sync().catch(() => {}); };
   }
   await sync().catch(() => {});
+  // One whose conversation is gone from another device goes this way too: only
+  // delivering it, editing it or deleting the conversation here is sure.
   forgetUnsent(list().filter((e) => Date.now() - e.at > MAX_AGE_MS).map((e) => e.id));
-  // A conversation deleted from another device takes its messages with it.
-  for (const sessionId of new Set(list().map((e) => e.sessionId))) {
-    api('GET', `/api/sessions/${sessionId}/history?limit=1`).catch((e) => { if (e?.status === 404) forgetUnsentOf(sessionId); });
-  }
 }
 
 // keepUnsent takes over a message whose send got no answer. `message` is what
@@ -113,7 +115,7 @@ export function arrivedUnsent(unsent, session) {
 export async function retryUnsent(id) {
   const entry = list().find((e) => e.id === id);
   if (!entry || entry.state === 'sending') return;
-  put({ ...entry, state: 'sending' });
+  put({ ...entry, state: 'sending', noRoom: false });
   // A tab that slept through the news may offer what another one already took
   // back to edit: the device is what says it is still unsent.
   if (entry.saved && await records('readonly', (s) => s.get(id)).then((kept) => !kept, () => false)) {
@@ -130,8 +132,8 @@ export async function retryUnsent(id) {
   }
 }
 
-// editUnsent hands the message back to the composer. What is sent from there
-// is another message.
+// editUnsent offers the message to its composer, which takes it whole and
+// forgets it here, or has no room for it and moves nothing.
 export function editUnsent(id) {
   const entry = list().find((e) => e.id === id);
   if (!entry || entry.state === 'sending') return;
@@ -139,9 +141,12 @@ export function editUnsent(id) {
   setState((s) => ({
     composerDrops: {
       ...s.composerDrops,
-      [entry.sessionId]: { id: `unsent-${newSteerId()}`, text, mentions, quotes, attachments: entry.attachments, focus: true },
+      [entry.sessionId]: { id: `unsent-${newSteerId()}`, unsentId: id, text, mentions, quotes, previewRef, attachments: entry.attachments, focus: true },
     },
   }));
-  if (previewRef) setPreviewRef(entry.sessionId, previewRef);
-  forgetUnsent([id]);
+}
+
+export function noRoomForUnsent(id) {
+  const entry = list().find((e) => e.id === id);
+  if (entry) put({ ...entry, noRoom: true });
 }

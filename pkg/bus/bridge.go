@@ -426,27 +426,20 @@ func (sctx *SessionContext) reserveMsgID(msgID string) string {
 	return fresh
 }
 
-// alreadyAccepted reports whether a message sent Once was already taken under
-// this ID. Callers hold abortMu, as every Once admission does, so two sends of
-// the same message cannot both read it as free.
+// alreadyAccepted reports whether a message sent Once is in the session now:
+// accepted and about to land, queued, on its way between the two, or in the
+// history. One that left the queue without being delivered is not. Callers hold
+// abortMu, as every Once admission does, so two sends of the same message cannot
+// both read it as absent.
 func (sctx *SessionContext) alreadyAccepted(once bool, msgID string) bool {
-	return once && msgID != "" && (sctx.msgIDReserved(msgID) || sctx.msgIDInHistory(msgID))
+	return once && msgID != "" && sctx.msgIDInUse(msgID)
 }
 
-// steerOnce queues an item, claiming its MsgID when it is sent Once. The claim
-// covers the queue and the gap until the message is in the history, where the
-// Steered event drops it. An item withdrawn from the queue keeps its claim: a
-// late retry must not bring back what the user took out.
-func (sctx *SessionContext) steerOnce(once bool, item core.SteerItem) error {
-	if !once || item.MsgID == "" {
-		return trySteer(sctx.Agent, item)
-	}
-	sctx.reserveMsgID(item.MsgID)
-	if err := trySteer(sctx.Agent, item); err != nil {
-		sctx.releaseMsgID(item.MsgID)
-		return err
-	}
-	return nil
+// msgIDInUse looks where a message is before it is in the history first: it
+// leaves those places only once it is there.
+func (sctx *SessionContext) msgIDInUse(msgID string) bool {
+	queue, ok := sctx.Agent.(interface{ HoldsMsgID(string) bool })
+	return sctx.msgIDReserved(msgID) || (ok && queue.HoldsMsgID(msgID)) || sctx.msgIDInHistory(msgID)
 }
 
 // releaseMsgID drops a claim taken by reserveMsgID. Called both when the send

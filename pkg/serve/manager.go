@@ -1653,13 +1653,15 @@ func (m *Manager) sendCore(sessionID, text string, atts []Attachment, steerID, m
 	}
 
 	once = once && sanitizeClientMsgID(msgID) != ""
-	// The bus decides for good under the lock that accepts the message. Asked
-	// here too, before the title or an attachment is touched.
-	if once {
-		taken, _ := bus.QueryTyped[bus.MsgIDInUse, bool](sess.runtime.Bus, bus.MsgIDInUse{MsgID: msgID})
-		if taken {
-			return "", "", nil, bus.ErrMessageAlreadyAccepted
+	// The bus decides whether a message sent once is a repeat, under the lock
+	// that accepts it. One with attachments is also asked about under attachMu,
+	// before its files count against a quota the original may have used up.
+	repeated := func() bool {
+		if !once {
+			return false
 		}
+		taken, _ := bus.QueryTyped[bus.MsgIDInUse, bool](sess.runtime.Bus, bus.MsgIDInUse{MsgID: msgID})
+		return taken
 	}
 	// queuedMsgID is the identity a queued message lands under: only a send made
 	// once is known by its msg_id there. Any other keeps getting a fresh one.
@@ -1703,6 +1705,10 @@ retryAfterTerminalRun:
 		// Serialize attachment processing per session so the on-disk quota check
 		// is atomic against concurrent /send requests (see the idle path below).
 		sess.attachMu.Lock()
+		if repeated() {
+			sess.attachMu.Unlock()
+			return "", "", nil, bus.ErrMessageAlreadyAccepted
+		}
 		priorNativeDoc := priorNativeDocBytes(sess)
 		content, writtenFiles, descriptors, err := buildAttachmentContentContext(sess.infra.sessionCtx, atts, sessionID, sess.pathPolicy, priorNativeDoc, m.attachStore)
 		if err != nil {
@@ -1794,6 +1800,10 @@ retryAfterTerminalRun:
 	// prompt is accepted, so releasing this before Execute would let multiple
 	// requests each observe the same previous total.
 	sess.attachMu.Lock()
+	if repeated() {
+		sess.attachMu.Unlock()
+		return "", "", nil, bus.ErrMessageAlreadyAccepted
+	}
 	priorNativeDoc := priorNativeDocBytes(sess)
 	content, writtenFiles, descriptors, err := buildAttachmentContentContext(sess.infra.sessionCtx, atts, sessionID, sess.pathPolicy, priorNativeDoc, m.attachStore)
 	if err != nil {

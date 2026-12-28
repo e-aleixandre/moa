@@ -18,6 +18,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/prune"
 	"github.com/e-aleixandre/moa/pkg/sessioncheckpoint"
 	"github.com/e-aleixandre/moa/pkg/tool"
+	"slices"
 )
 
 // BudgetExceededError is returned when a run's accumulated cost exceeds MaxBudget.
@@ -72,6 +73,9 @@ type steerQueue struct {
 	// lets the serve quota check see drained-but-uncommitted native content and
 	// not underestimate the per-session budget under concurrency. Guarded by mu.
 	inflightNativeDocBytes int64
+	// inflightMsgIDs are the message IDs of those same drained items, so
+	// "is this message on its way to history?" has one answer. Guarded by mu.
+	inflightMsgIDs map[string]struct{}
 }
 
 // steerWaitInterrupts holds the cancellers for the wait tools currently
@@ -170,10 +174,7 @@ func (q *steerQueue) pushFront(items []core.SteerItem) {
 	// These items were drained (counted as inflight); they are back in the queue
 	// now, so settle their transit bytes here — atomically with the reinsertion,
 	// or a reader could see them in neither the queue nor the ledger.
-	q.inflightNativeDocBytes -= batchNativeDocBytes(items)
-	if q.inflightNativeDocBytes < 0 {
-		q.inflightNativeDocBytes = 0
-	}
+	q.arriveLocked(items)
 	q.items = append(append([]core.SteerItem{}, items...), q.items...)
 }
 
@@ -188,7 +189,7 @@ func (q *steerQueue) drain() []core.SteerItem {
 	q.items = nil
 	// Items left the queue but their delivery to history is async; account for
 	// their native bytes as inflight until the caller settles the batch.
-	q.inflightNativeDocBytes += batchNativeDocBytes(items)
+	q.departLocked(items)
 	return items
 }
 
@@ -212,7 +213,7 @@ func (q *steerQueue) drainUntilBarrier() []core.SteerItem {
 	q.items = append([]core.SteerItem{}, q.items[cut:]...)
 	// Drained items are en route to history asynchronously; count their native
 	// bytes as inflight until the caller settles the batch (see settle).
-	q.inflightNativeDocBytes += batchNativeDocBytes(items)
+	q.departLocked(items)
 	return items
 }
 
@@ -360,7 +361,7 @@ func (q *steerQueue) claimWithdrawingPrefix() []core.SteerItem {
 	}
 	items := q.items[:cut]
 	q.items = append([]core.SteerItem{}, q.items[cut:]...)
-	q.inflightNativeDocBytes += batchNativeDocBytes(items)
+	q.departLocked(items)
 	return items
 }
 
@@ -404,7 +405,41 @@ func (q *steerQueue) subInflight(n int64) {
 // Called exactly once per drained batch by each delivery site. Recounting the
 // batch is safe: item Content is cloned on entry (ownItem) and never mutated.
 func (q *steerQueue) settle(items []core.SteerItem) {
-	q.subInflight(batchNativeDocBytes(items))
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.arriveLocked(items)
+}
+
+// departLocked and arriveLocked open and close a drained batch in the ledger.
+func (q *steerQueue) departLocked(items []core.SteerItem) {
+	q.inflightNativeDocBytes += batchNativeDocBytes(items)
+	for _, it := range items {
+		if it.MsgID == "" {
+			continue
+		}
+		if q.inflightMsgIDs == nil {
+			q.inflightMsgIDs = make(map[string]struct{})
+		}
+		q.inflightMsgIDs[it.MsgID] = struct{}{}
+	}
+}
+
+func (q *steerQueue) arriveLocked(items []core.SteerItem) {
+	q.inflightNativeDocBytes = max(0, q.inflightNativeDocBytes-batchNativeDocBytes(items))
+	for _, it := range items {
+		delete(q.inflightMsgIDs, it.MsgID)
+	}
+}
+
+// holds reports whether a message with this ID is queued or on its way from
+// the queue to history.
+func (q *steerQueue) holds(msgID string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if _, ok := q.inflightMsgIDs[msgID]; ok {
+		return true
+	}
+	return slices.ContainsFunc(q.items, func(it core.SteerItem) bool { return it.MsgID == msgID })
 }
 
 // undeliveredNativeDocBytes returns the native document/image bytes that are
@@ -1109,6 +1144,13 @@ func (a *Agent) Reset() error {
 // strict-order gate: a user run must not start while the queue is non-empty.
 func (a *Agent) QueueLen() int {
 	return a.steers.len()
+}
+
+// HoldsMsgID reports whether the message with this ID is queued or on its way
+// from the queue to history. Read it before the history: a message leaves here
+// only once it is there.
+func (a *Agent) HoldsMsgID(msgID string) bool {
+	return a.steers.holds(msgID)
 }
 
 // NativeDocBytesUndelivered returns the decoded native document/image bytes that

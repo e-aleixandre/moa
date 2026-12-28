@@ -34,7 +34,7 @@ import { requestIdFromSearch } from "./data/call-requests-model.js";
 import { VoiceCallScreen } from "./components/VoiceCall/VoiceCall.jsx";
 import { adoptNativeCall } from "./data/voice-call-session.js";
 import { loadModelCatalog, ensureModelCatalog } from "./data/model-catalog.js";
-import { afterFastLinkOrInit, afterPendingInits, getVersion, probeConnections, reconnectAll, syncConnections } from "./data/api.js";
+import { afterFastLinkOrInit, afterPendingInits, doubtSockets, getVersion, probeConnections, reconnectAll, syncConnections } from "./data/api.js";
 import { watchForeground } from "./data/foreground.js";
 import { watchLink } from "./data/connection.js";
 import { loadUnsent } from "./data/unsent.js";
@@ -210,7 +210,7 @@ function useBootstrap() {
   // The Android app asks the page what its Back button should do.
   useEffect(() => installNativeBack(), []);
   useEffect(() => watchSecretSignal(), []);
-  useEffect(() => watchLink(), []);
+  useEffect(() => watchLink({ onOffline: doubtSockets }), []);
   useEffect(() => { loadUnsent(); }, []);
 
   // Something shared into moa from another app arrives twice by design: the

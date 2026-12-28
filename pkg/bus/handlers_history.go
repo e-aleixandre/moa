@@ -649,14 +649,10 @@ func registerTreeHandlers(sctx *SessionContext) {
 		// Scan the display projection: it is the same history clients dedup
 		// against (tree entries plus the in-flight turn), so an ID it already
 		// contains is exactly one that would swallow a new message. Also
-		// consider IDs claimed by an accepted send whose message has not been
-		// appended yet — the answer is advisory (the send path re-checks under
+		// consider messages accepted and not in it yet — the answer is advisory (the send path re-checks under
 		// the reservation lock), but reporting a claimed ID as free would let a
 		// caller confirm an identity it is about to lose.
-		if sctx.msgIDReserved(q.MsgID) {
-			return true, nil
-		}
-		return sctx.msgIDInHistory(q.MsgID), nil
+		return sctx.msgIDInUse(q.MsgID), nil
 	})
 
 	b.OnQuery(func(q GetBranchPoints) ([]BranchPoint, error) {

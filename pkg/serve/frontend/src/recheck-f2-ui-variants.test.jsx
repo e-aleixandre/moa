@@ -168,7 +168,6 @@ test('H1 GET errors cannot hide confirmed Ring or prevent Never without another 
   const gets = [], requests = [];
   let refuse = false;
   globalThis.fetch = async (path, init) => {
-    if (path === '/api/version') return Response.json({}); // the connection check
     const body = init.body && JSON.parse(init.body);
     requests.push({ path, method: init.method, body });
     if (init.method === 'PATCH') {

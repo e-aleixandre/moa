@@ -43,7 +43,7 @@ const offline = () => { throw new TypeError('Failed to fetch'); };
 const { setState, store } = await import('./store.js');
 const { deleteSession, sendMessage } = await import('./session-actions.js');
 const { getToasts } = await import('./notifications.js');
-const { arrivedUnsent, editUnsent, keepUnsent, loadUnsent, retryUnsent } = await import('./unsent.js');
+const { arrivedUnsent, editUnsent, forgetUnsent, keepUnsent, loadUnsent, noRoomForUnsent, retryUnsent } = await import('./unsent.js');
 
 const PHOTO = { name: 'terrace.png', mime: 'image/png', data: 'AAAA', size: 3, isImage: true };
 const unsent = (id = 's1') => store.get().unsent.filter((e) => e.sessionId === id).map((e) => e.text);
@@ -103,14 +103,39 @@ test('one the server turns out to have is not drawn at the end nor offered again
   expect(store.get().sessions.s1.messages).toEqual([]); // its place comes with the history
 });
 
-test('Edit hands it back whole, and what is sent then is another message', async () => {
+test('Edit offers it whole to the composer, and it stays until the composer has taken it', async () => {
   const id = await say('s1', 'hello', [PHOTO]);
   editUnsent(id);
   await settle();
-  expect(store.get().composerDrops.s1).toMatchObject({ text: 'hello', attachments: [PHOTO], focus: true });
+  expect(store.get().composerDrops.s1).toMatchObject({ unsentId: id, text: 'hello', attachments: [PHOTO], focus: true });
+  expect([unsent(), disk.size]).toEqual([['hello'], 1]);
+  noRoomForUnsent(id);
+  await reload();
+  expect(unsent()).toEqual(['hello']);
+  forgetUnsent([id]); // taken
+  await settle();
   expect(disk.size).toBe(0);
   await say('s1', 'hello again');
   expect(sent[1].msg_id).not.toBe(id);
+});
+
+test('a damaged record is left alone and the others are shown', async () => {
+  await say('s1', 'good');
+  const good = [...disk.values()][0];
+  const damaged = [{ attachments: null }, { attachments: [null] }, { draft: undefined }, { text: 7 }, { at: 'x' }, { sessionId: undefined }];
+  damaged.forEach((bad, i) => disk.set(`bad${i}`, { ...good, id: `bad${i}`, ...bad }));
+  await reload();
+  expect(unsent()).toEqual(['good']);
+  expect(disk.size).toBe(1 + damaged.length);
+});
+
+test('it expires after a month, and asks the server nothing on the way in', async () => {
+  await say('s1', 'old'); await say('s2', 'recent');
+  for (const e of disk.values()) if (e.text === 'old') e.at = Date.now() - 31 * 24 * 3600e3;
+  let asked = 0;
+  answer = () => { asked++; return new Response('not found', { status: 404 }); };
+  await reload();
+  expect([unsent('s1'), unsent('s2'), disk.size, asked]).toEqual([[], ['recent'], 1, 0]);
 });
 
 test('another tab sees the same list, and cannot send what this one took back', async () => {
@@ -151,16 +176,10 @@ test('a refusal is said in words, and the message stays', async () => {
   expect(getToasts().at(-1)).toMatchObject({ title: 'Message not sent', detail: 'queue full' });
 });
 
-test('a deleted conversation takes them along, from here or from another device', async () => {
+test('deleting the conversation here takes them along', async () => {
   await say('s1', 'one'); await say('s2', 'two');
   answer = () => new Response(null, { status: 204 });
   await deleteSession('s1');
   await settle();
   expect([...disk.values()].map((e) => e.text)).toEqual(['two']);
-  answer = () => new Response('boom', { status: 500 });
-  await reload();
-  expect(unsent('s2')).toEqual(['two']); // no answer about it: it stays
-  answer = () => new Response('not found', { status: 404 });
-  await reload();
-  expect(disk.size).toBe(0);
 });

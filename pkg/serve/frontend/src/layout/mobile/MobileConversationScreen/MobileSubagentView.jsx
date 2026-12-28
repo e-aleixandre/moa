@@ -84,7 +84,6 @@ export function MobileSubagentView({ session, jobId, onBack, onDraggingChange })
   // Activity clock: re-render once a second while live so the elapsed timer
   // (derived from startedAtMs in the view model) advances on its own.
   const [, setTick] = useState(0);
-  const link = useStore(linkShown);
   useEffect(() => {
     if (!view || view.terminal) return;
     const t = setInterval(() => setTick((n) => n + 1), 1000);
@@ -135,6 +134,7 @@ export function MobileSubagentView({ session, jobId, onBack, onDraggingChange })
 // pill, so steering a child feels like typing in the parent. Stop rides the
 // live bar, exactly where the parent conversation keeps it.
 function MobileSubagentLive({ view, session, jobId, onBack, onStop, confirmCancel }) {
+  const link = useStore(linkShown);
   return (
     <>
       <MobileStream

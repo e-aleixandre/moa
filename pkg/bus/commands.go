@@ -43,8 +43,8 @@ var ErrVerifyRunning = errors.New("verify already running")
 var ErrNotIdle = errors.New("session is not idle")
 
 // ErrMessageAlreadyAccepted is returned for a prompt or steer sent Once whose
-// MsgID the session already took: it is in the history (any branch), queued, on
-// its way between the two, or was withdrawn from the queue. Nothing was sent.
+// MsgID the session has: in the history (any branch), queued, or on its way
+// there. Nothing was sent.
 var ErrMessageAlreadyAccepted = errors.New("message already accepted")
 
 // ErrNothingToContinue is returned by ContinueRun when the conversation already
@@ -88,6 +88,7 @@ type SendPrompt struct {
 	MsgID string
 	// Once makes MsgID the identity of the message itself, on every rail: a
 	// repeat fails with ErrMessageAlreadyAccepted instead of being re-minted.
+	// Ignored for a Custom prompt that is not announced: it has no ID to repeat.
 	Once bool
 	// AcceptedMsgID, when non-nil, receives the message ID the prompt was
 	// actually accepted under, so a caller that supplied MsgID learns whether it

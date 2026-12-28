@@ -25,8 +25,7 @@ test('getVersion bypasses the HTTP cache', async () => {
 test('api aborts a request that exceeds its timeout', async () => {
   const originalFetch = globalThis.fetch;
   let signal;
-  globalThis.fetch = (path, options) => new Promise((_, reject) => {
-    if (path !== '/api/sessions') return; // what the timeout makes it ask the server
+  globalThis.fetch = (_, options) => new Promise((_, reject) => {
     signal = options.signal;
     signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
   });

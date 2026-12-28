@@ -42,7 +42,6 @@ func registerRuntimeSubscriptions(sctx *SessionContext) {
 	// drop the claim, otherwise the claim map would grow for the whole life of
 	// the session (see reserveMsgID).
 	b.Subscribe(func(e UserMessageAppended) { sctx.releaseMsgID(e.MsgID) })
-	b.Subscribe(func(e Steered) { sctx.releaseMsgID(e.MsgID) })
 
 }
 
@@ -122,7 +121,7 @@ func registerRunControlHandlers(sctx *SessionContext) {
 			cmd.ID = core.NewSteerID()
 		}
 		item := core.SteerItem{ID: cmd.ID, Text: cmd.Text, Custom: cmd.Custom, MsgID: cmd.MsgID, Content: cmd.Content, Internal: cmd.Internal, Redirect: cmd.Redirect}
-		if err := sctx.steerOnce(cmd.Once, item); err != nil {
+		if err := trySteer(sctx.Agent, item); err != nil {
 			return err
 		}
 		announceIncoming(sctx, item)
@@ -247,7 +246,8 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		if cmd.RefuseQuestion && sctx.State != nil && sctx.State.Current() == StatePermission {
 			return ErrSessionQuestion
 		}
-		if sctx.alreadyAccepted(cmd.Once, cmd.MsgID) {
+		once := cmd.Once && (cmd.Custom == nil || announcedPromptSource(cmd.Custom))
+		if sctx.alreadyAccepted(once, cmd.MsgID) {
 			return ErrMessageAlreadyAccepted
 		}
 		// A typed prompt is a human attempt: after a failed compaction save it
@@ -309,10 +309,10 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 				custom = core.HumanSessionMentionsCustom(cmd.HumanMentions)
 			}
 			item := core.SteerItem{ID: id, Text: cmd.Text, Custom: custom, MsgID: customMsgID(cmd), Redirect: cmd.Redirect}
-			if cmd.Once {
+			if once {
 				item.MsgID = cmd.MsgID
 			}
-			if err := sctx.steerOnce(cmd.Once, item); err != nil {
+			if err := trySteer(sctx.Agent, item); err != nil {
 				return err
 			}
 			announceIncoming(sctx, item)
@@ -361,7 +361,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 		msgID := cmd.MsgID
 		// An event prompt carrying its own ID claims it too: it is announced, and
 		// the announcement is what releases the claim once it is in history.
-		claimed := cmd.Custom == nil || customMsgID(cmd) != "" || (cmd.Once && cmd.MsgID != "")
+		claimed := cmd.Custom == nil || customMsgID(cmd) != "" || (once && cmd.MsgID != "")
 		if claimed {
 			msgID = sctx.reserveMsgID(msgID)
 			if cmd.AcceptedMsgID != nil {
@@ -369,6 +369,8 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 			}
 		}
 		if err := startPromptRun(sctx, cmd.Text, originFromCustom(cmd.Custom), cmd.Custom, cmd.OnHumanAdmission, func(ctx context.Context) ([]core.AgentMessage, error) {
+			// Landed or not (a Stop can precede it), the claim has done its job.
+			defer sctx.releaseMsgID(msgID)
 			if cmd.Custom != nil {
 				if announcedPromptSource(cmd.Custom) {
 					// Announced: these are turns the user did not type, and the
@@ -439,7 +441,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 			if cmd.Once {
 				item.MsgID = cmd.MsgID
 			}
-			if err := sctx.steerOnce(cmd.Once, item); err != nil {
+			if err := trySteer(sctx.Agent, item); err != nil {
 				return err
 			}
 			if cmd.AcceptedSteerID != nil {
@@ -478,6 +480,7 @@ func registerRunPromptHandlers(sctx *SessionContext, shared *handlerSharedState)
 			*cmd.AcceptedMsgID = msgID
 		}
 		if err := startPromptRun(sctx, label, originFromCustom(cmd.Custom), cmd.Custom, cmd.OnHumanAdmission, func(ctx context.Context) ([]core.AgentMessage, error) {
+			defer sctx.releaseMsgID(msgID)
 			if custom := promptCustom(cmd.Custom, cmd.HumanMentions); custom != nil {
 				return sctx.Agent.SendWithContentCustomAnnounced(ctx, cmd.Content, msgID, custom)
 			}

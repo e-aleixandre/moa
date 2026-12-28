@@ -224,7 +224,7 @@ for (const action of ['Call', 'Cancel']) for (const failure of ['network', 500, 
   test(`F11 actual held ${action} handler: ${failure}`, async () => {
     const request = { id: 'held-1', owner_id: 'o1', session_id: 's1', owner_name: 'Infra', state: 'held' };
     const calls = [];
-    globalThis.fetch = async (p) => { if (p === '/api/version') throw new TypeError('offline'); calls.push(p); if (failure === 'network') throw new TypeError('offline'); return new Response('failure', { status: failure }); };
+    globalThis.fetch = async (p) => { calls.push(p); if (failure === 'network') throw new TypeError('offline'); return new Response('failure', { status: failure }); };
     const props = { request };
     button(render(HeldCallView, props), action).props.onClick();
     await tick();
@@ -265,7 +265,7 @@ test('F08 actual effect: expiry rerenders, reconciles and closes running tone wi
     close() { closed++; }
   }
   globalThis.AudioContext = AudioCtx;
-  globalThis.fetch = async (p) => { if (p !== '/api/version') reconciles++; throw new TypeError('offline'); };
+  globalThis.fetch = async () => { reconciles++; throw new TypeError('offline'); };
   setState({ callRequests: { list: [request], loaded: true }, owners: { list: [] }, isMobile: false });
   runEffects = true;
   expect(render(IncomingCall)?.type).toBe(IncomingCallView);

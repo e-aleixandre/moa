@@ -530,3 +530,37 @@ func TestReserveNativeDocBytes_ReleaseNoLeak(t *testing.T) {
 		t.Fatalf("after release: undelivered = %d, want 0", got)
 	}
 }
+
+// A message is held from the moment it is queued until it is in history, by
+// whichever way it leaves; one dropped from the queue is not held at all.
+func TestSteerQueue_HoldsMessageUntilItLands(t *testing.T) {
+	item := core.SteerItem{ID: "s1", MsgID: "m1", Redirect: true}
+	for name, take := range map[string]func(*steerQueue) []core.SteerItem{
+		"drain":         (*steerQueue).drain,
+		"until barrier": (*steerQueue).drainUntilBarrier,
+		"claim":         (*steerQueue).claimWithdrawingPrefix,
+	} {
+		var q steerQueue
+		q.push(item)
+		taken := q.holds("m1")
+		batch := take(&q)
+		moving := q.holds("m1")
+		q.pushFront(batch)
+		back := q.holds("m1")
+		q.settle(take(&q))
+		if !taken || !moving || !back || q.holds("m1") {
+			t.Errorf("%s: queued %v, moving %v, handed back %v, landed %v; want true true true false", name, taken, moving, back, q.holds("m1"))
+		}
+	}
+	for name, drop := range map[string]func(*steerQueue){
+		"clear":  func(q *steerQueue) { q.clear() },
+		"recall": func(q *steerQueue) { q.clearAuthored() },
+		"remove": func(q *steerQueue) { q.remove("s1") },
+	} {
+		var q steerQueue
+		q.push(item)
+		if drop(&q); q.holds("m1") {
+			t.Errorf("%s: still held", name)
+		}
+	}
+}

@@ -327,7 +327,7 @@ func TestSendOnce_AfterTheContextWasCut(t *testing.T) {
 	}
 }
 
-func TestSendOnce_TakenOutByTheUser(t *testing.T) {
+func TestSendOnce_AfterARewind(t *testing.T) {
 	h := newOnceHarness(t)
 	h.send(map[string]any{"text": "BEFORE", "msg_id": "c-before"})
 	h.settle()
@@ -341,17 +341,8 @@ func TestSendOnce_TakenOutByTheUser(t *testing.T) {
 	h.restart()
 	h.duplicate(rewound)
 
-	finish := h.work()
-	withdrawn := onceMsg("WITHDRAWN", "c-withdrawn")
-	h.send(withdrawn)
-	if err := h.sess().runtime.Bus.Execute(bus.CancelSteer{}); err != nil {
-		t.Fatal(err)
-	}
-	h.duplicate(withdrawn)
-	finish()
-	h.duplicate(withdrawn)
-	if h.times("REWOUND")+h.times("WITHDRAWN") != 0 {
-		t.Fatal("a late retry brought back what the user took out")
+	if h.times("REWOUND") != 0 {
+		t.Fatal("a late retry brought back what a rewind took out")
 	}
 }
 
@@ -419,4 +410,276 @@ func TestSendOnce_TheBusDecides(t *testing.T) {
 	finish := h.work()
 	twice("steer", bus.SteerAgent{ID: "s1", Text: "b", MsgID: "c-steer", Once: true})
 	finish()
+}
+
+// What left the queue without being delivered is nowhere: trying again is an
+// order to send it, from this device or another, before and after a restart.
+func TestSendOnce_WithdrawnFromTheQueueCanBeSentAgain(t *testing.T) {
+	for _, reopen := range []bool{false, true} {
+		h := newOnceHarness(t)
+		finish := h.work()
+		body := onceMsg("WITHDRAWN", "c-withdrawn")
+		h.send(body)
+		if err := h.sess().runtime.Bus.Execute(bus.CancelSteer{}); err != nil {
+			t.Fatal(err)
+		}
+		if !reopen {
+			if r := h.send(body); r.Duplicate || r.Action != "steer" {
+				t.Fatalf("while working = %+v, want it queued again", r)
+			}
+			h.duplicate(body)
+		}
+		finish()
+		if reopen {
+			h.restart()
+			if r := h.send(body); r.Duplicate {
+				t.Fatalf("after a restart = %+v, want it sent", r)
+			}
+			h.settle()
+		}
+		h.duplicate(body)
+		if n := h.times("WITHDRAWN"); n != 1 {
+			t.Fatalf("reopen=%v: %d in the transcript, want 1", reopen, n)
+		}
+	}
+}
+
+// A prompt that is not announced has no ID of its own to repeat.
+func TestSendOnce_IgnoredForAPromptNobodyAnnounces(t *testing.T) {
+	h := newOnceHarness(t)
+	accepted := ""
+	cmd := bus.SendPrompt{Text: "CUSTOM", MsgID: "c-custom", Once: true, AcceptedMsgID: &accepted, Custom: map[string]any{"annotation": "keep"}}
+	for range 2 {
+		if err := h.sess().runtime.Bus.Execute(cmd); err != nil {
+			t.Fatal(err)
+		}
+		h.settle()
+	}
+	if h.times("CUSTOM") != 2 || accepted != "" {
+		t.Fatal("a repeat was told apart by an ID its message does not carry")
+	}
+}
+
+// Unlike onceHarness.send, keep non-202 responses for the admission races.
+type reservationResponse struct {
+	onceReply
+	raw string
+}
+
+func reservationPOST(h *onceHarness, body map[string]any) reservationResponse {
+	data, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+h.id+"/send", bytes.NewReader(data))
+	req.SetPathValue("id", h.id)
+	rec := httptest.NewRecorder()
+	handleSend(h.mgr)(rec, req)
+	r := reservationResponse{raw: rec.Body.String()}
+	r.code = rec.Code
+	_ = json.Unmarshal(rec.Body.Bytes(), &r.onceReply)
+	return r
+}
+
+func TestSendOnce_BeforeQueueRejection(t *testing.T) {
+	h := newOnceHarness(t)
+	finish := h.work()
+	defer finish()
+	s := h.sess()
+	for i := 0; ; i++ {
+		if i == 64 {
+			t.Fatal("could not fill the queue")
+		}
+		err := s.runtime.Bus.Execute(bus.SteerAgent{Text: "filler"})
+		if errors.Is(err, bus.ErrSteerQueueFull) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Hold the real TrySteer lock before the full-queue rejection. The timeout also lets a fixed, serialized retry proceed.
+	held, release := make(chan struct{}), make(chan struct{})
+	go s.workGate(func() {
+		close(held)
+		select {
+		case <-release:
+		case <-time.After(3 * time.Second):
+		}
+	})
+	awaitClosed(t, held, "steer admission gate")
+	body := onceMsg("REJECTED-COPY", "c-full")
+	first := make(chan reservationResponse, 1)
+	go func() { first <- reservationPOST(h, body) }()
+	pollUntil(t, 5*time.Second, "claim visible or first request finished", func() bool {
+		taken, err := bus.QueryTyped[bus.MsgIDInUse, bool](s.runtime.Bus, bus.MsgIDInUse{MsgID: "c-full"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return taken || len(first) != 0
+	})
+	retry := reservationPOST(h, body)
+	close(release)
+	original := <-first
+	s.runtime.Bus.Drain(time.Second)
+	taken, err := bus.QueryTyped[bus.MsgIDInUse, bool](s.runtime.Bus, bus.MsgIDInUse{MsgID: "c-full"})
+	if err != nil || taken || h.times("REJECTED-COPY") != 0 {
+		t.Fatalf("expected no admission: taken=%v err=%v", taken, err)
+	}
+	if original.code != http.StatusServiceUnavailable || retry.code != http.StatusServiceUnavailable {
+		t.Fatalf("full queue, neither copy accepted: first %d %s; retry %d %s; want two 503s", original.code, original.raw, retry.code, retry.raw)
+	}
+}
+
+func TestSendOnce_AfterProviderFailure(t *testing.T) {
+	h := newOnceHarness(t)
+	s := h.sess()
+	ag := s.runtime.Context().Agent
+	answer, next, fail := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	proceed := sync.OnceFunc(func() { close(answer) })
+	breakStream := sync.OnceFunc(func() { close(fail) })
+	defer proceed()
+	defer breakStream()
+	provider := newMockProvider(
+		func(ctx context.Context, _ core.Request) (<-chan core.AssistantEvent, error) {
+			select {
+			case <-answer:
+				return simpleResponse("first answer"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+		func(ctx context.Context, _ core.Request) (<-chan core.AssistantEvent, error) {
+			close(next)
+			select {
+			case <-fail:
+				return nil, errors.New("provider down")
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+		simpleResponseHandler("recovered"),
+	)
+	if err := ag.Reconfigure(provider, ag.Model(), ag.ThinkingLevel(), ag.CompactAt()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Only the first steer crosses a turn boundary. No Stop or recall.
+	delivered := onceMsg("CROSSED-BOUNDARY", "c-crossed")
+	dropped := withFile(onceMsg("NOT-DRAINED", "c-dropped"))
+	h.send(onceMsg("start", "c-start"))
+	if r := h.send(delivered); r.Action != "steer" {
+		t.Fatalf("first steer: %+v", r)
+	}
+	proceed()
+	awaitClosed(t, next, "provider request after first steer")
+	queued := h.send(dropped)
+	if queued.Action != "steer" || len(queued.Attachments) != 1 {
+		t.Fatalf("second steer: %+v", queued)
+	}
+	breakStream()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !s.runtime.WaitSettled(ctx) || sessState(s) != StateError {
+		t.Fatalf("expected provider error, got %v", sessState(s))
+	}
+	s.runtime.Bus.Drain(2 * time.Second)
+	if ag.QueueLen() != 0 || h.times("CROSSED-BOUNDARY") != 1 || h.times("NOT-DRAINED") != 0 {
+		t.Fatal("expected an empty queue and only the first steer in history")
+	}
+	if _, ok := h.mgr.attachStore.Lookup(h.id, queued.Attachments[0].ID); ok {
+		t.Fatal("discarded attachment was not released")
+	}
+	h.duplicate(delivered)
+	if r := h.send(dropped); r.Duplicate || r.MsgID != "c-dropped" || len(r.Attachments) != 1 {
+		t.Fatalf("steer discarded by provider error, no message or file left, retry = %+v; want a fresh admission", r)
+	}
+	h.settle()
+	h.restart()
+	h.duplicate(delivered)
+	h.duplicate(dropped)
+	if h.times("CROSSED-BOUNDARY") != 1 || h.times("NOT-DRAINED") != 1 {
+		t.Fatal("expected exactly one of each steer after recovery")
+	}
+}
+
+func TestSendOnce_ConcurrentAttachmentQuota(t *testing.T) {
+	t.Setenv("MOA_ATTACHMENTS_DIR", filepath.Join(t.TempDir(), "files"))
+	h := newOnceHarness(t)
+	s := h.sess()
+	// An image wider than the provider limit always uses the disk fallback.
+	// Leave room for exactly one occurrence with a sparse quota fixture.
+	data := makeLargeTestPNG(t, core.MaxImageDimension+1, 2, false)
+	dir, err := ensureSessionAttachDir(h.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := filepath.Join(dir, "prior.bin")
+	if err := os.WriteFile(prior, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(prior, maxSessionDiskBytes-int64(len(data))); err != nil {
+		t.Fatal(err)
+	}
+	body := onceMsg("ONE-WIDE-IMAGE", "c-wide")
+	body["attachments"] = []Attachment{{Name: "wide.png", Mime: "image/png", Data: b64(data)}}
+	replies := make(chan reservationResponse, 2)
+	func() {
+		s.attachMu.Lock()
+		defer s.attachMu.Unlock()
+		// Each idle send updates Updated after its early probe and before
+		// taking attachMu. Neither can reach the bus until both have probed.
+		for range 2 {
+			s.mu.Lock()
+			before := s.Updated
+			s.mu.Unlock()
+			go func() { replies <- reservationPOST(h, body) }()
+			pollUntil(t, 3*time.Second, "idle send past early probe", func() bool {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return !s.Updated.Equal(before)
+			})
+		}
+	}()
+	a, b := <-replies, <-replies
+	h.settle()
+	if h.times("ONE-WIDE-IMAGE") != 1 || dirSize(dir) != maxSessionDiskBytes {
+		t.Fatalf("expected one stored image and message: %s / %s", a.raw, b.raw)
+	}
+	if a.code != http.StatusAccepted || b.code != http.StatusAccepted || a.Duplicate == b.Duplicate {
+		t.Fatalf("identical concurrent uploads: %d %s / %d %s; want two 202s, one duplicate", a.code, a.raw, b.code, b.raw)
+	}
+}
+
+func TestSendOnce_KeepsMentions(t *testing.T) {
+	h := newOnceHarness(t)
+	target := "1234567890abcdefabcd2324"
+	for _, id := range []string{"idle", "busy"} {
+		body := withFile(onceMsg("MENTION-"+id, "c-"+id))
+		body["session_mentions"] = []string{target}
+		finish := h.settle
+		if id == "busy" {
+			finish = h.work()
+		}
+		h.send(body)
+		h.duplicate(body)
+		finish()
+		h.restart()
+		h.duplicate(body)
+		history, err := h.mgr.historyMessages(h.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, msg := range history {
+			if msg.MsgID == "c-"+id {
+				b, _ := json.Marshal(msg.Custom)
+				if !strings.Contains(string(b), target) {
+					t.Errorf("%s: receipts=%s", id, b)
+				}
+				found++
+			}
+		}
+		if found != 1 || h.times("MENTION-"+id) != 1 {
+			t.Errorf("%s: %d found", id, found)
+		}
+	}
 }

@@ -24,6 +24,7 @@ export function UnsentMessages({ session, render }) {
           </>
         )}
       </div>
+      {e.noRoom && <p class="unsent-note" role="status">It doesn’t fit in your draft. Send that first.</p>}
       {e.saved === false && <p class="unsent-note">Couldn’t save it on this device. Keep moa open until it’s sent.</p>}
     </div>
   ));

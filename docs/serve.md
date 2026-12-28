@@ -1149,8 +1149,8 @@ new Serve authentication route.
 
 ## Without a connection
 
-When moa cannot be reached, the line above the message box says so and goes away
-by itself when it can again:
+When the conversation on screen loses its connection with moa, the line above
+the message box says so, and goes away by itself once it is back:
 
 | It says | When |
 |---|---|
@@ -1167,8 +1167,9 @@ A message that gets no answer stays at the end of its conversation as **Not
 sent**, with **Try again** and **Edit**. It is never sent by itself. It is kept
 on that device with its attachments, for up to 30 days, also across reloads and
 in every tab; if the device has no room for it, the message says so. **Try
-again** cannot send it twice, even if the first try did arrive. **Edit** makes
-it a new message.
+again** cannot send it twice, even if the first try did arrive. **Edit** moves
+it to your draft as a new message; if it does not fit there with what the draft
+already has, it stays where it is.
 
 ## Session WebSocket resume
 
@@ -1652,7 +1653,7 @@ Beyond the per-session WebSocket, Serve exposes a few global read/write endpoint
 | `GET /api/commands` | The built-in slash commands and their arguments |
 | `GET /api/attention` | Cross-session snapshot of unresolved attention items |
 | `POST /api/transcribe` | Speech-to-text for voice input |
-| `POST /api/sessions/{id}/send` | Send a message: `text`, `attachments`, `msg_id`, `steer_id`, `session_mentions`, `redirect`. With `once: true`, `msg_id` identifies the message: sending it again answers `202` with `duplicate: true` and sends nothing, also after a restart, a compaction or a rewind. One withdrawn from the queue stays withdrawn until moa restarts. Without `once`, every request is delivered |
+| `POST /api/sessions/{id}/send` | Send a message: `text`, `attachments`, `msg_id`, `steer_id`, `session_mentions`, `redirect`. With `once: true`, `msg_id` identifies the message: while it is queued or anywhere in the history, sending it again answers `202` with `duplicate: true` and sends nothing. One that left the queue without being delivered (withdrawn, or dropped when a run failed) is sent. Without `once`, every request is delivered |
 | `POST /api/sessions/{id}/voice-send` | Dictation's send-now: multipart `audio` plus `before`/`after` (the message text around the transcript), `msg_id`, `steer_id`, `session_mentions`, `attachments` and `redirect` as in `/send`. The server transcribes and sends even if the client disconnects after the upload; a retry with the same `msg_id` gets the first attempt's answer |
 | `POST /api/sessions/{id}/secrets` | Stage a short-lived secret batch; returns its directory and aliases, never values |
 | `GET /api/sessions/{id}/artifacts` | List the conversation's published artifacts, including saved conversations |

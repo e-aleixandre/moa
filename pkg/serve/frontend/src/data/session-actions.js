@@ -1,6 +1,6 @@
 // session-actions.js — API-backed session operations
 
-import { afterPendingInits, api, retryHistoryHydration } from './api.js';
+import { afterPendingInits, api, retryHistoryHydration, setAsleep } from './api.js';
 import { cutWhenLost } from './connection.js';
 import { forgetUnsentOf } from './unsent.js';
 import { UNREACHABLE } from './request-error.js';
@@ -370,6 +370,7 @@ export async function loadSessions() {
     if (!isDelta) lastInfos = new Map();
     else for (const id of res.deleted) lastInfos.delete(id);
     for (const info of isDelta ? res.upserted : res) lastInfos.set(info.id, info);
+    setAsleep([...lastInfos.values()].filter((info) => info.state === 'saved').map((info) => info.id));
     // Read the store AFTER the round-trip: WS handlers may have updated
     // sessions while the request was in flight, and rebuilding from a
     // pre-await snapshot would silently revert those (lost messages, perms).

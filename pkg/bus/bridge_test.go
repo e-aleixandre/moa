@@ -3862,6 +3862,30 @@ func TestHandler_SendPrompt_MsgIDTakenOnAnotherBranch(t *testing.T) {
 	waitForRunEnded(t, gotRunEnded, b)
 }
 
+// neverLandsAgent starts the run and ends it before the message is appended, as
+// a Stop that gets there first does.
+type neverLandsAgent struct{ *fakeAgent }
+
+func (neverLandsAgent) SendWithMsgID(context.Context, string, string) ([]core.AgentMessage, error) {
+	return nil, context.Canceled
+}
+
+func TestHandler_SendPrompt_ClaimReleasedWhenTheMessageNeverLands(t *testing.T) {
+	b := NewLocalBus()
+	defer b.Close()
+	sctx := newTestSessionContextWithState(b, &fakeAgent{})
+	sctx.Agent = neverLandsAgent{&fakeAgent{}}
+	RegisterHandlers(sctx)
+	ended := make(chan RunEnded, 2)
+	b.Subscribe(func(e RunEnded) { ended <- e })
+	for range 2 {
+		if err := b.Execute(SendPrompt{Text: "hola", MsgID: "c-1", Once: true}); err != nil {
+			t.Fatalf("send: %v, want it accepted: no message has that ID", err)
+		}
+		waitForRunEnded(t, ended, b)
+	}
+}
+
 // A claim exists only while the send is in flight: once the message is in
 // history, history is what keeps the ID taken. Otherwise the claim map would
 // grow for the whole life of the session, and its contents would be lost on

@@ -34,7 +34,7 @@ import {
   finishHistoryHydration, lastDurableHistoryAnchor,
 } from './history-hydration.js';
 import { recoverNativeAuthorization } from './native-auth.js';
-import { doubtLink, noteContact, setLinkCheck } from './connection.js';
+import { setDownSince } from './connection.js';
 import { TOO_LONG, UNREACHABLE, fromGateway, unanswered } from './request-error.js';
 
 export const REQUEST_HEADERS = Object.freeze({ 'Content-Type': 'application/json', 'X-Moa-Request': '1' });
@@ -59,8 +59,8 @@ export const MCP_OAUTH_TIMEOUT_MS = 75000;
 // authoritative init may acknowledge its attention.
 export const INIT_IDLE_TIMEOUT_MS = 20000;
 export const FAST_LINK_OPEN_MS = 250;
-// A request that has waited this long is a reason to ask whether the server is
-// still there; it keeps waiting for its own deadline.
+// A request that has waited this long is a reason to ask whether the sockets
+// still carry traffic; it keeps waiting for its own deadline.
 const SLOW_REQUEST_MS = 5000;
 const UNOPENED_MS = 2000;
 // `heavy` requests carry files: they fill a weak uplink for as long as they
@@ -85,13 +85,13 @@ export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_
   }
 
   if (heavy) uploads++;
-  const slow = setTimeout(() => { if (!uploads) doubtLink(); }, SLOW_REQUEST_MS);
+  const slow = setTimeout(() => { if (!uploads) doubtSockets(); }, SLOW_REQUEST_MS);
   // No answer, or one cut short: nothing is known about what was asked for.
   const answer = async (promise) => {
     try {
       return await promise;
     } catch (e) {
-      if (!timedOut) doubtLink();
+      if (!timedOut) doubtSockets();
       throw unanswered(UNREACHABLE, { name: e?.name });
     }
   };
@@ -107,16 +107,14 @@ export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_
       // nothing about the operation's outcome.
       const body = await answer(r.text());
       if (fromGateway(r.status, body)) {
-        doubtLink();
+        doubtSockets();
         throw unanswered(UNREACHABLE, { status: r.status });
       }
-      noteContact();
       const error = new Error(`${r.status}: ${body}`);
       error.status = r.status;
       attachStructuredError(error, body);
       throw error;
     }
-    noteContact();
     if (r.status === 204) {
       onResponseHeaders?.(r.headers);
       return null;
@@ -127,7 +125,7 @@ export async function api(method, path, body, { timeoutMs = DEFAULT_API_TIMEOUT_
     return parsed;
   } catch (e) {
     if (timedOut) {
-      doubtLink();
+      doubtSockets();
       throw unanswered(TOO_LONG, { name: 'TimeoutError' });
     }
     throw e;
@@ -172,6 +170,7 @@ const pendingTimers = new Map();  // sessionId → timeoutId (for reconnects awa
 const hydrationTimers = new Map(); // sessionId → timeoutId (waiting for WS init)
 const wantedIds = new Set();      // sessions that should have a connection
 const forceFullInit = new Set();  // session IDs whose cached delta base was absent
+const lost = new Map();           // sessionId → since when it has no live socket
 watchPresence({
   connections: () => Array.from(connections, ([id, entry]) => [id, entry.ws]),
   getState: store.get,
@@ -199,6 +198,8 @@ function cursorAcknowledgementKey(sessionId, seq, namespace) {
 export function syncConnections(visibleIds) {
   wantedIds.clear();
   for (const id of visibleIds) wantedIds.add(id);
+  for (const id of lost.keys()) if (!wantedIds.has(id)) lost.delete(id);
+  tellLost();
 
   // Close connections and cancel pending reconnects for sessions no longer visible
   for (const [id, entry] of connections) {
@@ -345,19 +346,46 @@ export function probeConnections(timeoutMs = PROBE_TIMEOUT_MS) {
   return Promise.all(probes).then((answers) => answers.every(Boolean));
 }
 
-// What a doubt about the connection asks, once: the live sockets if there are
-// any, and the server itself otherwise. The answer reaches noteContact on its
-// way in.
-setLinkCheck(async () => {
-  if (await probeConnections()) return;
-  await getVersion().catch(() => {});
-});
+// A visible conversation is without a live socket from the moment one closes,
+// does not open or stops carrying traffic, until a frame arrives on another:
+// opening is not enough, it can close again with nothing said.
+function markLost(id, at = Date.now()) {
+  if (!wantedIds.has(id) || lost.has(id) || asleep.has(id)) return;
+  lost.set(id, at);
+  tellLost();
+}
+function markHeard(id) {
+  if (lost.delete(id)) tellLost();
+}
+// setAsleep — the conversations the server answers it has saved, not running:
+// it refuses their sockets, and that says nothing about the connection.
+let asleep = new Set();
+export function setAsleep(ids) {
+  asleep = new Set(ids);
+  for (const id of asleep) lost.delete(id);
+  tellLost();
+}
+const tellLost = () => setDownSince(lost.size ? Math.min(...lost.values()) : null);
+
+// doubtSockets — something else got no answer. The sockets may be half-open,
+// which no event tells: ask them, once, and replace them if they are.
+let asking = false;
+export async function doubtSockets() {
+  const asked = [...connections.values()];
+  if (asking || lost.size || globalThis.document?.visibilityState === 'hidden' || !asked.length || asked.some((e) => !e.initDone)) return;
+  asking = true;
+  const at = Date.now();
+  const alive = await probeConnections();
+  asking = false;
+  const now = [...connections.values()];
+  // Closed, or replaced by another conversation's, meanwhile: that says it all.
+  if (alive || lost.size || now.length !== asked.length || !asked.every((e) => now.includes(e))) return;
+  for (const id of connections.keys()) markLost(id, at);
+  reconnectAll();
+}
 
 // retryConnection — the user asked not to wait for the next automatic try.
-export function retryConnection() {
-  reconnectAll();
-  getVersion().catch(() => {});
-}
+export const retryConnection = () => reconnectAll();
 
 export function acknowledgeVisibleAttentionThrough(sessionId, throughSeq, namespace = '') {
   const session = store.get().sessions[sessionId];
@@ -488,7 +516,7 @@ function noteInitProgress(sessionId, entry) {
     if (connections.get(sessionId) !== entry) return;
     connections.delete(sessionId);
     keepFullInit(sessionId, entry);
-    doubtLink();
+    markLost(sessionId);
     failHistoryHydration(sessionId, true);
     try { entry.ws.close(); } catch (_) { /* already closing */ }
     scheduleReconnect(sessionId);
@@ -568,6 +596,7 @@ function openWs(sessionId, reason = 'open') {
     // Preserve the forced-full decision for the retry: the flag was consumed
     // above but this attempt never reached the server.
     if (skipDelta) forceFullInit.add(sessionId);
+    markLost(sessionId);
     failHistoryHydration(sessionId, retry);
     scheduleReconnect(sessionId);
     flushAfterInits({ failed: true });
@@ -587,11 +616,10 @@ function openWs(sessionId, reason = 'open') {
   connections.set(sessionId, entry);
   noteInitProgress(sessionId, entry);
   // A socket the network swallows neither opens nor closes for many seconds.
-  const unopened = setTimeout(() => { if (connections.get(sessionId) === entry && ws.readyState === 0) doubtLink(); }, UNOPENED_MS);
+  const unopened = setTimeout(() => { if (connections.get(sessionId) === entry && ws.readyState === 0) markLost(sessionId); }, UNOPENED_MS);
 
   ws.onopen = () => {
     clearTimeout(unopened);
-    noteContact();
     if (connections.get(sessionId) === entry && !entry.initDone) {
       entry.openLatencyMs = Math.max(0, Date.now() - createdAt);
       noteInitProgress(sessionId, entry);
@@ -601,7 +629,7 @@ function openWs(sessionId, reason = 'open') {
 
   ws.onmessage = (e) => {
     if (connections.get(sessionId)?.ws !== ws) return;
-    noteContact();
+    markHeard(sessionId);
     let evt;
     if (entry.initDone) {
       if (typeof e.data !== 'string') {
@@ -699,7 +727,7 @@ function openWs(sessionId, reason = 'open') {
     current.onTraffic = null;
     if (onTraffic) onTraffic(false);
     if (!wantedIds.has(sessionId)) return; // intentionally removed
-    doubtLink();
+    markLost(sessionId);
     failHistoryHydration(sessionId, retry && !current.initDone);
     scheduleReconnect(sessionId);
     flushAfterInits({ failed: true });

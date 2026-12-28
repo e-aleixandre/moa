@@ -1,68 +1,67 @@
-// connection.js — whether moa's server can be reached, and since when it can't.
+// connection.js — what is said about the connection of the conversation on
+// screen, worked out from what is true now: since when a visible conversation
+// has no live socket (api.js), whether the device has a network, and since when
+// the page is in sight. No other request counts: an HTTP answer does not bring
+// a conversation up to date.
 //
 // navigator.onLine only knows about the device's own network: a phone on wifi
-// with its VPN off, or a server restarting, both read as online. So the answer
-// comes from the traffic the app already has: a frame or an open socket and any
-// HTTP answer are contact; a socket that closed, one that does not open and a
-// request without an answer are doubts. One doubt asks the server once
-// (api.js says how); nothing here polls.
-//
-// A doubt says nothing for LINK_GRACE_MS: coming back from the background or
-// changing network reconnects well within it.
+// with its VPN off, or a server restarting, both read as online.
 
 import { setState, store } from './store.js';
 
+// Nothing is said before this: coming back from the background or a short
+// restart reconnects well within it.
 export const LINK_GRACE_MS = 4000;
 // A restart is over by now: from here on, waiting may not be enough.
 export const LINK_LOST_MS = 20000;
 
-let ask = () => {};
-let lastContact = Date.now();
-let timers = [];
+let downSince = null;
+let seenSince = 0;
+let timer = null;
 
-export function setLinkCheck(fn) { ask = fn; }
+// setDownSince — since when some visible conversation has no live socket, or
+// null when all of them do.
+export function setDownSince(at) {
+  if (at === downSince) return;
+  downSince = at;
+  refreshLink();
+}
 
-function put(link) {
-  setState({ link });
+function phaseNow(waited) {
+  if (waited < LINK_GRACE_MS) return 'doubt';
+  if (globalThis.navigator?.onLine === false) return 'offline';
+  return waited < LINK_LOST_MS ? 'reconnecting' : 'unreachable';
+}
+
+export function refreshLink() {
+  clearTimeout(timer);
+  if (downSince === null || globalThis.document?.visibilityState === 'hidden') { put(null); return; }
+  const waited = Date.now() - Math.max(downSince, seenSince);
+  put(phaseNow(waited));
+  const next = [LINK_GRACE_MS, LINK_LOST_MS].find((ms) => ms > waited);
+  if (next) timer = setTimeout(refreshLink, next - waited);
+}
+
+function put(phase) {
+  if ((store.get().link?.phase ?? null) === phase) return;
+  setState({ link: phase && { phase, since: downSince } });
   // For the marks of running work (LinkLine.css), wherever they are drawn.
-  globalThis.document?.documentElement?.toggleAttribute?.('data-link-gone', !!link && link.phase !== 'doubt');
+  globalThis.document?.documentElement?.toggleAttribute?.('data-link-gone', !!phase && phase !== 'doubt');
 }
 
-// noteContact — the server was just heard. Called for every socket frame.
-export function noteContact() {
-  lastContact = Date.now();
-  if (store.get().link) settle();
-}
-
-function settle() {
-  timers.forEach(clearTimeout);
-  timers = [];
-  put(null);
-}
-
-// doubtLink — something that should have reached the server has not.
-export function doubtLink() {
-  if (store.get().link || globalThis.document?.visibilityState === 'hidden') return;
-  const since = lastContact;
-  const say = (phase) => put({ phase: globalThis.navigator?.onLine === false ? 'offline' : phase, since });
-  put({ phase: 'doubt', since });
-  timers = [
-    setTimeout(() => say('reconnecting'), LINK_GRACE_MS),
-    setTimeout(() => say('unreachable'), LINK_LOST_MS),
-  ];
-  ask();
-}
-
-// watchLink follows what the browser itself notices. A page in the background
-// cannot tell anything about the network, and on its return starts clean.
-export function watchLink({ doc = globalThis.document, win = globalThis.window } = {}) {
-  const onOffline = () => doubtLink();
-  const onVisibility = () => { if (doc.visibilityState === 'hidden' && store.get().link) settle(); };
-  win.addEventListener('offline', onOffline);
-  doc.addEventListener('visibilitychange', onVisibility);
+// watchLink — what changes without a socket saying so. A page in the
+// background cannot tell anything about the network, so its wait starts again
+// on its return.
+export function watchLink({ onOffline, doc = globalThis.document, win = globalThis.window } = {}) {
+  const network = () => { refreshLink(); if (globalThis.navigator?.onLine === false) onOffline?.(); };
+  const visibility = () => { if (doc.visibilityState !== 'hidden') seenSince = Date.now(); refreshLink(); };
+  win.addEventListener('offline', network);
+  win.addEventListener('online', network);
+  doc.addEventListener('visibilitychange', visibility);
   return () => {
-    win.removeEventListener('offline', onOffline);
-    doc.removeEventListener('visibilitychange', onVisibility);
+    win.removeEventListener('offline', network);
+    win.removeEventListener('online', network);
+    doc.removeEventListener('visibilitychange', visibility);
   };
 }
 
