@@ -1,72 +1,124 @@
 // owner-report.js — reads the text of a report batch (pkg/serve/reports.go,
 // reportsMessage) back into one entry per session, for the owner's transcript.
 //
-// The text is written for the model and stays as it is; its shape is stable
-// and every report ever delivered has it, so the entries are read from it
-// instead of asking the server for a second copy. What is not recognised is
-// kept in `raw`, never dropped.
+// A row only states what the text says for certain. The batch is read by the
+// order the server writes its lines in, and checked against what travels beside
+// it (how many reports, of which sessions, in which status). Anything out of
+// place — a report cut short, a state this client does not know, a question
+// that looks like another report — makes the whole batch unknown, and the
+// caller shows the text as it came.
 import { stripDecoration } from './owner-message.js';
 
+const HEADER = /^Report(?:s from (\d+) sessions| from a session) of your project:\n\n/;
+const FOOTER = '\nUse the sessions tool to read or answer any of them, and update the book';
 const ENTRY = /^- ([0-9a-f]{16,}) — ?(.*)$/;
 const RESTART = /^- (moa (?:crashed|restarted)|After the restart)/;
-const FOOTER = '\nUse the sessions tool to read or answer any of them';
-// The lines of an entry, by what they start with. The ones without a field are
-// the agent's business (where the work is, what to do next).
-const FIELDS = [
-  [/^status: (.*)$/, 'status'],
-  [/^said: (.*)$/, 'said'],
-  [/^asking \(ask_id [^)]*\): (.*)$/, 'asking'],
-  [/^asking: (.*)$/, 'asking'],
-  [/^waiting for the user to approve: (.*)$/, 'approval'],
-  [/^the user wrote: (.*)$/, 'wrote'],
-  [/^the user answered ask_id \S+(?: \((.*?)\))?: (.*)$/, 'answer'],
-  [/^answered \(ask_id [^)]*\) by (.*)$/, 'answered'],
-  [/^now: (.*)$/, 'now'],
-  [/^(\d+ background jobs? still running.*)$/, 'background'],
-  [/^(?:origin|directory|conversation|canonical|git|book delta): /, ''],
-  [/^(?:follow-up of|yours to handle|it needs the user's own tap|linked task #|already delivered|queued for the session)/, ''],
+
+// The lines of an entry in the order they are written: [place, name, pattern,
+// how its text goes on]. A child's message and the user's words are indented
+// four spaces ('indented'), so nothing in them can pass for a line of the
+// entry. A question and a command are written raw ('raw'): what they contain
+// can, and then a line repeats or comes before its place.
+const LINES = [
+  [1, 'origin', /^origin: (.*)$/],
+  [2, 'status', /^status: (.*)$/],
+  [3, 'followUp', /^follow-up of (.*)$/],
+  [4, 'now', /^now: (.*)$/],
+  [4, 'now', /^(\d+ background jobs? still running.*)$/],
+  [5, 'directory', /^directory: (.*)$/],
+  [6, 'conversation', /^conversation: (.*)$/],
+  [7, 'asking', /^asking \(ask_id [^)]*\): (.*)$/, 'raw'],
+  [7, 'approval', /^waiting for the user to approve: (.*)$/, 'raw'],
+  [7, 'wrote', /^the user wrote: (.*)$/, 'indented'],
+  [7, 'answer', /^the user answered ask_id (.*)$/, 'indented'],
+  [8, 'handling', /^(?:yours to handle|it needs the user's own tap)(.*)$/],
+  [8, 'delivery', /^(?:already delivered|queued for the session)(.*)$/],
+  [9, 'said', /^said: (.*)$/, 'indented'],
+  [10, 'answered', /^answered \(ask_id [^)]*\) by (.*)$/, 'repeats'],
+  [11, 'position', /^(?:git|canonical): (.*)$/],
+  [12, 'delta', /^book delta: (.*)$/, 'indented'],
+  [13, 'task', /^linked task #(.*)$/, 'repeats'],
 ];
 
 const CUT = /\s*\[\.\.\. \d+ of \d+ characters truncated — [^\]]*\]\s*/;
 
+// readEntry returns the fields of one session's report, or null when they are
+// not the ones, in the order, the server writes.
 function readEntry(lines) {
   const head = ENTRY.exec(lines[0]);
-  const e = { id: head[1], title: head[2].trim(), status: '', answered: [], raw: lines.join('\n').trimEnd() };
+  const e = { id: head[1], title: head[2].trim(), raw: lines.join('\n').trimEnd() };
+  let place = 0;
   let field = '';
+  let goesOn = '';
   for (const line of lines.slice(1)) {
-    const known = /^ {2}\S/.test(line) && FIELDS.map(([re, name]) => [re.exec(line.slice(2)), name]).find(([m]) => m);
+    const text = /^ {2}\S/.test(line) ? line.slice(2) : '';
+    let m = null;
+    const known = text && LINES.find(([, , re]) => (m = re.exec(text)));
     if (known) {
-      const [m, name] = known;
+      const [at, name, , how] = known;
+      if (at < place || (at === place && !(how === 'repeats' && name === field))) return null;
+      if (name === 'asking') e.askId = /^asking \(ask_id ([^)]*)\)/.exec(text)[1];
+      place = at;
       field = name;
-      if (name === 'answered') e.answered.push(m[1]);
-      else if (name === 'answer') { e.answer = m[2]; e.question = m[1] || ''; }
-      else if (name) e[name] = m[1];
+      goesOn = how || '';
+      e[name] = m[1];
       continue;
     }
-    // Everything else continues the field above it: a message's own lines are
-    // indented four, a question's are not indented at all.
-    if (field && field !== 'answered') e[field] += `\n${line.replace(/^ {4}/, '')}`;
+    if (goesOn === 'raw') e[field] += `\n${line}`;
+    else if (goesOn === 'indented' && (/^ {4}/.test(line) || !line.trim())) e[field] += `\n${line.slice(4)}`;
+    else if (line.trim()) return null;
   }
-  for (const k of ['said', 'asking', 'approval', 'wrote', 'answer']) if (e[k]) e[k] = e[k].trim();
+  for (const k of ['said', 'asking', 'approval', 'wrote', 'answer']) if (e[k] != null) e[k] = e[k].trim();
+  if (e.answer != null) {
+    const m = /^(\S+)(?: \((.*?)\))?: ([\s\S]*)$/.exec(e.answer);
+    if (!m) return null;
+    e.question = m[2] || '';
+    e.answer = m[3];
+  }
   return e;
 }
 
-// How the session was when it reported, in the words the sidebar uses.
-// `waits` marks what may still need somebody: only the live session knows
-// whether it does.
+// How the session was when it reported, in the words the sidebar uses, or null
+// when the entry is not whole. `waits` marks what may still need somebody: only
+// the live session knows whether it does.
 function outcome(e) {
-  if (e.wrote != null) return { word: 'You wrote' };
-  if (e.answer != null) return { word: 'You answered' };
-  if (e.status === 'failed') return { word: 'Stopped with an error', waits: 'error' };
-  if (/^interrupted by a moa restart/.test(e.now || '')) return { word: 'Cut by a restart' };
-  if (e.status === 'needs_input') {
-    if (e.answered.length > 0 && e.asking == null && e.approval == null) return { word: 'Question answered' };
-    return { word: e.approval != null ? 'Asked for approval' : 'Asked a question', waits: 'permission' };
+  if (e.status === 'user_said') {
+    if (e.wrote != null) return { word: 'You wrote' };
+    return e.answer != null ? { word: 'You answered' } : null;
   }
-  if (/^\d+ background jobs? still running/.test(e.now || e.background || '')) return { word: 'Still working' };
-  if (/next scheduled run /.test(e.now || '')) return { word: 'Continues later' };
-  if (/^nothing — /.test(e.said || '')) return { word: 'Stopped without a message' };
-  return { word: 'Finished' };
+  // Every report of a turn ends by saying where the work is and what it changes.
+  if (e.position == null || e.delta == null || e.wrote != null || e.answer != null) return null;
+  const now = nowOf(e.now);
+  if (now == null) return null;
+  if (e.status === 'failed') return { word: 'Stopped with an error', waits: 'error' };
+  if (e.status === 'needs_input') {
+    // A turn that waits has not said its last word: `said` under a question is
+    // the question's own text.
+    if ((e.asking != null || e.approval != null) && e.said != null) return null;
+    if (e.asking != null) return { word: 'Asked a question', waits: 'question' };
+    if (e.approval != null) return { word: 'Asked for approval' };
+    return e.answered != null ? { word: 'Question answered' } : null;
+  }
+  if (e.status !== 'done' || e.asking != null || e.approval != null) return null;
+  if ((now === 'Finished' || now === 'Reported') && /^nothing — /.test(e.said || '')) return { word: 'Stopped without a message' };
+  return now === 'Waiting' ? null : { word: now };
+}
+
+// nowOf reads the line that says what the session was doing. The first reports
+// had none, and then it is not known; null is a line this client cannot read.
+const NOW = [
+  [/^idle — nothing is running; it will not continue unless someone sends it a message$/, 'Finished'],
+  [/^idle — nothing is running; it will not continue unless someone sends it a message; next scheduled run /, 'Continues later'],
+  [/^\d+ background jobs? still running/, 'Still working'],
+  [/^working on (?:that answer|those answers)/, 'Still working'],
+  [/^(?:that answer is|those answers are) on (?:its|their) way/, 'Still working'],
+  [/^interrupted by a moa restart/, 'Cut by a restart'],
+  [/^stopped by the error above/, 'Stopped with an error'],
+  [/^waiting for the answer above/, 'Waiting'],
+];
+function nowOf(now) {
+  if (now == null) return 'Reported';
+  return NOW.find(([re]) => re.test(now))?.[1] ?? null;
 }
 
 // The first thing a text says, on one line. These messages open with their
@@ -74,7 +126,11 @@ function outcome(e) {
 export function leadLine(text) {
   // The first reports kept only the end of a message, from mid-sentence.
   const whole = String(text || '').replace(/^…[^\n]*?(?:[.:!?]\s|\n)/, '');
-  const lines = whole.split('\n').filter((l) => l.trim() && !/^\s*(?:```|---+\s*$|\|)/.test(l));
+  // Only the first two lines are looked at, and there are hundreds of reports.
+  const lines = [];
+  for (const l of whole.slice(0, 2000).split('\n', 60)) {
+    if (l.trim() && !/^\s*(?:```|---+\s*$|\|)/.test(l) && lines.push(l) === 2) break;
+  }
   if (!lines.length || /^#{1,4}\s*book delta\s*$/i.test(lines[0])) return '';
   const first = stripDecoration(lines[0]);
   const heading = /^#{1,6}\s/.test(lines[0]) || /^\*\*[^*]+\*\*:?$/.test(lines[0].trim());
@@ -102,6 +158,7 @@ function pieces(text) {
 
 function finish(e) {
   const state = outcome(e);
+  if (!state) return null;
   const silent = /^nothing — /.test(e.said || '');
   const said = silent ? '' : (e.said || '');
   // A provider's error arrives wrapped in its own JSON; the sentence is inside.
@@ -110,7 +167,9 @@ function finish(e) {
   return {
     id: e.id,
     title: e.title,
+    status: e.status,
     ...state,
+    askId: e.askId || '',
     lead: leadLine(main || said),
     asking: e.asking || '',
     approval: e.approval || '',
@@ -149,24 +208,28 @@ function restartEntry(lines, sessions) {
 }
 
 // parseReports returns the entries of a batch in order, or [] for a text it
-// does not recognise whole — an entry with no status, a session it could not
-// find — so the caller shows the text as it came instead of half of it.
+// does not recognise whole.
 export function parseReports(text, sessions = []) {
   const all = String(text || '');
-  const end = all.lastIndexOf(FOOTER);
-  const lines = (end >= 0 ? all.slice(0, end) : all).split('\n');
-  const known = new Set(sessions.map((s) => s.id));
+  const head = HEADER.exec(all);
+  const foot = all.lastIndexOf(FOOTER);
+  // Its last line, whole or not at all: a text cut short has lost it.
+  if (!head || foot < 0 || all.slice(foot + 1).trim().includes('\n')) return [];
+  const lines = all.slice(head[0].length, foot).split('\n');
   const starts = [];
-  lines.forEach((line, i) => {
-    const m = ENTRY.exec(line);
-    if ((m && (!known.size || known.has(m[1]))) || RESTART.test(line)) starts.push(i);
-  });
-  const entries = starts.map((from, n) => {
-    const own = lines.slice(from, starts[n + 1] ?? lines.length);
-    return ENTRY.test(own[0]) ? readEntry(own) : restartEntry(own, sessions);
-  });
-  const found = new Set(entries.map((e) => e.id));
-  const missing = sessions.some((s) => s.status !== 'restart' && !found.has(s.id));
-  if (missing || entries.some((e) => !e.restart && !e.status)) return [];
-  return entries.map((e) => (e.restart ? e : finish(e)));
+  lines.forEach((line, i) => { if (line.startsWith('- ') && (ENTRY.test(line) || RESTART.test(line))) starts.push(i); });
+  // One more start than reports is a quoted text that looks like one.
+  if (starts[0] !== 0 || starts.length !== Number(head[1] || 1)) return [];
+  const entries = [];
+  for (let n = 0; n < starts.length; n++) {
+    const own = lines.slice(starts[n], starts[n + 1] ?? lines.length);
+    const read = ENTRY.test(own[0]) ? readEntry(own) : restartEntry(own, sessions);
+    const entry = read && (read.restart ? read : finish(read));
+    if (!entry) return [];
+    entries.push(entry);
+  }
+  const told = sessions.filter((s) => s.status !== 'restart');
+  const found = entries.filter((e) => !e.restart);
+  if (sessions.length && (told.length !== found.length || told.some((s, n) => s.id !== found[n].id || s.status !== found[n].status))) return [];
+  return entries;
 }

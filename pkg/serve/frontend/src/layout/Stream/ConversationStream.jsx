@@ -147,7 +147,8 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
             model={b.model}
             thinking={b.thinking}
             title={b.title}
-            queued={b.queued}
+            note={b.note}
+            extra={b.extra}
             result={b.result}
             onOpenSession={openSession}
             onExpand={onExpandBlock}
@@ -193,7 +194,7 @@ const bubbleHelpers = {
   ids: (blocks, finalId) => [...new Set([finalId, ...blocks.filter((b) => b.type === "prose" && b.msgId).map((b) => b.msgId)])],
 };
 
-function StreamBlock({ reactionPills, reactionButton, block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable, divider }) {
+export function StreamBlock({ reactionPills, reactionButton, block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable, divider }) {
   switch (block.kind) {
     case "system":
       if (block.systemType === "trim_marker") {

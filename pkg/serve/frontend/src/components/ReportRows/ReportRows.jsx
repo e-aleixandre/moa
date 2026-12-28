@@ -11,8 +11,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ArrowUpRight, ChevronRight, Import } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { renderMarkdown, splitBookDeltaTokens } from "../../data/util/markdown.js";
-import { waitsForYou } from "../../data/util/format.js";
-import { sessionRowReason } from "../../layout/Sidebar/sessions.js";
+import { asksUser } from "../../data/util/format.js";
 import { SessionChip } from "../SessionChip/SessionChip.jsx";
 import { CodeBlock } from "../CodeBlock/CodeBlock.jsx";
 import { eventAge } from "../EventBlock/EventBlock.jsx";
@@ -24,15 +23,20 @@ export function reportBody(text) {
   return split ? split.bodyTokens.map((t) => t.raw).join("") : text;
 }
 
-// stateOf is what the row says about the session. A report that asked for
-// somebody takes the sidebar's words and colour while the session still waits
-// for that same thing. An error is checked here, not through the sidebar's
-// reason: a session its owner launched never rises there, and it is the one
-// that reports.
+// stateOf is what the row says about the session. Colour is for what is known to
+// be waiting now: this very question, still open, or the error of the session's
+// last failed report, still standing. An approval carries no id to tell it by,
+// so it is told in words only. An error is checked here, not through the
+// sidebar's reason: a session its owner launched never rises there.
 export function stateOf(entry, session, latest = true) {
   if (latest && entry.waits === "error" && session?.state === "error") return { text: entry.word, tone: "red" };
-  if (latest && entry.waits === "permission" && waitsForYou(session)) return sessionRowReason(session);
+  if (latest && entry.waits === "question" && asksNow(session, entry.askId)) return { text: "Needs your answer", tone: "yellow" };
   return { text: entry.word, tone: "" };
+}
+
+function asksNow(session, askId) {
+  if (!session || !askId) return false;
+  return !!session.questionIds?.includes(askId) || (session.pendingAsk?.id === askId && asksUser(session.pendingAsk));
 }
 
 function Prose({ text }) {

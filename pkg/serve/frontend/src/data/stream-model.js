@@ -175,7 +175,7 @@ import { parseFileCardData } from './util/file-card.js';
 import { parseUnifiedDiff } from './util/unified-diff.js';
 import { toolMessage, messagePreview, subagentTaskLine } from './util/message-tools.js';
 import { converseResultThread } from './util/converse-result.js';
-import { toolPhrase, taskTitleIn } from './util/tool-phrase.js';
+import { ackOf, toolPhrase, taskTitleIn } from './util/tool-phrase.js';
 import { parseReports } from './util/owner-report.js';
 import { stripDecoration } from './util/owner-message.js';
 
@@ -1613,8 +1613,13 @@ function toLedgerRow(msg, taskTitles = null) {
 // it leaves the row; a failure keeps its reason, and an answer keeps its words.
 function applyPhrase(row, msg, taskTitles) {
   const args = typeof msg.args === 'string' ? tryParse(msg.args) : msg.args;
-  // Without its output a call is not known to have worked: it names the act only.
-  const status = msg.outputNotLoaded ? 'unknown' : msg.status;
+  // An answer to a question posted the blocking way is its result, not an
+  // acknowledgement. Without its output, or with one that is not what the act
+  // answers when it works, a call is not known to have worked: the row names
+  // the act only, unmarked, and says what came back.
+  const answered = msg.status === 'done' && row.askUser && !row.askUser.posted;
+  const ack = msg.status === 'done' && !msg.outputNotLoaded && !answered ? ackOf(msg.tool_name, args, msg.result) : null;
+  const status = msg.outputNotLoaded || (ack && !ack.known) ? 'unknown' : msg.status;
   const phrase = toolPhrase(msg.tool_name, args, status, msg.result);
   if (!phrase) return;
   row.toolLabel = phrase.label;
@@ -1631,15 +1636,18 @@ function applyPhrase(row, msg, taskTitles) {
   row.phrase = true;
   // What the fold counts it as, whatever each call did with it.
   row.countAs = COUNT_AS[toolToken(msg.tool_name)] || toolToken(msg.tool_name);
-  if (status === 'done') {
-    const answered = row.askUser && !row.askUser.posted;
-    if (!answered) {
-      delete row.echo;
-      row.out = searchCount(msg);
-    }
+  if (ack) {
+    delete row.echo;
+    row.out = ack.read ? searchCount(msg) : '';
     if (row.message) row.message = { ...row.message, result: '' };
-    // A one-line acknowledgement is not worth opening the row for.
-    if (row.body === msg.result && !String(msg.result || '').includes('\n')) delete row.body;
+    // The acknowledgement repeats the row; anything else in it is a note, on
+    // the row and whole when it opens.
+    if (!ack.read && row.body === msg.result) delete row.body;
+    if (!ack.known) row.status = 'unknown';
+    if (ack.rest) {
+      row.note = ack.rest;
+      row.noteLine = !/^(?:Schedule|Index|Note: the description|You have no permission)/.test(ack.rest);
+    }
   } else if (row.echo) {
     row.echo = row.echo.replace(/^Error: /, '');
   }
@@ -1669,18 +1677,19 @@ function reportsOf(msg) {
   return entries;
 }
 
-// markLatestReports says which is each session's last report that asked for
-// somebody: only that one can still be waiting. A later report does not settle
-// it — a session that left a question open keeps working and reporting.
+// markLatestReports says which is the last report of each question, and of each
+// session's errors: only that one can still be waiting. A later report does not
+// settle it — a session that left a question open keeps working and reporting.
 function markLatestReports(blocks) {
   const seen = new Set();
   for (let i = blocks.length - 1; i >= 0; i--) {
     if (!blocks[i].reports?.length) continue;
     blocks[i].latest = blocks[i].reports.map(() => false);
     for (let n = blocks[i].reports.length - 1; n >= 0; n--) {
-      const { id, waits } = blocks[i].reports[n];
-      if (!waits || seen.has(`${waits}:${id}`)) continue;
-      seen.add(`${waits}:${id}`);
+      const { id, waits, askId } = blocks[i].reports[n];
+      const what = `${waits}:${askId || id}`;
+      if (!waits || seen.has(what)) continue;
+      seen.add(what);
       blocks[i].latest[n] = true;
     }
   }
@@ -1827,12 +1836,16 @@ function toSessionMessageBlock(msg) {
   const action = args && args.action;
   if (action !== 'send' && action !== 'new' && action !== 'answer') return null;
   const result = String(msg.result || '');
+  // One that did not answer what a delivery answers stays a row, which says so.
+  const ack = ackOf('sessions', args, result);
+  if (msg.outputNotLoaded || !ack.known) return null;
   const block = {
     type: 'session_message',
     action,
     sessionId: String((args && args.session_id) || '').trim(),
     text: '',
     result,
+    ...(ack.rest ? { extra: ack.rest } : {}),
   };
   if (action === 'new') {
     const started = result.match(/Started session (\S+?) in /);
@@ -1846,7 +1859,8 @@ function toSessionMessageBlock(msg) {
     block.text = String((args && args.text) || '');
     // The session was working, so it reads this at its next step. The tool
     // says so in its result and the owner should not have to open it to know.
-    block.queued = /^Queued for /.test(result);
+    if (/^Queued for /.test(result)) block.note = 'Queued';
+    if (/^Skipped the pending question/.test(result)) block.note = 'Question skipped · Queued';
   } else {
     block.answers = Array.isArray(args && args.answers) ? args.answers.map((a) => String(a)) : [];
     block.askId = String((args && args.ask_id) || '');

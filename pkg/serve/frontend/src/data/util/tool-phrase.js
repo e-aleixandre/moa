@@ -51,6 +51,52 @@ const V = {
   memoryDelete: ['Deleted from memory', 'Deleting from memory', 'Delete from memory'],
 };
 
+// What each act answers when it did just that, by tool and action. A result
+// that starts otherwise is not a success (the question had been answered
+// already); what follows the known sentence is news the row has to give (the
+// task a closed session leaves with nobody).
+const ACKS = {
+  'tasks.create': /^(?:Created task #\d+: [^\n]*|Wrote idea #\d+ to the backlog: [^\n]*|Scheduled task #\d+: [^\n]*(?=\nSchedule: ))/,
+  'tasks.done': /^Marked task #\d+ as done \(\d+\/\d+ complete\)(?:\n\nAll tasks complete!)?/,
+  'tasks.comment': /^Commented on task #\d+\. The other side hears it; you will hear their answer\./,
+  'tasks.update': /^Updated task #\d+: [^\n]*/,
+  'tasks.ask': /^Asked the owner, request #\d+: [^\n]*/,
+  'tasks.withdraw': /^Withdrew request #\d+: [^\n]*/,
+  'tasks.send': /^Sent task #\d+ to [^\n]*/,
+  'tasks.claim': /^Promoted idea #\d+ to your checklist: [^\n]*/,
+  'tasks.delete': /^Deleted scheduled task #\d+: [^\n]*/,
+  'tasks.pause': /^Paused scheduled task #\d+: [^\n]*/,
+  'tasks.resume': /^Resumed scheduled task #\d+: [^\n]*/,
+  'sessions.new': /^Started session \S+ in [^\n]*(?:\nQuotas: [^\n]*)?/,
+  'sessions.send': /^(?:Sent to \S+ \([^)\n]*\)\.|Queued for \S+ \(it is working; [^)\n]*\)\.|Skipped the pending question \(ask_id \S+\) and queued your message for \S+\.)(?: It works on task #\d+\.)?(?:\nQuotas: [^\n]*)?/,
+  'sessions.answer': /^Answered \S+ in session \S+\.(?: It has the answer now and continues on its own\. A report it wrote before this answer may still arrive: do not resend the answer\.)?/,
+  'sessions.close': /^Closed session \S+\. It stays saved; the user can reopen it\./,
+  'book.append': /^Appended to .+ in the book\./,
+  'book.write': /^Wrote .+ in the book\./,
+  'notify.post': /^(?:Published|Updated) in the user's For you as [^\n]*/,
+  'ask_user.post': /^Question \S+ is open\.[^\n]*(?:\nContinue only with [^\n]*)?(?:\nDo not treat [^\n]*)?/,
+  'ask_user.reply': /^Replied on question \S+\. It is still open: your reply answers nothing and authorizes nothing\./,
+  'ask_user.withdraw': /^Question \S+ withdrawn\. It is not an answer and authorizes nothing\./,
+  'memory.write': /^Saved memory "[^"\n]*"\. Read it later with: [^\n]*/,
+  'memory.delete': /^Deleted memory "[^"\n]*"\./,
+  'react.': /^Reacted\./,
+};
+// Acts whose result is what they were called for, shown when the row opens.
+const READS = new Set(['tasks.get', 'tasks.list', 'sessions.read', 'sessions.list', 'book.read', 'book.outline',
+  'book.search', 'book.list', 'ask_user.list', 'memory.read', 'memory.search', 'memory.list']);
+
+// ackOf reads a finished call's result: { known, rest }. `rest` is what it says
+// beyond the sentence its row already stands for.
+export function ackOf(name, args, result) {
+  const tool = String(name || '').toLowerCase();
+  const posts = (tool === 'ask_user' && args?.questions?.length) || tool === 'notify';
+  const key = `${tool}.${posts ? 'post' : (tool !== 'react' && args?.action) || ''}`;
+  const text = String(result || '').trim();
+  if (READS.has(key)) return { known: true, read: true, rest: '' };
+  const m = ACKS[key]?.exec(text);
+  return m ? { known: true, rest: text.slice(m[0].length).trim() } : { known: false, rest: text };
+}
+
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const task = (id) => (id ? { ref: { kind: 'task', id: Number(id) }, text: `#${id}` } : { text: '' });
 const session = (id) => (str(id) ? { ref: { kind: 'session', id: str(id) }, text: str(id).slice(0, 8) } : { text: '' });
@@ -140,10 +186,12 @@ export function toolPhrase(name, args, status, result = '') {
     case 'tasks': found = tasksPhrase(a, String(result || '')); break;
     case 'sessions': found = sessionsPhrase(a); break;
     case 'book': found = bookPhrase(a); break;
-    case 'notify': found = [/^Updated in/.test(result) ? V.notifyUpdate : V.notify, { text: str(a.title) }]; break;
+    case 'notify':
+      if (a.action === 'list') return null;
+      found = [/^Updated in/.test(result) ? V.notifyUpdate : V.notify, { text: str(a.title) }]; break;
     case 'ask_user': found = askPhrase(a); break;
     case 'converse':
-      found = [status === 'done' ? [`Not delivered to ${str(a.to)}`] : ['', `Writing to ${str(a.to)}`, `Write to ${str(a.to)}`],
+      found = [/^Not delivered/.test(result) ? [`Not delivered to ${str(a.to)}`] : ['', `Writing to ${str(a.to)}`, `Write to ${str(a.to)}`],
         { text: messageLines(str(a.text)) }];
       break;
     case 'react': found = [V.react, { text: str(a.emoji) }]; break;

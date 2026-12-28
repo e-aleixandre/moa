@@ -83,7 +83,7 @@ export function fuseLedgerDetails(rows, siblingDiff, sessionId) {
   }
   return rows.map((row, i) => {
     if (row.live) return row; // the live row never carries a static detail
-    const fusedRow = fuseRow(row, i);
+    const fusedRow = withNote(fuseRow(row, i));
     // The picture a tool returned opens with the row, ahead of any text output.
     // Closed, nothing is fetched: a session full of reads costs no image bytes
     // until one is looked at.
@@ -94,6 +94,13 @@ export function fuseLedgerDetails(rows, siblingDiff, sessionId) {
     }
     return fusedRow;
   });
+
+  // What the call answered beyond the act its row names is read here whole.
+  function withNote(row) {
+    if (!row.note) return row;
+    const note = <p className="zl-lg-note">{row.note}</p>;
+    return { ...row, detail: { node: row.detail?.node ? <>{row.detail.node}<div className="zl-lg-divider" />{note}</> : note } };
+  }
 
   function fuseRow(row, i) {
     const fused = diffByRow.get(i);

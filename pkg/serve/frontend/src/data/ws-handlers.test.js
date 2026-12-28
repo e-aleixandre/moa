@@ -1937,13 +1937,13 @@ test('handleWsInit restores the result of a call that ended ahead of its batch',
     }],
     live_tools: [
       { tool_call_id: 'tc1', tool_name: 'send_file', status: 'done', result: sent },
-      { tool_call_id: 'tc2', tool_name: 'sessions', status: 'done', result: 'Queued for s2.' },
+      { tool_call_id: 'tc2', tool_name: 'sessions', status: 'done', result: 'Queued for s2 (it is working; it will read this at its next step).' },
       { tool_call_id: 'tc3', tool_name: 'subagent_wait', status: 'running' },
     ],
   });
   const blocks = projectStream(store.get().sessions.s1).flatMap(b => b.blocks || []);
   expect(blocks.find(b => b.type === 'file')).toBeTruthy();
-  expect(blocks.find(b => b.type === 'session_message')).toMatchObject({ queued: true });
+  expect(blocks.find(b => b.type === 'session_message')).toMatchObject({ note: 'Queued' });
 });
 
 test('a terminal registry entry never overwrites a result already in history', async () => {

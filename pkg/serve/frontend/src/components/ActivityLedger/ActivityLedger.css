@@ -562,3 +562,24 @@ button.zl-lg-row, button.zl-lg-head { cursor: pointer; transition: background va
     animation: none;
   }
 }
+
+/* What a call answered beyond doing what its row says, under its detail. */
+.zl-lg-note { margin: 0; font-size: var(--zl-fs-body); line-height: 1.5; color: var(--zl-t2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* A note takes a line of its own under the phrase, so it never costs the row
+   its title. */
+.zl-lg-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.zl-lg-main > .zl-lg-txt { flex: none; min-width: 0; max-width: 100%; }
+.zl-lg-rownote {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--zl-t2);
+}
+.zl-lg-row.has-note { padding-block: 8px; }
+.zl-lg-row.has-note:not(.is-folding) { max-height: 112px; }
+@media (max-width: 720px) {
+  .zl-lg-rownote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+}

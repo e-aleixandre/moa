@@ -26,7 +26,7 @@ export { shortId };
 
 export function SessionMessage({
   action = "send", sessionId = "", text = "", answers = [], askId = "",
-  cwd = "", model = "", thinking = "", title = "", queued = false, result = "", onOpenSession,
+  cwd = "", model = "", thinking = "", title = "", note = "", extra = "", result = "", onOpenSession,
   // Called with the disclosure's node once the message is open, so the
   // transcript can keep it where it was tapped (see stream-scroll.js).
   onExpand,
@@ -58,7 +58,7 @@ export function SessionMessage({
       <div class="smsg-head">
         <span class="smsg-verb">{VERBS[action] || action}</span>
         {sessionId && <SessionChip sessionId={sessionId} title={title} onOpen={onOpenSession} />}
-        {queued && <span class="smsg-note">queued · read at its next step</span>}
+        {note && <span class="smsg-note">{note}</span>}
       </div>
       {meta.length > 0 && <div class="smsg-meta">{meta.join(" · ")}</div>}
       {folds && (
@@ -84,6 +84,8 @@ export function SessionMessage({
           {answers.map((answer, i) => <li key={i} dangerouslySetInnerHTML={{ __html: renderMarkdown(answer) }} />)}
         </ol>
       )}
+      {/* What the server said beyond the acknowledgement is news, always in view. */}
+      {extra && !open && <div class="smsg-result">{extra}</div>}
       {/* Ids and the tool's acknowledgement: there for who opens the message, never
           under a short one that is always in view. */}
       {open && (result || askId) && <div class="smsg-result">{result || `question ${askId}`}</div>}

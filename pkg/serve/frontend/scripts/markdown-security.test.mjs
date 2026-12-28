@@ -478,12 +478,13 @@ run("a hostile report neither runs, styles nor fetches", async () => {
       `- ok`, "", "The **end**.",
     ].join("\n");
     const title = `<img src=x onerror="window.pwned++">`;
-    const { A, batch, entry, reportMessage } = reports;
-    const waiting = entry(A, title, { status: "needs_input", before: [`  asking (ask_id q): ${text}`], said: text });
-    const [block] = projectStream({ id: "o", messages: [reportMessage(batch(waiting), [{ id: A, title, status: "needs_input" }])] });
+    const { A, B, batch, entry, reportMessage } = reports;
+    const waiting = entry(A, title, { status: "needs_input", before: [`  asking (ask_id q): ${text}`] });
+    const done = entry(B, title, { said: text });
+    const [block] = projectStream({ id: "o", messages: [reportMessage(batch(waiting, done), [{ id: A, title, status: "needs_input" }, { id: B, title, status: "done" }])] });
     mount(h(ReportRows, block), root);
     const closedImages = root.querySelectorAll("img").length;
-    root.querySelector(".rpt-row").click();
+    root.querySelectorAll(".rpt-row").forEach((row) => row.click());
     await new Promise((d) => setTimeout(d, 50));
     [...root.querySelectorAll(".rpt-act")].at(-1).click();
     await new Promise((d) => setTimeout(d, 400));

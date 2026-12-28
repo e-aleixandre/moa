@@ -1937,7 +1937,7 @@ test('sessions.send becomes a message block naming the target and the text', () 
   ]);
   const blocks = docBlocks(s);
   expect(blocks).toEqual([expect.objectContaining({
-    type: 'session_message', action: 'send', sessionId: 'abc123def456', text: 'gracias', queued: false,
+    type: 'session_message', action: 'send', sessionId: 'abc123def456', text: 'gracias',
   })]);
 });
 
@@ -1946,7 +1946,7 @@ test('a steered send says the session reads it at its next step', () => {
     tool('s1', 'sessions', { action: 'send', session_id: 'abc', text: 'para' },
       'done', 'Queued for abc (it is working; it will read this at its next step).'),
   ]);
-  expect(docBlocks(s)[0].queued).toBe(true);
+  expect(docBlocks(s)[0].note).toBe('Queued');
 });
 
 test('sessions.new takes the created session id from its result', () => {
@@ -2102,9 +2102,9 @@ test('the dock chip of a live async subagent carries what it was told', () => {
 });
 
 test('a finished sessions message keeps its result for the card', () => {
-  const [doc] = projectStream(session([tool('s1', 'sessions', { action: 'send', session_id: 'abcdef123456', text: 'hola' }, 'done', 'Queued for abcdef12 (it is working).')]));
+  const [doc] = projectStream(session([tool('s1', 'sessions', { action: 'send', session_id: 'abcdef123456', text: 'hola' }, 'done', 'Queued for abcdef12 (it is working; it will read this at its next step).')]));
   const block = doc.blocks.find((b) => b.type === 'session_message');
-  expect(block.result).toBe('Queued for abcdef12 (it is working).');
+  expect(block.result).toBe('Queued for abcdef12 (it is working; it will read this at its next step).');
 });
 
 test('a finished apply_patch row carries the recorded per-file diffs instead of a text body', () => {

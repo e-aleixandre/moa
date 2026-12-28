@@ -201,21 +201,26 @@ function DoneRow({ row, arrive }) {
   const hasDetail = detail != null || (files != null && files.some((f) => f.diff || f.has_diff));
   const Tag = hasDetail ? "button" : "div";
 
+  const name = (
+    <span class="zl-lg-txt" title={fullLabel(row, text)}>
+      <span class="zl-lg-tool">{row.toolLabel || row.tool}</span>
+      {rowSubject(row, text)}
+      {dim && <span class="zl-lg-dim"> · {dim}</span>}
+    </span>
+  );
   return (
     <>
       <Tag
         type={hasDetail ? "button" : undefined}
-        class={`zl-lg-row${open ? " is-open" : ""}${row.phrase ? " is-phrase" : row.message ? " is-message" : ""}${row._folding ? " is-folding" : ""}${arrive != null ? " is-arriving" : ""}`}
+        class={`zl-lg-row${open ? " is-open" : ""}${row.noteLine ? " has-note" : ""}${row.phrase ? " is-phrase" : row.message ? " is-message" : ""}${row._folding ? " is-folding" : ""}${arrive != null ? " is-arriving" : ""}`}
         style={arrive ? `--zl-lg-delay: calc(${arrive} * var(--motion-stagger))` : undefined}
         onClick={hasDetail ? () => setOpen((v) => !v) : undefined}
         aria-expanded={hasDetail ? open : undefined}
       >
         <ToolIcon tool={row.tool} />
-        <span class="zl-lg-txt" title={fullLabel(row, text)}>
-          <span class="zl-lg-tool">{row.toolLabel || row.tool}</span>
-          {rowSubject(row, text)}
-          {dim && <span class="zl-lg-dim"> · {dim}</span>}
-        </span>
+        {row.noteLine
+          ? <span class="zl-lg-main">{name}<span class="zl-lg-rownote is-note" title={row.note}>{row.note}</span></span>
+          : name}
         {row.echo && (
           <span class={`zl-lg-echo zl-data is-${row.status || "ok"}`} title={row.echo}>{row.echo}</span>
         )}

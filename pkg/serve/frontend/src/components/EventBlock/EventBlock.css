@@ -247,3 +247,10 @@
   color: var(--zl-t3);
 }
 .evb-payload .evb-chev { color: var(--zl-t4); }
+
+/* A payload is read, not run: on a narrow screen its lines wrap instead of
+   leaving through the edge. */
+@media (max-width: 720px) {
+  .evb-body .code.flush, .evb-body pre, .evb-body code { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .evb-session { flex-wrap: wrap; }
+}

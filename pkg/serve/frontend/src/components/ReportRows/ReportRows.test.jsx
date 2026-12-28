@@ -37,14 +37,19 @@ test("the colour leaves when the question is answered", async () => {
   expect(root.textContent).toContain("Asked a question");
 });
 
-test("only the last question of a session can be waiting, whatever it reported after", () => {
+test("only the question still open is waiting, whatever was asked before or reported after", () => {
   setState({ sessions: { [A]: { id: A, title: "Waiting list", state: "idle", questionIds: ["q_1"] } } });
   const blocks = project(
-    reportMessage(batch(ask), [meta(A, "needs_input")], { msg_id: "1" }),
+    reportMessage(batch(ask.replace("q_1", "q_0")), [meta(A, "needs_input")], { msg_id: "1" }),
     reportMessage(batch(ask), [meta(A, "needs_input")], { msg_id: "2" }),
     reportMessage(batch(entry(A, "Waiting list", { said: "Meanwhile." })), [meta(A, "done")], { msg_id: "3" }),
   );
-  expect(blocks.map((b) => stateOf(b.reports[0], store.get().sessions[A], b.latest[0]).tone)).toEqual(["", "yellow", ""]);
+  const tones = (session) => blocks.map((b) => stateOf(b.reports[0], session, b.latest[0]).tone);
+  expect(tones(store.get().sessions[A])).toEqual(["", "yellow", ""]);
+  // The older one is the open one, or a question nobody reported yet is.
+  expect(tones({ state: "idle", questionIds: ["q_0"] })).toEqual(["yellow", "", ""]);
+  expect(tones({ state: "permission", questionIds: ["q_9"] })).toEqual(["", "", ""]);
+  expect(tones({ state: "permission", pendingAsk: { id: "q_1" } })).toEqual(["", "yellow", ""]);
 });
 
 test("an error is red while the session is still in it, also when its owner launched it", () => {

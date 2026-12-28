@@ -34,7 +34,7 @@ test('a task is named by the title this conversation knows', () => {
   expect(taskTitleIn('Commented on task #3. The other side hears it; you will hear their answer.')).toBeNull();
   const [, comment] = rows(
     call('tasks', { action: 'create', title: 'Waiting list' }, 'Created task #41: Waiting list', 'done', 'a'),
-    call('tasks', { action: 'comment', id: 41, body: 'It **works**.' }, 'Commented on task #41. The other side hears it.', 'done', 'b'),
+    call('tasks', { action: 'comment', id: 41, body: 'It **works**.' }, 'Commented on task #41. The other side hears it; you will hear their answer.', 'done', 'b'),
   );
   expect(comment.arg).toMatchObject({ text: 'Waiting list', said: 'It works.', ref: { kind: 'task', id: 41 } });
   expect(comment.echo).toBeUndefined();
@@ -55,7 +55,7 @@ test('a call whose output is not loaded says so and does not claim it worked', (
 
 test('an acknowledgement does not open, an answer does, and a search says how much it found', () => {
   const [close, list, search, none] = rows(
-    call('sessions', { action: 'close', session_id: 'a1b2c3d4e5f6' }, 'Closed session a1b2c3d4e5f6.', 'done', 'a'),
+    call('sessions', { action: 'close', session_id: 'a1b2c3d4e5f6' }, 'Closed session a1b2c3d4e5f6. It stays saved; the user can reopen it.', 'done', 'a'),
     call('sessions', { action: 'list' }, 'Showing 2 of 9 sessions, most recently updated:\n- one\n- two', 'done', 'b'),
     call('book', { action: 'search', query: 'sms' }, '3 files match (showing 3):\n\na.md', 'done', 'c'),
     call('tasks', { action: 'list', search: 'x' }, 'No tasks match.', 'done', 'd'),
@@ -63,4 +63,44 @@ test('an acknowledgement does not open, an answer does, and a search says how mu
   expect(close.body).toBeUndefined();
   expect(list.body).toContain('- one');
   expect([list.out, search.out, none.out]).toEqual(['9 sessions', '3 files', 'none']);
+});
+
+test('a finished call that did not do it is no success, and says why', () => {
+  const ANSWERED = 'Question q_1 is already answered; its answer arrives as a question_answer event.';
+  const [reply, withdraw, comment] = rows(
+    call('ask_user', { action: 'reply', question_id: 'q_1', text: 'It is cheaper.' }, 'Question q_1 is already answered, so the reply was not posted.', 'done', 'a'),
+    call('ask_user', { action: 'withdraw', question_id: 'q_1', reason: 'Not needed.' }, ANSWERED, 'done', 'b'),
+    call('tasks', { action: 'comment', id: 4, body: 'x' }, 'An answer of tomorrow.', 'done', 'c'),
+  );
+  expect(reply).toMatchObject({ toolLabel: 'Reply', status: 'unknown', noteLine: true, note: 'Question q_1 is already answered, so the reply was not posted.' });
+  expect(reply.echo).toBeUndefined();
+  expect(withdraw).toMatchObject({ toolLabel: 'Withdraw question', status: 'unknown', noteLine: true, note: ANSWERED });
+  expect(comment).toMatchObject({ toolLabel: 'Comment on', status: 'unknown', note: 'An answer of tomorrow.' });
+  const [ok] = rows(call('ask_user', { action: 'reply', question_id: 'q_1', text: 'x' }, 'Replied on question q_1. It is still open: your reply answers nothing and authorizes nothing.'));
+  expect(ok).toMatchObject({ toolLabel: 'Replied', status: 'ok' });
+  expect(ok.note).toBeUndefined();
+});
+
+test('what a result says beyond its act stays on the row', () => {
+  const LEFT = 'Task #7 was its work and nobody is working on it now: send it to another session with task=7.';
+  const [close, write, plan] = rows(
+    call('sessions', { action: 'close', session_id: 'a1b2c3d4e5f6' }, `Closed session a1b2c3d4e5f6. It stays saved; the user can reopen it. ${LEFT}`, 'done', 'a'),
+    call('book', { action: 'write', path: 'x.md', content: '# x' }, 'Wrote x.md in the book.\n\nWarning: x.md is now 90000 bytes.', 'done', 'b'),
+    call('tasks', { action: 'create', title: 'Check', when: 'in 20m' }, 'Scheduled task #8: Check\nSchedule: once.\nNext run: 12:00.', 'done', 'c'),
+  );
+  expect(close).toMatchObject({ toolLabel: 'Closed session', status: 'ok', note: LEFT, noteLine: true });
+  expect(write).toMatchObject({ toolLabel: 'Updated book', note: 'Warning: x.md is now 90000 bytes.' });
+  // Its schedule opens with it, without competing with the title.
+  expect(plan).toMatchObject({ toolLabel: 'Scheduled task', note: 'Schedule: once.\nNext run: 12:00.', noteLine: false });
+});
+
+test('a message to a session says it was queued or skipped a question', () => {
+  const block = (result) => projectStream({ id: 'o', messages: [call('sessions', { action: 'send', session_id: 'a1b2c3d4', text: 'Go on.' }, result)] })[0].blocks[0];
+  expect(block('Sent to a1b2c3d4 (m1).')).toMatchObject({ type: 'session_message' });
+  expect(block('Sent to a1b2c3d4 (m1). It works on task #3.').note).toBeUndefined();
+  expect(block('Queued for a1b2c3d4 (it is working; it will read this after its current step).').note).toBe('Queued');
+  expect(block('Skipped the pending question (ask_id q_1) and queued your message for a1b2c3d4.').note).toBe('Question skipped · Queued');
+  expect(block('Sent to a1b2c3d4 (m1). Something new.').extra).toBe('Something new.');
+  // Not known to be delivered: a row that names the act and what came back.
+  expect(block('Kept for later.').rows[0]).toMatchObject({ toolLabel: 'Write to', status: 'unknown', note: 'Kept for later.' });
 });
