@@ -587,7 +587,6 @@
 @media (prefers-reduced-motion: reduce) { .ow-panel-body { animation: none; } }
 
 .ow-page { padding: 0 8px 20px; }
-.ow-page-intro { margin: 0 12px 12px; line-height: 1.55; color: var(--zl-t3); }
 
 .ow-sum { display: flex; flex-direction: column; gap: 4px; margin: 0 12px 4px; }
 .ow-sum-state { flex-direction: row; align-items: baseline; gap: 0; }
@@ -603,7 +602,6 @@
 .ow-sum-d { font-size: var(--zl-fs-meta); line-height: 1.5; color: var(--zl-t4); }
 
 .ow-cgroup + .ow-cgroup { margin-top: 8px; }
-.ow-fgroup + .ow-fgroup { margin-top: 4px; }
 
 /* ── Overview filters & grouped cards ──────────────────────────────────── */
 .ow-overview { padding: 0 4px 20px; }
@@ -704,94 +702,6 @@
 .zl-side-right.is-sheet .ow-filter-pill { height: 36px; padding: 0 12px; }
 .zl-side-right.is-sheet .ow-disclosure { min-height: 44px; }
 
-/* ── The book ──────────────────────────────────────────────────────────── */
-
-.ow-file {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 48px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: var(--zl-r-md);
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  font-size: var(--zl-fs-body);
-  letter-spacing: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.ow-file > svg { flex: none; width: 16px; height: 16px; color: var(--zl-t4); }
-.ow-file + .ow-file { margin-top: 2px; }
-@media (hover: hover) {
-  .ow-file:hover { background: var(--zl-hi); }
-}
-.ow-file-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.ow-file-t { font-weight: 500; color: var(--zl-t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ow-file-d { font-size: var(--zl-fs-meta); line-height: 16px; color: var(--zl-t4); }
-/* The index is the one file a child ever sees, so it is the one row that is
-   raised out of the list rather than another line in it. */
-.ow-file.is-index {
-  min-height: 60px;
-  margin-bottom: 6px;
-  background: var(--zl-raised);
-  box-shadow: var(--zl-rim);
-}
-.ow-file.is-index .ow-file-t { font-size: var(--zl-fs-title); font-weight: 600; letter-spacing: -0.01em; }
-
-.ow-page.is-file { display: flex; flex-direction: column; min-height: 100%; }
-.ow-file-head { display: flex; align-items: center; gap: 10px; padding: 0 12px 10px; }
-.ow-file-path { flex: 1; min-width: 0; color: var(--zl-t4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ow-file-ro {
-  flex: none;
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  background: var(--zl-raised);
-  box-shadow: var(--zl-rim);
-  font-size: var(--zl-fs-meta);
-  color: var(--zl-t4);
-}
-.ow-file-ro.is-edit { color: var(--zl-t2); }
-
-.ow-doc {
-  margin: 0 8px;
-  padding: 12px 14px;
-  border-radius: var(--zl-r-md);
-  background: var(--zl-canvas);
-  box-shadow: var(--zl-rim);
-  color: var(--zl-t2);
-  font-family: var(--mono);
-  /* Read-only prose in the book is still read, at length: 14px, not the 12px
-     of a data label. */
-  font-size: var(--zl-fs-body);
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* Editable: 16px floor, no exceptions — below it iOS Safari zooms on focus
-   (CRITERIO §5). */
-.ow-edit {
-  flex: 1;
-  min-height: 260px;
-  margin: 0 8px;
-  padding: 12px 14px;
-  border: 0;
-  border-radius: var(--zl-r-md);
-  background: var(--zl-canvas);
-  box-shadow: var(--zl-rim);
-  color: var(--zl-t1);
-  font-family: var(--mono);
-  font-size: var(--text-input);
-  line-height: 1.6;
-  resize: none;
-}
-.ow-edit:focus { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
-.ow-edit-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 8px 0; }
-
-
 /* ── Phone sizing: everything the thumb reaches is 44 or more ──────────── */
 
 .ow-owners.is-phone .ow-back, .ow-owners.is-phone .ow-x { width: 44px; height: 44px; }
@@ -807,8 +717,6 @@
 
 .ow-panel.is-sheet .ow-back, .ow-panel.is-sheet .ow-x { width: 44px; height: 44px; }
 .ow-panel.is-sheet .ow-tab { height: 44px; }
-.ow-panel.is-sheet .ow-file { min-height: 56px; }
-.ow-panel.is-sheet .ow-edit { min-height: 200px; }
 .ow-panel.is-sheet .ow-btn { height: 44px; }
 
 .ow-data {
@@ -1038,5 +946,3 @@
 .zl-side-right.is-sheet .ow-chip,
 .zl-side-right.is-sheet .ow-chip-add { height: 40px; }
 .zl-side-right.is-sheet .ow-idp-card .ow-swatch { min-width: 44px; min-height: 44px; }
-.ow-file-back { margin: 0 0 6px 8px; align-self: flex-start; }
-.ow-file-back.is-armed { color: var(--zl-bad, #d9534f); }

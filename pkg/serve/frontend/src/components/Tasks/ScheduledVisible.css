@@ -1,57 +1,60 @@
 /* Scheduled tasks always in sight: Tasks' Scheduled section and For you's card. */
-.sv-wrap { padding: 4px 8px 8px; }
-.sv-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px 6px; }
-.sv-head-fold { width: 100%; min-height: 44px; align-items: center; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; box-sizing: border-box; }
-.sv-head-fold .fy-fold-chev { align-self: center; }
-.sv-watch-why { margin: 0; padding: 0 4px 8px; font-size: var(--zl-fs-meta); color: var(--zl-t3); }
-.sv-head-t { font-size: var(--zl-fs-micro); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--zl-t3); }
-.sv-sum { font-size: var(--zl-fs-meta); color: var(--zl-t3); display: inline-flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-.sv-sum-rec { color: var(--zl-t1); font-weight: 500; }
-.sv-sum-attn { color: var(--zl-yellow); font-weight: 500; }
-.sv-sep { color: var(--zl-t4); }
-.sv-proj { margin-top: 6px; }
-.sv-proj-t { display: flex; gap: 8px; align-items: baseline; padding: 8px 14px 4px; font-size: var(--zl-fs-meta); font-weight: 600; color: var(--zl-t3); }
-.sv-row { display: flex; align-items: flex-start; gap: 12px; padding: 8px 10px 8px 14px; border-radius: var(--zl-r-md); cursor: default; }
-.sv-row:hover { background: var(--zl-hi); }
-.sv-row.is-selected { background: var(--zl-raised); box-shadow: var(--zl-rim); }
-.sv-row.is-paused .sv-title, .sv-row.is-paused .sv-meta { color: var(--zl-t4); }
-.sv-glyph { flex: none; display: inline-flex; width: 18px; height: 20px; align-items: center; color: var(--zl-t3); }
-.sv-row.is-repeat .sv-glyph { color: var(--zl-t2); }
-.sv-row.is-stale .sv-glyph, .sv-row.is-late .sv-glyph { color: var(--zl-yellow); }
-.sv-wait { color: var(--zl-yellow); font-weight: 500; }
-.sv-row.is-paused .sv-glyph { color: var(--zl-t4); }
-.sv-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.sv-top { display: flex; align-items: baseline; gap: 10px; }
-.sv-title { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--zl-t1); line-height: 20px; }
-.sv-next { flex: none; font-family: var(--mono); font-size: var(--zl-fs-meta); color: var(--zl-t2); font-variant-numeric: tabular-nums; }
-.sv-next.is-paused { color: var(--zl-t4); font-family: inherit; }
-.sv-meta { display: flex; flex-wrap: wrap; gap: 0 6px; font-size: var(--zl-fs-meta); color: var(--zl-t3); line-height: 18px; }
-.sv-rule { color: var(--zl-t1); font-weight: 500; }
-.sv-last { color: var(--zl-t4); }
-.sv-unknown { font-style: italic; }
+/* The section wears the task rows (Tasks.css, tk-*): these are only what a
+   scheduled one adds to them. */
+.tk-main .sv-list { padding-bottom: 14px; }
+.sv-list.is-phone { padding-bottom: 14px; }
+.sv-attn { color: var(--zl-yellow); font-weight: 500; }
+.tk-row-meta > .sv-attn, .tk-row-meta > .sv-due { flex: none; }
+.sv-days { color: var(--zl-t3); }
+.sv-due { flex: none; min-width: 14ch; text-align: right; white-space: nowrap; color: var(--zl-t2); }
+.sv-due.is-paused { font-family: inherit; color: var(--zl-t3); }
+.sv-row.is-paused .tk-row-title { color: var(--zl-t3); }
+.sv-row.is-phone .sv-due { min-width: 0; text-align: left; font-variant-numeric: tabular-nums; }
+.sv-row.is-phone .tk-row-title { display: block; white-space: nowrap; }
+.sv-row.is-phone .tk-row-line { padding-right: 0; }
+
+/* Desktop: Pause and Delete take the place of the time while the row is
+   pointed at, focused or open; nothing moves. */
 .sv-acts { flex: none; display: inline-flex; gap: 4px; align-self: center; }
-.sv-acts.is-phone { gap: 2px; margin-right: -6px; }
+.sv-acts.is-icons { position: absolute; right: 6px; top: 50%; gap: 2px; padding-left: 24px; transform: translateY(-50%); opacity: 0; pointer-events: none; background: linear-gradient(90deg, transparent, var(--zl-raised) 16px); border-radius: var(--zl-r-md); }
+:is(.sv-row:hover, .sv-row.is-selected, .sv-row:focus-within) > .tk-row-line > .sv-acts.is-icons, .sv-acts.is-icons.is-asking { opacity: 1; pointer-events: auto; }
+.sv-row:is(:hover, .is-selected, :focus-within):has(.is-icons) .sv-due { visibility: hidden; }
+.sv-acts.is-icons .sv-act { width: 32px; height: 32px; padding: 0; justify-content: center; }
+.sv-acts.is-icons .sv-act.is-confirm { width: auto; padding: 0 10px; }
+.sv-acts.is-icons .sv-act:hover { background: var(--zl-control); }
+.sv-row:hover:has(.sv-acts) { background: var(--zl-raised); }
+/* Phone: one ⋯ at the end of the row. */
+.sv-more-acts { flex: none; align-self: center; margin: -8px 0; }
+.sv-more-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; color: var(--zl-t4); }
+
+.sv-proj + .sv-proj { margin-top: 10px; }
+.sv-proj-t { display: flex; gap: 8px; align-items: baseline; padding: 8px 14px 6px; font-size: var(--zl-fs-meta); font-weight: 600; color: var(--zl-t2); }
+.sv-proj-t .tk-data { color: var(--zl-t4); }
+.sv-proj-t.is-attn { color: var(--zl-yellow); }
+.sv-all svg { transition: transform var(--motion-hover) ease; }
+.sv-all svg.is-open { transform: rotate(180deg); }
+.sv-all { color: var(--zl-t3); }
+.sv-all.is-phone svg { width: 20px; }
+.sv-all-t { display: inline-flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; }
+.sv-all-t > span { flex: none; }
+.sv-all-p { display: inline-flex; gap: 6px; }
+/* On the narrowest phones the time stays whole and what is said elsewhere goes. */
+.sv-all.is-phone, .sv-row.is-phone .tk-row-main { container-type: inline-size; }
+@container (max-width: 300px) { .sv-all-p { display: none; } }
+@container (max-width: 250px) {
+  .sv-attn ~ .sv-where, .sv-attn ~ .tk-sep:has(+ .sv-where) { display: none; }
+}
+
+.sv-watch-why { margin: 0; padding: 0 4px 8px; font-size: var(--zl-fs-meta); color: var(--zl-t3); }
 .sv-act {
   display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--zl-r-md);
   background: transparent; color: var(--zl-t2); font-family: inherit; font-size: var(--zl-fs-meta); cursor: pointer;
 }
 .sv-acts.is-phone .sv-act { height: 44px; min-width: 44px; padding: 0 12px; justify-content: center; font-size: 14px; color: var(--zl-t3); }
-.sv-row.is-phone .sv-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.sv-row.is-phone .sv-next { font-size: 13px; color: var(--zl-t1); }
-.sv-row.is-phone { padding: 10px 6px 10px 12px; }
 .sv-act:hover { background: var(--zl-raised); color: var(--zl-t1); }
+.sv-act:focus-visible, .sv-more-btn:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: -2px; }
 .sv-act.is-del:hover, .sv-act.is-confirm { color: var(--zl-red, #e5484d); }
 .sv-act.is-confirm { box-shadow: inset 0 0 0 1px currentColor; }
-.sv-fold, .sv-more {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 14px; border: 0; background: transparent;
-  font-family: inherit; font-size: var(--zl-fs-meta); color: var(--zl-t3); cursor: pointer; border-radius: var(--zl-r-md);
-}
-.sv-fold.is-phone, .sv-more.is-phone { min-height: 44px; }
-.sv-fold:hover, .sv-more:hover { background: var(--zl-hi); }
-.sv-fold.is-attn { color: var(--zl-yellow); font-weight: 500; }
-.sv-fold-n { font-family: var(--mono); color: var(--zl-t4); font-weight: 400; }
-.sv-more { padding-left: 44px; }
-.sv-empty { padding: 24px 14px; color: var(--zl-t3); }
 .sv-card { margin: 6px 0; padding: 12px 14px; border-radius: var(--zl-r-md); background: var(--zl-raised); box-shadow: var(--zl-rim); display: flex; flex-direction: column; gap: 4px; }
 .sv-card-t { display: flex; gap: 8px; align-items: center; color: var(--zl-t1); font-weight: 500; }
 .sv-card-t svg { color: var(--zl-t3); flex: none; }

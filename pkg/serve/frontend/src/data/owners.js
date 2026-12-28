@@ -167,6 +167,31 @@ export async function loadOwnerBook(ownerId) {
   }
 }
 
+// refreshOwnerBook reads the listing again in place: pages change while the
+// panel stays loaded, and what is on screen stands until the answer is here.
+export async function refreshOwnerBook(ownerId) {
+  try {
+    const data = await api('GET', `/api/owners/${ownerId}/book`);
+    if (ownersSlice(store.get()).bookOwnerId === ownerId) {
+      patch({ bookStatus: 'ready', bookError: null, bookFiles: Array.isArray(data?.files) ? data.files : [] });
+    }
+  } catch (e) {
+    console.error('refresh book listing failed:', e);
+  }
+}
+
+// searchOwnerBook — the book's own ranked search, over titles and text:
+// { hits: [{ path, title, snippet }], total }.
+export function searchOwnerBook(ownerId, query, { archive = false } = {}) {
+  return api('GET', `/api/owners/${ownerId}/book-search?q=${encodeURIComponent(query.trim())}${archive ? '&archive=1' : ''}`);
+}
+
+// setBookDraft keeps what is being typed into a page until it is saved or
+// discarded, so leaving the page never loses it. null forgets it.
+export function setBookDraft(ownerId, text) {
+  patch({ bookDrafts: { ...ownersSlice(store.get()).bookDrafts, [ownerId]: text ?? undefined } });
+}
+
 export async function openBookFile(ownerId, path) {
   if (!path) {
     patch({ openPath: null, openBody: '', openStatus: 'idle', openEditable: false });
@@ -180,7 +205,6 @@ export async function openBookFile(ownerId, path) {
   } catch (e) {
     if (ownersSlice(store.get()).openPath !== path) return;
     patch({ openStatus: 'error', openBody: '', openEditable: false });
-    addToast({ title: 'Could not read the file', detail: String(e.message || e), type: 'error' });
   }
 }
 
@@ -192,15 +216,8 @@ export async function saveBookFile(ownerId, path, content) {
   if (typeof content !== 'string') throw new Error('Nothing to save: the file content is missing');
   await api('PUT', `/api/owners/${ownerId}/book/${encodeURI(path)}`, { path, content });
   if (ownersSlice(store.get()).openPath === path) patch({ openBody: content });
-  // The size in the listing is now wrong. Refresh it in place, without
-  // loadOwnerBook (which closes the open file): the user may meanwhile have
-  // gone back to the list or opened another file, and that must stand.
-  try {
-    const data = await api('GET', `/api/owners/${ownerId}/book`);
-    if (ownersSlice(store.get()).bookOwnerId === ownerId) {
-      patch({ bookFiles: Array.isArray(data?.files) ? data.files : [] });
-    }
-  } catch (e) {
-    console.error('refresh book listing failed:', e);
-  }
+  // Its date in the listing is now wrong. In place, without loadOwnerBook
+  // (which closes the open file): the user may meanwhile have gone back to the
+  // list or opened another file, and that must stand.
+  await refreshOwnerBook(ownerId);
 }

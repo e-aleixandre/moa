@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Plus } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
@@ -13,7 +13,7 @@ import { BackIcon, EmptyState, Filters, MoveList, TaskGroups, openTaskSession, u
 import { DepsPage, TaskDetail, useTaskLookup } from "./TaskDetail.jsx";
 import { ReroutePage, TargetPage, WhenPage } from "./Scheduled.jsx";
 import { scheduledRows } from "../../data/schedule-model.js";
-import { ScheduledByProject } from "./ScheduledVisible.jsx";
+import { ScheduledSection, useScheduledView } from "./ScheduledVisible.jsx";
 import { setPlaceSub } from "../../data/places.js";
 import { PlaceMenu } from "../PlaceMenu/PlaceMenu.jsx";
 import "../../layout/mobile/MobileConversationScreen/MobileInboxView.css";
@@ -34,7 +34,11 @@ export function MobileTasksView({ onBack }) {
 
   const top = stack[stack.length - 1] || null;
   useEffect(() => { if (top?.kind === "move") loadTaskProjects(); }, [top?.kind]);
-  const push = (p) => setStack([...stack, p]);
+  // The list remounts when its pages close: it comes back where it was left.
+  const list = useRef(null);
+  const listTop = useRef(0);
+  useLayoutEffect(() => { if (!top && list.current) list.current.scrollTop = listTop.current; }, [!top]);
+  const push = (p) => { if (!top) listTop.current = list.current?.scrollTop || 0; setStack([...stack, p]); };
   const pop = () => setStack(stack.slice(0, -1));
   const back = top ? pop : onBack;
   useEffect(() => { setPlaceSub(!!top); }, [!!top]);
@@ -60,6 +64,7 @@ export function MobileTasksView({ onBack }) {
     () => scheduledRows(only ? onlyData?.scheduled : slice.list.filter((t) => !project || t.project_key === project)),
     [only, onlyData, slice.list, project],
   );
+  const sched = useScheduledView(scheduled, true);
   const hasOpen = scheduled.length > 0 || groups.some((g) => g.id !== "done" && g.rows.length);
   // A scheduled task's When, Send to and reroute are pages of this screen
   // too; its draft waits in the stash while they show.
@@ -74,7 +79,7 @@ export function MobileTasksView({ onBack }) {
   let body;
   if (!top) {
     body = (
-      <div class="tk-phone-body">
+      <div class="tk-phone-body" ref={list}>
         <Filters
           phone
           agents={slice.agents}
@@ -87,7 +92,7 @@ export function MobileTasksView({ onBack }) {
         />
         {slice.error && !slice.loaded && <p class="tk-banner" role="status">Couldn't load tasks: {slice.error}</p>}
         {(only ? !!onlyData?.loaded : slice.loaded) && !hasOpen && <EmptyState phone compact={hasDone} onNew={() => push({ kind: "new" })} />}
-        <ScheduledByProject list={scheduled} phone onSelect={(id) => push({ kind: "task", id })} single={!!only || !!project} />
+        <ScheduledSection {...sched} phone onSelect={(id) => push({ kind: "task", id })} single={!!only || !!project} />
         {(hasOpen || hasDone) && (
           <TaskGroups
             groups={groups}

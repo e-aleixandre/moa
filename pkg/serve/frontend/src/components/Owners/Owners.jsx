@@ -12,13 +12,13 @@ import { useStore } from "../../hooks/useStore.js";
 import { modelCodename } from "../../data/util/format.js";
 import { api } from "../../data/api.js";
 import { ChevronDown } from "lucide-preact";
-import { backFromFile, bookTree, filterOverviewChildren, groupChildren, overviewFilterCounts, ownerLine, ownerRows, ownerState, resolveOverviewFilter } from "../../data/owners-model.js";
+import { filterOverviewChildren, groupChildren, overviewFilterCounts, ownerLine, ownerRows, ownerState, resolveOverviewFilter } from "../../data/owners-model.js";
 import { AVATAR_COLORS, AVATAR_SHAPES, OwnerAvatar, OwnerAvatarFor, ownerAvatar, proposeAvatar, storedAvatar } from "./OwnerAvatar.jsx";
-import { loadOwnerBook, openBookFile, ownersSlice, saveBookFile, updateOwner } from "../../data/owners.js";
+import { ownersSlice, updateOwner } from "../../data/owners.js";
 import { rosterSessions } from "../../data/roster.js";
 import { openSession } from "../../data/tile-actions.js";
 import { panelPageParent, setSessionPanelPage } from "../../data/session-panel.js";
-import { addToast } from "../../data/notifications.js";
+import { OwnerBookPage } from "./OwnerBook.jsx";
 import { EditOwner } from "./EditOwner.jsx";
 import { OwnerThreadsSection } from "./OwnerThread.jsx";
 import { ownerThreadPage } from "../../data/owner-conversations.js";
@@ -79,13 +79,6 @@ function FolderIcon() {
     <svg viewBox="0 0 16 16" aria-hidden="true">
       <path d="M1.9 5.1V3.9a.9.9 0 0 1 .9-.9h2.6l1.2 1.4h6.5a.9.9 0 0 1 .9.9v.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
       <rect x="1.9" y="5.6" width="12.2" height="7.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.4" />
-    </svg>
-  );
-}
-function FileIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M3.6 2.5h5l3 3v8h-8z M8.6 2.5v3h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
     </svg>
   );
 }
@@ -675,169 +668,11 @@ function OwnerStateSummary({ owner }) {
   );
 }
 
-function fmtBytes(n) {
-  const v = Number(n) || 0;
-  if (v < 1024) return `${v} B`;
-  return `${(v / 1024).toFixed(1)} kB`;
-}
-
-export function OwnerBook({ book = [], openPath = null, onOpenFile, onBack, onSave, status = "ready", error = null, fileStatus = "ready" }) {
-  const tree = bookTree(book);
-  const file = openPath ? book.find((f) => f.path === openPath) : null;
-  if (file) {
-    if (fileStatus === "loading") return <p class="ow-quiet">Reading {file.label}…</p>;
-    // A failed read has no body to edit: an editor opened on it would let a
-    // Save overwrite the real file with an empty draft.
-    if (fileStatus === "error") {
-      return (
-        <>
-          <BackToFiles onBack={onBack} />
-          <div class="ow-state is-error" role="alert">
-            <span class="ow-state-t"><span class="ow-dot is-error" aria-hidden="true" />Can't read {file.label}</span>
-            <span class="ow-state-p">Go back to the list and open it again.</span>
-          </div>
-        </>
-      );
-    }
-    return <BookFile file={file} onSave={onSave} onBack={onBack} />;
-  }
-  if (status === "loading") return <p class="ow-quiet">Reading the book…</p>;
-  if (status === "error") {
-    return (
-      <div class="ow-state is-error" role="alert">
-        <span class="ow-state-t"><span class="ow-dot is-error" aria-hidden="true" />Can't read the book</span>
-        {error && <span class="ow-state-d ow-data">{error}</span>}
-        <span class="ow-state-p">The book is on disk under the project's config directory; nothing was lost.</span>
-      </div>
-    );
-  }
-  if (book.length === 0) {
-    return (
-      <div class="ow-page">
-        <p class="ow-page-intro">
-          This book is empty. The owner writes it as it learns the project —
-          what was decided and why, who asks for what, the detail behind each
-          area.
-        </p>
-      </div>
-    );
-  }
-  return (
-    <div class="ow-page">
-      <p class="ow-page-intro">
-        The owner's memory, on disk under the project's config directory. Its
-        children never read it — they are given the index, which is why keeping
-        that one file honest is the owner's job.
-      </p>
-      {tree.index.map((f) => (
-        <button type="button" class="ow-file is-index" key={f.path} onClick={() => onOpenFile?.(f.path)}>
-          <FileIcon />
-          <span class="ow-file-main">
-            <span class="ow-file-t">{f.label}</span>
-            <span class="ow-file-d">Shared context for every session here</span>
-          </span>
-          <GoIcon />
-        </button>
-      ))}
-      {tree.sections.map((section) => (
-        <div class="ow-fgroup" key={section.dir || "root"}>
-          {section.label && <Group label={section.label} n={section.files.length} />}
-          {section.files.map((f) => (
-            <button type="button" class="ow-file" key={f.path} onClick={() => onOpenFile?.(f.path)}>
-              <FileIcon />
-              <span class="ow-file-main">
-                <span class="ow-file-t">{f.label}</span>
-                <span class="ow-file-d ow-data">{fmtBytes(f.bytes)}</span>
-              </span>
-              <GoIcon />
-            </button>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// PROJECT.md is editable and nothing else is, in v1. It is the only file that
-// reaches a child's prompt (pkg/owner/owner.go:44-50), so it is the one whose
-// wording you may need to fix without asking the owner to do it; the rest is
-// the owner's own record, and a half-edited decision file is worse than none.
-// BackToFiles — the way from an open file to the list. With unsaved edits the
-// first tap asks and the second discards, like Delete in Tasks.
-function BackToFiles({ onBack, dirty = false }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return undefined;
-    const timer = setTimeout(() => setArmed(false), 4000);
-    return () => clearTimeout(timer);
-  }, [armed]);
-  useEffect(() => { if (!dirty) setArmed(false); }, [dirty]);
-  return (
-    <button
-      type="button"
-      class={`ow-btn is-quiet ow-file-back${armed ? " is-armed" : ""}`}
-      onClick={() => {
-        if (backFromFile(dirty, armed) === "ask") setArmed(true);
-        else onBack?.();
-      }}
-    >
-      {armed ? "Discard changes?" : <><span aria-hidden="true">‹</span> All files</>}
-    </button>
-  );
-}
-
-function BookFile({ file, onSave, onBack }) {
-  const editable = file.path === "PROJECT.md";
-  const [draft, setDraft] = useState(file.body);
-  const dirty = editable && draft !== file.body;
-  const ref = useRef(null);
-  useEffect(() => { setDraft(file.body); }, [file.path, file.body]);
-  if (!editable) {
-    return (
-      <div class="ow-page is-file">
-        <BackToFiles onBack={onBack} />
-        <div class="ow-file-head">
-          <span class="ow-file-path ow-data">{file.path}</span>
-          <span class="ow-file-ro">Read-only</span>
-        </div>
-        <pre class="ow-doc">{file.body}</pre>
-      </div>
-    );
-  }
-  return (
-    <div class="ow-page is-file">
-      <BackToFiles onBack={onBack} dirty={dirty} />
-      <div class="ow-file-head">
-        <span class="ow-file-path ow-data">{file.path}</span>
-        <span class="ow-file-ro is-edit">Editable</span>
-      </div>
-      <textarea
-        class="ow-edit"
-        ref={ref}
-        value={draft}
-        spellcheck={false}
-        aria-label="PROJECT.md"
-        onInput={(e) => setDraft(e.currentTarget.value)}
-      />
-      <div class="ow-edit-foot">
-        <button type="button" class="ow-btn is-quiet" disabled={!dirty} onClick={() => setDraft(file.body)}>Revert</button>
-        <Button variant="solid" size="lg" disabled={!dirty} onClick={() => onSave?.(file.path, draft)}>Save</Button>
-      </div>
-    </div>
-  );
-}
-
 export function OwnerPanelPage({ session, page, phone = false, headerHasEdit = false }) {
   const slice = useStore(ownersSlice);
   const sessions = useStore((s) => rosterSessions(s.sessions));
   const owner = ownerRows(slice.list, sessions).find((row) => row.session_id === session?.id) || null;
   const ownerId = owner?.id || null;
-
-  useEffect(() => {
-    if (page !== "book" || !ownerId) return;
-    if (slice.bookOwnerId === ownerId && slice.bookStatus !== "idle") return;
-    loadOwnerBook(ownerId);
-  }, [page, ownerId]);
 
   if (!owner) return null;
 
@@ -868,32 +703,7 @@ export function OwnerPanelPage({ session, page, phone = false, headerHasEdit = f
     );
   }
 
-  const mine = slice.bookOwnerId === ownerId;
-  const files = mine ? slice.bookFiles : [];
-  const openPath = mine ? slice.openPath : null;
-  const book = files.map((file) => ({
-    path: file.path,
-    label: file.path.split("/").pop(),
-    bytes: file.bytes,
-    body: file.path === openPath ? slice.openBody : "",
-    editable: file.path === openPath ? slice.openEditable : false,
-  }));
-  return (
-    <OwnerBook
-      book={book}
-      openPath={openPath}
-      onOpenFile={(path) => openBookFile(ownerId, path)}
-      onBack={() => openBookFile(ownerId, null)}
-      onSave={(path, content) => {
-        saveBookFile(ownerId, path, content).catch((error) => {
-          addToast({ title: "Could not save the file", detail: String(error.message || error), type: "error" });
-        });
-      }}
-      status={mine ? slice.bookStatus : "idle"}
-      error={mine ? slice.bookError : null}
-      fileStatus={mine ? slice.openStatus : "idle"}
-    />
-  );
+  return <OwnerBookPage ownerId={ownerId} page={page} phone={phone} />;
 }
 
 export function OwnerPanelAvatar({ session, size = 24 }) {

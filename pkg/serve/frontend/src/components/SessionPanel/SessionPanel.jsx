@@ -369,7 +369,7 @@ export function SessionPanel({
           {page === "mcp" && (
             <McpPage sessionId={session.id} mcpTick={session.mcpTick} servers={mcpServers} inline={inline} />
           )}
-          {(page === "overview" || page === "book" || page === "ownerEdit") && (
+          {(page === "overview" || page === "book" || page === "ownerEdit" || parsePanelPage(page).kind === "bookPage") && (
             <OwnerPanelPage session={session} page={page} phone={variant === "sheet"} headerHasEdit />
           )}
         </div>

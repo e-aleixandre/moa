@@ -934,6 +934,7 @@ type Manager struct {
 	attentionRuntime     map[string]*ManagedSession
 	attentionIncarnation map[string]uint64
 	serverInstance       string
+	bookIndex            typedBookIndex
 	baseCtx              context.Context
 	secretReaperCancel   context.CancelFunc
 	secretReaperDone     <-chan struct{}

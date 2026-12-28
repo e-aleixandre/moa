@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
-import { ChevronDown, ChevronRight, Pause, Play, Trash2, Repeat, Clock3, AlertTriangle } from "lucide-preact";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { ChevronDown, ChevronRight, MoreHorizontal, Pause, Play, Trash2, Repeat, Clock3, AlertTriangle } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { addToast } from "../../data/notifications.js";
 import { ownersSlice } from "../../data/owners.js";
@@ -7,10 +7,11 @@ import { deleteTaskAt, keepSchedule, pauseSchedule, resumeSchedule, tasksSlice }
 import { deletePath, errorText } from "../../data/tasks-model.js";
 import { deviceZone, isRepeat, lateRun, schedRight, stateOf } from "../../data/schedule-model.js";
 import {
-  byProject, bucketOf, costWords, creatorWords, lastRunWords, nextWords, openTemplates, projectOf, recurrenceWords, runsWords,
-  staleKind, staleWords, watchFolded, watchList,
+  costWords, creatorWords, daysWords, dueWords, lastFailed, nextWords, projectOf, recurrenceWords, scheduledView, staleAt, staleKind,
+  staleWord, waitsForYou, watchFolded, watchList,
 } from "../../data/scheduled-visible.js";
 import { useNow } from "./Scheduled.jsx";
+import { ActionMenu } from "../ActionMenu/ActionMenu.jsx";
 import "./ScheduledVisible.css";
 
 // Scheduled tasks always in sight (docs/serve.md, Scheduled tasks): the
@@ -23,7 +24,7 @@ function fail(title, error) {
 
 // RowActions — Pause/Resume (a recurring task) and Delete on the row itself.
 // Delete asks once, in place.
-function RowActions({ t, phone }) {
+function RowActions({ t, phone, icons }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -46,57 +47,98 @@ function RowActions({ t, phone }) {
     deleteTaskAt(deletePath(t), t.id).catch((err) => { fail("Could not delete", err); setBusy(false); });
   };
   return (
-    <span class={`sv-acts${phone ? " is-phone" : ""}`} onClick={stop}>
+    <span class={`sv-acts${phone ? " is-phone" : ""}${icons ? " is-icons" : ""}${confirm ? " is-asking" : ""}`} onClick={stop}>
       {!stale && isRepeat(t) && (
-        <button type="button" class="sv-act" disabled={busy} onClick={toggle} aria-label={paused ? `Resume ${t.title}` : `Pause ${t.title}`}>
+        <button type="button" class="sv-act" disabled={busy} onClick={toggle} aria-label={paused ? `Resume ${t.title}` : `Pause ${t.title}`} title={paused ? "Resume" : "Pause"}>
           {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
-          {!phone && <span class="sv-act-t">{paused ? "Resume" : "Pause"}</span>}
+          {!phone && !icons && <span class="sv-act-t">{paused ? "Resume" : "Pause"}</span>}
         </button>
       )}
       <button type="button" class={`sv-act is-del${confirm ? " is-confirm" : ""}`} disabled={busy} onClick={del} aria-label={confirm ? `Confirm delete ${t.title}` : `Delete ${t.title}`}>
         <Trash2 size={14} aria-hidden="true" />
-        {(!phone || confirm) && <span class="sv-act-t">{confirm ? "Delete?" : "Delete"}</span>}
+        {((!phone && !icons) || confirm) && <span class="sv-act-t">{confirm ? "Delete?" : "Delete"}</span>}
       </button>
     </span>
   );
 }
 
-// AgendaRow — what it does, when it fires next, how often, who set it and in
-// which project, and how its last run went.
-export function AgendaRow({ t, phone, onSelect, selected, showProject = true, now, tz, owners, details }) {
-  const stale = staleKind(t);
+// PhoneActions — the same two actions behind one ⋯, so a row keeps its width
+// for what it does. Delete asks inside the menu, as a session's does.
+function PhoneActions({ t }) {
+  const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => { if (!open) setAsking(false); }, [open]);
   const paused = stateOf(t) === "paused";
-  const late = stateOf(t) === "late";
-  const repeat = isRepeat(t);
-  const I = stale || late ? AlertTriangle : paused ? Pause : repeat ? Repeat : Clock3;
-  const runs = runsWords(t, tz);
-  const meta = stale
-    ? [staleWords(t, now, tz), showProject && projectOf(t), creatorWords(t, owners)]
-    : [late && <span class="sv-wait">Waiting for you</span>, recurrenceWords(t, tz), showProject && projectOf(t), creatorWords(t, owners)];
-  const last = stale || (!repeat && !t.run_stats) ? null : [lastRunWords(t, now, tz), runs, (repeat || t.run_stats?.ran) ? costWords(t) : ""].filter(Boolean);
-  const next = stale ? "" : late ? schedRight(t, now, tz, lateRun(details?.[t.id])) : nextWords(t, now, tz);
+  const toggle = () => (paused ? resumeSchedule(t) : pauseSchedule(t)).catch((err) => fail(paused ? "Could not resume" : "Could not pause", err));
+  const del = () => deleteTaskAt(deletePath(t), t.id).catch((err) => fail("Could not delete", err));
+  const actions = [
+    ...(isRepeat(t) ? [{ id: "pause", icon: paused ? Play : Pause, label: paused ? "Resume" : "Pause", onClick: toggle }] : []),
+    asking
+      ? { id: "delete", icon: Trash2, label: "Delete it for good", danger: true, onClick: del }
+      : { id: "delete", icon: Trash2, label: "Delete…", danger: true, closeOnClick: false, onClick: () => setAsking(true) },
+  ];
+  return (
+    <span class="sv-more-acts" onClick={(e) => e.stopPropagation()}>
+      <ActionMenu
+        actions={actions}
+        open={open}
+        onOpenChange={setOpen}
+        icon={MoreHorizontal}
+        label={`Actions for ${t.title}`}
+        triggerClass="sv-more-btn"
+        triggerSize={18}
+        placement="auto"
+        align="end"
+        scrollContainerSelector=".tk-phone-body"
+      />
+    </span>
+  );
+}
+
+// AgendaRow — a scheduled task in the shape of any other row of Tasks: what it
+// does and when it fires next, then how often and where. The rest is in its
+// detail. What needs the user says so in amber, in words.
+export function AgendaRow({ t, phone, onSelect, selected, showProject = true, now, tz, details }) {
+  const stale = staleKind(t);
+  const waits = !stale && waitsForYou(t);
+  const failed = !stale && !waits && lastFailed(t);
+  const paused = stateOf(t) === "paused";
+  const I = stale || waits || failed ? AlertTriangle : paused ? Pause : isRepeat(t) ? Repeat : Clock3;
+  // A late run's own time comes with its detail; until then the words say it.
+  const late = waits && (lateRun(details?.[t.id]) || !isRepeat(t)) ? schedRight({ ...t, schedule_state: "late" }, now, tz, lateRun(details?.[t.id])) : "";
+  const due = stale ? staleAt(t, now, tz) : waits ? late : dueWords(t, now, tz);
+  const attn = stale ? staleWord(t) : waits ? "Waiting for you" : failed ? "Last run not sent" : "";
+  const meta = [
+    attn && <span class="sv-attn">{attn}</span>,
+    !(phone && attn) && daysWords(t, tz) && <span class="sv-days">{daysWords(t, tz)}</span>,
+    showProject && <span class="sv-where">{projectOf(t)}</span>,
+  ].filter(Boolean);
+  const when = due && <span class={`sv-due${phone ? "" : " tk-data"}${paused ? " is-paused" : ""}`}>{due}</span>;
   return (
     <div
-      class={`sv-row${phone ? " is-phone" : ""}${selected ? " is-selected" : ""}${paused ? " is-paused" : ""}${stale ? " is-stale" : ""}${late ? " is-late" : ""}${repeat ? " is-repeat" : ""}`}
+      class={`tk-row sv-row${phone ? " is-phone" : ""}${selected ? " is-selected" : ""}${paused ? " is-paused" : ""}`}
       data-task={t.id}
       role="option"
       aria-selected={!!selected}
       tabIndex={-1}
       onClick={() => onSelect?.(t.id)}
     >
-      <span class="sv-glyph" aria-hidden="true"><I size={15} strokeWidth={2} /></span>
-      <span class="sv-main">
-        <span class="sv-top">
-          <span class="sv-title">{t.title}</span>
-          {next && !phone && <span class={`sv-next${paused ? " is-paused" : ""}`}>{next}</span>}
+      <div class="tk-row-line">
+        <span class={`sch-glyph${phone ? " is-big" : ""}${attn ? " is-attn" : paused ? " is-paused" : ""}`} aria-hidden="true"><I size={phone ? 16 : 14} strokeWidth={2} /></span>
+        <span class="tk-row-main">
+          <span class="tk-row-title">{t.title}</span>
+          {phone && <Line items={[attn && meta[0], when, ...meta.slice(attn ? 1 : 0)].filter(Boolean)} />}
         </span>
-        {phone && next && <span class={`sv-next${paused ? " is-paused" : ""}`}>{repeat || paused ? next : `Next ${next}`}</span>}
-        <span class="sv-meta">{meta.filter(Boolean).map((m, i) => <>{i > 0 && <span class="sv-sep">·</span>}<span class={m === recurrenceWords(t, tz) && repeat ? "sv-rule" : ""}>{m}</span></>)}</span>
-        {last && last.length > 0 && <span class="sv-meta sv-last">{last.map((m, i) => <>{i > 0 && <span class="sv-sep">·</span>}<span class={m === "cost unknown" ? "sv-unknown" : ""}>{m}</span></>)}</span>}
-      </span>
-      <RowActions t={t} phone={phone} />
+        {!phone && meta.length > 0 && <Line items={meta} />}
+        {!phone && when}
+        {phone ? <PhoneActions t={t} /> : <RowActions t={t} icons />}
+      </div>
     </div>
   );
+}
+
+function Line({ items }) {
+  return <span class="tk-row-meta">{items.map((m, i) => <>{i > 0 && <span class="tk-sep">·</span>}{m}</>)}</span>;
 }
 
 function useCtx() {
@@ -107,85 +149,68 @@ function useCtx() {
   return { owners, now, tz, details };
 }
 
-function Fold({ label, n, open, setOpen, attn, phone }) {
-  return (
-    <button type="button" class={`sv-fold${attn ? " is-attn" : ""}${phone ? " is-phone" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-      {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-      <span>{label}</span><span class="sv-fold-n">{n}</span>
-    </button>
-  );
-}
-
-function Summary({ rows }) {
-  const rec = rows.filter((t) => bucketOf(t) === "recurring");
-  const up = rows.filter((t) => bucketOf(t) === "upcoming");
-  const stale = rows.filter((t) => bucketOf(t) === "stale");
-  const waiting = rows.filter((t) => stateOf(t) === "late").length;
-  const parts = [];
-  if (waiting) parts.push(<span class="sv-sum-attn">{waiting} waiting for you</span>);
-  if (rec.length) parts.push(<span class="sv-sum-rec">{rec.length} recurring{rec.some((t) => stateOf(t) !== "paused") ? ` · ${rec.filter((t) => stateOf(t) !== "paused").length} active` : ""}</span>);
-  if (up.length) parts.push(<span>{up.length} upcoming</span>);
-  if (stale.length) parts.push(<span class="sv-sum-attn">{stale.length} didn't run</span>);
-  return <span class="sv-sum">{parts.map((p, i) => <>{i > 0 && <span class="sv-sep">·</span>}{p}</>)}</span>;
-}
-
-// The user's own fold of Scheduled survives a trip to another screen. It
-// starts OPEN (decisions/programar-tareas, 20/10: what runs on its own must be
-// seen without looking for it); folding it is his choice, and the summary line
-// keeps saying what runs while it is folded. What waits for him and what
-// didn't run stay on screen either way.
-let scheduledFolded = false;
 let watchChosen = null;
-export function __resetScheduledFoldForTests() { scheduledFolded = false; watchChosen = null; }
+export function __resetScheduledFoldForTests() { watchChosen = null; }
 
-// ScheduledByProject — Scheduled on top of Tasks, grouped by project: what
-// waits for you and every recurring task always shown (never behind "Show
-// all"), two once tasks per project then "N more", and the once tasks that
-// didn't run folded at the end, until the user deletes them.
-export function ScheduledByProject({ list, phone, onSelect, selected, single }) {
+// useScheduledView — each visit to Tasks starts short, so the user's own
+// tasks are on screen as it opens.
+export function useScheduledView(list, phone) {
+  const [all, setAll] = useState(false);
+  const view = useMemo(() => scheduledView(list, { all, limit: phone ? 4 : 6 }), [list, all, phone]);
+  return { view, all, setAll };
+}
+
+// ScheduledSection — Scheduled on top of Tasks. It never folds away
+// (decisions/programar-tareas, 20/10: what runs on its own must be seen
+// without looking for it): short, it shows what needs the user and what fires
+// next, and "Show all" lays out every task by project.
+export function ScheduledSection({ view, all, setAll, phone, onSelect, selected, single }) {
   const ctx = useCtx();
-  const rows = openTemplates(list);
-  const live = rows.filter((t) => bucketOf(t) !== "stale");
-  const stale = rows.filter((t) => bucketOf(t) === "stale");
-  const [more, setMore] = useState({});
-  const [staleOpen, setStaleOpen] = useState(false);
-  const [folded, setFoldedState] = useState(scheduledFolded);
-  const setFolded = (f) => { scheduledFolded = f; setFoldedState(f); };
-  const groups = useMemo(() => byProject(live), [live.map((t) => `${t.id}:${t.revision}`).join(",")]);
-  if (!rows.length) return null;
+  if (!view.total) return null;
+  const row = (t, showProject) => <AgendaRow key={t.id} t={t} phone={phone} onSelect={onSelect} selected={selected === t.id} showProject={showProject && !single} {...ctx} />;
+  const foldable = view.hidden > 0 || view.stale.length > 0;
+  const root = useRef(null);
+  // Closing a long list from its end leaves the reader at the section, not
+  // wherever the page happens to land.
+  const toggleAll = () => {
+    setAll(!all);
+    if (all) requestAnimationFrame(() => root.current?.scrollIntoView({ block: "nearest" }));
+  };
+  const missed = view.stale.length > 0 && `${view.stale.length} didn't run`;
   return (
-    <div class={`sv-wrap${phone ? " is-phone" : ""}`} role="listbox" aria-label="Scheduled">
-      <button type="button" class="sv-head sv-head-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
-        <ChevronRight size={14} class={`fy-fold-chev${folded ? "" : " is-open"}`} aria-hidden="true" />
-        <span class="sv-head-t">Scheduled</span><Summary rows={rows} />
-      </button>
-      {groups.map((g) => {
-        const pinned = (t) => isRepeat(t) || stateOf(t) === "late";
-        // Folded, only what waits for the user stays on screen.
-        const shown = folded ? g.rows.filter((t) => stateOf(t) === "late") : g.rows;
-        if (!shown.length) return null;
-        const rec = shown.filter(pinned);
-        const once = shown.filter((t) => !pinned(t));
-        const limit = more[g.key] ? once.length : 2;
-        return (
-          <section class="sv-proj" key={g.key}>
-            {!single && <div class="sv-proj-t">{g.name}</div>}
-            {rec.map((t) => <AgendaRow key={t.id} t={t} phone={phone} onSelect={onSelect} selected={selected === t.id} showProject={false} {...ctx} />)}
-            {once.slice(0, limit).map((t) => <AgendaRow key={t.id} t={t} phone={phone} onSelect={onSelect} selected={selected === t.id} showProject={false} {...ctx} />)}
-            {once.length > limit && (
-              <button type="button" class={`sv-more${phone ? " is-phone" : ""}`} onClick={() => setMore({ ...more, [g.key]: true })}>
-                {once.length - limit} more in {g.name}
-              </button>
+    <div class={`tk-list sch-list sv-list${phone ? " is-phone" : ""}`} role="listbox" aria-label="Scheduled" ref={root}>
+      <section class="tk-sec" aria-label="Scheduled">
+        <div class="tk-group">
+          <span class="tk-group-t">Scheduled</span>
+          <span class="tk-group-n tk-data">{view.total}</span>
+          {view.waiting > 0 && <span class="sch-group-wait">{view.waiting} waiting for you</span>}
+        </div>
+        {!all && view.short.map((t) => row(t, true))}
+        {all && view.groups.map((g) => (
+          <div class="sv-proj" role="group" aria-label={g.name} key={g.key}>
+            {!single && <div class="sv-proj-t">{g.name}<span class="tk-data">{g.rows.length}</span></div>}
+            {g.rows.map((t) => row(t, false))}
+          </div>
+        ))}
+        {all && view.stale.length > 0 && (
+          <div class="sv-proj" role="group" aria-label="Didn't run">
+            <div class="sv-proj-t is-attn">Didn't run<span class="tk-data">{view.stale.length}</span></div>
+            {view.stale.map((t) => row(t, true))}
+          </div>
+        )}
+        {foldable && (
+          <button type="button" class={`tk-add sv-all${phone ? " is-phone" : ""}`} aria-expanded={all} onClick={toggleAll}>
+            <ChevronDown size={14} class={all ? "is-open" : ""} aria-hidden="true" />
+            {all ? "Show less" : (
+              <span class="sv-all-t">
+                {view.hidden > 0 && <span>Show {view.hidden} more</span>}
+                {view.hiddenPaused > 0 && <span class="sv-all-p"><span class="tk-sep">·</span><span>{view.hiddenPaused} paused</span></span>}
+                {missed && <>{view.hidden > 0 && <span class="tk-sep">·</span>}<span class="sv-attn">{missed}</span></>}
+              </span>
             )}
-          </section>
-        );
-      })}
-      {stale.length > 0 && (
-        <section class="sv-proj">
-          <Fold label="Didn't run" n={stale.length} open={staleOpen} setOpen={setStaleOpen} attn phone={phone} />
-          {staleOpen && stale.map((t) => <AgendaRow key={t.id} t={t} phone={phone} onSelect={onSelect} selected={selected === t.id} {...ctx} />)}
-        </section>
-      )}
+          </button>
+        )}
+      </section>
     </div>
   );
 }

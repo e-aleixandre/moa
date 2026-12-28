@@ -159,6 +159,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("PATCH /api/owners/{id}", handleUpdateOwner(manager))
 	mux.HandleFunc("DELETE /api/owners/{id}", handleDeleteOwner(manager))
 	mux.HandleFunc("GET /api/owners/{id}/book", handleOwnerBook(manager))
+	mux.HandleFunc("GET /api/owners/{id}/book-search", handleSearchOwnerBook(manager))
 	mux.HandleFunc("GET /api/owners/{id}/book/{path...}", handleGetOwnerBookFile(manager))
 	mux.HandleFunc("PUT /api/owners/{id}/book/{path...}", handlePutOwnerBookFile(manager))
 	mux.HandleFunc("GET /api/owners/{id}/conversations", handleOwnerThreads(manager))

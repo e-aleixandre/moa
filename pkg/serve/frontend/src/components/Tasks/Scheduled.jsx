@@ -19,6 +19,7 @@ import {
   ruleText, runOpenSession, runRows, schedActions, schedDirty, schedDraft, schedEyebrow, schedReady, schedRight, scheduleBody, schedulePatch,
   scheduledRows, stateOf, targetFromDest, targetName, targetSessionId, uncertainRun, waitingCount, whenButton, whenLong, whenShort,
 } from "../../data/schedule-model.js";
+import { runTotals } from "../../data/scheduled-visible.js";
 import { CloseIcon, Keycap, MOD_ENTER, MoveList, OpenSessionButton, useEscape } from "./parts.jsx";
 
 // The scheduled and recurring tasks (docs/serve.md, Scheduled tasks): the
@@ -344,12 +345,12 @@ export function Delivery({ value, onChange, target, onTarget, open: open0 = fals
 
 // ── Runs of a recurring task ────────────────────────────────────────────
 
-function Runs({ detail, sessions, tz, onOpenSession }) {
+function Runs({ detail, stats, sessions, tz, onOpenSession }) {
   const rows = runRows(detail);
   if (!rows.length) return null;
   return (
     <section class="tk-block sch-runs" aria-label="Runs">
-      <div class="tk-block-h">Runs</div>
+      <div class="tk-block-h">Runs{stats && <span class="sch-runs-n">{stats}</span>}</div>
       {rows.map((r) => {
         const sid = r.run ? runOpenSession(r.run) : "";
         const go = sid && sessions[sid] && onOpenSession && (r.word === "Done" || r.word === "Working");
@@ -648,7 +649,7 @@ export function SchedDetail({
         </dl>
 
         <Delivery value={draft.delivery} target={draft.target} open={!!init.deliveryOpen} phone={phone} onChange={(d) => set({ delivery: d })} onTarget={(t) => set({ target: t })} />
-        {!isNew && isRepeat(task) && <Runs detail={detail} sessions={sessions} tz={tz} onOpenSession={onOpenSession} />}
+        {!isNew && isRepeat(task) && <Runs detail={detail} stats={runTotals({ ...task, run_stats: detail.run_stats || task.run_stats }, tz)} sessions={sessions} tz={tz} onOpenSession={onOpenSession} />}
 
         <section class="tk-block" aria-label="Subtasks">
           <div class="tk-block-h">Subtasks{draft.subtasks.length > 0 && <span class="tk-data">{draft.subtasks.length}</span>}</div>

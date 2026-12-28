@@ -27,6 +27,9 @@ const voiceResultCache = 512
 // voiceHandoffSteps bounds one handoff's backend tool loop.
 const voiceHandoffSteps = 8
 
+// voiceBookListMax bounds how many book paths one book_list answers with.
+const voiceBookListMax = 200
+
 // The observed transcript the backend gets, in characters, newest kept: a
 // handoff needs the recent exchange, the minutes the whole call.
 const (
@@ -122,6 +125,9 @@ func (c *voiceCall) executeOnce(ctx context.Context, tc voice.ToolCall) voice.To
 		prefix := strings.Trim(str("path"), "/")
 		var files []string
 		for _, f := range b.Files {
+			if len(files) == voiceBookListMax {
+				break
+			}
 			if prefix == "" || strings.HasPrefix(f.Path, prefix) {
 				files = append(files, f.Path)
 			}

@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,8 @@ const (
 	// maxListEntries caps a listing so a book with thousands of files still
 	// answers something usable.
 	maxListEntries = 200
+	// titleBytes is how much of a sheet a listing reads to find its title.
+	titleBytes = 8 * 1024
 	// maxWriteBytes caps one write. The book is prose, not a data dump.
 	maxWriteBytes = 256 * 1024
 )
@@ -294,17 +297,18 @@ func canonicalWithinDir(dir, path string) (string, error) {
 }
 
 // Entry is one file of the book as an API caller sees it: the path the book
-// speaks (relative, slash-separated) and how big it is, so a list can be drawn
-// without reading every file.
+// speaks (relative, slash-separated), the title a reader knows it by ("" when
+// the sheet has none), its size and when it last changed.
 type Entry struct {
 	Path     string    `json:"path"`
+	Title    string    `json:"title,omitempty"`
 	Bytes    int64     `json:"bytes"`
 	Modified time.Time `json:"modified"`
 }
 
 // Files lists the book for a reader that is not the model: same walk the tool's
-// "list" action does, with the sizes a UI needs and no truncation notice in the
-// middle of the data. A missing book directory is an empty book, not an error:
+// "list" action does, with what a UI needs and every file in it: the tool's cap
+// protects a prompt, and here it would drop sheets without a word. A missing book directory is an empty book, not an error:
 // an owner whose book was never seeded still has a book page to open.
 func Files(dir string) ([]Entry, error) {
 	var out []Entry
@@ -315,6 +319,7 @@ func Files(dir string) ([]Entry, error) {
 		}
 		out = append(out, Entry{
 			Path:     rel,
+			Title:    titleOf(full),
 			Bytes:    info.Size(),
 			Modified: info.ModTime().UTC(),
 		})
@@ -327,10 +332,23 @@ func Files(dir string) ([]Entry, error) {
 		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	if len(out) > maxListEntries {
-		out = out[:maxListEntries]
-	}
 	return out, nil
+}
+
+// titleOf reads a sheet's title from its first bytes: the frontmatter and the
+// first heading open the file, so a listing never has to read whole sheets.
+func titleOf(full string) string {
+	f, err := os.Open(full)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	head, err := io.ReadAll(io.LimitReader(f, titleBytes))
+	if err != nil {
+		return ""
+	}
+	fm, body := parseFrontmatter(string(head))
+	return resolveTitle(fm, body)
 }
 
 // ErrTooLarge reports a write past maxWriteBytes.

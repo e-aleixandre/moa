@@ -231,7 +231,8 @@ POST   /api/owners                    {root, name, model?, thinking?, avatar?}
 GET    /api/owners/{id}               owner and its session state
 PATCH  /api/owners/{id}               {name?, avatar?, can_send_tasks_to?: [owner id], call_level?, cost_ack_provider?}
 DELETE /api/owners/{id}               remove owner and its conversation; the book stays
-GET    /api/owners/{id}/book          the book's files, with sizes
+GET    /api/owners/{id}/book          the book's files: title, size and last change
+GET    /api/owners/{id}/book-search   ranked search (`q`; `archive=1` adds the archive)
 GET    /api/owners/{id}/book/{path}   one file's content, and whether it is editable
 PUT    /api/owners/{id}/book/{path}   replace it — PROJECT.md only, 403 otherwise
 POST   /api/sessions/{id}/owner       {detached: bool} — detach or reattach a session

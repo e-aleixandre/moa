@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -95,6 +96,7 @@ type Hit struct {
 	// allTerms and kind order the results before Score does (see SearchBook).
 	allTerms bool
 	kind     int
+	body     string
 }
 
 // document is one book file as the ranker sees it.
@@ -194,9 +196,60 @@ func (ix *Index) Search(query string, limit int) ([]Hit, int) {
 	return rank(ix.docs, terms, limit)
 }
 
-func rank(docs []document, terms []term, limit int) ([]Hit, int) {
-	if len(docs) == 0 {
+// SearchTyped is Search for a person typing in a search field: the last word
+// may be half written, so it matches by prefix from its second letter. The
+// archive is ranked only when asked for.
+func (ix *Index) SearchTyped(query string, limit int, includeArchive bool) ([]Hit, int) {
+	terms := queryTerms(query)
+	if len(terms) == 0 {
 		return nil, 0
+	}
+	if last := &terms[len(terms)-1]; utf8.RuneCountInString(last.text) >= 2 {
+		last.prefix = true
+	}
+	docs := ix.docs
+	if !includeArchive {
+		docs = make([]document, 0, len(ix.docs))
+		for _, doc := range ix.docs {
+			if !strings.HasPrefix(doc.path, ArchiveDir) {
+				docs = append(docs, doc)
+			}
+		}
+	}
+	hits := rankAll(docs, terms)
+	// Another word narrows the search down: pages missing one only show when
+	// no page has them all.
+	if len(hits) > 0 && hits[0].allTerms {
+		if i := slices.IndexFunc(hits, func(h Hit) bool { return !h.allTerms }); i >= 0 {
+			hits = hits[:i]
+		}
+	}
+	// The reader sees the title beside the excerpt: the excerpt says more.
+	for i := range hits {
+		hits[i].body = strings.Replace(hits[i].body, "# "+hits[i].Title+"\n", "", 1)
+	}
+	return firstHits(hits, terms, limit)
+}
+
+func rank(docs []document, terms []term, limit int) ([]Hit, int) {
+	return firstHits(rankAll(docs, terms), terms, limit)
+}
+
+// firstHits cuts the ranking to limit and finds each kept hit's excerpt.
+func firstHits(hits []Hit, terms []term, limit int) ([]Hit, int) {
+	found := len(hits)
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	for i := range hits {
+		hits[i].Snippet = snippetFor(hits[i].body, terms)
+	}
+	return hits, found
+}
+
+func rankAll(docs []document, terms []term) []Hit {
+	if len(docs) == 0 {
+		return nil
 	}
 
 	df := map[string]int{}
@@ -241,11 +294,11 @@ func rank(docs []document, terms []term, limit int) ([]Hit, int) {
 			score += idf * (tf * (bm25K1 + 1)) / (tf + bm25K1*(1-bm25B+bm25B*doc.length/avgLen))
 		}
 		hits = append(hits, Hit{
-			Path:    doc.path,
-			Title:   doc.title,
-			Area:    doc.area,
-			Snippet: snippetFor(doc.body, terms),
-			Score:   score,
+			Path:  doc.path,
+			Title: doc.title,
+			Area:  doc.area,
+			Score: score,
+			body:  doc.body,
 			// Carrying every term is a stronger signal than any score: a sheet
 			// about both words beats one that is very much about one of them.
 			allTerms: len(matched[i]) == len(terms),
@@ -270,11 +323,7 @@ func rank(docs []document, terms []term, limit int) ([]Hit, int) {
 		}
 		return a.Path < b.Path
 	})
-	found := len(hits)
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
-	return hits, found
+	return hits
 }
 
 // kind ranks, smallest first.

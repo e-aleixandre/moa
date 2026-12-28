@@ -14,6 +14,7 @@ import { fmtCost, fmtReset, usageForSession } from './util/usage-pills.js';
 import { cacheVerdict } from './cache-usage.js';
 import { fmtTokens, sessionTitle, shortPath } from './util/format.js';
 import { childrenSummary } from './owners-model.js';
+import { SUMMARY_PATH, groupId, groupName, livePageCount } from './book-model.js';
 
 // The second level. A row on the root pushes one of these INSIDE the panel;
 // "back" returns to the root. No modal ever opens over the panel.
@@ -57,9 +58,19 @@ const PANEL_PAGE_KINDS = {
 export function parsePanelPage(page) {
   const m = /^(task|taskMove|taskDeps|taskWhen|taskTarget|taskReroute):(\d+)$/.exec(String(page || ''));
   if (m) return { kind: m[1], id: Number(m[2]) };
+  if (/^bookPage:./.test(String(page || ''))) {
+    const trail = page.slice('bookPage:'.length).split('>').map(decodeURIComponent);
+    return { kind: 'bookPage', id: trail[trail.length - 1], trail };
+  }
   const t = /^ownerThread:([^:]+)(?::(\d+))?$/.exec(String(page || ''));
   if (t) return { kind: 'ownerThread', id: t[1], threadId: Number(t[2] || 0) };
   return { kind: page || 'root', id: null };
+}
+
+// bookPagePanelPage — a page of the owner's book, with the pages that led to
+// it through their links, so ‹ walks them back before the list.
+export function bookPagePanelPage(trail) {
+  return `bookPage:${trail.map(encodeURIComponent).join('>')}`;
 }
 
 export function taskPanelPage(id) {
@@ -83,6 +94,7 @@ export function isPanelPage(page) {
 export function panelPageTitle(page) {
   if (page in PANEL_PAGES) return PANEL_PAGES[page];
   const { kind, id } = parsePanelPage(page);
+  if (kind === 'bookPage') return id === SUMMARY_PATH ? PANEL_PAGES.book : groupName(groupId(id), true);
   return id != null ? PANEL_PAGE_KINDS[kind].title : '';
 }
 
@@ -108,7 +120,8 @@ export const PANEL_PAGE_PARENT = {
 export function panelPageParent(page, editFrom = sessionPanelSlice(store.get()).editFrom) {
   if (page === 'ownerEdit' && editFrom === 'root') return 'root';
   if (PANEL_PAGE_PARENT[page]) return PANEL_PAGE_PARENT[page];
-  const { kind, id } = parsePanelPage(page);
+  const { kind, id, trail } = parsePanelPage(page);
+  if (kind === 'bookPage') return trail.length > 1 ? bookPagePanelPage(trail.slice(0, -1)) : 'book';
   if (id != null) return PANEL_PAGE_KINDS[kind].parent(id);
   return 'root';
 }
@@ -378,8 +391,10 @@ export function ownerOverviewVerdict(owner) {
   return { text: '', warn: false, tone: '', dot: '' };
 }
 
-// ownerBookVerdict — file count for the Book row once the book list is loaded.
+// ownerBookVerdict — page count for the Book row once the book is loaded; the
+// archive is not part of what the book says today.
 export function ownerBookVerdict(files, loaded) {
-  if (!loaded || !Array.isArray(files) || files.length === 0) return '';
-  return files.length === 1 ? '1 file' : `${files.length} files`;
+  const n = loaded && Array.isArray(files) ? livePageCount(files) : 0;
+  if (!n) return '';
+  return n === 1 ? '1 page' : `${n} pages`;
 }

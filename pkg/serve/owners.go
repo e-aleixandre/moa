@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/e-aleixandre/moa/pkg/book"
 	"github.com/e-aleixandre/moa/pkg/core"
@@ -569,6 +571,77 @@ func (m *Manager) OwnerBookFiles(id string) (OwnerBook, error) {
 	return OwnerBook{OwnerID: own.ID, Files: files}, nil
 }
 
+// OwnerBookHit is one sheet a book search found.
+type OwnerBookHit struct {
+	Path    string `json:"path"`
+	Title   string `json:"title,omitempty"`
+	Snippet string `json:"snippet,omitempty"`
+}
+
+// OwnerBookSearch is the answer of GET /api/owners/{id}/book-search. Total is
+// how many sheets match; Hits carries the best of them.
+type OwnerBookSearch struct {
+	Hits  []OwnerBookHit `json:"hits"`
+	Total int            `json:"total"`
+}
+
+// SearchOwnerBook ranks the owner's book against what the user is typing.
+func (m *Manager) SearchOwnerBook(id, query string, archive bool) (OwnerBookSearch, error) {
+	_, dir, err := m.ownerBookDir(id)
+	if err != nil {
+		return OwnerBookSearch{}, err
+	}
+	ix, err := m.bookIndex.of(dir)
+	if err != nil {
+		return OwnerBookSearch{}, err
+	}
+	hits, total := ix.SearchTyped(query, ownerBookSearchLimit, archive)
+	out := OwnerBookSearch{Hits: make([]OwnerBookHit, 0, len(hits)), Total: total}
+	for _, h := range hits {
+		out.Hits = append(out.Hits, OwnerBookHit{Path: h.Path, Title: h.Title, Snippet: h.Snippet})
+	}
+	return out, nil
+}
+
+// typedBookIndex keeps the book being searched scanned while someone types:
+// every pause in the typing is a search, and scanning is nearly all of its
+// cost. It lives for seconds, so an edited page is found by the next search
+// that matters, and it is dropped rather than held.
+type typedBookIndex struct {
+	mu  sync.Mutex
+	dir string
+	ix  *book.Index
+	gen int
+}
+
+const typedBookIndexTTL = 30 * time.Second
+
+func (t *typedBookIndex) of(dir string) (*book.Index, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ix != nil && t.dir == dir {
+		return t.ix, nil
+	}
+	ix, err := book.NewIndex(dir)
+	if err != nil {
+		return nil, err
+	}
+	t.dir, t.ix = dir, ix
+	t.gen++
+	gen := t.gen
+	time.AfterFunc(typedBookIndexTTL, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.gen == gen {
+			t.ix = nil
+		}
+	})
+	return ix, nil
+}
+
+// ownerBookSearchLimit is the most sheets one search answers with.
+const ownerBookSearchLimit = 25
+
 // OwnerBookFile returns one file's content.
 func (m *Manager) OwnerBookFile(id, path string) ([]byte, error) {
 	_, dir, err := m.ownerBookDir(id)
@@ -713,6 +786,22 @@ func handleOwnerBook(mgr *Manager) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, listing)
+	}
+}
+
+func handleSearchOwnerBook(mgr *Manager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		found, err := mgr.SearchOwnerBook(r.PathValue("id"), q.Get("q"), q.Get("archive") == "1")
+		if errors.Is(err, owner.ErrNotFound) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, found)
 	}
 }
 

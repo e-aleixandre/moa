@@ -37,7 +37,7 @@ export function recurrenceWords(t, tz) {
   if (!isRepeat(t)) return 'Once';
   const r = t.when.rule;
   const home = t.tz || 'UTC';
-  if (!t.next) return ruleWords(r, r.dow, `${hhmm(r.h, r.mi)} ${home}`);
+  if (!t.next) return ruleWords(r, r.dow, home === tz ? hhmm(r.h, r.mi) : `${hhmm(r.h, r.mi)} ${home}`);
   const here = wall(t.next, tz);
   const there = wall(t.next, home);
   if (r.freq === 'monthly' && here.d !== there.d) return ruleWords(r, r.dow, `${hhmm(there.h, there.mi)} ${home}`);
@@ -62,6 +62,61 @@ export function nextWords(t, now, tz) {
   return t.next - now < 3 * 3600000 ? inWords(t.next, now) : whenShort(t.next, now, tz);
 }
 
+// dueWords — when it fires next: in words within the hour, by the clock after.
+export function dueWords(t, now, tz) {
+  if (stateOf(t) === 'paused') return 'Paused';
+  if (!t.next) return '';
+  return t.next - now < 3600000 ? inWords(t.next, now) : whenShort(t.next, now, tz);
+}
+
+// daysWords — the rule beside dueWords, which already says the time.
+export function daysWords(t, tz) {
+  if (!isRepeat(t)) return '';
+  const rule = recurrenceWords(t, tz);
+  return stateOf(t) === 'paused' ? rule : rule.replace(/ at \d.*$/, '');
+}
+
+// waitsForYou — a run of it waits for Run or Skip, paused or not.
+export function waitsForYou(t) {
+  return stateOf(t) === 'late' || (t.late_count || 0) > 0;
+}
+
+// lastFailed — a recurring task whose last run was not sent.
+export function lastFailed(t) {
+  return isRepeat(t) && (stateOf(t) === 'failed' || t.run_stats?.last?.state === 'failed');
+}
+
+const rank = (t) => (waitsForYou(t) ? 0 : lastFailed(t) ? 1 : stateOf(t) === 'paused' ? 3 : 2);
+
+// scheduledView — what the Scheduled section of Tasks shows. Short, it is
+// what needs the user (always, however many) and what fires next, up to
+// `limit`, in one list; `all` lays out every task under its project and, last,
+// the once tasks that didn't run. `order` is the rows top to bottom, for the
+// keyboard.
+export function scheduledView(list, { all = false, limit = 6 } = {}) {
+  const rows = openTemplates(list);
+  const live = rows.filter((t) => bucketOf(t) !== 'stale')
+    .sort((a, b) => rank(a) - rank(b) || (a.next || Infinity) - (b.next || Infinity) || a.id - b.id);
+  const stale = rows.filter((t) => bucketOf(t) === 'stale').sort((a, b) => (b.when?.at || 0) - (a.when?.at || 0));
+  const needed = live.filter((t) => rank(t) < 2).length;
+  let cut = Math.max(limit, needed);
+  // "Show 1 more" would take the room of the row it hides.
+  if (live.length === cut + 1) cut = live.length;
+  const short = live.slice(0, cut);
+  const hidden = live.slice(cut);
+  const groups = all ? byProject(live) : [];
+  return {
+    total: rows.length,
+    waiting: rows.filter(waitsForYou).length,
+    short,
+    groups,
+    stale,
+    hidden: hidden.length,
+    hiddenPaused: hidden.filter((t) => stateOf(t) === 'paused').length,
+    order: all ? [...groups.flatMap((g) => g.rows), ...stale] : short,
+  };
+}
+
 // projectOf — the project's name: its folder, never its key.
 export function projectOf(t) {
   return projectName(t.project_cwd || '') || 'No project';
@@ -78,32 +133,33 @@ export function creatorWords(t, owners = []) {
 
 const day = (ms, tz) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: tz }).format(ms);
 
-// lastRunWords — when it last ran and how it ended. Cost is unknown until the
-// server reports it; it is never shown as zero.
-export function lastRunWords(t, now, tz) {
-  const s = t.run_stats;
-  if (!s || !s.last) return 'Never ran';
-  const when = whenShort(s.last.due_at, now, tz);
-  if (s.last.state === 'failed') return `Not sent ${when}`;
-  if (s.last.state === 'skipped') return `Skipped ${when}`;
-  if (s.last.state === 'assigned') return `Sent ${when}, not finished`;
-  return `Last ran ${when}`;
-}
-
 export function runsWords(t, tz) {
   const s = t.run_stats;
   if (!s || !s.ran) return '';
-  return isRepeat(t) ? `${s.ran} runs since ${day(s.first_at, tz)}` : '';
+  return isRepeat(t) ? `${s.ran} run${s.ran === 1 ? '' : 's'} since ${day(s.first_at, tz)}` : '';
 }
 
+// Cost is unknown until the server reports it; it is never shown as zero.
 export function costWords(t) {
   const c = t.run_stats?.cost_usd;
   return Number.isFinite(c) ? `$${c.toFixed(2)}` : 'cost unknown';
 }
 
-export function staleWords(t, now, tz) {
-  const at = t.when?.at ? whenShort(t.when.at, now, tz) : '';
-  return staleKind(t) === 'failed' ? `Didn't run · was ${at}` : `Sent ${at} · never finished`;
+// runTotals — the head of Runs in the detail: how many so far and what they
+// cost, when it was measured.
+export function runTotals(t, tz) {
+  const runs = runsWords(t, tz);
+  return runs && Number.isFinite(t.run_stats.cost_usd) ? `${runs} · ${costWords(t)}` : runs;
+}
+
+// staleWord, staleAt — what happened to a once task that won't run by itself,
+// and when it was due.
+export function staleWord(t) {
+  return staleKind(t) === 'failed' ? "Didn't run" : 'Never finished';
+}
+
+export function staleAt(t, now, tz) {
+  return t.when?.at ? whenShort(t.when.at, now, tz) : '';
 }
 
 // byProject — rows grouped under their project (its key: two folders with

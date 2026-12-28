@@ -249,33 +249,6 @@ export function waitingChildren(owner, max = 3) {
   return (owner?.children || []).filter((c) => childGroup(c) === "waiting").slice(0, max);
 }
 
-// bookTree — the book as it is read, not as it is stored. PROJECT.md is the
-// index and always first (pkg/owner/owner.go:46, the only file injected into a
-// child's prompt); the rest are grouped by their directory so decisions/ and
-// areas/ read as the sections the template promises (owner.go:311-315).
-//
-// Loose files come BEFORE the directories and carry no heading: a headed
-// section followed by headless rows makes those rows look like the tail of
-// the section above, which is what people.md did under "DECISIONS/".
-export function bookTree(files = []) {
-  const index = files.filter((f) => f.path === "PROJECT.md");
-  const rest = files.filter((f) => f.path !== "PROJECT.md");
-  const sections = [];
-  for (const file of rest) {
-    const slash = file.path.indexOf("/");
-    const dir = slash === -1 ? "" : file.path.slice(0, slash);
-    let section = sections.find((s) => s.dir === dir);
-    if (!section) {
-      section = { dir, label: dir ? `${dir}/` : "", files: [] };
-      sections.push(section);
-    }
-    section.files.push(file);
-  }
-  sections.sort((a, b) => (a.dir === "" ? -1 : b.dir === "" ? 1 : 0));
-  return { index, sections };
-}
-
-
 /* ── The owner rows, from the store ───────────────────────────────────────
 
    The selector that turns the roster the app already holds into the rows both
@@ -493,10 +466,4 @@ export function filterOverviewChildren(children = [], filter = "all") {
     unreadCount: unread.length,
     hasActive: !!(waiting || working),
   };
-}
-
-// backFromFile — what ‹ All files does from an open file: with unsaved edits
-// the first tap asks ("ask"), the next one leaves; without them it just leaves.
-export function backFromFile(dirty, armed) {
-  return dirty && !armed ? 'ask' : 'leave';
 }
