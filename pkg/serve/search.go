@@ -242,7 +242,7 @@ type globalSearchResponse struct {
 }
 
 // handleGlobalMessageSearch searches the messages of every session (or of one
-// project) through recall. Only readable=1 opts into ranked conversation text.
+// project), newest first. Only readable=1 restricts matches to conversation text.
 func handleGlobalMessageSearch(m *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if m.recall == nil {

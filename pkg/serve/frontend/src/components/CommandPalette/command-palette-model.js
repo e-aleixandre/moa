@@ -45,7 +45,7 @@ export function modelStepItems(specs, pinnedIDs, query) {
   const pinned = pinnedModelSpecs(list, pinnedIDs);
   if (pinned.length) {
     out.push({ kind: "group", label: "Pinned" });
-    for (const spec of pinned) out.push({ kind: "model", spec });
+    for (const spec of pinned) out.push({ kind: "model", spec, pinned: true });
   }
   for (const group of groupByProvider(list)) {
     out.push({ kind: "group", label: group.provider || "models" });

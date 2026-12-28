@@ -65,10 +65,16 @@ export function conversationMatches(index, terms, sharing) {
 // browse /, even if the user has already started typing a path.
 export function browsePath(query, home) {
   const isPath = query.startsWith("/") || query.startsWith("~");
-  if (!isPath || (query.startsWith("~") && (!home || !query.startsWith("~/")))) return { isPath, dir: home, filter: "" };
-  const path = expandHome(query, home);
-  const cut = path.lastIndexOf("/");
-  return { isPath, dir: path.slice(0, cut).replace(/\/+$/, "") || "/", filter: path.slice(cut + 1) };
+  if (query.startsWith("~") && (!home || (query !== "~" && !query.startsWith("~/")))) {
+    return { isPath, dir: "", filter: "", request: "" };
+  }
+  const path = isPath ? expandHome(query, home) : home;
+  if (!path) return { isPath, dir: "", filter: "", request: "" };
+  // Without a trailing slash the server lists prefix matches AND validates
+  // the exact input. Only that exact directory can become the create target.
+  const request = !isPath || query === "~" ? `${path.replace(/\/+$/, "")}/` : path;
+  const cut = request.lastIndexOf("/");
+  return { isPath, dir: projectKey(request.slice(0, cut)) || "/", filter: request.slice(cut + 1), request };
 }
 
 export function recentProjects(sessions, owners, workspaceRoot) {
@@ -122,4 +128,29 @@ export function recentProjects(sessions, owners, workspaceRoot) {
     }
   }
   return projects;
+}
+
+
+// A model can be listed twice (pinned and under its provider), and a stream
+// block can own both a verification and an error milestone.
+export function optionKey(item) {
+  if (!item) return null;
+  if (item.kind === "model") return `model:${item.pinned ? "pin" : "list"}:${item.spec.id}`;
+  if (item.kind === "milestone") return `milestone:${item.msKind}:${item.id}`;
+  return `${item.kind}:${item.id ?? item.cwd ?? item.path ?? item.query}`;
+}
+
+export function createErrorDetail(error) {
+  const reason = (error?.userMessage || error?.message || "").replace(/^\d{3}:\s*/, "").trim();
+  if (/^invalid working directory/i.test(reason)) return "Check the folder and try again.";
+  if (/^invalid model/i.test(reason)) return "That model isn’t available. Choose another model.";
+  if (/no space left on device/i.test(reason)) return "There isn’t enough disk space to save a session.";
+  if (/failed to fetch|networkerror|load failed|timed out/i.test(reason)) return "Check your connection and try again.";
+  if (error?.status === 401) return "Sign in again to create a session.";
+  if (error?.status === 403) return "You don’t have permission to create a session.";
+  // The endpoint also returns plain-text causes (e.g. provider errors).
+  // Never show a raw JSON error, proxy HTML or a stack trace in the toast.
+  const line = reason.split(/\r?\n/, 1)[0];
+  if (line && line.length <= 180 && !/[{}<>]/.test(line)) return line;
+  return "The server couldn’t start a session. Try again in a moment.";
 }

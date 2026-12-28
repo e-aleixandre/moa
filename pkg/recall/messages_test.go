@@ -170,13 +170,22 @@ func TestSearchMessages_CommonWordTakesTheSameAnswer(t *testing.T) {
 	for i := range commonMatches + 100 {
 		ids = append(ids, s.say("user", fmt.Sprintf("wren number %d", i), nil))
 	}
+	assignment := s.say("user", "review the wren rollout", map[string]any{
+		"source": "event", "source_name": "tasks", "kind": "assigned",
+	})
+	call := s.toolTurn("", "grep wren")
+	notice := s.say("user", "wren job finished", map[string]any{"source": "bash_job"})
 	s.compact("wren summary")
 	s.save()
 	f.sync()
-	n := len(ids)
 	res := f.messages(MessageQuery{Text: "wren", Limit: 3})
-	if got, want := hitIDs(res), strings.Join([]string{ids[n-1], ids[n-2], ids[n-3]}, ","); got != want || !res.HasMore {
+	if got, want := hitIDs(res), strings.Join([]string{notice, call, assignment}, ","); got != want || !res.HasMore {
 		t.Fatalf("hits = %s more=%v, want %s more=true", got, res.HasMore, want)
+	}
+	n := len(ids)
+	res = f.messages(MessageQuery{Text: "wren", Limit: 3, Readable: true})
+	if got, want := hitIDs(res), strings.Join([]string{assignment, ids[n-1], ids[n-2]}, ","); got != want || !res.HasMore {
+		t.Fatalf("readable: hits = %s more=%v, want %s more=true", got, res.HasMore, want)
 	}
 }
 
@@ -188,6 +197,88 @@ func (s *fsess) toolTurn(prose, command string) string {
 	}
 	content = append(content, core.ToolCallContent(fmt.Sprintf("tc%03d", s.n+1), "bash", map[string]any{"command": command}))
 	return s.msg(core.AgentMessage{Message: core.Message{Role: "assistant", Content: content}})
+}
+
+func TestSearchMessages_ReadableOwnerMessages(t *testing.T) {
+	f := newFixture(t)
+	repo := f.repo("marsh")
+	work := f.newSession(repo, "Migration", nil)
+	owner := f.newSession(repo, "Owner chat", map[string]any{session.MetaKind: session.KindOwner})
+	prompt := work.say("user", "check the bittern migration", map[string]any{"source": "owner", "owner_name": "Marsh"})
+	direct := owner.say("user", "bittern migration is ready", map[string]any{
+		"source": "event", "source_name": "tasks", "kind": "owner_message", "owner_name": "Infra",
+	})
+	work.say("user", "bittern migration is ready", map[string]any{"source": "subagent"})
+	f.sync()
+
+	res := f.messages(MessageQuery{Text: "bittern", Readable: true})
+	got := map[string]string{}
+	for _, h := range res.Hits {
+		got[h.SessionID] = h.MessageID
+	}
+	if len(res.Hits) != 2 || res.HasMore || got[work.s.ID] != prompt || got[owner.s.ID] != direct {
+		t.Fatalf("bittern: %d hits (%v), want only the owner prompt and direct message", len(res.Hits), got)
+	}
+}
+
+func TestSearchMessages_ReadableAnswers(t *testing.T) {
+	f := newFixture(t)
+	s := f.newSession(f.repo("estuary"), "Launch", nil)
+	// Blocking answers are tool results; asynchronous answers arrive as prompts.
+	answer := s.msg(core.AgentMessage{
+		Message: core.NewToolResultMessage("q1", "ask_user", []core.Content{core.TextContent("approve lapwing")}, false),
+		Custom:  map[string]any{"ask_responder": map[string]any{"kind": "automation"}},
+	})
+	late := s.say("user", "schedule lapwing", map[string]any{
+		"source": "question_answer", "ask_responder": map[string]any{"kind": "automation"},
+	})
+	owner := s.say("user", "postpone lapwing", map[string]any{
+		"source": "question_answer", "ask_responder": map[string]any{"kind": "owner", "name": "Infra"},
+	})
+	s.msg(core.AgentMessage{Message: core.NewToolResultMessage("t1", "bash", []core.Content{core.TextContent("lapwing output")}, false)})
+	f.sync()
+
+	res := f.messages(MessageQuery{Text: "lapwing", Readable: true})
+	if got, want := hitIDs(res), strings.Join([]string{owner, late, answer}, ","); got != want || res.HasMore {
+		t.Fatalf("answers = %s, want %s", got, want)
+	}
+	for _, h := range res.Hits {
+		if h.Role != "ask_user" {
+			t.Errorf("answer returned as %q", h.Role)
+		}
+	}
+}
+
+func TestSearchMessages_ReadableNewestAcrossProjects(t *testing.T) {
+	f := newFixture(t)
+	old := f.newSession(f.repo("archive"), "Archive", nil)
+	recent := f.newSession(f.repo("current"), "Current", nil)
+	old.batch, recent.batch = true, true
+	// A rare word in one project can be ubiquitous in another. Shard-local
+	// scores would let the ten old matches crowd out every recent one.
+	for range 50 {
+		old.say("user", "unrelated work", nil)
+	}
+	for range 10 {
+		old.say("user", "reservas", nil)
+	}
+	old.save()
+	var ids []string
+	for i := range 20 {
+		ids = append(ids, recent.say("assistant", "reservas "+strings.Repeat("details ", i+1), nil))
+	}
+	recent.save()
+	f.sync()
+
+	res := f.messages(MessageQuery{Text: "reservas", Limit: 10, Readable: true})
+	if len(res.Hits) != 10 || !res.HasMore {
+		t.Fatalf("got %d hits, more=%v, want 10 and more", len(res.Hits), res.HasMore)
+	}
+	for i, h := range res.Hits {
+		if h.SessionID != recent.s.ID || h.MessageID != ids[len(ids)-1-i] {
+			t.Fatalf("hits = %s, want the ten newest messages from Current in reverse chronological order", hitIDs(res))
+		}
+	}
 }
 
 func TestSearchMessages_ReadableExcludesToolCalls(t *testing.T) {
@@ -223,8 +314,7 @@ func TestSearchMessages_ReadableFiltersBeforeTheLimit(t *testing.T) {
 	f := newFixture(t)
 	s := f.newSession(f.repo("lambda"), "Lambda", nil)
 	s.batch = true
-	// Older and longer than every call, so it ranks last if calls are not
-	// filtered out in the query itself.
+	// Enough newer calls to hide the prose if filtered after the limit.
 	prose := s.say("assistant", "dunlin "+strings.Repeat("filler words ", 40), nil)
 	var last string
 	for range messageSlack + 20 {

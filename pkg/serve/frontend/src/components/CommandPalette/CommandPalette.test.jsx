@@ -14,6 +14,17 @@ function areEqual(a, b) {
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
 }
 
+function queueEffect(fn, deps) {
+  const cell = hooks[cursor] || (hooks[cursor] = {});
+  cursor++;
+  if (deps && areEqual(cell.deps, deps)) return;
+  cell.deps = deps;
+  effects.push(() => {
+    cell.cleanup?.();
+    cell.cleanup = fn();
+  });
+}
+
 // Spread the real hooks first. bun's mock.module replaces the module for the
 // whole process and never restores it, so a factory listing only some hooks
 // deletes the rest for every file loaded afterwards -- the
@@ -32,17 +43,8 @@ mock.module("preact/hooks", () => ({
       dirty = true;
     }];
   },
-  useEffect(fn, deps) {
-    const cell = hooks[cursor] || (hooks[cursor] = {});
-    cursor++;
-    if (deps && areEqual(cell.deps, deps)) return;
-    cell.deps = deps;
-    effects.push(() => {
-      cell.cleanup?.();
-      cell.cleanup = fn();
-    });
-  },
-  useLayoutEffect() {},
+  useEffect: queueEffect,
+  useLayoutEffect: queueEffect,
   useRef(initial) {
     const cell = hooks[cursor] || (hooks[cursor] = { value: { current: initial } });
     cursor++;
@@ -88,22 +90,25 @@ globalThis.fetch = (url) => {
     ? { homeDir: "/home/u", workspaceRoot: "/home/u/dev/moa", defaultModel: "anthropic/claude-opus-4-8" }
     : url.startsWith("/api/models") ? MODELS
       : url.startsWith("/api/model-preferences") ? { pinned_models: ["gpt-5-sol"] }
-        : { entries: [] };
+        : { entries: [], isDir: true };
   return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)), json: () => Promise.resolve(body) });
 };
 
 const created = [];
+const resumedIds = [];
+let createError = null;
 // Spread the real module first: mock.module replaces it process-wide and is
 // never restored, so listing only two exports deletes the other thirty for
 // every file that loads afterwards.
 const realSessionActions = await import("../../data/session-actions.js");
 mock.module("../../data/session-actions.js", () => ({
   ...realSessionActions,
-  createSession: (opts) => { created.push(opts); return Promise.resolve("s1"); },
-  resumeSession: () => Promise.resolve(),
+  createSession: async (opts) => { if (createError) throw createError; created.push(opts); return Promise.resolve("s1"); },
+  resumeSession: async (id) => { resumedIds.push(id); },
 }));
 
 const { CommandPalette } = await import("./CommandPalette.jsx");
+const { OwnerAvatarFor } = await import("../Owners/OwnerAvatar.jsx");
 
 // ── tiny renderer ──────────────────────────────────────────────────────────
 let tree = null;
@@ -147,6 +152,8 @@ function text(node) {
   if (node == null || typeof node === "boolean") return "";
   if (typeof node !== "object") return String(node);
   if (Array.isArray(node)) return node.map(text).join("");
+  // Faces have no text and require a mounted DOM for their layout effects.
+  if (node.type === OwnerAvatarFor) return "";
   // Rows render leaf components (Highlight) — invoke them to reach their copy.
   if (typeof node.type === "function") return text(node.type(node.props));
   return text(node.props?.children);
@@ -278,7 +285,9 @@ test("the directory the create step was left on survives a trip to the model ste
 
   await press("m", { metaKey: true });
   await press("Enter");
-
+  expect(byClass("btn-create")[0].props.disabled).toBe(true);
+  await Bun.sleep(180);
+  await flush();
   expect(text(byClass("btn-create")[0])).toContain("other");
   await click(byClass("btn-create")[0]);
   expect(created[0].cwd).toBe("/home/u/dev/other");
@@ -310,6 +319,184 @@ test("the double-activation guard is synchronous, not reactive state", () => {
   // `creating === false`, so reactive state cannot stop the second one.
   expect(source).toMatch(/inFlightRef = useRef\(false\)/);
   expect(source).toMatch(/if \(inFlightRef\.current\) return/);
+});
+
+// Resolve requests by hand, including after cancellation: the browser may
+// already have received the body when the user types the next character.
+async function withRequests(endpoint, run) {
+  const realFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = (url, opts) => {
+    if (!url.startsWith(endpoint)) return realFetch(url, opts);
+    return new Promise((resolve) => requests.push({
+      params: new URL(url, "http://localhost").searchParams,
+      async reply(body, status = 200) {
+        resolve(new Response(JSON.stringify(body), { status }));
+        await Bun.sleep(0);
+        await flush();
+      },
+    }));
+  };
+  try {
+    await run(async (query) => {
+      await type(query);
+      await Bun.sleep(220);
+      await flush();
+      const req = requests.shift();
+      expect(req).toBeDefined();
+      return req;
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+const result = (snippet) => ({ matches: [{ session_id: "m", message_id: "7", session_title: "Notes", snippet }] });
+const selected = () => nodes().find((n) => n.props?.role === "option" && n.props["aria-selected"]);
+const createButton = () => byClass("btn-create")[0];
+
+test("late message response cannot replace newer hits", async () => {
+  await mount({ initialStep: "search" });
+  await withRequests("/api/search/messages", async (request) => {
+    const old = await request("older");
+    const current = await request("newer");
+    await current.reply(result("newer entry"));
+    expect(byClass("pal-msg").map(text).join()).toContain("newer entry");
+    await old.reply(result("older entry"));
+    expect(byClass("pal-msg").map(text).join()).toContain("newer entry");
+  });
+});
+
+test("late folder response cannot replace a different directory", async () => {
+  await mount();
+  await withRequests("/api/fs/complete", async (request) => {
+    const old = await request("~/old/");
+    const current = await request("~/current/");
+    await current.reply({ isDir: true, entries: ["reports"] });
+    await old.reply({ isDir: true, entries: ["private"] });
+    expect(rowTexts()).toEqual(["reports"]);
+    expect(text(createButton())).toContain("current");
+  });
+});
+
+test("Create stays blocked while a folder loads and after a read failure", async () => {
+  await mount();
+  await withRequests("/api/fs/complete", async (request) => {
+    const ready = await request("~/ready/");
+    await ready.reply({ isDir: true, entries: ["previous"] });
+    expect(createButton().props.disabled).toBe(false);
+    const pending = await request("~/restricted/");
+    expect(rowTexts()).toEqual([]);
+    expect(createButton().props.disabled).toBe(true);
+    await press("Enter");
+    await pending.reply({ error: "denied" }, 403);
+    expect(createButton().props.disabled).toBe(true);
+    await press("Enter", { metaKey: true });
+    expect(created).toEqual([]);
+  });
+});
+
+test("typed path checks the exact folder and never creates in its parent", async () => {
+  await mount();
+  await withRequests("/api/fs/complete", async (request) => {
+    const missing = await request("~/dev/noexiste");
+    await missing.reply({ exists: false, isDir: false, entries: [] });
+    await press("Enter");
+    await press("Enter", { metaKey: true });
+    expect(created).toEqual([]);
+    expect(createButton().props.disabled).toBe(true);
+    expect(byClass("pal-note").map(text).join()).toContain("Folder not found");
+    expect(missing.params.get("path")).toBe("/home/u/dev/noexiste");
+    const exact = await request("~/.config");
+    await exact.reply({ exists: true, isDir: true, entries: [] });
+    await press("Enter");
+    expect(created.map((c) => c.cwd)).toEqual(["/home/u/.config"]);
+  });
+});
+
+test("create errors distinguish the model, folder and connection", async () => {
+  const { getToasts, removeToast } = await import("../../data/notifications.js");
+  await mount();
+  try {
+    for (const [cause, expected] of [
+      ["400: invalid model: unknown", /model/i], ["400: invalid working directory: /old", /folder/i],
+      ["Failed to fetch", /connection/i], ["500: no space left on device", /space/i],
+    ]) {
+      createError = new Error(cause);
+      await click(createButton());
+      const toast = getToasts().at(-1);
+      expect(toast.detail).toMatch(expected);
+      expect(toast.detail).not.toMatch(/400:|500:/);
+      removeToast(toast.id);
+    }
+  } finally { createError = null; }
+});
+
+test("folder selection survives messages inserted above it and Enter opens that session", async () => {
+  const { setState } = await import("../../data/store.js");
+  setState({ sessions: {
+    title: { id: "title", title: "Reservas" },
+    other: { id: "other", title: "Other", cwd: "/dev/reservas", state: "saved" },
+  } });
+  resumedIds.length = 0;
+  try {
+    await mount({ initialStep: "search" });
+    await withRequests("/api/search/messages", async (request) => {
+      const pending = await request("reservas");
+      await press("ArrowDown");
+      expect(text(selected())).toContain("Other");
+      await pending.reply(result("reservas found"));
+      expect(byClass("pal-msg")).toHaveLength(1);
+      expect(text(selected())).toContain("Other");
+      await press("Enter");
+      expect(resumedIds).toEqual(["other"]);
+    });
+  } finally { setState({ sessions: {} }); }
+});
+
+test("roster refresh keeps the chosen session by ID, falling back to first on removal", async () => {
+  const { setState } = await import("../../data/store.js");
+  const row = (id, updated) => ({ id, title: `Plan ${id}`, updated });
+  const a = row("a", 3), b = row("b", 2), c = row("c", 1), d = row("d", 4);
+  try {
+    setState({ sessions: { a, b, c } });
+    await mount({ initialStep: "search" });
+    await type("plan");
+    await press("ArrowDown");
+    setState({ sessions: { d, a, b: { ...b, title: "Plan renamed" }, c } });
+    await flush();
+    expect(text(selected())).toContain("Plan renamed");
+    setState({ sessions: { d, a, c } });
+    await flush();
+    expect(text(selected())).toContain("Plan d");
+    setState({ sessions: { d, a, b, c } });
+    await flush();
+    expect(text(selected())).toContain("Plan d");
+  } finally { setState({ sessions: {} }); }
+});
+
+test("model-only match shows the matching model alongside the project", async () => {
+  const { setState } = await import("../../data/store.js");
+  setState({ sessions: { s: { id: "s", title: "Invoices", model: "anthropic/sonnet", cwd: "/dev/demo" } } });
+  try {
+    await mount({ initialStep: "search" });
+    await type("sonnet");
+    expect(byClass("pal-detail").map(text)).toEqual(["anthropic/sonnet · dev/demo"]);
+  } finally { setState({ sessions: {} }); }
+});
+
+test("command name prefixes lead but fuzzy commands stay below title hits", async () => {
+  const { setState } = await import("../../data/store.js");
+  setState({ activeSession: "s", sessions: { s: { id: "s", title: "Compact settings pact" } } });
+  try {
+    await mount({ initialStep: "search", context: "mobile" });
+    await type("compact");
+    expect(text(selected())).toContain("Compact context");
+    await type("settings");
+    expect(text(selected())).toContain("Settings");
+    await type("pact");
+    expect(text(selected())).toContain("Compact settings pact");
+  } finally { setState({ sessions: {}, activeSession: null }); }
 });
 
 test("owners are listed in Recent by recency, with their face, and searchable by name or project", async () => {

@@ -348,7 +348,7 @@ chords also accept `Ctrl`.
 
 ## Session palette
 
-The session palette (`⌘K` / `Ctrl+K`, or the search button at the top of the session list) lists matching owner names and session titles first. **Messages** searches conversation text across projects, not tool calls. Select a message to jump to it. Matches on a project path or model alone come last. **Show more** expands long lists. The palette also carries actions such as **Go to grid** and **Pair Pulse…**.
+The session palette (`⌘K` / `Ctrl+K`, or the search button at the top of the session list) puts commands whose names start with your query first, followed by matching owner names and session titles. **Messages** lists conversation text across projects, newest first, including owner messages and answers to questions but not tool calls. Select a message to jump to it. Matches on a project path or model alone come last. **Show more** expands long lists. The palette also carries actions such as **Go to grid** and **Pair Pulse…**.
 
 For **New session**, choose a recent project or enter a path. Projects show the owner's face when available. Expand the other folders under the same owner, or type a folder name to find it even when folded. **Browse** starts in your home directory on the machine running moa.
 

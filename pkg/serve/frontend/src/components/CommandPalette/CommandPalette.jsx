@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "preact/hooks";
 import {
   Search, Plus, LayoutGrid, MessageSquare, CornerDownLeft,
   ArrowLeft, Folder, FolderOpen, ChevronRight, Smartphone, Check,
@@ -47,7 +47,7 @@ import {
   activePaletteSession, defaultModelSpec, extractSessionMilestones, filterMilestones,
   modelStepItems, scrollToMilestone, stepBack,
 } from "./command-palette-model.js";
-import { browsePath, conversationIndex, conversationMatches, recentProjects } from "./palette-results.js";
+import { browsePath, conversationIndex, conversationMatches, createErrorDetail, optionKey, recentProjects } from "./palette-results.js";
 import "./CommandPalette.css";
 
 // ── Cached capabilities (workspaceRoot / homeDir / defaultModel). Module-level
@@ -248,7 +248,7 @@ export function CommandPalette({
   const [step, setStep] = useState(initialStep);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("all");
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedKey, setSelectedKey] = useState(null);
   // MESSAGES: what the project indexes (pkg/recall) hold for the query.
   const [messageHits, setMessageHits] = useState({ q: "", matches: [], hasMore: false });
 
@@ -279,8 +279,8 @@ export function CommandPalette({
   // The create-step query parked while the model step is open (see goToModel).
   const createQueryRef = useRef("");
   const homeDir = caps.homeDir || "";
-  const { dir: exploreDir, filter: dirFilter, isPath } = browsePath(query, homeDir);
-  const currentFolder = folder?.dir === exploreDir ? folder : null;
+  const { dir: exploreDir, filter: dirFilter, isPath, request: folderRequest } = browsePath(query, homeDir);
+  const currentFolder = folder?.request === folderRequest ? folder : null;
   const terms = useMemo(() => searchText(query).trim().split(/\s+/).filter(Boolean), [query]);
   const serverCwd = caps.workspaceRoot || "";
 
@@ -292,7 +292,7 @@ export function CommandPalette({
     setStep(sharing ? "search" : initialStep);
     setQuery("");
     setScope("all");
-    setSelectedIdx(0);
+    setSelectedKey(null);
     setCreating(false);
     inFlightRef.current = false;
     setPages({});
@@ -319,7 +319,7 @@ export function CommandPalette({
     prevStepRef.current = step;
     if (!open || step !== "create" || cameFromModel) return;
     setQuery("");
-    setSelectedIdx(0);
+    setSelectedKey(null);
     setExpanded("");
     // Seed the default from BOTH answers at once: the server's default model
     // is in caps, but only the catalogue can tell whether that spec exists, and
@@ -367,24 +367,26 @@ export function CommandPalette({
   // Tag the answer with its directory so yesterday's entries cannot be
   // activated under a new parent while a request is in flight.
   useEffect(() => {
-    if (!open || step !== "create" || !exploreDir) return;
+    if (!open || step !== "create" || !folderRequest) return;
+    setFolder(null);
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const path = exploreDir === "/" ? "/" : exploreDir + "/";
-        const res = await fetch("/api/fs/complete?path=" + encodeURIComponent(path), {
+        const res = await fetch("/api/fs/complete?path=" + encodeURIComponent(folderRequest), {
           headers: { "X-Moa-Request": "1" }, signal: controller.signal,
         });
         if (!res.ok) throw new Error();
         const data = await res.json();
-        if (data.isDir === false || !Array.isArray(data.entries)) throw new Error();
-        if (!controller.signal.aborted) setFolder({ dir: exploreDir, entries: data.entries });
+        if (!Array.isArray(data.entries)) throw new Error();
+        if (!controller.signal.aborted) setFolder({
+          request: folderRequest, entries: data.entries, isDir: data.isDir === true,
+        });
       } catch {
-        if (!controller.signal.aborted) setFolder({ dir: exploreDir, error: true });
+        if (!controller.signal.aborted) setFolder({ request: folderRequest, error: true });
       }
     }, 130);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [open, step, exploreDir]);
+  }, [open, step, folderRequest]);
 
   // goToCreate — the ONE way into "new session" from the palette. On desktop
   // that is the palette's own create step, on every width. The phone used to
@@ -395,7 +397,7 @@ export function CommandPalette({
   // and on a phone it is already a bottom sheet.
   const goToCreate = useCallback(() => {
     setQuery("");
-    setSelectedIdx(0);
+    setSelectedKey(null);
     setStep("create");
   }, []);
 
@@ -416,14 +418,14 @@ export function CommandPalette({
 
   const goToMilestones = useCallback(() => {
     setQuery("");
-    setSelectedIdx(0);
+    setSelectedKey(null);
     setStep("milestones");
     requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
 
   const goToSessionModel = useCallback(() => {
     setQuery("");
-    setSelectedIdx(0);
+    setSelectedKey(null);
     syncModelSelectionRef.current = true;
     setStep("sessionModel");
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -624,19 +626,20 @@ export function CommandPalette({
       ? contextActions.filter((a) => !q || fuzzyMatch(q, a.label.toLowerCase()) || (a.sublabel && fuzzyMatch(q, a.sublabel.toLowerCase())))
       : [];
     const ctxShown = q || scope === "context" ? ctxMatches : ctxMatches.slice(0, 5);
-    function addContext() {
-      if (!ctxShown.length) return;
-      const ctxTitle = activeOwner ? `This owner · ${activeOwner.name}` : "This session";
-      out.push({ kind: "group", label: ctxTitle });
-      for (const a of ctxShown) out.push({ kind: "action", ...a });
-    }
-    if (!q) addContext();
-
     const actRows = showGoTo ? actions.filter((a) => !q || fuzzyMatch(q, a.label.toLowerCase())) : [];
-    const goToBeforeRecent = !q && ctxShown.length > 0;
-    if (actRows.length && goToBeforeRecent) {
-      out.push({ kind: "group", label: "Go to" });
-      for (const a of actRows) out.push({ kind: "action", ...a });
+    const ctxTitle = activeOwner ? `This owner · ${activeOwner.name}` : "This session";
+    const prefix = (a) => a.label.toLowerCase().startsWith(q);
+    function addCommands(label, rows) {
+      if (!rows.length) return;
+      out.push({ kind: "group", label });
+      for (const a of rows) out.push({ kind: "action", ...a });
+    }
+    if (q) {
+      addCommands(ctxTitle, ctxShown.filter(prefix));
+      addCommands("Go to", actRows.filter(prefix));
+    } else if (ctxShown.length) {
+      addCommands(ctxTitle, ctxShown);
+      addCommands("Go to", actRows);
     }
 
     addSessions("names", q ? "Sessions" : "Recent");
@@ -671,11 +674,10 @@ export function CommandPalette({
     if (waiting || failed) out.push({ kind: "note", error: failed,
       text: failed ? "Couldn’t search messages. Try again in a moment." : "Searching messages…" });
     addSessions("other", matches.modelHit ? "By project or model" : "By project");
-    if (q) addContext();
-    if (actRows.length && !goToBeforeRecent) {
-      out.push({ kind: "group", label: "Go to" });
-      for (const a of actRows) out.push({ kind: "action", ...a });
-    }
+    if (q) {
+      addCommands(ctxTitle, ctxShown.filter((a) => !prefix(a)));
+      addCommands("Go to", actRows.filter((a) => !prefix(a)));
+    } else if (!ctxShown.length) addCommands("Go to", actRows);
 
     // Empty state (spec §7): zero session AND zero action hits → one selectable
     // "create from query" row (CORE fallback = open create with the query).
@@ -730,16 +732,22 @@ export function CommandPalette({
     out.push({ kind: "group", label: here ? `Browse · ${here}` : "Browse" });
     if (currentFolder?.error || (!exploreDir && caps.unavailable)) {
       out.push({ kind: "note", text: "Couldn’t open this folder. Try another path.", error: true });
+    } else if (isPath && homeDir && !folderRequest) {
+      out.push({ kind: "note", text: "Enter a path starting with ~/ or /.", error: true });
     } else if (!currentFolder) {
       out.push({ kind: "note", text: "Loading folders…" });
     } else {
       const f = searchText(dirFilter);
       const shown = currentFolder.entries.filter((n) => !f || searchText(n).startsWith(f));
-      if (!shown.length) out.push({ kind: "note", text: dirFilter ? `No folder starts with “${dirFilter}”` : "No subfolders. You can create a session here." });
+      if (!currentFolder.isDir && !shown.length) {
+        out.push({ kind: "note", text: "Folder not found. Check the path and try again.", error: true });
+      } else if (!shown.length) {
+        out.push({ kind: "note", text: dirFilter ? "You can create a session here." : "No subfolders. You can create a session here." });
+      }
       for (const name of shown) out.push({ kind: "dir", name, path: (exploreDir === "/" ? "" : exploreDir) + "/" + name });
     }
     return out;
-  }, [step, isPath, pages, recents, expanded, terms, homeDir, dirFilter, currentFolder, exploreDir, isMobile, caps]);
+  }, [step, isPath, pages, recents, expanded, terms, homeDir, dirFilter, currentFolder, folderRequest, exploreDir, isMobile, caps]);
 
   // ── Build the flat item list for the MODEL step ────────────────────────────
   // Same rows/keyboard/search as every other step — the model choice is a step
@@ -770,11 +778,18 @@ export function CommandPalette({
         ? milestoneItems
         : searchItems;
 
-  // Selectable indices (skip groups / notes). selectedIdx indexes into this.
+  // The DOM and ARIA use position; selection follows the row as message
+  // results arrive, directories load or the live roster changes.
   const selectable = useMemo(
     () => items.filter((it) => it.kind !== "group" && it.kind !== "note"),
     [items],
   );
+
+  const selectedIdx = Math.max(0, selectable.findIndex((it) => optionKey(it) === selectedKey));
+  const currentKey = optionKey(selectable[selectedIdx]);
+  useLayoutEffect(() => {
+    if (selectedKey !== currentKey) setSelectedKey(currentKey);
+  }, [selectedKey, currentKey]);
 
   // Entering the model step lands on the model already selected, so ⏎ is a
   // no-op instead of a silent change. It re-runs while the list is still
@@ -785,7 +800,7 @@ export function CommandPalette({
     if ((step !== "model" && step !== "sessionModel") || !syncModelSelectionRef.current || !selectable.length) return;
     const currentSpec = step === "sessionModel" ? (activeSession?.model || "") : model;
     const at = selectable.findIndex((it) => it.spec?.id === currentSpec);
-    setSelectedIdx(at > 0 ? at : 0);
+    setSelectedKey(optionKey(selectable[Math.max(0, at)]));
   }, [step, selectable, model, activeSession?.model]);
 
   // The search footer says WHAT it counts: the sessions (owners included) and
@@ -801,11 +816,6 @@ export function CommandPalette({
     if (acts) parts.push(`${acts} action${acts === 1 ? "" : "s"}`);
     return parts.join(" · ");
   }, [selectable, scope, matches]);
-
-  // Clamp selection when the list shrinks.
-  useEffect(() => {
-    if (selectedIdx >= selectable.length) setSelectedIdx(Math.max(0, selectable.length - 1));
-  }, [selectable.length, selectedIdx]);
 
   // Scroll the selected row into view, and move the highlight to it.
   //
@@ -833,9 +843,9 @@ export function CommandPalette({
     if (step !== "create") return "";
     const sel = selectable[selectedIdx];
     if (sel && sel.kind === "project") return sel.cwd;
-    if (sel?.kind === "more" || !currentFolder || currentFolder.error) return "";
-    return exploreDir;
-  }, [step, selectable, selectedIdx, currentFolder, exploreDir]);
+    if (sel?.kind === "more" || !currentFolder?.isDir) return "";
+    return dirFilter ? folderRequest : exploreDir;
+  }, [step, selectable, selectedIdx, currentFolder, dirFilter, folderRequest, exploreDir]);
   const selectedProject = selectable[selectedIdx];
   const targetName = selectedProject?.kind === "project" ? [selectedProject.name, selectedProject.context].filter(Boolean).join(" · ")
     : createTarget === homeDir && homeDir ? "Home" : basename(createTarget);
@@ -920,8 +930,8 @@ export function CommandPalette({
       if (model) opts.model = model;
       await createSession(opts);
       onClose();
-    } catch {
-      addToast({ title: "Could not create session", detail: "Check the folder and try again.", type: "error" });
+    } catch (error) {
+      addToast({ title: "Could not create session", detail: createErrorDetail(error), type: "error" });
       setCreating(false);
       inFlightRef.current = false;
     }
@@ -932,7 +942,7 @@ export function CommandPalette({
     if (listRef.current) listRef.current.scrollTop = 0;
     inputRef.current?.focus({ preventScroll: true });
     setQuery(tildify(path, homeDir) + "/");
-    setSelectedIdx(0);
+    setSelectedKey(null);
   }, [homeDir]);
 
   // Open the model step (Change / ⌘M): the palette's own list + search, not a
@@ -941,7 +951,7 @@ export function CommandPalette({
   const goToModel = useCallback(() => {
     createQueryRef.current = query;
     setQuery("");
-    setSelectedIdx(0);
+    setSelectedKey(null);
     syncModelSelectionRef.current = true;
     setStep("model");
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -951,7 +961,7 @@ export function CommandPalette({
   // restored — shared by choosing a model and by backing out of the step.
   const backToCreate = useCallback(() => {
     setQuery(createQueryRef.current);
-    setSelectedIdx(0);
+    setSelectedKey(null);
     setStep("create");
     requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
@@ -1004,7 +1014,7 @@ export function CommandPalette({
     syncModelSelectionRef.current = false;
     setPages({});
     setQuery(v);
-    setSelectedIdx(0);
+    setSelectedKey(null);
     if (listRef.current) listRef.current.scrollTop = 0;
   }, []);
 
@@ -1015,7 +1025,7 @@ export function CommandPalette({
     if (to === "close") { onClose(); return; }
     if (to === "create") { backToCreate(); return; }
     setQuery("");
-    setSelectedIdx(0);
+    setSelectedKey(null);
     setStep(to);
     if (listRef.current) listRef.current.scrollTop = 0;
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -1038,16 +1048,12 @@ export function CommandPalette({
     if (meta && (e.key === "m" || e.key === "M") && step === "create") {
       e.preventDefault(); goToModel(); return;
     }
-    if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       syncModelSelectionRef.current = false;
-      setSelectedIdx((i) => (selectable.length ? (i + 1) % selectable.length : 0));
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      syncModelSelectionRef.current = false;
-      setSelectedIdx((i) => (selectable.length ? (i - 1 + selectable.length) % selectable.length : 0));
+      const delta = e.key === "ArrowDown" ? 1 : -1;
+      const n = selectable.length;
+      if (n) setSelectedKey(optionKey(selectable[(selectedIdx + delta + n) % n]));
       return;
     }
     if (e.key === "ArrowRight" && step === "create") {
@@ -1124,7 +1130,7 @@ export function CommandPalette({
           role="tab"
           aria-selected={scope === tab.id}
           class={`pal-scope-pill${scope === tab.id ? " is-on" : ""}`}
-          onClick={() => { setScope(tab.id); setSelectedIdx(0); }}
+          onClick={() => { setScope(tab.id); setSelectedKey(null); }}
         >
           {tab.label}
         </button>
@@ -1166,9 +1172,9 @@ export function CommandPalette({
       "aria-selected": si === selectedIdx,
       "data-sel": si,
       class: `${isMobile ? "m-row" : "row"}${sel ? " sel" : ""}`,
-      onMouseEnter: isMobile ? undefined : () => { syncModelSelectionRef.current = false; setSelectedIdx(si); },
+      onMouseMove: isMobile ? undefined : () => { syncModelSelectionRef.current = false; setSelectedKey(optionKey(it)); },
       onMouseDown: (e) => e.preventDefault(),
-      onClick: () => { setSelectedIdx(si); requestAnimationFrame(() => activateSelectedFor(si)); },
+      onClick: () => { setSelectedKey(optionKey(it)); requestAnimationFrame(() => activateSelectedFor(si)); },
     };
     if (it.kind === "owner" || it.kind === "session") {
       const status = it.live?.text;
@@ -1266,7 +1272,7 @@ export function CommandPalette({
       const activeSpec = step === "sessionModel" ? (activeSession?.model || "") : model;
       const on = spec.id === activeSpec;
       return (
-        <div {...common} key={spec.id}>
+        <div {...common} key={optionKey(it)}>
           <span class="model-dot" style={{ background: `var(--${spec.accent})` }} />
           <span class="act-name" style={{ color: `var(--${spec.accent})` }}>
             <Highlight text={spec.codename} query={query.toLowerCase().trim()} />
