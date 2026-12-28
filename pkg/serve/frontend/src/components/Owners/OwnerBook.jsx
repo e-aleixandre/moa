@@ -334,8 +334,8 @@ function EditPage({ ownerId, path, title, slice, draft }) {
         </div>
       )}
       {behind && latest
-        ? <textarea key="latest" class="bk-edit-f" readOnly value={slice.openBody} spellcheck={false} aria-label={`${title}, the owner's version`} />
-        : <textarea key="mine" class="bk-edit-f" value={draft.text} spellcheck={false} aria-label={title} onInput={(e) => typeBookDraft(ownerId, e.currentTarget.value)} />}
+        ? <Field key="latest" as="textarea" mono class="bk-edit-f" readOnly value={slice.openBody} spellcheck={false} aria-label={`${title}, the owner's version`} />
+        : <Field key="mine" as="textarea" mono class="bk-edit-f" value={draft.text} spellcheck={false} aria-label={title} onInput={(e) => typeBookDraft(ownerId, e.currentTarget.value)} />}
       <div class="bk-edit-foot">
         <button type="button" class={`ow-btn is-quiet${asking ? " is-asking" : ""}`} disabled={busy} onClick={() => (dirty && !asking ? setAsking(true) : dropBookDraft(ownerId))}>
           {asking ? "Discard your text?" : "Cancel"}
