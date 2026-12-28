@@ -396,6 +396,7 @@ export function CommandPalette({
   // guard had to be fixed here and was never fixed there. One create flow,
   // and on a phone it is already a bottom sheet.
   const goToCreate = useCallback(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
     setQuery("");
     setSelectedKey(null);
     setStep("create");
@@ -801,7 +802,10 @@ export function CommandPalette({
   const chosenIdx = selectedKey == null ? -1 : selectable.findIndex((it) => optionKey(it) === selectedKey);
   const selectedIdx = Math.max(0, chosenIdx);
   useLayoutEffect(() => {
-    if (selectedKey != null && chosenIdx < 0) setSelectedKey(null);
+    if (selectedKey != null && chosenIdx < 0) {
+      if (listRef.current) listRef.current.scrollTop = 0;
+      setSelectedKey(null);
+    }
   }, [selectedKey, chosenIdx]);
 
   // Entering the model step lands on the model already selected, so ⏎ is a

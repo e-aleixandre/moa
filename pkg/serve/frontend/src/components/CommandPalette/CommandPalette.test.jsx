@@ -880,3 +880,34 @@ test("a broad mobile query renders one page, not 5,100 session options", async (
     setState({ sessions: {} });
   }
 });
+
+function scrolledList() {
+  const list = { scrollTop: 240, querySelector: () => null, style: { setProperty() {} } };
+  nodes().find((n) => n.props?.role === "listbox").ref.current = list;
+  return list;
+}
+
+test("Recent scrolls to the first row when a new session displaces the chosen eighth", async () => {
+  const { setState } = await import("../../data/store.js");
+  const now = Date.now();
+  const sessions = {};
+  for (let i = 1; i <= 8; i++) sessions[i] = { id: String(i), title: `Plan ${i}`, updated: now - i };
+  setState({ sessions });
+  try {
+    await mount({ initialStep: "search" });
+    for (let i = 0; i < 7; i++) await press("ArrowDown");
+    expect(selected().key).toBe("8");
+    const list = scrolledList();
+    setState({ sessions: { ...sessions, fresh: { id: "fresh", title: "New", updated: now } } });
+    await flush();
+    expect(selected().key).toBe("fresh");
+    expect(list.scrollTop).toBe(0);
+  } finally { setState({ sessions: {} }); }
+});
+
+test("New session opens at the top of a scrolled palette", async () => {
+  await mount({ initialStep: "search" });
+  const list = scrolledList();
+  await click(byClass("row").find((row) => text(row).includes("New session…")));
+  expect(list.scrollTop).toBe(0);
+});
