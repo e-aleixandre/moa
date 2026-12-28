@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { latestAnswer, retireAnswerNotices } from "./answer-notice.js";
+import { latestAnswer, openLinkedAnswer, retireAnswerNotices } from "./answer-notice.js";
 import { installNativeNavigation, installOpenSessionNavigation } from "./push-navigation.js";
 import { openQuestionOf } from "./for-you.js";
 import { setState, store } from "./store.js";
@@ -31,6 +31,30 @@ test("in the installed app, which only knows the session, an unread answer that 
   // Something else may be what the notification said.
   expect(latestAnswer([question("q1", 1), question("q2", 0, { since: "2026-12-28T11:00:00Z" })], "s1", {})).toBe(null);
   expect(latestAnswer([question("q1", 1), { kind: "permission", id: "p", session_id: "s1", blocking: true, since: "2026-12-28T09:30:00Z" }], "s1", {})).toBe(null);
+});
+
+test("a tap in the installed app opens the answer over its conversation", async () => {
+  reset(); serve([question("q1", 1)]);
+  setState({ sessions: { s1: { id: "s1", title: "Web", state: "idle" } } });
+  const target = {};
+  const stop = installNativeNavigation(target);
+  expect(await target.MoaNavigation.openSession("s1")).toBe(true);
+  await settle(() => openQuestionOf(store.get()));
+  expect(openQuestionOf(store.get())).toEqual({ key: "q1", from: "s1", talk: true });
+  stop();
+});
+
+test("a link that starts the app opens the answer: named on the web, the last one in the installed app", async () => {
+  const opened = async (search, shell) => {
+    reset(); serve([question("q1", 1), question("q2", 5)]);
+    const params = new URLSearchParams(search);
+    await openLinkedAnswer(params, "s1", shell);
+    expect(params.has("question")).toBe(false);
+    return openQuestionOf(store.get())?.key;
+  };
+  expect(await opened("question=q1", "browser")).toBe("q1");
+  expect(await opened("", "native")).toBe("q2");
+  expect(await opened("", "browser")).toBeUndefined();
 });
 
 test("the container is told the conversation opened, whatever follows", async () => {

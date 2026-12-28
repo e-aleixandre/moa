@@ -1961,6 +1961,11 @@ func (m *Manager) invalidateSavedCache() {
 // anyViewerVisible reports whether any client has any conversation visible
 // right now (see presence.go).
 func (m *Manager) anyViewerVisible() bool {
+	return m.anyPresence((*presenceSet).watched)
+}
+
+// anyPresence reports whether the viewers of any session meet a condition.
+func (m *Manager) anyPresence(meets func(*presenceSet) bool) bool {
 	m.mu.RLock()
 	sessions := make([]*ManagedSession, 0, len(m.sessions))
 	for _, s := range m.sessions {
@@ -1970,7 +1975,7 @@ func (m *Manager) anyViewerVisible() bool {
 	}
 	m.mu.RUnlock()
 	for _, s := range sessions {
-		if s.presence.watched() {
+		if meets(&s.presence) {
 			return true
 		}
 	}

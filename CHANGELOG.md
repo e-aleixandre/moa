@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **[Ask](docs/serve.md#questions-and-decisions):** what you ask about a question
   stays on screen from the moment you send it. On a slow connection it could
   disappear until the next refresh. One that could not be sent now stays where
-  it was, to try again or edit.
+  it was, to try again or edit. Neither it nor what you were writing is lost when
+  the app reloads.
 
 ## [0.54.0] - 2026-12-23
 

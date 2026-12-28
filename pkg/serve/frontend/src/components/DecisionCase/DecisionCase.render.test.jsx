@@ -8,7 +8,8 @@ mock.module("preact/hooks", () => realHooks);
 // The sanitizer needs a browser; this keeps the markdown readable as text.
 mock.module("../../data/util/markdown.js", () => ({ renderMarkdown: (text) => `<p>${text.replace(/\*\*/g, "")}</p>` }));
 const { DecisionCase } = await import("./DecisionCase.jsx?real-hooks");
-const { setState } = await import("../../data/store.js");
+const { setState, store } = await import("../../data/store.js");
+const { __resetWordsForTests, keepWords, wordsOf } = await import("../../data/question-words.js");
 
 const data = {
   id: "c1", askId: "c1", async: true, detailed: true, sessionId: "s1", session: "Flota", owner: null, project: "Norte", asker: { name: "Norte", owner: null }, stopped: true, onlyYou: false,
@@ -36,7 +37,7 @@ beforeEach(() => {
   globalThis.requestAnimationFrame = (f) => setTimeout(f);
 });
 
-beforeEach(() => { restore = installMiniDom(); root = document.createElement("div"); sent = []; setState({ askOutbox: [], askRead: {} }); });
+beforeEach(() => { restore = installMiniDom(); root = document.createElement("div"); sent = []; __resetWordsForTests(); setState({ askOutbox: [], askRead: {} }); });
 afterEach(() => { render(null, root); restore(); Object.assign(globalThis, noWindow); });
 
 test("nothing is chosen for the user, not even the recommended option", async () => {
@@ -175,9 +176,21 @@ test("a full conversation takes no more questions and says what to do", async ()
   expect(root.byClass("dc-talked")[0].textContent).toContain("4 messages");
   await openTalk();
   expect(root.textContent).toContain("Choose an option, or write your own");
-  expect(root.textContent).toContain("Earlier messages are in the conversation that asked");
   expect(root.byClass("dc-send").length).toBe(0);
   expect(options().length).toBe(2);
+});
+
+test("the start of a long talk is read when it opens, and can be asked for again", async () => {
+  const all = [1, 2, 3, 4].map((id) => ({ id, role: id % 2 ? "user" : "agent", text: `m${id}` }));
+  let reads = 0;
+  const onOutcome = () => { reads++; return reads === 1 ? Promise.reject(new Error("offline")) : Promise.resolve({ state: "open", item: { thread: all } }); };
+  draw({ onOutcome, data: { ...data, thread: all.slice(2), threadOmitted: 2 } }); await flush();
+  expect(root.byClass("dc-talked")[0].textContent).toContain("4 messages");
+  expect(reads).toBe(0);
+  await openTalk(); await until(() => root.byClass("dc-talk-more").length);
+  await press(root.byClass("dc-talk-more")[0]); await until(() => root.byClass("dc-msg").length === 4);
+  expect(root.byClass("dc-msg").map((n) => n.textContent + n.byClass("dc-said").map((x) => x.innerHTML).join(""))).toEqual(["m1", "<p>m2</p>", "m3", "<p>m4</p>"]);
+  expect(root.byClass("dc-talk-more").length + root.byClass("dc-talk-hint").length).toBe(0);
 });
 
 test("a closed question says how it ended, drops the amber and the choice, and only leads out", async () => {
@@ -259,6 +272,70 @@ test("a question that closed or changed under the talk takes no more, and leads 
   draw({ data: null, onOutcome: () => Promise.resolve({ state: "dismissed" }) }); await flush();
   expect(talk().textContent).toContain("This question is closed.");
   expect(talk().byClass("dc-field").length).toBe(0);
+});
+
+test("a question closed somewhere else while the user writes keeps the words in sight until they leave", async () => {
+  draw({ data: plain([ask("¿Publico?", ["Sí", "No"])], { id: "p9", askId: "p9" }), onAsk: () => Promise.reject(new Error("offline")) }); await flush();
+  const own = root.byClass("dc-field")[0]; own.value = "En enero"; own.dispatch("input"); await flush();
+  await say("¿Cuánto?");
+  const field = askField(); field.value = "¿Y si"; field.dispatch("input"); await flush();
+  // An answer that came after opening it is part of what stays.
+  draw({ data: plain([ask("¿Publico?", ["Sí", "No"])], { id: "p9", askId: "p9", thread: [{ id: 1, role: "user", text: "¿Hoy?" }, { id: 2, role: "agent", text: "Hoy." }] }) }); await flush();
+  draw({ data: null, onOutcome: () => Promise.resolve({ state: "answered", by: "user", answers: ["Sí"] }) }); await until(() => root.textContent.includes("Already answered"));
+  expect(talk().byClass("dc-kept")[0].textContent).toBe("¿Y si");
+  expect(talk().byClass("is-you").map((n) => n.childNodes[0].textContent)).toEqual(["¿Hoy?", "¿Cuánto?"]);
+  expect(answers()).toEqual(["<p>Hoy.</p>"]);
+  expect(root.byClass("dc-field")[0].value).toBe("En enero");
+  expect(wordsOf("p9").ask).toBe("¿Y si");
+  render(null, root); await flush();
+  expect([wordsOf("p9").ask, wordsOf("p9").own.length, store.get().askOutbox.length]).toEqual(["", 0, 0]);
+});
+
+test("a question replaced while it was closed opens with the words written for the earlier one", async () => {
+  keepWords("c1", { own: ["En enero"], ask: "¿Cuánto?", session: "s1" });
+  draw({ data: { ...data, id: "c9", askId: "c9", replaces: ["c1"] } }); await flush();
+  expect(root.byClass("dc-field")[0].value).toBe("En enero");
+  await openTalk();
+  expect(askField().value).toBe("¿Cuánto?");
+});
+
+test("a new version shown under the user takes the words written for the one they were reading", async () => {
+  draw(); await flush();
+  const own = root.byClass("dc-field")[0]; own.value = "En enero"; own.dispatch("input"); await flush();
+  draw({ data: { ...data, id: "c9", askId: "c9", replaces: ["c1"], questions: [{ ...data.questions[0], question: "¿Y ahora?" }] } }); await flush();
+  await press(root.byClass("dc-foot")[0].byClass("is-primary")[0]);
+  expect(root.byClass("dc-question")[0].textContent).toBe("¿Y ahora?");
+  expect(root.byClass("dc-field")[0].value).toBe("En enero");
+  expect([wordsOf("c9").own[0], wordsOf("c1").own.length]).toEqual(["En enero", 0]);
+});
+
+test("answering drops what was written about the question", async () => {
+  draw(); await flush();
+  await openTalk();
+  const field = askField(); field.value = "¿Y si"; field.dispatch("input"); await flush();
+  await press(talk().byClass("zi-back")[0]); await until(() => !talk());
+  expect(wordsOf("c1").ask).toBe("¿Y si");
+  await press(options()[0]); await press(confirm()); await flush(5);
+  expect(wordsOf("c1").ask).toBe("");
+});
+
+test("an answer is read once it has been in sight a moment, however short", async () => {
+  const saved = globalThis.IntersectionObserver;
+  let see;
+  globalThis.IntersectionObserver = class { constructor(f) { this.f = f; } observe(el) { if (el.className.includes("dc-said")) see = this.f; } disconnect() {} };
+  const sight = (height, of) => see([{ isIntersecting: height > 0, intersectionRect: { height }, boundingClientRect: { height: of } }]);
+  const unread = () => root.byClass("ask-dot").length > 0;
+  try {
+    draw({ data: { ...data, thread: [{ id: 1, role: "user", text: "¿Seguro?" }, { id: 2, role: "agent", text: "Sí." }] } }); await flush();
+    await press(root.byClass("dc-talked")[0]); await until(() => see);
+    sight(20, 400); await flush(1000);
+    expect(unread()).toBe(true); // the tip of a long one
+    sight(24, 24); await flush(300);
+    sight(0, 24); await flush(800);
+    expect(unread()).toBe(true); // passed by
+    sight(24, 24); await flush(1000);
+    expect(unread()).toBe(false);
+  } finally { globalThis.IntersectionObserver = saved; }
 });
 
 test("opened from an answer, it opens on the talk", async () => {

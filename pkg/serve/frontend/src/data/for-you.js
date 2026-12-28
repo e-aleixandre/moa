@@ -7,6 +7,7 @@
 
 import { questionKey } from './decision-case.js';
 import { api } from './api.js';
+import { forgetClosedWords } from './question-words.js';
 import { setState, store } from './store.js';
 import { navigate } from './router.js';
 import { hasBackgroundJobs } from './util/format.js';
@@ -40,6 +41,7 @@ export function loadForYou() {
           && JSON.stringify(prev.news) === JSON.stringify(news)) return null;
         return { forYou: { items, news, loaded: true } };
       });
+      forgetClosedWords(items);
     })
     .catch(() => {})
     .finally(() => { inflight = null; });

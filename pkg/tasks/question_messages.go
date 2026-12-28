@@ -93,21 +93,24 @@ func queryQuestionMessages(ctx context.Context, q querier, where string, args ..
 // that is no longer open is a *ErrQuestionConflict, and one past the limit
 // ErrQuestionThreadFull.
 func (r *Repo) AskAboutQuestion(ctx context.Context, sessionID, questionID, clientID, body string, render func(q Question, body string) (title, text string)) error {
-	return r.addQuestionMessage(ctx, sessionID, questionID, QuestionRoleUser, clientID, body, render)
+	_, err := r.addQuestionMessage(ctx, sessionID, questionID, QuestionRoleUser, clientID, body, render)
+	return err
 }
 
 // ReplyAboutQuestion adds the agent's message to an open question's thread.
-// clientID identifies the call that wrote it, so a retried call says it once.
-func (r *Repo) ReplyAboutQuestion(ctx context.Context, sessionID, questionID, clientID, body string) error {
+// clientID identifies the call that wrote it, so a retried call says it once:
+// added is false for the repeated one.
+func (r *Repo) ReplyAboutQuestion(ctx context.Context, sessionID, questionID, clientID, body string) (added bool, err error) {
 	return r.addQuestionMessage(ctx, sessionID, questionID, QuestionRoleAgent, clientID, body, nil)
 }
 
-func (r *Repo) addQuestionMessage(ctx context.Context, sessionID, questionID, role, clientID, body string, render func(Question, string) (string, string)) error {
+func (r *Repo) addQuestionMessage(ctx context.Context, sessionID, questionID, role, clientID, body string, render func(Question, string) (string, string)) (added bool, err error) {
 	body = strings.TrimSpace(body)
 	if body == "" || clientID == "" {
-		return invalid("a message about a question needs a text and an id")
+		return false, invalid("a message about a question needs a text and an id")
 	}
-	return r.write(ctx, func(tx *sql.Tx) (bool, error) {
+	err = r.write(ctx, func(tx *sql.Tx) (bool, error) {
+		added = false
 		var seen bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM question_messages WHERE session_id = ? AND client_id = ?)`,
 			sessionID, clientID).Scan(&seen); err != nil || seen {
@@ -139,8 +142,10 @@ func (r *Repo) addQuestionMessage(ctx context.Context, sessionID, questionID, ro
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO question_messages(session_id, question_id, role, body, client_id, notice_id, created_at)
 			VALUES (?,?,?,?,?,?,?)`, sessionID, questionID, role, body, clientID, noticeID, r.now().UnixMilli())
-		return err == nil, err
+		added = err == nil
+		return added, err
 	})
+	return added && err == nil, err
 }
 
 // cancelQuestionMessages fails the undelivered messages of a question that is

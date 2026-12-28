@@ -27,14 +27,26 @@ const WAITS = { role: "agent" };
 
 // useAskTalk — the talk about a question as it is on screen: what its thread
 // has and what is on its way (data/ask-outbox.js). `live` is the question as it
-// is now; onAsk(text, clientId) resolves once the server has the message.
-export function useAskTalk({ live, draft, onDraft, onAsk }) {
+// is now; onAsk(text, clientId) resolves once the server has the message, and
+// onWhole() with the question and all of its thread: what comes with For you
+// leaves out the start of a long one.
+export function useAskTalk({ live, open, draft, onDraft, onAsk, onWhole }) {
   const [refused, setRefused] = useState("");
   const [sent, setSent] = useState(0); // messages sent from here
   const askIds = [live.askId, ...live.replaces];
   const outbox = useStore(askOutbox);
   const read = useStore(askRead);
-  const messages = live.thread;
+  const [whole, setWhole] = useState(null); // the thread as it was read, or "failed"
+  const earlier = Array.isArray(whole) && live.threadOmitted > 0 ? whole.filter((m) => m.id < live.thread[0].id) : [];
+  const omitted = live.threadOmitted - earlier.length;
+  const reading = open && omitted > 0 && whole !== "failed";
+  useEffect(() => {
+    if (!reading) return undefined;
+    let on = true;
+    Promise.resolve(onWhole?.()).then((o) => on && setWhole(o?.item?.thread || "failed"), () => on && setWhole("failed"));
+    return () => { on = false; };
+  }, [reading]);
+  const messages = [...earlier, ...live.thread];
   const mine = unseenAsks(outbox, askIds, messages);
   const arrived = outbox.filter((e) => messages.some((m) => m.client_id === e.id)).map((e) => e.id);
   useEffect(() => { if (arrived.length) forgetAsks(arrived); }, [arrived.join()]);
@@ -52,11 +64,13 @@ export function useAskTalk({ live, draft, onDraft, onAsk }) {
   const post = (text, key) => {
     setRefused("");
     setSent((n) => n + 1);
-    sendAsk(askIds[0], text, onAsk, key);
+    sendAsk({ askId: askIds[0], session: live.sessionId }, text, onAsk, key);
   };
   return {
     rows, last, sending, waiting, fresh, sent, refused,
-    omitted: live.threadOmitted,
+    omitted,
+    earlier: earlier.length,
+    missing: whole === "failed" ? () => setWhole(null) : null,
     full: live.threadFull,
     stopped: unanswered && !waiting,
     failed: last?.state === "failed",
@@ -107,14 +121,16 @@ export function TalkRows({ talk, owner, name, closed, onRewrite }) {
 
   // It opens on the last exchange, and a message just sent goes to the top.
   const lastAsked = rows[from]?.role === "user" ? rows[from].key : null;
-  const shown = useRef(0);
+  // The start of a long talk arrives after, above: it is back on the last one.
+  const shown = useRef(null);
   useEffect(() => {
     const el = lastAsked && [...box.current.querySelectorAll(".is-you")].pop();
-    if (!el || (shown.current && !sent)) return;
+    const added = shown.current !== null && shown.current !== talk.earlier;
+    if (!el || (shown.current !== null && !sent && !added)) return;
     const top = el.getBoundingClientRect().top - box.current.getBoundingClientRect().top - 16;
-    box.current.scrollBy?.({ top, behavior: shown.current ? "smooth" : "auto" });
-    shown.current = 1;
-  }, [lastAsked, sent]);
+    box.current.scrollBy?.({ top, behavior: shown.current === null || added ? "auto" : "smooth" });
+    shown.current = talk.earlier;
+  }, [lastAsked, sent, talk.earlier]);
 
   // Read once its start has been in sight for a moment.
   const markRead = useRef(null);
@@ -130,7 +146,7 @@ export function TalkRows({ talk, owner, name, closed, onRewrite }) {
       if (seen && !timer) timer = setTimeout(() => markRead.current(), READ_MS);
       if (!seen) { clearTimeout(timer); timer = null; }
     };
-    const watch = new IntersectionObserver(([e]) => { inSight = e.isIntersecting && e.intersectionRect.height > 30; sync(); }, { root: box.current, threshold: [0, 0.1, 0.3, 1] });
+    const watch = new IntersectionObserver(([e]) => { inSight = e.isIntersecting && e.intersectionRect.height >= Math.min(30, e.boundingClientRect.height * 0.9); sync(); }, { root: box.current, threshold: [0, 0.1, 0.3, 0.9, 1] });
     watch.observe(el);
     document.addEventListener("visibilitychange", sync);
     return () => { clearTimeout(timer); watch.disconnect(); document.removeEventListener("visibilitychange", sync); };
@@ -167,7 +183,9 @@ export function TalkRows({ talk, owner, name, closed, onRewrite }) {
     <div class="dc-talk-scroll" ref={box}>
       <div class="dc-talk-rows" role="log" aria-label="What you have talked about this">
         {rows.length === 0 && !closed && <p class="dc-talk-hint">Ask anything you need to decide. The question stays open meanwhile.</p>}
-        {talk.omitted > 0 && <p class="dc-talk-hint">Earlier messages are in the conversation that asked.</p>}
+        {talk.omitted > 0 && (talk.missing
+          ? <button type="button" class="dc-talk-more" onClick={talk.missing}>Couldn't load the earlier messages. Try again</button>
+          : <p class="dc-talk-hint">Loading the earlier messages…</p>)}
         {all.slice(0, from).map((row, i) => draw(row, i))}
         {rows.length > 0 && (
           <div key="last" class={`dc-talk-last${sent ? " is-holding" : ""}`}>

@@ -53,8 +53,11 @@ func TestQuestionThreadAskDoesNotAnswerAndIsIdempotent(t *testing.T) {
 	if ns := messageNotices(t, r); len(ns) != 1 || ns[0].Text != "yes, do it" || ns[0].Deliver != DeliverWake || ns[0].TaskID != 0 {
 		t.Fatalf("notices = %+v", ns)
 	}
-	if err := r.ReplyAboutQuestion(bg, "s1", q.ID, "m:tc2", "It costs 45 €."); err != nil {
-		t.Fatal(err)
+	// A call that runs again says it once, and says that it did not add it.
+	for i := range 2 {
+		if added, err := r.ReplyAboutQuestion(bg, "s1", q.ID, "m:tc2", "It costs 45 €."); err != nil || added != (i == 0) {
+			t.Fatalf("reply %d = %v, %v", i, added, err)
+		}
 	}
 	// Another process reads the same thread, in order.
 	thread, err := openRepo(t, r.Path()).QuestionThread(bg, q.ID)
@@ -308,11 +311,11 @@ func TestQuestionThreadLimit(t *testing.T) {
 		t.Fatalf("%d notices", n)
 	}
 	for i := range MaxQuestionAgentMessages {
-		if err := r.ReplyAboutQuestion(bg, "s1", q.ID, fmt.Sprint("a", i), "because"); err != nil {
+		if _, err := r.ReplyAboutQuestion(bg, "s1", q.ID, fmt.Sprint("a", i), "because"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := r.ReplyAboutQuestion(bg, "s1", q.ID, "a-more", "because"); !errors.Is(err, ErrQuestionThreadFull) {
+	if _, err := r.ReplyAboutQuestion(bg, "s1", q.ID, "a-more", "because"); !errors.Is(err, ErrQuestionThreadFull) {
 		t.Fatalf("one more reply = %v", err)
 	}
 }
@@ -348,7 +351,7 @@ func TestQuestionThreadEndsWithTheAgentsReplies(t *testing.T) {
 		if err := r.AskAboutQuestion(bg, "s1", q.ID, "first", "why?", renderAsk); err != nil {
 			t.Fatalf("with %d replies: %v", i, err)
 		}
-		if err := r.ReplyAboutQuestion(bg, "s1", q.ID, fmt.Sprint("a", i), "because"); err != nil {
+		if _, err := r.ReplyAboutQuestion(bg, "s1", q.ID, fmt.Sprint("a", i), "because"); err != nil {
 			t.Fatal(err)
 		}
 	}

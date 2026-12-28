@@ -354,12 +354,6 @@ export function projectStream(session) {
     currentDelegation = null;
   }
 
-  // The turn a message about a question started, while it lasts: what was said
-  // is beside the question, so the chat keeps one line that opens it. `replied`
-  // holds from the answer until the turn does anything else: text there only
-  // repeats that it answered.
-  let talkTurn = null;
-
   for (let i = 0; i < messages.length; i++) {
     if (i > 0) spanMessage(blocks, i - 1);
     const msg = messages[i];
@@ -426,11 +420,6 @@ export function projectStream(session) {
       // only feeds the "parent is blocked waiting" state, never a row
       // (SUBAGENTS-REDESIGN-SPEC §4). Drop it from the projection entirely.
       if (msg.tool_name === 'subagent_wait') continue;
-      if (isTalkReply(msg, blocks, talkTurn)) {
-        if (talkTurn) talkTurn.replied = true;
-        continue;
-      }
-      if (talkTurn) talkTurn.replied = false;
 
       const doc = ensureDoc(msg, i);
 
@@ -573,7 +562,6 @@ export function projectStream(session) {
         blocks.push({ kind: 'system', id: blockID('daybreak', msg, i), text: migrated });
       }
       const text = joinText(msg.content);
-      if (text && talkTurn?.replied) continue;
       if (text) {
         // What this session said back to the delegate belongs INSIDE the call,
         // next to the question it answers: two machines talking is one
@@ -602,8 +590,6 @@ export function projectStream(session) {
 
     if (msg && msg.role === 'user') {
       // User turn boundary: close the previous assistant document.
-      const openTalkTurn = talkTurn;
-      talkTurn = null;
       currentDoc = null;
       currentLedger = null;
       closeDelegation();
@@ -709,9 +695,6 @@ export function projectStream(session) {
           message: String(msg.custom.message || '').replace(/\s+/g, ' ').trim(),
           time: msg.timestamp,
         });
-        // One that reached a turn already working is not what that turn is for.
-        const steered = !!(msg.custom.steer || msg._steer_id);
-        if (msg.custom.autorun !== false && (!steered || openTalkTurn)) talkTurn = { replied: false };
         continue;
       }
       if (msg.custom?.source === 'event') {
@@ -890,8 +873,8 @@ export function projectStream(session) {
   const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
   const trailingRunningTool = !!(lastMsg && lastMsg._type === 'tool_start' &&
     (lastMsg.status === 'running' || lastMsg.status === 'generating'));
-  const hasStreamingText = !!session.streamingText && !talkTurn?.replied;
-  const hasThinking = !!session.thinkingText && !talkTurn?.replied;
+  const hasStreamingText = !!session.streamingText;
+  const hasThinking = !!session.thinkingText;
   const hasLiveWork = liveSubs.length > 0 || liveBash.length > 0;
   const live = hasStreamingText || hasThinking || trailingRunningTool || hasLiveWork;
 
@@ -971,16 +954,6 @@ export function projectStream(session) {
   markLatestReports(blocks);
 
   return withNoteTimes(withOwnerWrites(blocks));
-}
-
-// isTalkReply — an answer the agent left beside a question whose line is in the
-// chat. One that was not posted keeps its row, and so its reason.
-function isTalkReply(msg, blocks, talkTurn) {
-  if (msg.tool_name?.toLowerCase() !== 'ask_user') return false;
-  const args = typeof msg.args === 'string' ? tryParse(msg.args) : msg.args;
-  if (msg.status === 'running' || msg.status === 'generating') return !!talkTurn && (!args?.action || args.action === 'reply') && !args?.questions;
-  return args?.action === 'reply' && msg.status === 'done' && !/^(Question|You replaced)/.test(String(msg.result || ''))
-    && (!!talkTurn || blocks.some((b) => b.kind === 'talk' && b.questionId === args.question_id));
 }
 
 // spanMessage records that message `index` ended up in the last block: blocks

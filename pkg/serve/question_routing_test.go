@@ -118,7 +118,7 @@ func TestRaisedQuestionReachesTheUserAndAnswersBoth(t *testing.T) {
 		t.Fatal(toolText(res))
 	}
 	it := forYouItem(e, raised)
-	if it == nil || it.Original == nil || it.Original.SessionID != child.ID || it.Original.Questions[0] != f1Question {
+	if it == nil || it.Original == nil || it.Original.ID != qid || it.Original.SessionID != child.ID || it.Original.Questions[0] != f1Question {
 		t.Fatalf("raised item = %+v", it)
 	}
 	if forYouItem(e, qid) != nil {

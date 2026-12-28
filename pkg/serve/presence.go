@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,6 +25,7 @@ const (
 type viewer struct {
 	mu           sync.Mutex
 	visibleUntil time.Time
+	set          *presenceSet
 }
 
 // apply reads one client message; anything that is not a presence report is ignored.
@@ -38,7 +40,9 @@ func (v *viewer) apply(data []byte) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if msg.Visible {
-		v.visibleUntil = time.Now().Add(presenceTTL)
+		now := time.Now()
+		v.visibleUntil = now.Add(presenceTTL)
+		v.set.lastSeen.Store(now.UnixNano())
 	} else {
 		v.visibleUntil = time.Time{}
 	}
@@ -54,10 +58,12 @@ func (v *viewer) visible(now time.Time) bool {
 type presenceSet struct {
 	mu      sync.Mutex
 	viewers map[*viewer]struct{}
+	// lastSeen is when a viewer last said it was visible, also once it left.
+	lastSeen atomic.Int64
 }
 
 func (p *presenceSet) join() *viewer {
-	v := &viewer{}
+	v := &viewer{set: p}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.viewers == nil {
@@ -84,4 +90,16 @@ func (p *presenceSet) watched() bool {
 		}
 	}
 	return false
+}
+
+// seenSince reports whether anyone has had it visible at any moment from t on.
+func (p *presenceSet) seenSince(t time.Time) bool {
+	return p.lastSeen.Load() >= t.UnixNano() || p.watched()
+}
+
+// inMoaSince reports whether moa has been on screen, on any device, at any
+// moment from t on.
+func (m *Manager) inMoaSince(t time.Time) bool {
+	return m.callRequests().clients.seenSince(t) ||
+		m.anyPresence(func(p *presenceSet) bool { return p.seenSince(t) })
 }

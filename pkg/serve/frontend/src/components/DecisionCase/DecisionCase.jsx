@@ -9,6 +9,7 @@ import { hasOpenLayer } from "../../data/overlay-layers.js";
 import { skipAnswers } from "../../data/ask-user-machine.js";
 import { NO_CHOICE, answerOf, caseSignature, closedText, keepUnits, nextBlank, pick, writeOwn } from "../../data/decision-case.js";
 import { askOutbox, forgetAsks, unseenAsks } from "../../data/ask-outbox.js";
+import { forgetWords, keepWords, moveWords, wordsOf } from "../../data/question-words.js";
 import { store } from "../../data/store.js";
 import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
 import { useKeyboardBox } from "../../hooks/useKeyboardBox.js";
@@ -24,15 +25,15 @@ const SENT_MS = 420;
 // A question past this many characters is a paragraph, and is set as one.
 const LONG = 160;
 
-// What the user typed and did not send, by case: leaving a case, or going on
-// to the next one, never loses words. Choices are not kept.
-const drafts = new Map();
-const draftOf = (id) => drafts.get(id) || { own: [], ask: "" };
-function keepDraft(id, patch) {
-  const next = { ...draftOf(id), ...patch };
-  if (next.own.some(Boolean) || next.ask) drafts.set(id, next); else drafts.delete(id);
+// What the user typed and did not send is kept by question: leaving it, or
+// going on to the next one, never loses words. Choices are not kept.
+const keepDraft = (c, patch) => keepWords(c.id, { ...patch, session: c.sessionId });
+const ownWords = (c) => c.questions.map((_, i) => wordsOf(c.id).own[i] || "");
+// forgetAll drops everything the user wrote about a question that is over.
+function forgetAll(c) {
+  forgetAsks(unseenAsks(askOutbox(store.get()), [c.askId, ...c.replaces], []).map((e) => e.id));
+  forgetWords(c.id);
 }
-const ownWords = (c) => c.questions.map((_, i) => draftOf(c.id).own[i] || "");
 // Words left in a question are its answer until an option takes their place.
 const firstChoices = (c) => ownWords(c).map((text, i) => (text ? writeOwn(c.questions[i], NO_CHOICE) : NO_CHOICE));
 
@@ -82,6 +83,8 @@ function missingText([q], choice) {
 //   shortcuts   the letters choose and ⌘↵ confirms (desktop)
 //   covered     () => whether something over it takes the keys
 //   talkFirst   opens on the talk instead of the question
+//   askAt       where Ask leads when it is not here: the question its owner
+//               took to the user, or null while the owner has it
 // Origin — who the question was first asked of: the session's own words under
 // the owner's, or why the owner's session reached the user directly.
 function Origin({ origin, onOpen }) {
@@ -98,7 +101,7 @@ function Origin({ origin, onOpen }) {
   );
 }
 
-export function DecisionCase({ data, initial = data, phone = false, shortcuts = false, covered = underLayer, talkFirst = false, age, talkAge, doneLabel = "Close", onAnswer, onDismiss, onAsk, onOutcome, onOpenSession, onOpenOrigin, onDone }) {
+export function DecisionCase({ data, initial = data, phone = false, shortcuts = false, covered = underLayer, talkFirst = false, askAt, age, talkAge, doneLabel = "Close", onAnswer, onDismiss, onAsk, onOutcome, onOpenSession, onOpenOrigin, onDone }) {
   // What is on screen. It only follows the live case in what the user is not
   // deciding on; a changed question waits for them to ask for it.
   const [shown, setShown] = useState(initial);
@@ -107,14 +110,16 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
 
   const several = c.questions.length > 1;
 
+  // Written for a version this one replaced, before it was opened.
+  useState(() => c.replaces.forEach((id) => moveWords(id, c.id)));
   const [choices, setChoices] = useState(() => firstChoices(c));
   const [owns, setOwns] = useState(() => ownWords(c));
   const [at, setAt] = useState(0); // the question the letters answer
-  const [ask, setAskText] = useState(() => draftOf(c.id).ask);
-  const setAsk = (text) => { setAskText(text); keepDraft(c.id, { ask: text }); };
+  const [ask, setAskText] = useState(() => wordsOf(c.id).ask);
+  const setAsk = (text) => { setAskText(text); keepDraft(c, { ask: text }); };
   const [status, setStatus] = useState("open"); // open | sending | sent | dismissing | dismissed
   const [error, setError] = useState(null); // { text, retry }
-  const [asking, setAsking] = useState(talkFirst);
+  const [asking, setAsking] = useState(talkFirst && askAt === undefined);
   const [view, setView] = useState(null);
 
   const root = useRef(null);
@@ -143,6 +148,11 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     Promise.resolve(onOutcome?.(c.askId)).then((o) => on && setOutcome(o || null), () => on && setOutcome(null));
     return () => { on = false; };
   }, [gone, c.id]);
+  // Closed under the user, what they were writing stays in sight until they
+  // leave it.
+  const closedCase = useRef(null);
+  closedCase.current = gone && outcome && outcome.state !== "open" ? c : null;
+  useEffect(() => () => { if (closedCase.current) forgetAll(closedCase.current); }, []);
 
   // The next question comes into sight; one already in sight does not move.
   const goTo = (i) => {
@@ -172,9 +182,9 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     ownRef(i).current?.focus();
   };
   const setOwn = (i, text) => {
-    const next = [...draftOf(c.id).own];
+    const next = [...wordsOf(c.id).own];
     next[i] = text;
-    keepDraft(c.id, { own: next });
+    keepDraft(c, { own: next });
     setOwns(ownWords(c));
     chooseOwn(i);
   };
@@ -183,8 +193,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     setError(null);
     setStatus(during);
     request().then(() => {
-      drafts.delete(c.id);
-      forgetAsks(unseenAsks(askOutbox(store.get()), [c.askId, ...c.replaces], []).map((e) => e.id));
+      forgetAll(c);
       tap("impact");
       setStatus(after);
       timer.current = setTimeout(() => onDone(after === "sent" ? "answered" : "dismissed"), SENT_MS);
@@ -218,9 +227,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
       return q.options.map((_, i) => i).filter((i) => !before.includes(JSON.stringify(q.options[i])));
     }));
     // What was typed belongs to the decision, not to one version of it.
-    const typed = draftOf(c.id);
-    drafts.delete(c.id);
-    keepDraft(data.id, typed);
+    moveWords(c.id, data.id);
     setShown(data);
     setChoices(firstChoices(data));
     setOwns(ownWords(data));
@@ -229,10 +236,13 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     const page = root.current?.querySelector(".dc-scroll");
     if (page) page.scrollTop = 0;
   };
-  // The conversation goes on whichever version is on screen.
-  const live = data || c;
+  // The conversation goes on whichever version is on screen, and stays as it
+  // last was when the question closes.
+  const lastLive = useRef(initial);
+  if (data) lastLive.current = data;
+  const live = lastLive.current;
   const { name, owner: asked } = c.asker;
-  const talk = useAskTalk({ live, draft: ask, onDraft: setAsk, onAsk: (text, clientId) => onAsk(text, c.askId, clientId) });
+  const talk = useAskTalk({ live, open: asking, onWhole: () => onOutcome?.(live.askId), draft: ask, onDraft: setAsk, onAsk: (text, clientId) => onAsk(text, c.askId, clientId) });
   const room = useTalkRoom(root, phone);
   const beside = asking && room;
   const over = asking && !room;
@@ -242,6 +252,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
   useSheetSize(root, "data-wide", beside, "width");
 
   const startAsk = () => {
+    if (askAt) { askAt(); return; }
     // In the tap itself: later, iOS does not bring the keyboard up.
     flushSync(() => setAsking(true));
     askRef.current?.focus({ preventScroll: true });
@@ -258,8 +269,13 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     requestAnimationFrame(() => root.current?.querySelectorAll(".dc-option")[i]?.scrollIntoView?.({ block: "nearest" }));
   };
 
+  // Whether the user is in the talk beside the question: the last thing they
+  // touched or focused. There, no key answers it.
+  const inTalk = useRef(false);
+  const track = (e) => { inTalk.current = !!e.target?.closest?.(".dc-panel"); };
+
   const keys = useRef({});
-  keys.current = { confirm, choose, pickOwn, covered: () => over || covered(), at, options: c.questions[at]?.options.length || 0 };
+  keys.current = { confirm, choose, pickOwn, covered: () => over || (beside && inTalk.current) || covered(), at, options: c.questions[at]?.options.length || 0 };
   useEffect(() => {
     if (!shortcuts) return undefined;
     const onKey = (e) => {
@@ -282,7 +298,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
   const escape = useRef(null);
   escape.current = (e) => {
     if (e.key !== "Escape" || e.defaultPrevented || covered()) return;
-    if (beside && !e.target?.closest?.(".dc-panel")) return;
+    if (beside && !inTalk.current) return;
     e.preventDefault();
     e.stopPropagation();
     if (over) page.back(); else stopAsk();
@@ -321,6 +337,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     <div class="dc-dock">
       {gone || changed ? (
         <>
+          {ask && <p class="dc-kept">{ask}</p>}
           <p class="dc-foot-note" role="status">{gone ? "This question is closed." : "This question changed."}</p>
           {over && <button type="button" class="dc-btn" onClick={() => { if (changed && !gone) showNew(); page.back(); }}>{gone ? "Back to the question" : "Show the new version"}</button>}
         </>
@@ -333,7 +350,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
 
   return (
     <>
-    <article class={`dc${phone ? " is-phone" : ""}${beside ? " is-talking" : ""}`} ref={root} data-case={c.id} aria-busy={busy} inert={over || undefined}>
+    <article class={`dc${phone ? " is-phone" : ""}${beside ? " is-talking" : ""}`} ref={root} data-case={c.id} aria-busy={busy} inert={over || undefined} onPointerDownCapture={track} onFocusCapture={track}>
       <div class="dc-scroll">
         <div class={`dc-col${gone || (changed && !busy) ? " is-stale" : ""}`}>
           <h1 class={`dc-question${!several && c.questions[0].question.length > LONG ? " is-long" : ""}`}>{several ? `${c.questions.length} questions` : keepUnits(c.questions[0].question)}</h1>
@@ -389,7 +406,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
               <button type="button" class="dc-btn is-quiet" disabled={busy} onClick={dismiss}>
                 {quiet[status === "dismissing" ? 1 : status === "dismissed" ? 2 : 0]}
               </button>
-              {c.async && !beside && <button type="button" class={`dc-btn is-ask${ask ? " has-draft" : ""}`} ref={askButton} disabled={busy} onClick={startAsk} aria-label={ask ? "Ask about this: not sent yet" : "Ask about this"} title={phone ? undefined : "Ask about this"}>
+              {c.async && askAt !== null && !beside && <button type="button" class={`dc-btn is-ask${ask ? " has-draft" : ""}`} ref={askButton} disabled={busy} onClick={startAsk} aria-label={ask ? "Ask about this: not sent yet" : "Ask about this"} title={phone ? undefined : "Ask about this"}>
                 <MessageCircle size={phone ? 18 : 16} aria-hidden="true" /><span class="dc-ask-word">{ask ? "Draft" : "Ask"}</span>
               </button>}
               <button type="button" class={`dc-btn is-confirm${left && several ? "" : " is-primary"}${settled ? " is-settled" : ""}`} disabled={(!!left && !several && !busy) || status === "dismissing" || status === "dismissed"} aria-disabled={busy} aria-label={left && several && !busy ? `${left} left to answer, go to the next one` : undefined} onClick={confirm}>

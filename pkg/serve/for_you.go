@@ -71,6 +71,7 @@ type ForYouItem struct {
 
 // ForYouOriginal is a session's question as the session wrote it.
 type ForYouOriginal struct {
+	ID        string   `json:"id"`
 	SessionID string   `json:"session_id"`
 	Title     string   `json:"title,omitempty"`
 	Questions []string `json:"questions"`
@@ -132,16 +133,17 @@ func (m *Manager) openQuestionsBySession() openQuestions {
 	return out
 }
 
-// questionItem is a stored question with what was said about it, open or not.
-func (m *Manager) questionItem(q tasks.Question, thread []tasks.QuestionMessage) ForYouItem {
+// questionItem is a stored question, open or not, with up to maxThread bytes of
+// what was said about it.
+func (m *Manager) questionItem(q tasks.Question, thread []tasks.QuestionMessage, maxThread int) ForYouItem {
 	item := ForYouItem{
 		Kind: "question", ID: q.ID, SessionID: q.SessionID,
 		Since: time.UnixMilli(q.AskedAt), Async: true,
 		RequiresTap: q.RequiresTap, Questions: q.Questions,
 	}
-	item.Thread, item.ThreadWaiting = m.questionThreadView(q.SessionID, thread)
+	item.Thread, item.ThreadWaiting = m.questionThreadView(q.SessionID, thread, maxThread)
 	item.ThreadFull = threadFull(thread)
-	_, item.ThreadOmitted = threadTail(thread, maxThreadShownBytes)
+	_, item.ThreadOmitted = threadTail(thread, maxThread)
 	return item
 }
 
@@ -169,10 +171,10 @@ func (m *Manager) ForYou(ctx context.Context) []ForYouItem {
 				if q.WithOwner() {
 					continue // not asked of the user
 				}
-				item := m.questionItem(q, threads[q.ID])
+				item := m.questionItem(q, threads[q.ID], maxThreadShownBytes)
 				item.Replaces = earlier[q.ID]
 				if original, ok := byID[q.Raises]; ok {
-					item.Original = &ForYouOriginal{SessionID: original.SessionID, Title: m.sessionTitle(original.SessionID), Questions: questionTexts(original)}
+					item.Original = &ForYouOriginal{ID: original.ID, SessionID: original.SessionID, Title: m.sessionTitle(original.SessionID), Questions: questionTexts(original)}
 				}
 				if q.OwnerState == tasks.OwnerPassed {
 					// It waits for the user since it became theirs.

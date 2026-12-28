@@ -1222,21 +1222,27 @@ material is a copy made when the question was asked.
 it slides over the question, with the options at the top: touching one takes
 you back with it chosen, still to be confirmed. **‹**, `Esc` or a
 swipe from the left edge take you back to the question; dragging the sheet down
-closes it. Where there is room it stands beside the question instead. What you
-have written, there or as your answer, is kept either way.
+closes it. Where there is room it stands beside the question instead. There,
+no shortcut answers the question.
+
+What you have written and not sent, there or as your answer, is kept on the
+device, also if the app reloads. It goes when you send it or the question
+closes; if it closes while you write, your words stay in sight until you leave.
 
 Your message goes to the session that asked, and its answer appears in the same
 place, so you can leave and come back. For a question an owner asked on behalf
-of one of its sessions, the owner answers. A line under the question says that
-you have talked about it, how many messages there are and whether an answer is
-on its way or not read yet; For you and the live bar say the last two. What you
-have read is kept on each device. The conversation of the session keeps one
-line per question you asked about: it opens the question on what was said, also
-after it closed. A message that could not be sent stays there, with **Try again** and
-**Edit**. A question takes up to 20 messages; after that, choose an option or
-write your own. Asking never answers the question or authorizes anything, including
-questions only you can answer. If the session stops without replying, the question
-says so. A question that blocks its session cannot be asked about.
+of one of its sessions, the owner answers: **Ask** on the session's own question
+leads there, and is not offered while the owner still has it. A line under the
+question says that you have talked about it, how many messages there are and
+whether an answer is on its way or not read yet; For you and the live bar say
+the last two. What you have read is kept on each device. The conversation of the
+session keeps one line per question you asked about: it opens the question on
+what was said, also after it closed. A message that could not be sent stays
+there, with **Try again** and **Edit**. A question takes up to 20 messages;
+after that, choose an option or write your own. Asking never answers the
+question or authorizes anything, including questions only you can answer. If the
+session stops without replying, the question says so. A question that blocks its
+session cannot be asked about.
 
 **One by one** takes you through every question, a project at a time. **Later**
 leaves one for the end; what arrives meanwhile waits in For you.
@@ -1528,7 +1534,7 @@ What is worth a notification is decided on the server, in one place
 | A question (`ask_user`) or a permission request | Urgent, with sound, at once |
 | …that you have open and visible on another device | Waits **60 s** and goes only if it is still unanswered. If whoever was looking leaves sooner, it still goes at the 60 s mark |
 | A run you started finishes (≥ 60 s), or fails | Sound, unless you are looking at the session. If your own instruction landed in a run that began as a report digest, it counts as yours |
-| An answer to what you **[asked about a question](#questions-and-decisions)** | Sound, however soon it comes, unless moa is on screen on any device. It says only who answers, and opens the answer. One per answer; none if you come back or the question closes before it leaves. The run that gave it does not notify again when it ends |
+| An answer to what you **[asked about a question](#questions-and-decisions)** | Sound, however soon it comes, unless moa is on screen on any device. It says only who answers, and opens the answer. One per answer; none if moa has been on screen anywhere since the answer, or the question closes, before it leaves. The run that gave it does not notify again when it ends |
 | An owner finishes digesting a report | No sound; **one per project**, sent after 15 minutes without another one, each replacing the previous. A digest is never held back for being short |
 | A wake-on-event delivery | No sound; one per source, sent after 15 minutes without another one |
 | A session an owner launched | Its permissions, password requests and the questions that are yours, as above. Nothing when its runs end: the owner reports on them |

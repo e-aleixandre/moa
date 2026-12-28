@@ -155,6 +155,73 @@ posts.length = 0;
 await press("Enter", { ctrlKey: true });
 await settle();
 expect(posts).toEqual([["/api/sessions/s2/ask", { id: "q7", answers: ["Yes"] }]]);
+await settle(500);
+known([]);
+await settle(500);
+
+// In the talk beside the question no key answers it; Escape only closes it.
+globalThis.window.innerWidth = 1440;
+known([item("q8", "s2", { requires_tap: true })]);
+act(() => openQuestion("q8", "s2"));
+await settle();
+await press("a");
+await tap(one("is-ask"));
+const field = one("dc-panel").byClass("dc-field")[0];
+const touch = (node) => act(async () => { node.dispatch("pointerdown"); });
+await touch(field);
+posts.length = 0;
+await press("Enter", { ctrlKey: true, shiftKey: true, target: field });
+await press("Enter", { metaKey: true, target: root }); // focus lost to the page
+await press("b");
+expect(posts).toEqual([]);
+expect(chosen()).toBe(0);
+let stopped = 0;
+const escape = () => press("Escape", { stopPropagation: () => { stopped++; } });
+await escape();
+await settle();
+expect(one("dc-panel")).toBeNull();
+expect(stopped).toBe(1);
+expect(isOpen()).toBe(true);
+await press("b");
+expect(chosen()).toBe(1);
+act(() => closeQuestion());
+await settle(500);
 closeDrawer();
+
+// The talk over the question: the same step back.
+act(() => setState({ isMobile: true }));
+act(() => openQuestion("q8", "s2"));
+await settle();
+await tap(one("is-ask"));
+expect(one("dc-talkpage")).not.toBeNull();
+await escape();
+await settle(500);
+expect(one("dc-talkpage")).toBeNull();
+expect(stopped).toBe(2);
+expect(isOpen()).toBe(true);
+act(() => closeQuestion());
+await settle(500);
+
+// A session's question its owner has: once the owner took it to the user, Ask
+// leads to that one, in the same sheet; until then there is no Ask.
+const held = { ...ask("h1"), with_owner: "Norte" };
+const hold = (extra) => act(() => setState((s) => ({ sessions: { ...s.sessions, s1: { ...s.sessions.s1, pendingAsk: { ...held, ...extra } } } })));
+hold({});
+known([]);
+act(() => openQuestion("h1", "s1", { talk: true })); // as its line in the chat does
+await settle();
+expect(one("dc-question").textContent).toBe("Ship h1?");
+expect(one("is-ask")).toBeNull();
+expect(one("dc-talkpage")).toBeNull();
+hold({ raised: true });
+known([item("o1", "s2", { original: { id: "h1", session_id: "s1", questions: ["Ship h1?"] } })]);
+await settle();
+posts.length = 0;
+await tap(one("is-ask"));
+expect(store.get().openQuestion).toEqual({ key: "o1", from: "s1", talk: true });
+expect(root.byClass("dc-sheet").length).toBe(1);
+expect(one("dc-question").textContent).toBe("Ship o1?");
+expect(one("dc-talkpage")).not.toBeNull();
+expect(posts).toEqual([]);
 act(() => render(null, root));
 process.exit(0);

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -20,7 +21,7 @@ import (
 
 // Bounds of a question's thread: one message of the user's and one of the
 // agent's, and how much of the thread is shown (For you) or read back (list).
-// The newest messages win; the rest stay in the conversation.
+// The newest messages win; reading the question itself brings the rest.
 const (
 	maxThreadMessageBytes = 8 << 10
 	maxThreadReplyBytes   = 4 << 10
@@ -159,11 +160,13 @@ func (q *questionService) reply(ctx context.Context, sess *ManagedSession, param
 	if callID == "" {
 		callID = newInvocationID()
 	}
-	err := q.repo.ReplyAboutQuestion(ctx, sess.ID, id, "agent:"+core.ToolCallMessageIDFromContext(ctx)+":"+callID, text)
+	added, err := q.repo.ReplyAboutQuestion(ctx, sess.ID, id, "agent:"+core.ToolCallMessageIDFromContext(ctx)+":"+callID, text)
 	var conflict *tasks.ErrQuestionConflict
 	switch {
 	case err == nil:
-		q.announceReply(ctx, sess, id)
+		if added {
+			q.announceReply(ctx, sess, id)
+		}
 		return core.TextResult(fmt.Sprintf("Replied on question %s. It is still open: your reply answers nothing and authorizes nothing.", id))
 	case errors.Is(err, tasks.ErrQuestionNotFound):
 		return core.ErrorResult(fmt.Sprintf("This session has no question %s.", id))
@@ -180,7 +183,8 @@ func (q *questionService) reply(ctx context.Context, sess *ManagedSession, param
 
 // announceReply tells the user, who has left moa, that what they asked about a
 // question was answered. In moa, on any device, they see it arrive. It is
-// checked again as it leaves: by then they may be back, or the question closed.
+// checked again as it leaves: by then they may have been back, or the question
+// closed.
 func (q *questionService) announceReply(ctx context.Context, sess *ManagedSession, id string) {
 	if q.m.pushPolicy == nil {
 		return
@@ -189,13 +193,13 @@ func (q *questionService) announceReply(ctx context.Context, sess *ManagedSessio
 	if err != nil || !slices.ContainsFunc(thread, func(msg tasks.QuestionMessage) bool { return msg.Role == tasks.QuestionRoleUser }) {
 		return // the user asked nothing
 	}
-	inMoa := func() bool { return q.m.callRequests().clients.watched() || q.m.anyViewerVisible() }
+	now := time.Now()
 	s := push.Signal{
 		Kind: push.KindAskReply, SessionID: sess.ID, Title: sess.title(), RequestID: id,
-		Watched: inMoa(),
+		Watched: q.m.inMoaSince(now),
 		StillPending: func() bool {
 			cur, err := q.repo.GetQuestion(q.m.baseCtx, id)
-			return err == nil && cur.State == tasks.QuestionOpen && !inMoa()
+			return err == nil && cur.State == tasks.QuestionOpen && !q.m.inMoaSince(now)
 		},
 	}
 	if s.Title != "" {
@@ -221,8 +225,8 @@ type ForYouMessage struct {
 // message has no reply yet and one can still come, because it is on its way
 // to the session or the session is working; false with a message of the user
 // last means nobody is on it (Stop, or a turn that ended without replying).
-func (m *Manager) questionThreadView(sessionID string, thread []tasks.QuestionMessage) (out []ForYouMessage, waiting bool) {
-	shown, _ := threadTail(thread, maxThreadShownBytes)
+func (m *Manager) questionThreadView(sessionID string, thread []tasks.QuestionMessage, max int) (out []ForYouMessage, waiting bool) {
+	shown, _ := threadTail(thread, max)
 	for _, msg := range shown {
 		view := ForYouMessage{ID: msg.ID, Role: msg.Role, Text: msg.Body, At: time.UnixMilli(msg.CreatedAt)}
 		if msg.Role == tasks.QuestionRoleUser {
@@ -283,8 +287,8 @@ type questionOutcome struct {
 	By     string `json:"by,omitempty"`
 	Name   string `json:"name,omitempty"`
 	Reason string `json:"reason,omitempty"`
-	// Item is the question itself with what was said about it, as For you
-	// lists the open ones: the conversation links to it after it closed.
+	// Item is the question itself as For you lists the open ones, with all that
+	// was said about it: the conversation links to it after it closed.
 	Item *ForYouItem `json:"item,omitempty"`
 }
 
@@ -315,7 +319,7 @@ func handleQuestionOutcome(mgr *Manager) http.HandlerFunc {
 			http.Error(w, "question store error", http.StatusInternalServerError)
 			return
 		}
-		item := mgr.questionItem(q, thread)
+		item := mgr.questionItem(q, thread, math.MaxInt)
 		item.ThreadWaiting = item.ThreadWaiting && q.State == tasks.QuestionOpen
 		out.Item = &item
 		writeJSON(w, http.StatusOK, out)

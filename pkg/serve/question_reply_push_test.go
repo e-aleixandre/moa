@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/bus"
+	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/push"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 )
@@ -27,8 +28,14 @@ func replyPushes(probe *pushProbe) (out []push.Notification) {
 // with whoever before() puts in moa at that moment.
 func answeredAsk(t *testing.T, before func(e *f1Env, sess *ManagedSession)) (*f1Env, *ManagedSession, string, *pushProbe) {
 	t.Helper()
-	e, sess, qid := openCase(t, true)
-	probe := probePush(e.mgr, "")
+	var probe *pushProbe
+	e, sess, qid := answeredAskWith(t, func(e *f1Env) { probe = probePush(e.mgr, "") }, before)
+	return e, sess, qid, probe
+}
+
+func answeredAskWith(t *testing.T, setup func(e *f1Env), before func(e *f1Env, sess *ManagedSession)) (*f1Env, *ManagedSession, string) {
+	t.Helper()
+	e, sess, qid := openCaseWith(t, true, setup)
 	before(e, sess)
 	if code := askAbout(t, e, sess.ID, qid, "c1", "How long to undo?"); code != http.StatusNoContent {
 		t.Fatalf("ask = %d", code)
@@ -38,7 +45,7 @@ func answeredAsk(t *testing.T, before func(e *f1Env, sess *ManagedSession)) (*f1
 		return it != nil && len(it.Thread) == 2
 	})
 	f1Settle(t, sess)
-	return e, sess, qid, probe
+	return e, sess, qid
 }
 
 func TestAnswerToAnAskIsPushedToAUserWhoLeft(t *testing.T) {
@@ -92,6 +99,21 @@ func TestAnswerToAnAskIsNotPushedToAUserInMoa(t *testing.T) {
 	}
 }
 
+// A call that runs again with the same id leaves one message and one
+// notification.
+func TestARepeatedAnswerIsPushedOnce(t *testing.T) {
+	e, sess, qid, probe := answeredAsk(t, func(*f1Env, *ManagedSession) {})
+	ctx := core.WithToolCallMessageID(core.WithToolCallID(context.Background(), "tc-again"), "m-again")
+	for range 2 {
+		if res := e.mgr.questions.reply(ctx, sess, map[string]any{"question_id": qid, "text": "Also this."}); res.IsError {
+			t.Fatal(resultText(res))
+		}
+	}
+	if n, thread := len(replyPushes(probe)), forYouQuestion(t, e).Thread; n != 2 || len(thread) != 3 {
+		t.Fatalf("%d notifications, %d messages; want one per answer", n, len(thread))
+	}
+}
+
 // heldSender keeps every delivery worker busy until released.
 type heldSender struct {
 	pushProbe
@@ -110,7 +132,13 @@ func (h *heldSender) Notify(ctx context.Context, n push.Notification) {
 // question closed: it does not go.
 func TestAnswerReadOrClosedBeforeItsPushLeavesDropsIt(t *testing.T) {
 	for name, meanwhile := range map[string]func(t *testing.T, e *f1Env, sess *ManagedSession, qid string){
-		"read": func(_ *testing.T, _ *f1Env, sess *ManagedSession, _ string) { watch(sess) },
+		"in moa": func(_ *testing.T, _ *f1Env, sess *ManagedSession, _ string) { watch(sess) },
+		"in moa and gone again": func(_ *testing.T, e *f1Env, _ *ManagedSession, _ string) {
+			v := e.mgr.callRequests().clients.join()
+			v.apply([]byte(`{"type":"presence","visible":true}`))
+			v.apply([]byte(`{"type":"presence","visible":false}`))
+			e.mgr.callRequests().clients.leave(v)
+		},
 		"closed": func(t *testing.T, e *f1Env, sess *ManagedSession, qid string) {
 			if _, err := e.mgr.questions.Withdraw(context.Background(), sess.ID, qid, "no longer needed"); err != nil {
 				t.Fatal(err)
@@ -120,9 +148,10 @@ func TestAnswerReadOrClosedBeforeItsPushLeavesDropsIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			held := &heldSender{release: make(chan struct{})}
-			e, sess, qid, _ := answeredAsk(t, func(e *f1Env, _ *ManagedSession) {
+			e, sess, qid := answeredAskWith(t, func(e *f1Env) {
 				e.mgr.pushPolicy = push.NewPolicy(held, push.PolicyConfig{})
 				t.Cleanup(e.mgr.pushPolicy.Close)
+			}, func(e *f1Env, _ *ManagedSession) {
 				for _, id := range []string{"a", "b", "c", "d"} {
 					e.mgr.pushPolicy.Handle(push.Signal{Kind: push.KindProblem, SessionID: id})
 				}

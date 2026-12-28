@@ -4,6 +4,7 @@
 import { askIdsOf, askRead, freshReply } from './ask-read.js';
 import { openAskedQuestion } from './case-actions.js';
 import { forYouSlice, reloadAfterChange } from './for-you.js';
+import { SHELL_NATIVE, detectShell } from './shell.js';
 import { store } from './store.js';
 
 // openAnswer opens the question on what was said, over the conversation that
@@ -34,6 +35,15 @@ export async function openLatestAnswer(sessionId) {
   const s = store.get();
   const item = latestAnswer(forYouSlice(s).items, sessionId, askRead(s));
   return item ? openAskedQuestion(sessionId, item.id, { talk: true }).then(() => true, () => false) : false;
+}
+
+// openLinkedAnswer opens what a notification's link says once its conversation
+// is on screen. The installed app's links only name the conversation.
+export function openLinkedAnswer(params, sessionId, shell = detectShell()) {
+  const question = params.get('question');
+  params.delete('question');
+  if (question) return openAnswer(sessionId, question);
+  return shell === SHELL_NATIVE ? openLatestAnswer(sessionId) : Promise.resolve(false);
 }
 
 // A push cannot take back a notification without showing another, so the page

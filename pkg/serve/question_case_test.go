@@ -77,8 +77,15 @@ func caseScript(tap bool) func(core.Request) <-chan core.AssistantEvent {
 
 func openCase(t *testing.T, tap bool) (*f1Env, *ManagedSession, string) {
 	t.Helper()
+	return openCaseWith(t, tap, func(*f1Env) {})
+}
+
+// openCaseWith sets the server up before any session of it runs.
+func openCaseWith(t *testing.T, tap bool, setup func(e *f1Env)) (*f1Env, *ManagedSession, string) {
+	t.Helper()
 	f1Isolate(t)
 	e := f1NewEnv(t, t.TempDir(), t.TempDir(), &f1Provider{script: caseScript(tap)})
+	setup(e)
 	writeCaseFiles(t, e.root)
 	sess := e.session(f1KindHuman)
 	e.send(sess, "F1-TRIGGER please ask")
@@ -291,6 +298,27 @@ func TestCaseThreadAsksWithoutAnswering(t *testing.T) {
 	}
 	if code := askAbout(t, e, sess.ID, qid, "c2", "one more?"); code != http.StatusConflict {
 		t.Fatalf("asking about an answered question = %d", code)
+	}
+}
+
+// For you carries the newest part of a long thread; the question itself, all.
+func TestALongThreadIsWholeWhereTheQuestionIsRead(t *testing.T) {
+	e, sess, qid := openCase(t, false)
+	long := strings.Repeat("x", maxThreadReplyBytes)
+	const replies = 12 // past maxThreadShownBytes
+	for i := range replies {
+		if _, err := e.mgr.tasks.ReplyAboutQuestion(context.Background(), sess.ID, qid, fmt.Sprint("a", i), long); err != nil {
+			t.Fatal(err)
+		}
+	}
+	it := forYouQuestion(t, e)
+	if it.ThreadOmitted == 0 || len(it.Thread)+it.ThreadOmitted != replies {
+		t.Fatalf("for you: %d shown, %d omitted", len(it.Thread), it.ThreadOmitted)
+	}
+	var out questionOutcome
+	getJSON(t, e, "/api/sessions/"+sess.ID+"/questions/"+qid, &out)
+	if out.Item == nil || len(out.Item.Thread) != replies || out.Item.ThreadOmitted != 0 {
+		t.Fatalf("the question: %d messages, %d omitted", len(out.Item.Thread), out.Item.ThreadOmitted)
 	}
 }
 

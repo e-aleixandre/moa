@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "preact/hooks";
 import { X } from "lucide-preact";
 import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
-import { closeQuestion, findOpenQuestion, forYouSlice, openQuestionOf } from "../../data/for-you.js";
+import { closeQuestion, findOpenQuestion, forYouSlice, openQuestion, openQuestionOf } from "../../data/for-you.js";
 import { offerNextQuestion } from "../../data/next-question.js";
 import { caseFromRow } from "../../data/decision-case.js";
 import { focusedSessionId } from "../../data/selectors.js";
@@ -25,6 +25,9 @@ export function findQuestion(state, { key, from }) {
   const ask = state.sessions[from]?.pendingAsk;
   return ask?.async && ask.id === key ? ask : null;
 }
+
+// findRaised — the question an owner took to the user for this one.
+const findRaised = (state, id) => forYouSlice(state).items.find((it) => it.original?.id === id) || null;
 
 // Back in the conversation, its live bar says what else waits, in For you's
 // order.
@@ -49,6 +52,7 @@ const underLayer = () => hasBlockingOverlay() || !isTopLayer(LAYER);
 function OpenQuestion({ open }) {
   const phone = useStore((s) => s.isMobile);
   const found = useStore((s) => findQuestion(s, open));
+  const raised = useStore((s) => findRaised(s, open.key));
   const sessions = useStore((s) => rosterSessions(s.sessions));
   const owners = useStore((s) => ownersSlice(s).list);
   const live = useMemo(() => {
@@ -59,6 +63,10 @@ function OpenQuestion({ open }) {
   const known = useKnownCase(open.key, live) || closed;
   if (!known) return null;
   const actions = caseActions(known, { age: agoOf, openConversation: (id) => { closeQuestion(); openConversation(id); } });
+  // A session's question its owner has: what is asked about it goes to the one
+  // the owner took to the user, over this same sheet, or nowhere meanwhile.
+  const askAt = !found?.with_owner ? undefined
+    : raised ? () => openQuestion(raised.id, open.from, { talk: true }) : null;
   // Its row goes before the sheet: closing would give it back the focus, and
   // the row would take the focus with it.
   const done = () => { forgetCase(known); offerNext(open.from); queueMicrotask(closeQuestion); };
@@ -68,7 +76,7 @@ function OpenQuestion({ open }) {
         <button type="button" class="zl-x" onClick={closeQuestion} aria-label="Close"><X size={16} aria-hidden="true" /></button>
       </CaseHead>
       <DecisionCase
-        data={live} initial={known} phone={phone} shortcuts={!phone} covered={underLayer} talkFirst={!!open.talk} {...actions}
+        data={live} initial={known} phone={phone} shortcuts={!phone} covered={underLayer} talkFirst={!!open.talk} askAt={askAt} {...actions}
         onOpenSession={known.sessionId === open.from ? undefined : actions.onOpenSession}
         onDone={done}
       />
