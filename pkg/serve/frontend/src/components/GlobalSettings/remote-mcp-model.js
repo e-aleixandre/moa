@@ -42,6 +42,8 @@ export function appsReading(remote) {
 export function alertsReading(remote) {
   const none = notReady(remote);
   if (none) return none;
+  // Nothing is sent while remote control is off, whatever the last one did.
+  if (!remote.state.enabled) return { value: "Off", tone: "muted" };
   const hooks = remote.state.webhooks;
   const failing = hooks.filter((h) => h.last_error).length;
   if (failing > 0) return { value: `${failing} failing`, tone: "bad" };

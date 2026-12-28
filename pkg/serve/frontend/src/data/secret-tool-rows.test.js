@@ -70,6 +70,24 @@ test('a password row says it is needed while its card waits, and that it was not
   expect(rowsOf([tool('t1', 'run_with_secret', args, 'rejected', 'The user denied the request; the command did not run.')])[0].toolLabel).toBe('Password not given');
 });
 
+test('a sign-in row follows the same steps', () => {
+  const args = { fields: [{ label: 'Password' }] };
+  const label = (status, result, pendingSecrets = []) => projectStream({ messages: [tool('t1', 'browser_fill_secret', args, status, result)], pendingSecrets })
+    .flatMap((b) => b.blocks || []).flatMap((b) => b.rows || [])[0].toolLabel;
+  expect(label('running', null, [{ id: 's', kind: 'browser' }])).toBe('Sign-in needed');
+  expect(label('running', null)).toBe('Signing in');
+  expect(label('rejected', 'denied')).toBe('Not signed in');
+  expect(label('done', 'ok')).toBe('Signed in');
+});
+
+// A command that failed did receive its password: only a denial says otherwise.
+test('a finished password row says it was used, even when the command failed', () => {
+  const args = { command: 'sudo apt update', fields: [{ label: 'sudo' }] };
+  expect(rowsOf([tool('t1', 'run_with_secret', args)])[0].toolLabel).toBe('Password used');
+  expect(rowsOf([tool('t1', 'run_with_secret', args, 'error', 'exit 1')])[0].toolLabel).toBe('Password used');
+  expect(rowsOf([tool('t1', 'run_with_secret', args, 'done', 'cancelled')])[0].toolLabel).toBe('Password not given');
+});
+
 test('the ledger draws a key glyph and the label, not the tool name', () => {
   const src = readFileSync(new URL('../components/ActivityLedger/ActivityLedger.jsx', import.meta.url), 'utf8');
   expect(src).toMatch(/run_with_secret: <>/);

@@ -55,7 +55,7 @@ switched off for a project — is kept separately, in
 
 ### Voice calls
 
-Global config only; also set from **Settings › Voice** in `moa serve`.
+Global config only; also set from **Settings › Voice & Devices › Calls** in `moa serve`.
 
 | Field | Type | Description |
 |-------|------|-------------|

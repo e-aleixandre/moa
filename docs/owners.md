@@ -166,8 +166,9 @@ reach you. The choice is saved immediately, separately from Save changes:
 | **Ask first** (`ask_first`) | You get a notification when it wants to talk. Call back if you want; your phone does not ring. |
 | **Ring** (`ring`) | Your phone rings when it wants to talk. You can answer or choose **Write it instead**. |
 
-**Settings › Voice › Calls** holds the global provider/model, allowed hours,
-pause and ring duration, plus a list of owners linking to their own controls.
+**Settings › Voice & Devices › Calls from owners** holds the allowed hours, the
+pause and the ring duration, plus a list of owners linking to their own controls;
+the provider is under **Calls**, beside it.
 Hours default to **Any time**; **From – Until** initially proposes 08:00–22:00
 in your device's timezone. Ringing defaults to 45 seconds (adjustable from 10
 to 120). With no voice plan signed in, enabling Ask first or Ring requires a
@@ -185,7 +186,7 @@ again about the same unanswered request.
 
 An owner's **own asynchronous `ask_user`** can also carry a durable call
 deadline. A tap-only question defaults to 15 minutes, adjustable to 5–240 in
-Calls settings; for another question the owner must explicitly set
+**Calls from owners**; for another question the owner must explicitly set
 `call_after_minutes` (5–240). This respects the owner's level, allowed hours
 and pause. A deadline outside the window moves to the next allowed window;
 a busy line is deferred, not treated as a missed call. The question shows
@@ -476,7 +477,8 @@ announces a failure that was already delivered.
 
 With no new fact it sends nothing, so a quiet project costs nothing. With one,
 it wakes the owner with an idle-only prompt (`custom.source = "heartbeat"`,
-rendered as an event block) listing the facts and asking for its balance. What
+shown as a row that says in plain words what was left waiting, with the
+original text one tap further) listing the facts and asking for its balance. What
 was already announced is remembered in `codebases/<key>/heartbeat.json`, so a
 session that has been waiting since yesterday wakes the owner once, not every
 five minutes. A fact is written down as announced only once the beat is in the

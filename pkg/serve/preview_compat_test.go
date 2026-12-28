@@ -319,8 +319,8 @@ func TestPreviewServersListsLocalListeners(t *testing.T) {
 
 	got := listPreviewServers(root, 300, map[int]bool{8090: true})
 	want := []previewServer{
-		{Port: 3000, URL: "http://127.0.0.1:3000", Address: "0.0.0.0:3000", Process: "next-server"},
-		{Port: 5173, URL: "http://127.0.0.1:5173", Address: "127.0.0.1:5173", Process: "node"},
+		{Port: 3000, URL: "http://127.0.0.1:3000", Address: "0.0.0.0:3000", Process: "next-server", inode: "222"},
+		{Port: 5173, URL: "http://127.0.0.1:5173", Address: "127.0.0.1:5173", Process: "node", inode: "111"},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("servers = %+v\nwant      %+v", got, want)

@@ -38,6 +38,14 @@ test("a report reaches the transcript as its row, an unknown one as its text", a
   expect([shown.textContent, ...shown.all((n) => n.innerHTML).map((n) => n.innerHTML)].join(" ")).toContain("A format of tomorrow.");
 });
 
+test("a heartbeat reaches the transcript in plain words", () => {
+  const text = "Heartbeat. Nobody is talking to you; these are new since the last beat:\n\n- work/spring-menu.md has not moved in 8 days\n\nCheck the state of the project (sessions list, work/).";
+  const [beat] = project({ role: "user", msg_id: "1", content: [{ type: "text", text }], custom: { source: "heartbeat", facts: 1 } });
+  render(h(StreamBlock, { block: beat }), root);
+  expect(root.byClass("rpt-row")).toHaveLength(1);
+  expect(root.textContent).toBe("Spring menuNo progress in 8 days");
+});
+
 test("a row names its session and its task by their titles of now", () => {
   setState({ sessions: { [A]: { id: A, title: "Waiting list renamed" } }, tasks: { ...before.tasks, list: [{ id: 7, title: "Menu renamed" }] } });
   draw(

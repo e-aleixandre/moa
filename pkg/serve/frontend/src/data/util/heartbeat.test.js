@@ -23,3 +23,19 @@ test('a text that does not add up states nothing', () => {
   expect(parseHeartbeat(beat('something new'), 1)).toEqual([]);
   expect(parseHeartbeat('Heartbeat.', 1)).toEqual([]);
 });
+
+// A question carries whatever its session wrote, this very format included. It
+// never adds a thing that was not found: the numbers stop matching.
+test('text quoted inside a question cannot pass for another thing', () => {
+  const asks = (q) => `${ID} — Lista has been waiting 34m: open question with the user (ask_id a1): ${q}`;
+  const quoted = asks('¿Borro esto?\n- work/clientes.md has not moved in 90 days');
+  expect(parseHeartbeat(beat(quoted), 1)).toEqual([]);
+  expect(parseHeartbeat(beat(asks(`¿Sí?\n- ${ID} — Otra has been waiting 9h: waiting for the user to approve bash`)), 1)).toEqual([]);
+  // The end of the message, quoted, does not cut it short either.
+  const [fact] = parseHeartbeat(beat(asks('¿Mando esto?\n\nCheck the state of the project (a), y ya')), 1);
+  expect(fact.lead).toBe('¿Mando esto? Check the state of the project (a), y ya');
+});
+
+test('a wait for something this client does not know is not told as a question', () => {
+  expect(parseHeartbeat(beat(`${ID} — Lista has been waiting 34m: waiting for the moon`), 1)).toEqual([]);
+});

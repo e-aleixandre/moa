@@ -38,12 +38,13 @@ function readFact(fact) {
   if (!m) return null;
   const why = ASKING.exec(m[4]);
   const approval = APPROVAL.exec(m[4]);
+  if (!why && !approval) return null;
   return {
     kind: approval ? 'approval' : 'question',
     id: m[1],
     title: m[2] === 'untitled session' ? 'Untitled' : m[2],
     age: m[3],
-    lead: why ? stripDecoration(why[1].replace(CHOICES, '').replace(/\s+/g, ' ')).trim() : approval ? approval[1] : '',
+    lead: why ? stripDecoration(why[1].replace(CHOICES, '').replace(/\s+/g, ' ')).trim() : approval[1],
   };
 }
 

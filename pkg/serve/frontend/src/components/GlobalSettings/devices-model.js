@@ -78,7 +78,7 @@ export function countActive(devices, now = Date.now()) {
 // than "0 devices", which would be a lie the owner could act on.
 export function devicesValue(devices, loaded, failed = false, now = Date.now()) {
   if (!loaded) return null;
-  if (failed) return "—";
+  if (failed) return "Unavailable";
   const active = countActive(devices, now);
   if (active === 0) return "None";
   return active === 1 ? "1 device" : `${active} devices`;

@@ -2,7 +2,6 @@ package serve
 
 import (
 	"bufio"
-	"context"
 	"encoding/hex"
 	"errors"
 	"net"
@@ -24,24 +23,32 @@ type previewServer struct {
 	URL     string `json:"url"`
 	Address string `json:"address"`
 	Process string `json:"process,omitempty"`
+
+	inode string
 }
 
-// previewProbeTimeout is how long a listener has to show it is a web. A dev
-// server may be compiling its first page, so silence keeps it in the list.
+// previewProbeTimeout is how long a listener has to answer. A dev server may be
+// compiling its first page, so silence keeps it in the list.
 const previewProbeTimeout = 700 * time.Millisecond
 
-// handlePreviewServers lists loopback and wildcard listening ports from
-// /proc that answer as a web. Moa's own listeners (including the port the
-// request came in on), tailscaled and privileged ports are left out.
+// previewProbeRetry is when a listener that did not answer as HTTP is asked
+// again: what it fronts may have been starting. One that did is never asked
+// twice.
+const previewProbeRetry = time.Minute
+
+// handlePreviewServers lists loopback and wildcard listening ports from /proc,
+// without the ones that turn out not to speak HTTP. Moa's own listeners
+// (including the port the request came in on), tailscaled and privileged ports
+// are left out.
 func handlePreviewServers(c *PreviewController) http.HandlerFunc {
+	probe := newPreviewProbe()
 	return func(w http.ResponseWriter, r *http.Request) {
 		if runtime.GOOS != "linux" {
 			writeJSON(w, http.StatusOK, map[string]any{"supported": false, "servers": []previewServer{}})
 			return
 		}
 		servers := listPreviewServers("/proc", os.Getpid(), previewServersExcluded(r, c))
-		servers = onlyWebServers(r.Context(), servers)
-		writeJSON(w, http.StatusOK, map[string]any{"supported": true, "servers": servers})
+		writeJSON(w, http.StatusOK, map[string]any{"supported": true, "servers": probe.filter(servers)})
 	}
 }
 
@@ -63,59 +70,83 @@ func previewServersExcluded(r *http.Request, c *PreviewController) map[int]bool 
 	return exclude
 }
 
-// notWebProcesses are never asked: they only log the request as an attack or a
-// broken client.
+// notWebProcesses are never asked: they would only log the request as an attack
+// or a broken client.
 var notWebProcesses = map[string]bool{
 	"postgres": true, "redis-server": true, "valkey-server": true, "mysqld": true, "mariadbd": true,
 	"mongod": true, "memcached": true, "sshd": true,
 }
 
-// onlyWebServers asks every listener for its front page at once and keeps the
-// ones with a page to show, in their order.
-func onlyWebServers(ctx context.Context, servers []previewServer) []previewServer {
-	client := &http.Client{
-		Timeout:       previewProbeTimeout,
-		Transport:     &http.Transport{DisableKeepAlives: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+// previewProbe tells the listeners that speak HTTP from databases and the like,
+// and remembers it by socket, so refreshing the list does not ask again.
+type previewProbe struct {
+	client *http.Client
+	now    func() time.Time
+
+	mu    sync.Mutex
+	known map[string]probeResult // by socket inode
+}
+
+type probeResult struct {
+	show  bool
+	until time.Time // zero: for as long as the socket lives
+}
+
+func newPreviewProbe() *previewProbe {
+	return &previewProbe{
+		client: &http.Client{
+			Timeout:       previewProbeTimeout,
+			Transport:     &http.Transport{DisableKeepAlives: true},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		now: time.Now,
 	}
-	web := make([]bool, len(servers))
+}
+
+// filter asks the listeners it does not know yet, all at once, and leaves out
+// the ones that are not HTTP. The lock is held while they answer, so two panels
+// opening together ask once.
+func (p *previewProbe) filter(servers []previewServer) []previewServer {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	results := make([]probeResult, len(servers))
 	var wg sync.WaitGroup
 	for i, s := range servers {
 		if notWebProcesses[s.Process] {
 			continue
 		}
+		if known, ok := p.known[s.inode]; ok && (known.until.IsZero() || p.now().Before(known.until)) {
+			results[i] = known
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			web[i] = answersAsWeb(ctx, client, s.URL)
+			results[i] = p.ask(s.URL)
 		}()
 	}
 	wg.Wait()
+	p.known = make(map[string]probeResult, len(servers))
 	out := make([]previewServer, 0, len(servers))
 	for i, s := range servers {
-		if web[i] {
+		p.known[s.inode] = results[i]
+		if results[i].show {
 			out = append(out, s)
 		}
 	}
 	return out
 }
 
-func answersAsWeb(ctx context.Context, client *http.Client, url string) bool {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/", nil)
-	if err != nil {
-		return false
+// ask sends one HEAD. Any HTTP answer will do, an error or an API's included;
+// only a listener that hangs up or replies in another protocol is left out.
+func (p *previewProbe) ask(url string) probeResult {
+	res, err := p.client.Head(url + "/")
+	if err == nil {
+		_ = res.Body.Close()
+		return probeResult{show: true}
 	}
-	req.Header.Set("Accept", "text/html")
-	res, err := client.Do(req)
-	if err != nil {
-		var netErr net.Error
-		return errors.As(err, &netErr) && netErr.Timeout()
-	}
-	_ = res.Body.Close()
-	if res.StatusCode >= 300 && res.StatusCode < 400 {
-		return true
-	}
-	return strings.HasPrefix(res.Header.Get("Content-Type"), "text/html")
+	var netErr net.Error
+	return probeResult{show: errors.As(err, &netErr) && netErr.Timeout(), until: p.now().Add(previewProbeRetry)}
 }
 
 type procListener struct {
@@ -169,7 +200,7 @@ func listPreviewServers(procRoot string, ownPID int, exclude map[int]bool) []pre
 			continue
 		}
 		rank[l.port] = r
-		byPort[l.port] = previewServer{Port: l.port, URL: u, Address: net.JoinHostPort(l.ip.String(), strconv.Itoa(l.port)), Process: owner.name}
+		byPort[l.port] = previewServer{Port: l.port, URL: u, Address: net.JoinHostPort(l.ip.String(), strconv.Itoa(l.port)), Process: owner.name, inode: l.inode}
 	}
 	out := make([]previewServer, 0, len(byPort))
 	for _, s := range byPort {

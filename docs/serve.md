@@ -43,7 +43,7 @@ moa serve --host 0.0.0.0 --port 8080   # expose on network
 - A native [iOS and Android app](./mobile.md) with push notifications and passwords saved behind Face ID on iOS
 - Stage short-lived secrets for the agent without putting their values in chat
 - [Project owners](./owners.md): a standing agent per codebase, shown at the top of the session list
-- Pair a Pulse device by scanning a **QR code** (or manual code) from **Settings → Devices → Pair a device…** or the palette's **Pair Pulse…** (`POST /api/pulse/pairings`)
+- Pair a Pulse device by scanning a **QR code** (or manual code) from **Settings → Voice & Devices → Paired devices** or the palette's **Pair Pulse…** (`POST /api/pulse/pairings`)
 - **Version indicator** in the session list's foot that links to the latest release when an update is available
 
 ## Quick terminal
@@ -101,7 +101,11 @@ own URL (stored in the browser, per session).
 The first time, the panel asks you to **Open your app**: type the URL of your
 development server (`http://localhost:5173`, or just `localhost:5173` — a bare
 `host:port` typed on a phone keyboard is accepted and prefixed with `http://`).
-Addresses you already previewed in other sessions are offered below the field,
+On Linux, the servers already listening on this machine are offered below the
+field. Moa asks each one once, with a `HEAD /` that waits 0.7 seconds at most,
+to leave out databases and other services that do not speak HTTP; a server that
+is slow to answer stays in the list. Type the address of one that is missing.
+Addresses you already previewed in other sessions are offered too,
 so on a phone you can tap one instead of typing it. To change the URL later,
 click the address in the preview's header on desktop, or pick it from the
 dock's `⋯` menu on a phone.
@@ -617,7 +621,7 @@ are configurable there too.
 
 Call a conversation with the phone button in its composer, or with the ☎ on an
 owner's row in the sidebar. The call runs over your ChatGPT or Grok plan
-(ChatGPT first, then Grok, unless **Settings › Voice › Calls** says otherwise);
+(ChatGPT first, then Grok, unless **Settings › Voice & Devices › Calls** says otherwise);
 Moa carries the audio, so the browser never talks to the provider.
 
 - During the call you can ask about the session, pass it work, and answer what
@@ -642,7 +646,7 @@ Moa carries the audio, so the browser never talks to the provider.
   not that it is free. How much of the plan's quota it uses, and whether an
   account that also has API credits is charged, is not verified: check your
   provider's usage page.
-- **Settings › Voice** lists which providers are ready, the paid provider to
+- **Settings › Voice & Devices › Calls** lists which providers are ready, the paid provider to
   offer, the model that works for the call, and what recent calls measured.
   The spend shown there is how much the session's own spend changed while the
   call was open, which includes anything else it ran.
@@ -1078,7 +1082,7 @@ pricing or calculate xAI run cost until that information is verified.
 
 ## Security
 
-By default `moa serve` has **no authentication** — anyone who can reach the port controls your agents. For access beyond `127.0.0.1`, pass `--token <secret>` (or set `MOA_SERVE_TOKEN`) to require a session cookie or `?token=<secret>` on every request; visiting that URL once sets an `HttpOnly` cookie for subsequent requests. The owner boundary is therefore either that token, when configured, or the operator-selected network boundary (localhost/Tailscale) when it is not. That owner can pair a revocable Pulse device. A claimed device authenticates REST and WebSocket requests with `Authorization: Moa-Device <device-id>.<secret>`; its credential is separate from the owner token and is rejected outside direct loopback unless the request uses TLS. Pairing and device credentials are not accepted in URLs.
+By default `moa serve` has **no authentication** — anyone who can reach the port controls your agents. For access beyond `127.0.0.1`, pass `--token <secret>` (or set `MOA_SERVE_TOKEN`) to require a session cookie or `?token=<secret>` on every request; visiting that URL once sets an `HttpOnly` cookie for subsequent requests. A browser that opens Moa without either gets a page that says so; the API answers `401` with `unauthorized`. The owner boundary is therefore either that token, when configured, or the operator-selected network boundary (localhost/Tailscale) when it is not. That owner can pair a revocable Pulse device. A claimed device authenticates REST and WebSocket requests with `Authorization: Moa-Device <device-id>.<secret>`; its credential is separate from the owner token and is rejected outside direct loopback unless the request uses TLS. Pairing and device credentials are not accepted in URLs.
 
 When a normal OpenAI API key is configured for auxiliary features (the
 `openai-transcribe` credential, set with `moa --login openai-transcribe`, or a

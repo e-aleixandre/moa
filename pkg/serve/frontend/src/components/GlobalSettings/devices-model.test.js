@@ -172,7 +172,7 @@ describe("devicesValue", () => {
   });
 
   test("a failed read says nothing rather than 'None', which would be a lie", () => {
-    expect(devicesValue([], true, true, NOW)).toBe("—");
+    expect(devicesValue([], true, true, NOW)).toBe("Unavailable");
   });
 });
 

@@ -1219,9 +1219,11 @@ func authMiddleware(token string, secureCookie bool, devices *deviceStore, next 
 }
 
 // refuseUnauthorized answers 401. Someone opening moa in a browser gets a page
-// that says what to do; every other request keeps the plain word clients read.
+// that says what to do; the API and the installed app's own requests keep the plain
+// word they read.
 func refuseUnauthorized(w http.ResponseWriter, r *http.Request, stalePairing bool) {
-	if r.Method != http.MethodGet || strings.HasPrefix(r.URL.Path, "/api/") || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+	if r.Method != http.MethodGet || strings.HasPrefix(r.URL.Path, "/api/") ||
+		r.Header.Get("Authorization") != "" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
