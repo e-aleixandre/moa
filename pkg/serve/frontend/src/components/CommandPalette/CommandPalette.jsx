@@ -588,6 +588,13 @@ export function CommandPalette({
     return list;
   }, [context, forYouPending, onClose, goToCreate]);
 
+  // The first newly revealed row replaces the paging control, even on the
+  // final page where there is no longer a control to follow.
+  const showMore = useCallback((key, limit, next) => {
+    setPages((p) => ({ ...p, [key]: limit + PAGE_SIZE }));
+    setSelectedKey(optionKey(next));
+  }, []);
+
   // ── Build the flat item list for the SEARCH step ───────────────────────────
   const index = useMemo(() => step === "search" ? conversationIndex(state.sessions, state.owners?.list) : [],
     [step, state.sessions, state.owners?.list]);
@@ -616,7 +623,11 @@ export function CommandPalette({
           paneN: owner ? null : paneOf(state.tileTree, id),
         });
       }
-      if (rows.length > limit) out.push({ kind: "more", id: key, label: "Show more", run: () => setPages((p) => ({ ...p, [key]: limit + PAGE_SIZE })) });
+      if (rows.length > limit) {
+        const next = rows[limit];
+        out.push({ kind: "more", id: key, label: "Show more",
+          run: () => showMore(key, limit, { kind: next.owner ? "owner" : "session", id: next.id }) });
+      }
     }
     const showCtx = !sharing && contextActions.length > 0 && (scope === "all" || scope === "context");
     const showGoTo = !sharing && scope === "all";
@@ -689,7 +700,7 @@ export function CommandPalette({
         : { kind: "create-from-query", query });
     }
     return out;
-  }, [step, matches, terms, pages, state.sessions, state.owners, state.tileTree, query, actions, contextActions, activeOwner, scope, sharing, messageHits, messageQuery]);
+  }, [step, matches, terms, pages, state.sessions, state.owners, state.tileTree, query, actions, contextActions, activeOwner, scope, sharing, messageHits, messageQuery, showMore]);
 
   // ── Build the flat item list for the CREATE step ───────────────────────────
   const createItems = useMemo(() => {
@@ -708,7 +719,8 @@ export function CommandPalette({
             if (!terms.every((t) => text.includes(t))) continue;
           } else if (r !== main && !openGroup) continue;
           if (count++ >= limit) {
-            projects.push({ kind: "more", id: "projects", label: "Show more projects", run: () => setPages((p) => ({ ...p, projects: limit + PAGE_SIZE })) });
+            projects.push({ kind: "more", id: "projects", label: "Show more projects",
+              run: () => showMore("projects", limit, { kind: "project", cwd: r.cwd }) });
             break projectGroups;
           }
           const short = truncMiddle(r.cwd, homeDir, isMobile ? 36 : 66);
@@ -747,7 +759,7 @@ export function CommandPalette({
       for (const name of shown) out.push({ kind: "dir", name, path: (exploreDir === "/" ? "" : exploreDir) + "/" + name });
     }
     return out;
-  }, [step, isPath, pages, recents, expanded, terms, homeDir, dirFilter, currentFolder, folderRequest, exploreDir, isMobile, caps]);
+  }, [step, isPath, pages, recents, expanded, terms, homeDir, dirFilter, currentFolder, folderRequest, exploreDir, isMobile, caps, showMore]);
 
   // ── Build the flat item list for the MODEL step ────────────────────────────
   // Same rows/keyboard/search as every other step — the model choice is a step
@@ -785,11 +797,12 @@ export function CommandPalette({
     [items],
   );
 
-  const selectedIdx = Math.max(0, selectable.findIndex((it) => optionKey(it) === selectedKey));
-  const currentKey = optionKey(selectable[selectedIdx]);
+  // Null means “first”, not the identity of whichever result arrived first.
+  const chosenIdx = selectedKey == null ? -1 : selectable.findIndex((it) => optionKey(it) === selectedKey);
+  const selectedIdx = Math.max(0, chosenIdx);
   useLayoutEffect(() => {
-    if (selectedKey !== currentKey) setSelectedKey(currentKey);
-  }, [selectedKey, currentKey]);
+    if (selectedKey != null && chosenIdx < 0) setSelectedKey(null);
+  }, [selectedKey, chosenIdx]);
 
   // Entering the model step lands on the model already selected, so ⏎ is a
   // no-op instead of a silent change. It re-runs while the list is still
@@ -825,7 +838,7 @@ export function CommandPalette({
   // people hold the arrow key reads as flicker rather than movement.
   useEffect(() => {
     const el = listRef.current?.querySelector(`[data-sel="${selectedIdx}"]`);
-    if (el && (!isMobile || selectedIdx > 0)) el.scrollIntoView({ block: "nearest" });
+    if (el && chosenIdx >= 0) el.scrollIntoView({ block: "nearest" });
 
     const list = listRef.current;
     if (!list) return;
@@ -835,7 +848,7 @@ export function CommandPalette({
     list.style.setProperty("--pal-cursor-y", `${el.offsetTop}px`);
     list.style.setProperty("--pal-cursor-h", `${el.offsetHeight}px`);
     list.style.setProperty("--pal-cursor-opacity", "1");
-  }, [selectedIdx, items, isMobile]);
+  }, [selectedIdx, items, chosenIdx]);
 
   // createTarget — the cwd the create bar will use: the selected project row's
   // cwd, else the navigated explore dir (spec §5).
@@ -1172,7 +1185,12 @@ export function CommandPalette({
       "aria-selected": si === selectedIdx,
       "data-sel": si,
       class: `${isMobile ? "m-row" : "row"}${sel ? " sel" : ""}`,
-      onMouseMove: isMobile ? undefined : () => { syncModelSelectionRef.current = false; setSelectedKey(optionKey(it)); },
+      onMouseMove: isMobile ? undefined : (e) => {
+        // Inserting results can move a row under a stationary pointer.
+        if (!e.movementX && !e.movementY) return;
+        syncModelSelectionRef.current = false;
+        setSelectedKey(optionKey(it));
+      },
       onMouseDown: (e) => e.preventDefault(),
       onClick: () => { setSelectedKey(optionKey(it)); requestAnimationFrame(() => activateSelectedFor(si)); },
     };

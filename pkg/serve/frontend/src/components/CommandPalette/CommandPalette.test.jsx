@@ -432,6 +432,67 @@ test("create errors distinguish the model, folder and connection", async () => {
   } finally { createError = null; }
 });
 
+test("folder request guard hides the previous directory on the very first render", async () => {
+  await mount();
+  await withRequests("/api/fs/complete", async (request) => {
+    const ready = await request("~/old/");
+    await ready.reply({ isDir: true, entries: ["previous"] });
+    expect(rowTexts()).toEqual(["previous"]);
+    // Inspect the render committed BEFORE the fetch effect clears stale data.
+    on(byClass("pal-input")[0], "onInput")({ target: { value: "~/new/" } });
+    renderOnce();
+    expect(rowTexts()).toEqual([]);
+    expect(createButton().props.disabled).toBe(true);
+  });
+});
+
+for (const context of ["conversation", "mobile"]) {
+  test(`${context}: unchosen first result follows incoming messages without scrolling`, async () => {
+    const { setState } = await import("../../data/store.js");
+    setState({ sessions: { other: { id: "other", title: "Other", cwd: "/dev/reservas" } } });
+    try {
+      await mount({ initialStep: "search", context });
+      const scrolls = [];
+      nodes().find((n) => n.props?.role === "listbox").ref.current = {
+        style: { setProperty() {} },
+        querySelector: (selector) => ({ scrollIntoView: () => scrolls.push(selector) }),
+      };
+      await withRequests("/api/search/messages", async (request) => {
+        await type("r");
+        await press("ArrowDown");
+        scrolls.length = 0;
+        const pending = await request("reservas");
+        expect(text(selected())).toContain("Other");
+        on(selected(), "onMouseMove")?.({ movementX: 0, movementY: 0 });
+        await flush();
+        await pending.reply({ matches: Array.from({ length: 10 }, (_, i) => ({
+          session_id: "m", message_id: String(i), session_title: `Message ${i}`, snippet: "reservas",
+        })) });
+        expect(text(selected())).toContain("Message 0");
+        expect(scrolls).toEqual([]);
+      });
+    } finally { setState({ sessions: {} }); }
+  });
+}
+
+test("Show more selects the first new session on both full and final pages", async () => {
+  const { setState } = await import("../../data/store.js");
+  const sessions = {};
+  for (let i = 1; i <= 20; i++) sessions[i] = { id: String(i), title: `Plan ${i}`, updated: 21 - i };
+  setState({ sessions });
+  try {
+    await mount({ initialStep: "search" });
+    await type("plan");
+    for (const firstNew of [9, 17]) {
+      for (let i = 0; i < 8; i++) await press("ArrowDown");
+      expect(text(selected())).toBe("Show more");
+      await press("Enter");
+      expect(selected().key).toBe(String(firstNew));
+    }
+    expect(byClass("pal-more")).toHaveLength(0);
+  } finally { setState({ sessions: {} }); }
+});
+
 test("folder selection survives messages inserted above it and Enter opens that session", async () => {
   const { setState } = await import("../../data/store.js");
   setState({ sessions: {
