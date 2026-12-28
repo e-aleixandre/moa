@@ -35,7 +35,8 @@ test('the acknowledgement is not an answer', () => {
   expect(splitAskResponder(ack.content[0].text, undefined).responder).toBeNull();
   const [row] = projectStream({ messages: rows })[0].blocks[0].rows;
   expect(row.askUser.posted).toBe(true);
-  expect(row.echo).toBe('asked');
+  expect(row.toolLabel).toBe('Asked');
+  expect(row.echo).toBeUndefined();
   expect(row.out).toBe('');
 });
 

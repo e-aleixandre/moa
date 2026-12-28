@@ -48,6 +48,11 @@ test('a failed call keeps its reason on the row and in its detail', () => {
   expect(bare).toMatchObject({ toolLabel: 'Close session', echo: 'session a1b2 is working' });
 });
 
+test('a call whose output is not loaded says so and does not claim it worked', () => {
+  const [row] = rows({ ...call('tasks', { action: 'create', title: 'Waiting list' }), outputNotLoaded: true });
+  expect(row).toMatchObject({ toolLabel: 'Create task', out: 'Output not loaded' });
+});
+
 test('an acknowledgement does not open, an answer does, and a search says how much it found', () => {
   const [close, list, search, none] = rows(
     call('sessions', { action: 'close', session_id: 'a1b2c3d4e5f6' }, 'Closed session a1b2c3d4e5f6.', 'done', 'a'),

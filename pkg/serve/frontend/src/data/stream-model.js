@@ -1613,7 +1613,9 @@ function toLedgerRow(msg, taskTitles = null) {
 // it leaves the row; a failure keeps its reason, and an answer keeps its words.
 function applyPhrase(row, msg, taskTitles) {
   const args = typeof msg.args === 'string' ? tryParse(msg.args) : msg.args;
-  const phrase = toolPhrase(msg.tool_name, args, msg.status, msg.result);
+  // Without its output a call is not known to have worked: it names the act only.
+  const status = msg.outputNotLoaded ? 'unknown' : msg.status;
+  const phrase = toolPhrase(msg.tool_name, args, status, msg.result);
   if (!phrase) return;
   row.toolLabel = phrase.label;
   row.arg = { text: phrase.text };
@@ -1629,7 +1631,7 @@ function applyPhrase(row, msg, taskTitles) {
   row.phrase = true;
   // What the fold counts it as, whatever each call did with it.
   row.countAs = COUNT_AS[toolToken(msg.tool_name)] || toolToken(msg.tool_name);
-  if (msg.status === 'done') {
+  if (status === 'done') {
     const answered = row.askUser && !row.askUser.posted;
     if (!answered) {
       delete row.echo;

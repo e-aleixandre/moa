@@ -150,7 +150,8 @@ const ACK = 'Question q_123 is open. Your answer will arrive later as a question
 test('mcp_moa_ask_user: the async acknowledgement is a posted question, not an answer', () => {
   const [row] = ledgerRows([mirror('q', 'ask_user', { action: 'post', questions: [{ question: 'ok?' }] }, 'done', ACK)]);
   expect(row.askUser.posted).toBe(true);
-  expect(row.echo).toBe('asked');
+  expect(row.toolLabel).toBe('Asked');
+  expect(row.echo).toBeUndefined();
 });
 
 test('mcp_moa_ask_user list/withdraw carry no question card', () => {
