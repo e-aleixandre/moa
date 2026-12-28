@@ -366,7 +366,7 @@ export function LiveBar({
   const spoken = [...pinsSpoken(held), tally?.stopped > 0 && `${tally.stopped} stopped with an error`, tally?.count > 0 && `${tally.count} in the background`, tally?.waiting && "something waits on you"].filter(Boolean).join(", ");
 
   return (
-    <div class={`zl-live${dense ? " is-dense" : ""}${openPanel ? " is-open" : ""}${sentence.kind === "ended" ? " is-ended" : ""}${held ? " has-pins" : ""}${crowded ? " is-crowded" : ""}${things > 5 ? " is-packed" : ""}${roomy ? " is-roomy" : ""}${notice.on || next ? " is-announcing" : ""}`}>
+    <div class={`zl-live${dense ? " is-dense" : ""}${openPanel ? " is-open" : ""}${sentence.kind === "ended" ? " is-ended" : ""}${held ? " has-pins" : ""}${crowded ? " is-crowded" : ""}${things > 5 ? " is-packed" : ""}${roomy ? " is-roomy" : ""}${!link && (notice.on || next) ? " is-announcing" : ""}${link ? " is-link" : ""}`}>
       {openPanel && (
         <div
           ref={panelRef}

@@ -66,13 +66,14 @@ if (!skip) before(async () => {
             requests: many(n.requests, (id) => ({ id })),
             upcoming: n.next ? [{ id: "u", next: NOW + n.next * 60000 }] : [],
           };
+          const link = says.startsWith("link") ? { phase: says.slice(5), since: NOW } : null;
           const agents = [
             ...many(n.stopped, (i) => ({ id: "e" + i, kind: "session", state: "error", name: "e" })),
             ...many(n.background, (i) => ({ id: "l" + i, kind: "session", state: live, name: "l" })),
           ];
           const [outer, dock] = HOSTS[host];
           render(h("div", { class: outer }, h("div", { class: dock },
-            h(LiveBar, { session, agents, pins, nowMs: NOW, phone: host === "phone", dense: host === "pane", onStop() {} }))), el);
+            h(LiveBar, { session, agents, pins, link, nowMs: NOW, phone: host === "phone", dense: host === "pane", onStop() {} }))), el);
           // The announcements come in from an effect, some frames later.
           const announces = says === "notice" || says === "next";
           for (let i = 0; i < 60 && announces && !el.querySelector(".zl-live-notice, .zl-live-next"); i++) await new Promise(requestAnimationFrame);
@@ -98,7 +99,7 @@ if (!skip) before(async () => {
         window.measure = () => {
           const bar = el.querySelector(".zl-live-bar");
           const row = bar.getBoundingClientRect();
-          const parts = [...bar.querySelectorAll(".zl-live-dot, .zl-live-ended-mark, .zl-live-ended-title, .zl-live-ended-summary, .zl-live-txt, .zl-live-el, .ow-pending-reports, .zl-live-seg > *, .zl-live-n, .zl-live-chev, .zl-live-stop > *, .zl-live-notice > *, .zl-live-next button > *")]
+          const parts = [...bar.querySelectorAll(".zl-live-dot, .zl-live-ended-mark, .zl-live-ended-title, .zl-live-ended-summary, .zl-live-txt, .zl-live-el, .ow-pending-reports, .zl-live-seg > *, .zl-live-n, .zl-live-chev, .zl-live-stop > *, .zl-link > *, .zl-live-notice > *, .zl-live-next button > *")]
             .filter((e) => !e.closest(".is-noticing > .zl-live-now")) // faded out under the announcement
             .filter((e) => e.getClientRects().length)
             .map((e) => ({ name: e.getAttribute("class") + ":" + e.textContent, box: seen(e), full: e.getBoundingClientRect() }));
@@ -117,14 +118,19 @@ if (!skip) before(async () => {
             if (e.getClientRects().length && !whole(e) && (amber || seen(e))) problems.push("cut: " + e.textContent);
             if (amber && !e.getClientRects().length) problems.push("gone: " + e.textContent);
           }
-          if (!whole(bar.querySelector(".zl-live-chev"))) problems.push("cut: chevron");
+          const chev = bar.querySelector(".zl-live-chev");
+          if (!chev || !whole(chev)) problems.push("cut: chevron");
           return {
             problems,
             announcing: !!bar.querySelector(".zl-live-notice, .zl-live-next"),
             words: [...bar.querySelectorAll(".zl-live-seg .zl-live-word")].filter((e) => seen(e)).map((e) => e.textContent),
             // The words of the sentence that are painted, and any painted in part.
+            since: (() => { const e = bar.querySelector(".zl-link-since"); return !e || !e.getClientRects().length || e.scrollWidth <= e.clientWidth; })(),
+            retry: (() => { const e = bar.querySelector(".zl-link-retry"); return !!e && whole(e); })(),
+            link: (() => { const e = bar.querySelector(".zl-link-t"); return !!e && e.scrollWidth <= e.clientWidth + 1; })(),
             said: (() => {
               const line = bar.querySelector(".live-sentence-line, .zl-live-ended-title, .ow-pending-reports");
+              if (!line) return null;
               const text = line.firstChild, box = seen(line), out = { whole: [], cut: [] };
               // A cut line paints "…" over the letters it has no room for.
               const style = getComputedStyle(line), pen = document.createElement("canvas").getContext("2d");
@@ -210,4 +216,24 @@ run("a full tally on a phone leaves whole words of the sentence, or none", async
       assert.deepEqual(said.cut, [], `${width} x${zoom} ${says}: ${JSON.stringify(said)}`);
     }
   }
+});
+
+run("without a connection the line says so whole, and Reconnect is always there", async () => {
+  const failed = [];
+  for (const [host, widths] of Object.entries({ phone: [320, 360, 393, 430], pane: [320, 480, 700], desk: [600, 700, 900, 1440] })) {
+    for (const width of widths) for (const zoom of [1, 1.35]) for (const phase of ["reconnecting", "offline", "unreachable"]) {
+      for (const [name, counts] of Object.entries({ NONE, REPORTED, WORST, PARKED, TWO })) {
+        const { problems, retry, link, since } = await at(width, { host, says: "link-" + phase, zoom, ...counts });
+        const where = `${host} ${width} x${zoom} ${phase} ${name}`;
+        // An empty tally draws no chip.
+        const real = problems.filter((p) => name !== "NONE" || !p.includes("chevron"));
+        if (real.length) failed.push(`${where}: ${real.join("; ")}`);
+        if (phase !== "reconnecting" && !retry) failed.push(`${where}: Reconnect is cut`);
+        if (!since && zoom === 1) failed.push(`${where}: the time is cut`);
+        // Larger text beside hundreds of things may end in "…".
+        if (!link && zoom === 1 && name !== "WORST") failed.push(`${where}: the words are cut`);
+      }
+    }
+  }
+  assert.equal(failed.length, 0, failed.join("\n"));
 });

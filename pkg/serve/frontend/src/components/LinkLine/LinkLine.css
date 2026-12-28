@@ -1,7 +1,14 @@
-.zl-link { gap: 6px; color: var(--zl-t3); }
+.zl-link.zl-live-now {
+  flex-wrap: nowrap;
+  gap: 6px;
+  height: auto;
+  overflow: visible; /* its button is touched beyond the line */
+  color: var(--zl-t3);
+}
+.zl-link.zl-live-now::before { content: none; }
 .zl-link svg { flex: none; }
 .zl-link.is-lost .zl-link-t { color: var(--zl-t1); }
-.zl-link-t { flex: none; }
+.zl-link-t { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zl-link-since {
   min-width: 0;
   margin-left: 4px;
@@ -26,6 +33,20 @@
 .zl-link-retry::after { content: ""; position: absolute; inset: -14px 0; }
 .zl-link-retry:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; border-radius: 6px; }
 @media (hover: hover) { .zl-link-retry:hover { text-decoration: underline; text-underline-offset: 3px; } }
+
+/* On a phone, beside the chip that counts what the conversation holds, the
+   line keeps what it says and its button, and the chip what waits on him. */
+@container (max-width: 820px) {
+  .is-link.is-crowded .zl-link-since { display: none; }
+  .is-link.is-crowded .zl-link-t { flex: 0 1 auto; }
+}
+@container (max-width: 460px) {
+  .is-link.has-pins .zl-link-t { flex: 0 1 auto; }
+  .is-link.has-pins .zl-link-since,
+  .is-link.has-pins .zl-live-word,
+  .is-link.has-pins .zl-live-seg:not(.is-wait),
+  .is-link.has-pins .zl-live-n.is-quiet { display: none; }
+}
 
 /* Without a connection nothing here is known to be still running, so what says
    "running" by moving stands still (the counters stop in use-elapsed.js). */
