@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test';
-import { taskTitleIn, toolPhrase } from './tool-phrase.js';
+import { describe, expect, test } from 'bun:test';
+import { ackOf, taskTitleIn, toolPhrase } from './tool-phrase.js';
 import { projectStream } from '../stream-model.js';
 
 const call = (tool_name, args, result = '', status = 'done', id = 'c1') => ({ _type: 'tool_start', tool_call_id: id, tool_name, args, result, status });
@@ -72,9 +72,9 @@ test('a finished call that did not do it is no success, and says why', () => {
     call('ask_user', { action: 'withdraw', question_id: 'q_1', reason: 'Not needed.' }, ANSWERED, 'done', 'b'),
     call('tasks', { action: 'comment', id: 4, body: 'x' }, 'An answer of tomorrow.', 'done', 'c'),
   );
-  expect(reply).toMatchObject({ toolLabel: 'Reply', status: 'unknown', noteLine: true, note: 'Question q_1 is already answered, so the reply was not posted.' });
+  expect(reply).toMatchObject({ toolLabel: 'Reply', status: 'unknown', noteLine: 'Question q_1 is already answered, so the reply was not posted.' });
   expect(reply.echo).toBeUndefined();
-  expect(withdraw).toMatchObject({ toolLabel: 'Withdraw question', status: 'unknown', noteLine: true, note: ANSWERED });
+  expect(withdraw).toMatchObject({ toolLabel: 'Withdraw question', status: 'unknown', noteLine: ANSWERED });
   expect(comment).toMatchObject({ toolLabel: 'Comment on', status: 'unknown', note: 'An answer of tomorrow.' });
   const [ok] = rows(call('ask_user', { action: 'reply', question_id: 'q_1', text: 'x' }, 'Replied on question q_1. It is still open: your reply answers nothing and authorizes nothing.'));
   expect(ok).toMatchObject({ toolLabel: 'Replied', status: 'ok' });
@@ -88,10 +88,10 @@ test('what a result says beyond its act stays on the row', () => {
     call('book', { action: 'write', path: 'x.md', content: '# x' }, 'Wrote x.md in the book.\n\nWarning: x.md is now 90000 bytes.', 'done', 'b'),
     call('tasks', { action: 'create', title: 'Check', when: 'in 20m' }, 'Scheduled task #8: Check\nSchedule: once.\nNext run: 12:00.', 'done', 'c'),
   );
-  expect(close).toMatchObject({ toolLabel: 'Closed session', status: 'ok', note: LEFT, noteLine: true });
+  expect(close).toMatchObject({ toolLabel: 'Closed session', status: 'ok', note: LEFT, noteLine: LEFT });
   expect(write).toMatchObject({ toolLabel: 'Updated book', note: 'Warning: x.md is now 90000 bytes.' });
   // Its schedule opens with it, without competing with the title.
-  expect(plan).toMatchObject({ toolLabel: 'Scheduled task', note: 'Schedule: once.\nNext run: 12:00.', noteLine: false });
+  expect(plan).toMatchObject({ toolLabel: 'Scheduled task', note: 'Schedule: once.\nNext run: 12:00.', noteLine: '' });
 });
 
 test('a message to a session says it was queued or skipped a question', () => {
@@ -103,4 +103,76 @@ test('a message to a session says it was queued or skipped a question', () => {
   expect(block('Sent to a1b2c3d4 (m1). Something new.').extra).toBe('Something new.');
   // Not known to be delivered: a row that names the act and what came back.
   expect(block('Kept for later.').rows[0]).toMatchObject({ toolLabel: 'Write to', status: 'unknown', note: 'Kept for later.' });
+});
+
+// Whatever the server adds after a sentence this client knows is shown, also on
+// the same line; the sentence alone leaves nothing.
+describe('an acknowledgement is known whole or not at all', () => {
+  const line = (name, args, result, titles) => ackOf(name, args, result, titles).line;
+  const TRICKY = 'Menu v1.2: starters. Desserts: later';
+  const S = 'a1b2c3d4e5f6';
+  const cases = [
+    ['tasks', { action: 'create', title: TRICKY }, `Created task #7: ${TRICKY}`],
+    ['tasks', { action: 'create', title: TRICKY, place: 'backlog' }, `Wrote idea #7 to the backlog: ${TRICKY}. It is not work: claim it once the user decides it.`],
+    ['tasks', { action: 'update', id: 7, title: TRICKY }, `Updated task #7: ${TRICKY}`],
+    ['tasks', { action: 'ask', title: TRICKY }, `Asked the owner, request #7: ${TRICKY}. Keep working; the answer arrives later.`],
+    ['tasks', { action: 'send', to: 'infra', title: TRICKY }, `Sent task #7 to Infra: ${TRICKY}. Its answer and its closing note arrive as notices; it is under Sent in list.`],
+    ['tasks', { action: 'withdraw', id: 7 }, `Withdrew request #7: ${TRICKY}. It is in the user's Done with your note.`],
+    ['tasks', { action: 'claim', id: 7 }, `Promoted idea #7 to your checklist: ${TRICKY}.`],
+    ['tasks', { action: 'pause', id: 7 }, `Paused scheduled task #7: ${TRICKY}. It does not run until resumed.`],
+    ['tasks', { action: 'delete', id: 7 }, 'Deleted scheduled task #7: it will not run again. Runs already on your checklist stay there.'],
+    ['tasks', { action: 'done', id: 7 }, 'Marked task #7 as done (2/2 complete)\n\nAll tasks complete!'],
+    ['sessions', { action: 'new', cwd: '/srv/my. app' }, `Started session ${S} in /srv/my. app. It works on task #3.\nQuotas: anthropic wk 40% (resets Mon 10:00) | openai 5h 3% · wk 12% (resets Sat 09:00)`],
+    ['sessions', { action: 'send', session_id: S }, `Queued for ${S} (it is working; its pending steps are withdrawn and it reads this first). It works on task #3.`],
+    ['book', { action: 'append', path: 'work/x.md' }, 'Appended to work/x.md in the book.'],
+    ['memory', { action: 'write', name: 'sms' }, 'Saved memory "sms". Read it later with: read project/sms\nIndex: 10/99 bytes used by 2 facts.'],
+    ['notify', { title: 'x' }, "Published in the user's For you as news_1. If they ask about it later, point to it instead of repeating it as new."],
+    ['ask_user', { questions: [{ question: 'x' }] }, 'Question q_1 is open. Your answer will arrive later as a question_answer event.\nContinue only with work the pending-answer policy allows, or end the turn.\nDo not treat this acknowledgement as an answer; do not ask the same question again.'],
+  ];
+  test.each(cases)('%s %j', (name, args, result) => {
+    const titles = ['Menu v1.2', TRICKY];
+    expect(ackOf(name, args, result, titles)).toMatchObject({ known: true, line: '' });
+    expect(line(name, args, `${result} Warning: look here.`, titles)).toBe('Warning: look here.');
+    expect(line(name, args, `${result}\nWarning: look here.`, titles)).toBe('Warning: look here.');
+  });
+
+  test('a warning after a title that has no closing point of its own', () => {
+    expect(line('tasks', { action: 'create', title: 'Menu' }, 'Created task #7: Menu. Warning: duplicate task #4.')).toBe('Warning: duplicate task #4.');
+  });
+
+  test('of two titles the task has had, the one that says it all', () => {
+    expect(line('tasks', { action: 'update', id: 7 }, 'Updated task #7: Menu. Desserts', ['Menu', 'Menu. Desserts'])).toBe('');
+  });
+
+  test('a title or a folder that is not the one of the call shows the whole result', () => {
+    for (const [args, result] of [
+      [{ action: 'create', title: 'Menu' }, 'Created task #7: Menus of the week'],
+      [{ action: 'create', title: 'Menu' }, 'Created task #7: Dinner'],
+      [{ action: 'create', title: 'Menu' }, 'Created task #7: Wine'],
+      [{ action: 'withdraw', id: 7 }, "Withdrew request #7: Dinner. It is in the user's Done with your note."],
+    ]) expect(ackOf('tasks', args, result, ['Menu'])).toMatchObject({ known: true, line: result });
+    const moved = `Started session ${S} in /srv/other.`;
+    expect(line('sessions', { action: 'new', cwd: '/srv/app' }, moved)).toBe(moved);
+  });
+});
+
+test('a resumed task says when it runs next, whoever knows its title', () => {
+  const resumed = 'Resumed scheduled task #8: Check the oven. Next run: Mon 4 Jan 2027, 09:00 Europe/Madrid.';
+  const [, known] = rows(
+    call('tasks', { action: 'create', title: 'Check the oven', when: 'in 20m' }, 'Scheduled task #8: Check the oven\nSchedule: once.\nNext run: 12:00.', 'done', 'a'),
+    call('tasks', { action: 'resume', id: 8 }, resumed, 'done', 'b'),
+  );
+  expect(known).toMatchObject({ toolLabel: 'Resumed task', status: 'ok', noteLine: 'Next run: Mon 4 Jan 2027, 09:00 Europe/Madrid.' });
+  const [alone] = rows(call('tasks', { action: 'resume', id: 8 }, resumed));
+  expect(alone).toMatchObject({ noteLine: resumed, ackBy: { id: 8 } });
+});
+
+test('an acknowledgement never vouches for its own title', () => {
+  const [row] = rows(call('tasks', { action: 'update', id: 7, status: 'in_progress' }, 'Updated task #7: Menu. Warning: it is late.'));
+  expect(row.noteLine).toBe('Updated task #7: Menu. Warning: it is late.');
+});
+
+test('a started session keeps on its card what follows its folder', () => {
+  const doc = projectStream({ id: 'o', messages: [call('sessions', { action: 'new', title: 'x', cwd: '/srv/app', text: 'Go.' }, 'Started session a1b2c3d4 in /srv/app. Warning: the branch is behind.')] });
+  expect(doc[0].blocks[0]).toMatchObject({ type: 'session_message', sessionId: 'a1b2c3d4', extra: 'Warning: the branch is behind.' });
 });

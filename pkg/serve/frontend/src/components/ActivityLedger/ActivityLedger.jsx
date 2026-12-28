@@ -5,6 +5,7 @@ import { usePresence } from "../../hooks/usePresence.js";
 import { MOTION, prefersReducedMotion } from "../../hooks/motion.js";
 import { useArrivals } from "./arrivals.js";
 import { useTailWindow } from "./tail-dwell.js";
+import { ackOf } from "../../data/util/tool-phrase.js";
 import { useStore } from "../../hooks/useStore.js";
 import { PatchFiles } from "../PatchFiles/PatchFiles.jsx";
 import "./ActivityLedger.css";
@@ -191,12 +192,26 @@ function StatusMark({ status, live }) {
   );
 }
 
+// useNote — what the call answered beyond the act its row names. One that names
+// its task by number is read again with the title the store has for it.
+function useNote(row) {
+  const by = row.ackBy;
+  const title = useStore((state) => (by ? taskTitle(state.tasks, by.id).trim() : ""));
+  if (!title) return { note: row.note || "", line: row.noteLine || "" };
+  const { rest, line } = ackOf(by.name, by.args, by.result, [title]);
+  return { note: rest, line };
+}
+
 function DoneRow({ row, arrive }) {
   const [open, setOpen] = useState(false);
   const { mounted, leaving } = usePresence(open, MOTION.exitFast);
   const { text, detail: argDetail } = argParts(row.arg);
   const dim = argDetail || row.dim;
-  const detail = detailNode(row.detail);
+  const { note, line } = useNote(row);
+  const own = detailNode(row.detail);
+  const detail = note
+    ? <>{own}{own != null && <div class="zl-lg-divider" />}<p class="zl-lg-note">{note}</p></>
+    : own;
   const files = row.patchFiles;
   const hasDetail = detail != null || (files != null && files.some((f) => f.diff || f.has_diff));
   const Tag = hasDetail ? "button" : "div";
@@ -212,14 +227,14 @@ function DoneRow({ row, arrive }) {
     <>
       <Tag
         type={hasDetail ? "button" : undefined}
-        class={`zl-lg-row${open ? " is-open" : ""}${row.noteLine ? " has-note" : ""}${row.phrase ? " is-phrase" : row.message ? " is-message" : ""}${row._folding ? " is-folding" : ""}${arrive != null ? " is-arriving" : ""}`}
+        class={`zl-lg-row${open ? " is-open" : ""}${line ? " has-note" : ""}${row.phrase ? " is-phrase" : row.message ? " is-message" : ""}${row._folding ? " is-folding" : ""}${arrive != null ? " is-arriving" : ""}`}
         style={arrive ? `--zl-lg-delay: calc(${arrive} * var(--motion-stagger))` : undefined}
         onClick={hasDetail ? () => setOpen((v) => !v) : undefined}
         aria-expanded={hasDetail ? open : undefined}
       >
         <ToolIcon tool={row.tool} />
-        {row.noteLine
-          ? <span class="zl-lg-main">{name}<span class="zl-lg-rownote is-note" title={row.note}>{row.note}</span></span>
+        {line
+          ? <span class="zl-lg-main">{name}<span class="zl-lg-rownote is-note" title={note}>{line}</span></span>
           : name}
         {row.echo && (
           <span class={`zl-lg-echo zl-data is-${row.status || "ok"}`} title={row.echo}>{row.echo}</span>

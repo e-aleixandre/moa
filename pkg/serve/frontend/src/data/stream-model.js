@@ -175,7 +175,7 @@ import { parseFileCardData } from './util/file-card.js';
 import { parseUnifiedDiff } from './util/unified-diff.js';
 import { toolMessage, messagePreview, subagentTaskLine } from './util/message-tools.js';
 import { converseResultThread } from './util/converse-result.js';
-import { ackOf, toolPhrase, taskTitleIn } from './util/tool-phrase.js';
+import { ackOf, toolPhrase, taskTitleGiven, taskTitleIn } from './util/tool-phrase.js';
 import { parseReports } from './util/owner-report.js';
 import { stripDecoration } from './util/owner-message.js';
 
@@ -1618,7 +1618,7 @@ function applyPhrase(row, msg, taskTitles) {
   // answers when it works, a call is not known to have worked: the row names
   // the act only, unmarked, and says what came back.
   const answered = msg.status === 'done' && row.askUser && !row.askUser.posted;
-  const ack = msg.status === 'done' && !msg.outputNotLoaded && !answered ? ackOf(msg.tool_name, args, msg.result) : null;
+  const ack = msg.status === 'done' && !msg.outputNotLoaded && !answered ? ackOf(msg.tool_name, args, msg.result, taskTitles?.given.get(Number(args?.id))) : null;
   const status = msg.outputNotLoaded || (ack && !ack.known) ? 'unknown' : msg.status;
   const phrase = toolPhrase(msg.tool_name, args, status, msg.result);
   if (!phrase) return;
@@ -1626,7 +1626,7 @@ function applyPhrase(row, msg, taskTitles) {
   row.arg = { text: phrase.text };
   if (phrase.ref) {
     row.arg.ref = phrase.ref;
-    const title = phrase.ref.kind === 'task' && taskTitles?.get(phrase.ref.id);
+    const title = phrase.ref.kind === 'task' && taskTitles?.shown.get(phrase.ref.id);
     if (title) row.arg.text = title;
   }
   if (row.message) row.message = { ...row.message, target: '' };
@@ -1646,7 +1646,9 @@ function applyPhrase(row, msg, taskTitles) {
     if (!ack.known) row.status = 'unknown';
     if (ack.rest) {
       row.note = ack.rest;
-      row.noteLine = !/^(?:Schedule|Index|Note: the description|You have no permission)/.test(ack.rest);
+      row.noteLine = ack.line;
+      // The store may know the title this conversation does not.
+      if (ack.titleOf) row.ackBy = { id: ack.titleOf, name: msg.tool_name, args, result: msg.result };
     }
   } else if (row.echo) {
     row.echo = row.echo.replace(/^Error: /, '');
@@ -1696,15 +1698,19 @@ function markLatestReports(blocks) {
 }
 
 // taskTitlesOf maps the tasks this conversation names to their titles, for a
-// call that only carries the number.
+// call that only carries the number: the one to show, and every one a call gave
+// it, which are the ones an acknowledgement is checked against.
 function taskTitlesOf(messages) {
-  const titles = new Map();
+  const shown = new Map();
+  const given = new Map();
   for (const msg of messages) {
     if (msg?._type !== 'tool_start' || msg.tool_name !== 'tasks' || msg.status !== 'done') continue;
-    const found = taskTitleIn(msg.result);
-    if (found) titles.set(...found);
+    const own = taskTitleGiven(typeof msg.args === 'string' ? tryParse(msg.args) : msg.args, msg.result);
+    if (own) given.set(own[0], [...(given.get(own[0]) || []), own[1]]);
+    const found = own || taskTitleIn(msg.result);
+    if (found) shown.set(...found);
   }
-  return titles;
+  return { shown, given };
 }
 
 // liveFullTextLines retains the newest streaming content within a fixed DOM

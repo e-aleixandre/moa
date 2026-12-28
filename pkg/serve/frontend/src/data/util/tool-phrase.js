@@ -51,53 +51,112 @@ const V = {
   memoryDelete: ['Deleted from memory', 'Deleting from memory', 'Delete from memory'],
 };
 
-// What each act answers when it did just that, by tool and action. A result
-// that starts otherwise is not a success (the question had been answered
-// already); what follows the known sentence is news the row has to give (the
-// task a closed session leaves with nobody).
+const str = (v) => (typeof v === 'string' ? v.trim() : '');
+
+// What each act answers when it did just that, by tool and action: the whole
+// sentence, never "and whatever follows". A sentence that repeats something of
+// the call (a title, a folder) is written as its head, that value and its tail,
+// and the value is compared with the one the call carried. A result that starts
+// otherwise is not a success (the question had been answered already); what is
+// left after the sentence is news the row has to give (the task a closed
+// session leaves with nobody).
+const LINKED = '(?: It works on task #\\d+\\.)?';
+const QUOTA = '[^|%\\n]+%(?: \\(resets [^)\\n]*\\))?';
+const QUOTA_ITEM = `${QUOTA}(?: · ${QUOTA})*`;
+const QUOTAS = `(?:\\nQuotas: ${QUOTA_ITEM}(?: \\| ${QUOTA_ITEM})*)?`;
+const PLAIN = /^\.?/;
+const own = (args, field) => [str(args?.[field])];
 const ACKS = {
-  'tasks.create': /^(?:Created task #\d+: [^\n]*|Wrote idea #\d+ to the backlog: [^\n]*|Scheduled task #\d+: [^\n]*(?=\nSchedule: ))/,
+  'tasks.create': [
+    { head: /^Created task #\d+: /, value: (a) => own(a, 'title'), tail: PLAIN },
+    { head: /^Scheduled task #\d+: /, value: (a) => own(a, 'title'), tail: PLAIN },
+    { head: /^Wrote idea #\d+ to the backlog: /, value: (a) => own(a, 'title'), tail: /^\. It is not work: claim it once the user decides it\./ },
+  ],
   'tasks.done': /^Marked task #\d+ as done \(\d+\/\d+ complete\)(?:\n\nAll tasks complete!)?/,
   'tasks.comment': /^Commented on task #\d+\. The other side hears it; you will hear their answer\./,
-  'tasks.update': /^Updated task #\d+: [^\n]*/,
-  'tasks.ask': /^Asked the owner, request #\d+: [^\n]*/,
-  'tasks.withdraw': /^Withdrew request #\d+: [^\n]*/,
-  'tasks.send': /^Sent task #\d+ to [^\n]*/,
-  'tasks.claim': /^Promoted idea #\d+ to your checklist: [^\n]*/,
-  'tasks.delete': /^Deleted scheduled task #\d+: [^\n]*/,
-  'tasks.pause': /^Paused scheduled task #\d+: [^\n]*/,
-  'tasks.resume': /^Resumed scheduled task #\d+: [^\n]*/,
-  'sessions.new': /^Started session \S+ in [^\n]*(?:\nQuotas: [^\n]*)?/,
-  'sessions.send': /^(?:Sent to \S+ \([^)\n]*\)\.|Queued for \S+ \(it is working; [^)\n]*\)\.|Skipped the pending question \(ask_id \S+\) and queued your message for \S+\.)(?: It works on task #\d+\.)?(?:\nQuotas: [^\n]*)?/,
+  'tasks.update': [{ head: /^Updated task #(\d+): /, value: (a) => own(a, 'title'), tail: PLAIN }],
+  'tasks.ask': [{ head: /^Asked the owner, request #\d+: /, value: (a) => own(a, 'title'), tail: /^\. Keep working; the answer arrives later\./ }],
+  'tasks.withdraw': [{ head: /^Withdrew request #(\d+): /, tail: /^\. It is in the user's Done with your note\./ }],
+  'tasks.send': [{
+    head: /^Sent task #\d+ to /,
+    value: (a, text) => {
+      const to = str(a?.to);
+      const named = text.slice(0, to.length);
+      return to && named.toLowerCase() === to.toLowerCase() ? [`${named}: ${str(a.title)}`] : [];
+    },
+    tail: /^\. Its answer and its closing note arrive as notices; it is under Sent in list\./,
+  }],
+  'tasks.claim': [{ head: /^Promoted idea #(\d+) to your checklist: /, tail: /^\./ }],
+  'tasks.delete': /^Deleted scheduled task #\d+: it will not run again\. Runs already on your checklist stay there\./,
+  'tasks.pause': [{ head: /^Paused scheduled task #(\d+): /, tail: /^\. It does not run until resumed\./ }],
+  'tasks.resume': [{ head: /^Resumed scheduled task #(\d+): /, tail: /^\./ }],
+  'sessions.new': [{ head: /^Started session \S+ in /, value: (a) => own(a, 'cwd'), tail: new RegExp(`^\\.${LINKED}${QUOTAS}`) }],
+  'sessions.send': new RegExp(`^(?:Sent to \\S+ \\(\\S*\\)\\.|Queued for \\S+ \\(it is working; (?:it will read this (?:after its current|at its next) step|its pending steps are withdrawn and it reads this first)\\)\\.|Skipped the pending question \\(ask_id \\S+\\) and queued your message for \\S+\\.)${LINKED}${QUOTAS}`),
   'sessions.answer': /^Answered \S+ in session \S+\.(?: It has the answer now and continues on its own\. A report it wrote before this answer may still arrive: do not resend the answer\.)?/,
   'sessions.close': /^Closed session \S+\. It stays saved; the user can reopen it\./,
-  'book.append': /^Appended to .+ in the book\./,
-  'book.write': /^Wrote .+ in the book\./,
-  'notify.post': /^(?:Published|Updated) in the user's For you as [^\n]*/,
-  'ask_user.post': /^Question \S+ is open\.[^\n]*(?:\nContinue only with [^\n]*)?(?:\nDo not treat [^\n]*)?/,
+  'book.append': [{ head: /^Appended to /, value: (a) => own(a, 'path'), tail: /^ in the book\./ }],
+  'book.write': [{ head: /^Wrote /, value: (a) => own(a, 'path'), tail: /^ in the book\./ }],
+  'notify.post': /^(?:Published|Updated) in the user's For you as \S+\. If they ask about it later, point to it instead of repeating it as new\./,
+  'ask_user.post': /^Question \S+ is open\.(?: Your answer will arrive later as a question_answer event\.)?(?:\nContinue only with work the pending-answer policy allows, or end the turn\.)?(?:\nDo not treat this acknowledgement as an answer; do not ask the same question again\.)?/,
   'ask_user.reply': /^Replied on question \S+\. It is still open: your reply answers nothing and authorizes nothing\./,
   'ask_user.withdraw': /^Question \S+ withdrawn\. It is not an answer and authorizes nothing\./,
-  'memory.write': /^Saved memory "[^"\n]*"\. Read it later with: [^\n]*/,
+  'memory.write': [{ head: /^Saved memory "/, value: (a) => own(a, 'name'), tail: /^"\. Read it later with: read \S+/ }],
   'memory.delete': /^Deleted memory "[^"\n]*"\./,
   'react.': /^Reacted\./,
 };
+// What a result adds that is worth having when the row opens, not on the row.
+const QUIET = [
+  /^Schedule: (?:[^.\n]|\.(?=\S))*\.\nNext run: (?:[^.\n]|\.(?=\S))*\./m,
+  /^Each run arrives in this session as a new task on your checklist\. The owner can see, pause and edit the schedule\./m,
+  /^Note: the description is \d+ bytes \(limit \d+\) and is paid for on every turn — shorter hooks read better in the index\./m,
+  /^Index: \d+\/\d+ bytes used by \d+ facts(?: — \d+ do not fit and never reach the prompt\. Consolidate or delete facts)?\./m,
+  // The row's own label says it waits for the user.
+  /^You have no permission to send tasks to [^,\n]+, so task #\d+ waits for the user: they send it, always allow it, or decline it\. Keep working; you will hear the answer\./m,
+];
 // Acts whose result is what they were called for, shown when the row opens.
 const READS = new Set(['tasks.get', 'tasks.list', 'sessions.read', 'sessions.list', 'book.read', 'book.outline',
   'book.search', 'book.list', 'ask_user.list', 'memory.read', 'memory.search', 'memory.list']);
 
-// ackOf reads a finished call's result: { known, rest }. `rest` is what it says
-// beyond the sentence its row already stands for.
-export function ackOf(name, args, result) {
+// ackOf reads a finished call's result: { known, rest, line, titleOf }. `rest`
+// is what it says beyond the sentence its row stands for, and `line` the part of
+// it that goes on the row. `titles` are the ones known for the task a call names
+// by number; without a match nothing is left out, and `titleOf` is that task, so
+// that who knows its title can ask again.
+export function ackOf(name, args, result, titles = []) {
   const tool = String(name || '').toLowerCase();
   const posts = (tool === 'ask_user' && args?.questions?.length) || tool === 'notify';
   const key = `${tool}.${posts ? 'post' : (tool !== 'react' && args?.action) || ''}`;
   const text = String(result || '').trim();
-  if (READS.has(key)) return { known: true, read: true, rest: '' };
-  const m = ACKS[key]?.exec(text);
-  return m ? { known: true, rest: text.slice(m[0].length).trim() } : { known: false, rest: text };
+  if (READS.has(key)) return { known: true, read: true, rest: '', line: '' };
+  const forms = ACKS[key] instanceof RegExp ? [{ head: ACKS[key] }] : ACKS[key] || [];
+  for (const { head, value, tail } of forms) {
+    const m = head.exec(text);
+    if (!m) continue;
+    const after = text.slice(m[0].length);
+    if (!tail) return said(true, ends(after) ? after : text);
+    const given = (value?.(args, after) || []).filter(Boolean);
+    const byNumber = !given.length && m[1];
+    // The longest first: a title can begin with another.
+    const values = byNumber ? [...titles].filter(Boolean).sort((a, b) => b.length - a.length) : given;
+    for (const v of values) {
+      const t = after.startsWith(v) && tail.exec(after.slice(v.length));
+      if (!t) continue;
+      const rest = after.slice(v.length + t[0].length);
+      if (ends(rest)) return said(true, rest);
+    }
+    return { ...said(true, text), ...(byNumber ? { titleOf: Number(m[1]) } : {}) };
+  }
+  return said(false, text);
 }
 
-const str = (v) => (typeof v === 'string' ? v.trim() : '');
+const ends = (rest) => !rest || /^\s/.test(rest);
+
+function said(known, text) {
+  const rest = text.trim();
+  const line = QUIET.reduce((left, re) => left.replace(re, ''), rest).trim();
+  return { known, rest, line };
+}
+
 const task = (id) => (id ? { ref: { kind: 'task', id: Number(id) }, text: `#${id}` } : { text: '' });
 const session = (id) => (str(id) ? { ref: { kind: 'session', id: str(id) }, text: str(id).slice(0, 8) } : { text: '' });
 // The body of a text sent to somebody follows whoever it went to. The row shows
@@ -204,11 +263,19 @@ export function toolPhrase(name, args, status, result = '') {
   return { label: verbs[form] || verbs[0], ...subject };
 }
 
-// taskTitleIn reads the task a tool's answer names with its title ("Created
-// task #12: Waiting list"), as [id, title], or null.
+// taskTitleIn reads the task a tool's answer names with its title ("Updated
+// task #12: Waiting list"), as [id, title], or null. It is a name to show, not
+// one to check an acknowledgement against.
 export function taskTitleIn(result) {
-  const m = /^[^#\n]{0,40}#(\d+)[^:\n]{0,60}: ([^\n]+)/.exec(String(result || ''));
+  const m = /^(?!Deleted )[^#\n]{0,40}#(\d+)[^:\n]{0,60}: ([^\n]+)/.exec(String(result || ''));
   if (!m) return null;
-  const title = m[2].replace(/\. (?:It is not work|Keep working|It is in the user's|Its answer and).*$/, '').replace(/\.$/, '').trim();
+  const title = m[2].replace(/\. (?:It is not work|Keep working|It is in the user's|Its answer and|It does not run until|Next run: ).*$/, '').replace(/\.$/, '').trim();
   return [Number(m[1]), title];
+}
+
+// taskTitleGiven is the title a call gave its task, as [id, title], or null.
+export function taskTitleGiven(args, result) {
+  const title = str(args?.title);
+  const id = title && /^[^#\n]{0,40}#(\d+)/.exec(String(result || ''))?.[1];
+  return id && ackOf('tasks', args, result).known ? [Number(id), title] : null;
 }

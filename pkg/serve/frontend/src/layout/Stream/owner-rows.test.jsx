@@ -84,3 +84,21 @@ test("a subagent's result opens as markdown, its error as it came", async () => 
     if (!html) expect(root.byClass("dlg-result-body")[0].textContent).toContain("**Fine**");
   }
 });
+
+test("a call that names its task by number is checked with the title the store has", async () => {
+  const resumed = "Resumed scheduled task #8: Check the oven. Next run: Mon 4 Jan 2027, 09:00 Europe/Madrid.";
+  const plain = "Updated task #9: Buy bread";
+  setState({ tasks: { ...before.tasks, list: [] } });
+  draw(call("tasks", { action: "resume", id: 8 }, resumed, "done", "a"), call("tasks", { action: "update", id: 9, status: "in_progress" }, plain, "done", "b"));
+  const notes = () => root.byClass("is-note").map((n) => n.textContent);
+  expect(notes()).toEqual([resumed, plain]);
+  await new Promise((r) => setTimeout(r, 0));
+  setState({ tasks: { ...before.tasks, list: [{ id: 8, title: "Check the oven" }, { id: 9, title: "Buy bread" }] } });
+  await until(() => notes().length === 1);
+  expect(notes()).toEqual(["Next run: Mon 4 Jan 2027, 09:00 Europe/Madrid."]);
+  const [resume, update] = root.byClass("zl-lg-row");
+  expect(resume.textContent).toContain("Resumed taskCheck the oven");
+  // Nothing left to read: it does not open.
+  expect(resume.nodeName.toLowerCase()).toBe("button");
+  expect(update.nodeName.toLowerCase()).toBe("div");
+});
