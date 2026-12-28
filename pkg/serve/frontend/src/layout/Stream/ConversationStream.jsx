@@ -11,6 +11,7 @@ import {
   ArtifactCard,
   CompactionCard,
   EventBlock,
+  HeartbeatRow,
   ReportRows,
   VoiceCallBlock,
   SessionMessage,
@@ -225,6 +226,9 @@ export function StreamBlock({ reactionPills, reactionButton, block, onOpenSubage
       // Reports from the owner's sessions say who and what on their own rows.
       if (block.reports?.length > 0) {
         return <ReportRows reports={block.reports} latest={block.latest} time={block.time} onOpenSession={openSession} onExpand={onExpandBlock} />;
+      }
+      if (block.source === "heartbeat") {
+        return <HeartbeatRow facts={block.facts} count={block.count} body={block.body} time={block.time} onOpenSession={openSession} onExpand={onExpandBlock} />;
       }
       return <EventBlock source={block.source} title={block.title} body={block.body} time={block.time} steer={block.steer} autorun={block.autorun} scheduledFor={block.scheduledFor} deliveredAt={block.deliveredAt} sessions={block.sessions} onOpenSession={openSession} />;
     // A voice call the owner had with the delegate: the questions it asked

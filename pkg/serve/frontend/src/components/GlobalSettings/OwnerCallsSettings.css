@@ -1,7 +1,8 @@
-.oc-owners { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.oc-owners { list-style: none; margin: 0; padding: 0; }
+.oc-owner + .oc-owner { border-top: 1px solid var(--zl-line); }
 .oc-owner-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 10px;
-  border: 1px solid var(--zl-line); border-radius: var(--zl-r-md); background: transparent;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 14px;
+  border: 0; background: transparent;
   color: var(--zl-t3); font: inherit; text-align: left; cursor: pointer;
 }
 .oc-owner-row:hover { background: var(--zl-hi); }
@@ -20,9 +21,14 @@
 .oc-opt.is-on { background: var(--zl-control); color: var(--zl-t1); box-shadow: inset 0 0 0 1px var(--zl-line-2); }
 .oc-hours { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 8px; }
 .oc-time { display: flex; flex-direction: column; gap: 4px; font-size: var(--zl-fs-meta); color: var(--zl-t3); }
-.oc-ring-f { width: 110px; }
+.oc-time .field-input { color-scheme: dark; }
+.oc-ring-f { width: 72px; }
+.oc-ring-f .field-input { text-align: right; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+.oc-ring-f .field-input::-webkit-inner-spin-button { display: none; }
+.oc-unit { width: 56px; font-size: 13px; }
+.oc-num .oc-fail { font-weight: 400; }
 .oc-time .field { min-width: 130px; }
-.oc-ring { display: flex; align-items: center; gap: 8px; color: var(--zl-t3); }
+.oc-ring { flex: none; display: flex; align-items: center; gap: 8px; color: var(--zl-t3); }
 .oc-tz { color: var(--zl-t3); font-size: var(--zl-fs-meta); padding-bottom: 12px; }
 .oc-pause { display: flex; flex-wrap: wrap; gap: 8px; }
 .oc-paused { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -34,4 +40,3 @@
 }
 .oc-btn:hover:not(:disabled) { color: var(--zl-t1); background: var(--zl-hi); }
 .oc-fail { margin: 6px 0 0; color: var(--zl-red); font-size: var(--zl-fs-meta); }
-.ow-hint.oc-help { margin-bottom: 10px; }

@@ -462,7 +462,7 @@ function RemoveAccount({ state, ctl, warning }) {
       <p class="zl-prov-step">Remove {state.account?.label}?</p>
       {warning && <p class="zl-prov-msg is-warn" role="status">{warning}</p>}
       <div class="zl-prov-acts">
-        <button type="button" class="zl-prov-btn is-primary" disabled={state.busy} onClick={() => ctl.removeAccount()}>
+        <button type="button" class="zl-prov-btn is-danger" disabled={state.busy} onClick={() => ctl.removeAccount()}>
           {state.busy ? "Removing…" : "Remove account"}
         </button>
         <button type="button" class="zl-prov-btn" disabled={state.busy} onClick={() => ctl.cancel()}>Cancel</button>

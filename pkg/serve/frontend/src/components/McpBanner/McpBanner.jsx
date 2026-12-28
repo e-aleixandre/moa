@@ -32,12 +32,14 @@ export function McpBanner({ sessionId }) {
     <div class="mcp-banner">
       <span class="mcp-banner-icon" aria-hidden="true"><TriangleAlert size={15} /></span>
       <span class="mcp-banner-text">This project has MCP servers that haven't been trusted yet.</span>
-      <Button variant="solid" size="sm" className="mcp-banner-trust" disabled={loading} onClick={handleTrust}>
-        {loading ? "…" : "Trust & Load"}
-      </Button>
-      <Button variant="ghost" size="sm" onClick={() => setDismissed(true)}>
-        Dismiss
-      </Button>
+      <span class="mcp-banner-acts">
+        <Button variant="solid" size="sm" className="mcp-banner-trust" disabled={loading} onClick={handleTrust}>
+          {loading ? "…" : "Trust & Load"}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => setDismissed(true)}>
+          Dismiss
+        </Button>
+      </span>
     </div>
   );
 }

@@ -32,7 +32,7 @@
   cursor: pointer;
 }
 .dn-btn:disabled { opacity: 0.45; cursor: default; }
-.dn-btn-primary { background: var(--zl-peach); color: var(--zl-peach-ink, #1e1e2e); font-weight: 600; }
+.dn-btn-primary { background: var(--zl-accent); color: var(--zl-accent-ink); font-weight: 600; }
 .dn-btn-ghost { border-color: var(--zl-line-2); }
 .dn-btn-icon { width: 40px; padding: 0; border-color: var(--zl-line-2); }
 .dn-dock-hint .dn-btn-ghost:first-child { flex: 1; justify-content: flex-start; }
@@ -168,7 +168,7 @@
   font-size: var(--zl-fs-meta);
   cursor: pointer;
 }
-.dn-quick.is-on { border-color: var(--zl-peach); background: color-mix(in srgb, var(--zl-peach) 14%, transparent); color: var(--zl-peach); }
+.dn-quick.is-on { border-color: var(--zl-accent-line); background: var(--zl-accent-dim); color: var(--zl-accent); }
 
 /* The tray as a page of the reader. */
 .dn-review { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; min-height: 0; background: var(--zl-canvas); }

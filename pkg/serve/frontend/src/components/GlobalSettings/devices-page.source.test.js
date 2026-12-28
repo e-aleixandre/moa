@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { SETTINGS_GROUPS } from "./settings-rows.js";
+import { GROUP_OF, SETTINGS_GROUPS } from "./settings-rows.js";
 
 // The Devices page reached the product as a MOCKUP the owner chose from, and
 // what is easy to lose on the way in is not the look but the two decisions
@@ -14,14 +14,15 @@ const jsx = readFileSync(new URL("./GlobalSettings.jsx", import.meta.url), "utf8
 const css = readFileSync(new URL("./GlobalSettings.css", import.meta.url), "utf8");
 
 describe("how Devices is reached", () => {
-  test("it is a section of the Voice & Devices group, not a surface of its own", () => {
-    expect(jsx).toMatch(/<Section label="Paired devices">\s*<DevicesPage state=\{devices\}/);
+  test("it is a page of the Voice & Devices group, not a surface of its own", () => {
+    expect(jsx).toMatch(/id === "paired-devices" && <DevicesPage state=\{devices\}/);
   });
 
   test("the four groups, in order, with Devices inside Voice & Devices", () => {
     expect(SETTINGS_GROUPS).toEqual(["providers-models", "conversations", "voice-devices", "about"]);
+    expect(GROUP_OF["paired-devices"]).toBe("voice-devices");
     const keys = [...jsx.matchAll(/<Section label="([^"]+)"/g)].map((m) => m[1]);
-    expect(keys).toEqual(["Sign-ins", "Models by role", "Compaction", "Cache keep-alive", "Events", "Calls", "This device", "Paired devices", "Remote MCP"]);
+    expect(keys).toEqual(["Sign-ins", "Models by role", "Compaction", "Cache keep-alive", "Events", "Voice", "Devices", "Other apps"]);
   });
 
   test("the group's root row states its count of devices, like every other reading", () => {

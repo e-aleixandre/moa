@@ -99,7 +99,8 @@ test('F07 residual: Ring for is disabled while its write is pending; restoring a
   const ring = () => {
     const page = render(OwnerCallsSettings, { state: { loaded: true, status: { calls: confirmed }, saveCalls: c => writer.write(c) } });
     const comp = section(page, 'RingFor');
-    return render(comp.type, comp.props);
+    const row = section(render(comp.type, comp.props), 'NumberRow');
+    return render(row.type, row.props);
   };
   const field = () => find(ring(), n => n.props?.type === 'number')[0];
   field().props.onInput({ currentTarget: { value: '60' } });
@@ -204,10 +205,8 @@ test('Settings actual entry: readonly level row opens existing ownerEdit panel a
   setState({ isMobile: false, view: 'grid', focusedTile: 1, tileTree: { type: 'tile', id: 1, sessionId: 'other' }, sessions: { s1: { id: 's1', kind: 'owner' }, other: { id: 'other' } }, owners: { list: [owner], loaded: true } });
   let closed = 0; const requests = [];
   globalThis.fetch = async (p, init) => { requests.push({ p, method: init.method }); return Response.json([]); };
-  const globalTree = render(GlobalSettings, { initialPage: 'voice-devices', open: true, inline: true, onClose: () => closed++ });
-  const voice = find(globalTree, n => n.type === VoicePage)[0];
-  const page = render(voice.type, voice.props);
-  const calls = section(page, 'OwnerCallsSettings');
+  const globalTree = render(GlobalSettings, { initialPage: 'owner-calls', open: true, inline: true, onClose: () => closed++ });
+  const calls = section(globalTree, 'OwnerCallsSettings');
   const tree = render(calls.type, calls.props);
   expect(find(tree, n => n.type === CallLevelField)).toHaveLength(0);
   const labels = find(tree, n => n.type === 'span' && String(n.props.class).startsWith('oc-owner-l'));

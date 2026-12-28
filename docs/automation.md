@@ -757,11 +757,11 @@ on the same machine).
   (`/oauth/register`, dynamic client registration) and opens
   `/oauth/authorize` with PKCE (`S256` is required). That page never asks for a
   password: it shows a short code. Open Moa → Settings → Voice & Devices →
-  Remote MCP and type that code; Moa shows which app asks and where it
+  Connected apps and type that code; Moa shows which app asks and where it
   returns, and connects it only when you confirm.
   Access tokens last one hour; refresh tokens rotate on every use, and a
   refresh token used twice revokes the client.
-- **Personal token** (scripts, CLIs): Settings → Remote MCP → New token. It is
+- **Personal token** (scripts, CLIs): Settings → Voice & Devices → Connected apps → New token. It is
   shown once; send it as `Authorization: Bearer <token>`.
 
 Only SHA-256 hashes of tokens are stored (`remote_mcp.json`, mode `0600`, in
@@ -827,7 +827,8 @@ client that created it is connected and Remote control is on: revoking the
 client deletes its rules and webhooks and cuts deliveries in flight, and the
 switch pauses every rule and cuts deliveries.
 
-Webhooks are added with `watch add_webhook` or in Settings → Remote MCP (name,
+Webhooks are added with `watch add_webhook` or in Settings → Voice & Devices →
+Alerts to apps (name,
 `https` URL, optional secret, optional extra headers such as the
 `Authorization` a Grok routine trigger expects). Listings never show the
 secret, header values or anything of the URL beyond its host. Rules and

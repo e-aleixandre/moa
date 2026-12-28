@@ -56,7 +56,18 @@ test('a running command row is live and carries its command', () => {
   const [row] = rowsOf([tool('t1', 'run_with_secret', { command: 'sudo apt update', fields: [{ label: 'sudo' }] }, 'running', null, { startedAt: 5 })]);
   expect(row.live).toBe(true);
   expect(row.command).toBe('sudo apt update');
-  expect(row.toolLabel).toBe('Password used');
+  expect(row.toolLabel).toBe('Using a password');
+});
+
+// The label says what has happened: a password nobody has typed yet, or that
+// was denied, was not used.
+test('a password row says it is needed while its card waits, and that it was not given', () => {
+  const args = { command: 'sudo apt update', fields: [{ label: 'sudo' }] };
+  const waiting = (pendingSecrets) => projectStream({ messages: [tool('t1', 'run_with_secret', args, 'running')], pendingSecrets })
+    .flatMap((b) => b.blocks || []).flatMap((b) => b.rows || [])[0].toolLabel;
+  expect(waiting([{ id: 's', kind: 'command', command: 'sudo apt update' }])).toBe('Password needed');
+  expect(waiting([{ id: 's', kind: 'command', command: 'another one' }])).toBe('Using a password');
+  expect(rowsOf([tool('t1', 'run_with_secret', args, 'rejected', 'The user denied the request; the command did not run.')])[0].toolLabel).toBe('Password not given');
 });
 
 test('the ledger draws a key glyph and the label, not the tool name', () => {

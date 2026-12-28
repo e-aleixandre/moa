@@ -53,7 +53,7 @@ test('the Calls section and the model row are in their groups', async () => {
   const { SETTINGS_PAGES } = await import('./settings-rows.js');
   expect(SETTINGS_PAGES['voice-devices']).toBe('Voice & Devices');
   const source = (await import('node:fs')).readFileSync(new URL('./GlobalSettings.jsx', import.meta.url), 'utf8');
-  expect(source).toContain('<Section label="Calls">');
+  expect(source).toContain('id === "calls" && <VoicePage');
   expect(source).toContain('label="Calls"\n                hint="The model that works for you during a call."');
 });
 

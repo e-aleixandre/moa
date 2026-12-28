@@ -2,7 +2,9 @@ package serve
 
 import (
 	"bufio"
+	"context"
 	"encoding/hex"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -11,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // previewServer is a TCP listener on this machine that Live Preview could
@@ -22,11 +26,13 @@ type previewServer struct {
 	Process string `json:"process,omitempty"`
 }
 
+// previewProbeTimeout is how long a listener has to show it is a web. A dev
+// server may be compiling its first page, so silence keeps it in the list.
+const previewProbeTimeout = 700 * time.Millisecond
+
 // handlePreviewServers lists loopback and wildcard listening ports from
-// /proc, without probing them or starting a process. Moa's own listeners
-// (including the port the request came in on), tailscaled and privileged
-// ports are left out; telling an HTTP server from a database is the panel's
-// job.
+// /proc that answer as a web. Moa's own listeners (including the port the
+// request came in on), tailscaled and privileged ports are left out.
 func handlePreviewServers(c *PreviewController) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if runtime.GOOS != "linux" {
@@ -34,6 +40,7 @@ func handlePreviewServers(c *PreviewController) http.HandlerFunc {
 			return
 		}
 		servers := listPreviewServers("/proc", os.Getpid(), previewServersExcluded(r, c))
+		servers = onlyWebServers(r.Context(), servers)
 		writeJSON(w, http.StatusOK, map[string]any{"supported": true, "servers": servers})
 	}
 }
@@ -54,6 +61,61 @@ func previewServersExcluded(r *http.Request, c *PreviewController) map[int]bool 
 		exclude[status.Port] = true
 	}
 	return exclude
+}
+
+// notWebProcesses are never asked: they only log the request as an attack or a
+// broken client.
+var notWebProcesses = map[string]bool{
+	"postgres": true, "redis-server": true, "valkey-server": true, "mysqld": true, "mariadbd": true,
+	"mongod": true, "memcached": true, "sshd": true,
+}
+
+// onlyWebServers asks every listener for its front page at once and keeps the
+// ones with a page to show, in their order.
+func onlyWebServers(ctx context.Context, servers []previewServer) []previewServer {
+	client := &http.Client{
+		Timeout:       previewProbeTimeout,
+		Transport:     &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	web := make([]bool, len(servers))
+	var wg sync.WaitGroup
+	for i, s := range servers {
+		if notWebProcesses[s.Process] {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			web[i] = answersAsWeb(ctx, client, s.URL)
+		}()
+	}
+	wg.Wait()
+	out := make([]previewServer, 0, len(servers))
+	for i, s := range servers {
+		if web[i] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func answersAsWeb(ctx context.Context, client *http.Client, url string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Accept", "text/html")
+	res, err := client.Do(req)
+	if err != nil {
+		var netErr net.Error
+		return errors.As(err, &netErr) && netErr.Timeout()
+	}
+	_ = res.Body.Close()
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return true
+	}
+	return strings.HasPrefix(res.Header.Get("Content-Type"), "text/html")
 }
 
 type procListener struct {

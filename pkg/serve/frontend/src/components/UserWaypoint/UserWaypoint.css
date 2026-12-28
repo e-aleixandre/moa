@@ -634,21 +634,19 @@
   transition: background var(--duration) var(--ease), color var(--duration) var(--ease);
 }
 
-/* peach = the user's own color, the same one the waypoint's spine wears: this
-   action moves the conversation back to one of YOUR messages */
 .wp-rewind-go {
-  background: var(--peach);
-  color: var(--crust);
+  background: var(--zl-accent);
+  color: var(--zl-accent-ink);
   font-weight: var(--weight-semibold);
 }
 .wp-rewind-go:active {
-  background: color-mix(in srgb, var(--peach) 85%, var(--text));
+  background: color-mix(in srgb, var(--zl-accent) 88%, white);
 }
 @media (hover: hover) {
 
 
 .wp-rewind-go:hover{
-  background: color-mix(in srgb, var(--peach) 85%, var(--text));
+  background: color-mix(in srgb, var(--zl-accent) 88%, white);
 }
 }
 

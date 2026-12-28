@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Pencil } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { registerOverlay } from "../../data/overlays.js";
@@ -97,9 +97,9 @@ function fmtSize(n) {
   return `${(v / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function LifecycleActions({ session, inline }) {
+function LifecycleActions({ session, inline, touch = false }) {
   const saved = session.state === "saved";
-  const confirm = useRef(null);
+  const [confirming, setConfirming] = useState(false);
   const run = (fn) => {
     if (inline) return;
     fn();
@@ -151,12 +151,11 @@ function LifecycleActions({ session, inline }) {
       <button
         type="button"
         class="zl-act is-danger"
-        ref={confirm}
-        onClick={(event) => {
+        data-confirming={confirming ? "true" : undefined}
+        onClick={() => {
           if (inline) return;
-          const node = event.currentTarget;
-          if (node.dataset.confirming !== "true") {
-            node.dataset.confirming = "true";
+          if (!confirming) {
+            setConfirming(true);
             return;
           }
           deleteSession(session.id).then(closeSessionPanel).catch(() => {});
@@ -166,7 +165,7 @@ function LifecycleActions({ session, inline }) {
         <span class="zl-act-d">
           {inline
             ? "Removes it from the list. The transcript stays on disk."
-            : "Removes it for good. Click again to confirm."}
+            : `Removes it for good. ${touch ? "Tap" : "Click"} again to confirm.`}
         </span>
       </button>
     </div>
@@ -463,7 +462,7 @@ export function SessionPanel({
               <ArtifactsRow sessionId={session.id} items={artifacts} />
             </div>
           </div>
-          <LifecycleActions session={session} inline={inline} />
+          <LifecycleActions session={session} inline={inline} touch={sheet} />
         </>
       )}
     </aside>

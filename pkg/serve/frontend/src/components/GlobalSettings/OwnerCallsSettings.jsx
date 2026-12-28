@@ -99,6 +99,27 @@ function Pause({ calls, saveCalls, loaded }) {
   );
 }
 
+// NumberRow — a number with its unit at the end of a settings row, saved when
+// the field is left or on Enter.
+function NumberRow({ label, hint, unit, name, min, max, draft, setDraft, commit, disabled, error }) {
+  return (
+    <label class="zl-set-row oc-num">
+      <span class="zl-set-l">
+        {label}
+        <em>{hint}</em>
+        {error && <span class="oc-fail" role="alert">{error}</span>}
+      </span>
+      <span class="oc-ring">
+        <Field variant="box" class="oc-ring-f" type="number" inputmode="numeric" min={min} max={max} value={draft} disabled={disabled}
+          aria-label={name}
+          onInput={(e) => setDraft(e.currentTarget.value)} onBlur={commit}
+          onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
+        <span class="oc-unit">{unit}</span>
+      </span>
+    </label>
+  );
+}
+
 function RingFor({ calls, saveCalls, loaded }) {
   const saved = calls.ring_seconds || RING_DEFAULT;
   const [draft, setDraft] = useState(String(saved));
@@ -117,17 +138,8 @@ function RingFor({ calls, saveCalls, loaded }) {
     }
   };
   return (
-    <>
-      <span class="zl-set-k is-page">Ring for</span>
-      <label class="oc-ring">
-        <Field variant="box" class="oc-ring-f" type="number" inputmode="numeric" min={RING_MIN} max={RING_MAX} value={draft} disabled={!loaded || busy}
-          aria-label="Ring for, in seconds"
-          onInput={(e) => setDraft(e.currentTarget.value)} onBlur={commit}
-          onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
-        <span>seconds</span>
-      </label>
-      {error && <p class="oc-fail" role="alert">{error}</p>}
-    </>
+    <NumberRow label="Ring for" hint="How long your phone rings." unit="seconds" name="Ring for, in seconds"
+      min={RING_MIN} max={RING_MAX} draft={draft} setDraft={setDraft} commit={commit} disabled={!loaded || busy} error={error} />
   );
 }
 
@@ -152,18 +164,9 @@ function QuestionCallAfter({ calls, saveCalls, loaded }) {
     }
   };
   return (
-    <>
-      <span class="zl-set-k is-page">Call about an unanswered question after</span>
-      <label class="oc-ring">
-        <Field variant="box" class="oc-ring-f" type="number" inputmode="numeric" min={QUESTION_CALL_MIN} max={QUESTION_CALL_MAX} value={draft} disabled={!loaded || busy}
-          aria-label="Call about an unanswered question after, in minutes"
-          onInput={(e) => setDraft(e.currentTarget.value)} onBlur={commit}
-          onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
-        <span>minutes</span>
-      </label>
-      <p class="ow-hint oc-help">For questions that need your tap. An owner can ask for a call sooner when it is urgent.</p>
-      {error && <p class="oc-fail" role="alert">{error}</p>}
-    </>
+    <NumberRow label="Unanswered questions" hint="It calls about one that needs your tap after this long, or sooner if urgent." unit="minutes"
+      name="Call about an unanswered question after, in minutes"
+      min={QUESTION_CALL_MIN} max={QUESTION_CALL_MAX} draft={draft} setDraft={setDraft} commit={commit} disabled={!loaded || busy} error={error} />
   );
 }
 
@@ -173,35 +176,39 @@ export function OwnerCallsSettings({ state, onEditOwner }) {
   const calls = status?.calls || {};
   return (
     <>
-      <span class="zl-set-k is-page">Calls from owners</span>
-      {owners.length === 0 ? (
-        <p class="zl-set-empty">No owners yet.</p>
-      ) : (
-        <>
-          <p class="ow-hint oc-help">Tap an owner to change whether it can call you.</p>
-          <ul class="oc-owners">
-            {owners.map((o) => {
-              const row = ownerCallsRow(o);
-              return (
-                <li key={o.id} class="oc-owner">
-                  <button type="button" class="oc-owner-row" onClick={() => onEditOwner?.(o)}>
-                    <OwnerAvatarFor owner={o} state={ownerState(o)} size={24} />
-                    <span class="oc-owner-n">{row.name}</span>
-                    <span class={`oc-owner-l is-${row.level}`}>{row.label}</span>
-                    <ChevronRight size={16} aria-hidden="true" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
       {loaded && status && (
         <>
           <Hours calls={calls} saveCalls={saveCalls} loaded />
           <Pause calls={calls} saveCalls={saveCalls} loaded />
-          <RingFor calls={calls} saveCalls={saveCalls} loaded />
-          <QuestionCallAfter calls={calls} saveCalls={saveCalls} loaded />
+        </>
+      )}
+      <span class="zl-set-k is-page">Who can call you</span>
+      {owners.length === 0 ? (
+        <p class="zl-set-empty">No owners yet.</p>
+      ) : (
+        <ul class="oc-owners zl-set-card">
+          {owners.map((o) => {
+            const row = ownerCallsRow(o);
+            return (
+              <li key={o.id} class="oc-owner">
+                <button type="button" class="oc-owner-row" onClick={() => onEditOwner?.(o)}>
+                  <OwnerAvatarFor owner={o} state={ownerState(o)} size={24} />
+                  <span class="oc-owner-n">{row.name}</span>
+                  <span class={`oc-owner-l is-${row.level}`}>{row.label}</span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {loaded && status && (
+        <>
+          <span class="zl-set-k is-page">How they call</span>
+          <div class="zl-set-card">
+            <RingFor calls={calls} saveCalls={saveCalls} loaded />
+            <QuestionCallAfter calls={calls} saveCalls={saveCalls} loaded />
+          </div>
         </>
       )}
     </>

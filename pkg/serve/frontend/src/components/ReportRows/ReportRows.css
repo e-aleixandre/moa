@@ -134,3 +134,25 @@
 @media (prefers-reduced-motion: reduce) {
   .rpt-chev { transition: none; }
 }
+
+/* One of the things a heartbeat found: its session's name is the door. */
+.rpt-fact {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--zl-line);
+  background: transparent;
+  color: var(--zl-t4);
+  font: inherit;
+  text-align: left;
+}
+button.rpt-fact { cursor: pointer; }
+button.rpt-fact:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+.rpt-fact svg { flex: none; }
+.rpt-fact .rpt-title, .rpt.is-open .rpt-fact .rpt-title { flex: none; color: var(--zl-t2); }
+.rpt-fact .rpt-line { white-space: normal; overflow-wrap: anywhere; }
+@media (hover: hover) { button.rpt-fact:hover .rpt-title { color: var(--zl-t1); } }

@@ -64,7 +64,7 @@ const (
 var (
 	errRemoteWatchNotFound   = errors.New("not found")
 	errRemoteWebhookNotFound = errors.New("webhook not found")
-	errRemoteNoWebhook       = errors.New("no webhook to send to: add one first (watch add_webhook, or Settings › Remote MCP) or pass webhook_id")
+	errRemoteNoWebhook       = errors.New("no webhook to send to: add one first (watch add_webhook, or Settings › Voice & Devices › Alerts to apps) or pass webhook_id")
 )
 
 type remoteWebhook struct {

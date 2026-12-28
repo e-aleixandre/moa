@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Settings › Remote MCP: who is connected, the global switch, personal
+// Settings › Connected apps: who is connected, the global switch, personal
 // tokens and the approval of OAuth connections by the code the user types. Owner-admin routes
 // on the main listener only; the remote listener never serves them.
 

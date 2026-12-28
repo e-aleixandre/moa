@@ -57,6 +57,9 @@
 .sv-act.is-del:hover, .sv-act.is-confirm { color: var(--zl-red, #e5484d); }
 .sv-act.is-confirm { box-shadow: inset 0 0 0 1px currentColor; }
 .sv-card { margin: 6px 0; padding: 12px 14px; border-radius: var(--zl-r-md); background: var(--zl-raised); box-shadow: var(--zl-rim); display: flex; flex-direction: column; gap: 4px; }
+/* On the phone the list has no margins of its own: these sit on For you's. */
+.fy-phone .sv-watch-why { padding-inline: 16px; }
+.fy-phone .sv-watch .sv-card { margin-inline: 16px; }
 .sv-card-t { display: flex; gap: 8px; align-items: center; color: var(--zl-t1); font-weight: 500; }
 .sv-card-t svg { color: var(--zl-t3); flex: none; }
 .sv-card-b { font-size: var(--zl-fs-meta); color: var(--zl-t3); }

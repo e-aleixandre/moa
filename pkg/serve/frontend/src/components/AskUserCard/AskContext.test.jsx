@@ -61,7 +61,7 @@ test("the live panel and the For you row say the question's call; the settings f
   expect(css).toMatch(/\.qc-call\.is-red \{[^}]*var\(--zl-red\)/);
   const settings = readFileSync(new URL("../GlobalSettings/OwnerCallsSettings.jsx", import.meta.url), "utf8");
   expect(settings).toContain("Call about an unanswered question after");
-  expect(settings).toMatch(/QuestionCallAfter[\s\S]*<Field variant="box" class="oc-ring-f"/);
+  expect(settings).toMatch(/NumberRow[\s\S]*<Field variant="box" class="oc-ring-f"/);
 });
 
 test("a context of up to eight lines is shown whole", () => {

@@ -30,6 +30,12 @@ export const SETTINGS_PAGES = {
   "dreaming-organizer": "Organize with",
   "saved-secrets": "Saved passwords",
   "voice-model": "Requests run on",
+  calls: "Calls",
+  "owner-calls": "Calls from owners",
+  "this-device": "This device",
+  "paired-devices": "Paired devices",
+  "connected-apps": "Connected apps",
+  "app-alerts": "Alerts to apps",
 };
 
 // The four groups of the root, in order. Everything else in SETTINGS_PAGES is
@@ -45,8 +51,23 @@ export const GROUP_OF = {
   "dreaming-reader": "providers-models",
   "dreaming-organizer": "providers-models",
   "voice-model": "providers-models",
+  calls: "voice-devices",
+  "owner-calls": "voice-devices",
+  "this-device": "voice-devices",
+  "paired-devices": "voice-devices",
+  "connected-apps": "voice-devices",
+  "app-alerts": "voice-devices",
   "saved-secrets": "voice-devices",
 };
+
+// The few pages that open from another page rather than from their group.
+const PAGE_PARENT = { "saved-secrets": "this-device" };
+
+// ancestorsOf — the pages between the root and this one, outermost first: what
+// ‹ walks back through when Settings opens straight on it.
+export function ancestorsOf(page) {
+  return [GROUP_OF[page], PAGE_PARENT[page]].filter(Boolean);
+}
 
 export function isGroup(page) {
   return SETTINGS_GROUPS.includes(page);
@@ -92,4 +113,12 @@ export function subagentValue({ allowed, models, loaded, scope }) {
   if (!loaded) return null;
   if (scope === "all") return "All";
   return `${allowed.length} of ${models.length}`;
+}
+
+// thisDeviceReading — how this device reaches you, for its row: push first,
+// because it is the one that works with moa closed.
+export function thisDeviceReading(push, sound) {
+  if (push === "subscribed") return { value: "Notifications on", tone: "ok" };
+  if (push === "denied") return { value: "Blocked", tone: "warn" };
+  return sound ? { value: "Sound only", tone: "ok" } : { value: "Silent", tone: "muted" };
 }

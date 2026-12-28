@@ -1203,7 +1203,7 @@ func authMiddleware(token string, secureCookie bool, devices *deviceStore, next 
 				next.ServeHTTP(w, withDeviceStore(withAuthIdentity(r, identity), devices))
 				return
 			}
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			refuseUnauthorized(w, r, true)
 			return
 		}
 		if devices != nil && isDeviceClaimRequest(r) {
@@ -1214,8 +1214,29 @@ func authMiddleware(token string, secureCookie bool, devices *deviceStore, next 
 			next.ServeHTTP(w, r)
 			return
 		}
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		refuseUnauthorized(w, r, false)
 	})
+}
+
+// refuseUnauthorized answers 401. Someone opening moa in a browser gets a page
+// that says what to do; every other request keeps the plain word clients read.
+func refuseUnauthorized(w http.ResponseWriter, r *http.Request, stalePairing bool) {
+	if r.Method != http.MethodGet || strings.HasPrefix(r.URL.Path, "/api/") || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	page := authPage{
+		Title: "Sign in to moa",
+		Body:  "Open the moa link that ends in ?token= and the server's token. You only need it once in this browser.",
+	}
+	if stalePairing {
+		page = authPage{
+			Title: "This device is no longer paired",
+			Body:  "Pair it again from a device where moa is open: Settings › Voice & Devices › Paired devices.",
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	renderAuthPage(w, http.StatusUnauthorized, page)
 }
 
 // networkOwnerMiddleware preserves Serve's opt-in token policy. When no token
@@ -1270,7 +1291,7 @@ func networkOwnerMiddleware(devices *deviceStore, next http.Handler) http.Handle
 			}
 			identity, ok := deviceSessionIdentity(r, devices)
 			if !ok {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				refuseUnauthorized(w, r, true)
 				return
 			}
 			next.ServeHTTP(w, withAuthIdentity(r, identity))

@@ -24,6 +24,31 @@ export function normalize(payload) {
   };
 }
 
+// What the rows of Connected apps and Alerts to apps say on their right.
+function notReady({ state, failed }) {
+  if (!state) return { value: failed ? "Unavailable" : null, tone: "muted" };
+  return state.configured ? null : { value: "Not set up", tone: "muted" };
+}
+
+export function appsReading(remote) {
+  const none = notReady(remote);
+  if (none) return none;
+  if (!remote.state.enabled) return { value: "Off", tone: "muted" };
+  const n = remote.state.clients.length;
+  if (n === 0) return { value: "No apps yet", tone: "muted" };
+  return { value: n === 1 ? "1 app" : `${n} apps`, tone: "ok" };
+}
+
+export function alertsReading(remote) {
+  const none = notReady(remote);
+  if (none) return none;
+  const hooks = remote.state.webhooks;
+  const failing = hooks.filter((h) => h.last_error).length;
+  if (failing > 0) return { value: `${failing} failing`, tone: "bad" };
+  if (hooks.length === 0) return { value: "None", tone: "muted" };
+  return { value: hooks.length === 1 ? "1 webhook" : `${hooks.length} webhooks`, tone: "ok" };
+}
+
 export function kindLabel(kind) {
   return kind === "oauth" ? "OAuth" : "Token";
 }
@@ -132,6 +157,11 @@ export function webhookLine(hook, now = Date.now()) {
     else last = { text: h.last_code ? `Last sent ${age} · ${h.last_code}` : `Last sent ${age}`, failed: false };
   }
   return subline([h.host, h.signed ? "Signed" : "", (h.header_names || []).join(", ")], last);
+}
+
+// Half a header would be dropped without a word: the form asks for the rest.
+export function headerIncomplete(name, value) {
+  return !!String(name || "").trim() !== !!String(value || "").trim();
 }
 
 // One optional extra header: sent only when both halves are filled.

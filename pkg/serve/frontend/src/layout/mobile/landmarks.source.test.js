@@ -18,6 +18,6 @@ test("Escape on the phone's Tasks root is left to whatever sits above it", () =>
 test("Settings spells summarize one way and names the warn row for what it does", () => {
   const src = read("../../components/GlobalSettings/GlobalSettings.jsx");
   expect(src).not.toContain("summarises");
-  expect(src).toContain('label="Before the limit"');
+  expect(src).toContain('label="Before compacting"');
   expect(src).not.toContain("On the way there");
 });

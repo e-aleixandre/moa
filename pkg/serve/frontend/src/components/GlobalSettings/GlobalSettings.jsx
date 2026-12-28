@@ -1,15 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  Copy, Cpu, Info, KeyRound, Laptop, MessagesSquare, MonitorSmartphone, Phone, Plus, QrCode, Send, Smartphone, Tablet,
+  Cpu, Info, KeyRound, Laptop, MessagesSquare, MonitorSmartphone, Phone, QrCode, Smartphone, Tablet,
 } from "lucide-preact";
 import { api } from "../../data/api.js";
-import { copyToClipboard } from "../../data/util/format.js";
-import { Field } from "../../primitives/Field/Field.jsx";
-import {
-  CONFIG_HINT, POLL_MS, activityLine, activitySummary, activityWhen, deleteWebhookPrompt, kindLabel,
-  watchLine, watchTitle, webhookHeaders, webhookLine,
-  lastUsedLine, normalize, sortClients, tokenName, withEnabled,
-} from "./remote-mcp-model.js";
+import { alertsReading, appsReading } from "./remote-mcp-model.js";
 import { addToast } from "../../data/notifications.js";
 import { toggleSound } from "../../data/tile-actions.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
@@ -33,7 +27,7 @@ import {
   loadFailure, markRevoked, sortDevices, untilLabel,
 } from "./devices-model.js";
 import {
-  GROUP_OF, SETTINGS_GROUPS, SETTINGS_PAGES, STRATEGY_OPTIONS, isGroup, compactAtValue, providerHue, strategyValue, subagentValue,
+  GROUP_OF, SETTINGS_GROUPS, SETTINGS_PAGES, STRATEGY_OPTIONS, ancestorsOf, isGroup, thisDeviceReading, compactAtValue, providerHue, strategyValue, subagentValue,
 } from "./settings-rows.js";
 import { savedSecretsBridge, listSaved } from "../../data/saved-secrets.js";
 import { savedLine, savedValue, sortSaved, withoutAlias } from "./saved-secrets-model.js";
@@ -41,11 +35,12 @@ import { brokenHooks, hooksValue } from "../EventHooks/event-hooks-model.js";
 import { hooksSlice, loadEventHooks, openEventHooks } from "../../data/event-hooks.js";
 import { useStore } from "../../hooks/useStore.js";
 import { OwnerCallsSettings } from "./OwnerCallsSettings.jsx";
+import { AlertsPage, ConnectedAppsPage, useRemoteMcp } from "./ConnectedApps.jsx";
 import { createCallsWriter } from "../../data/owner-calls.js";
 import { openOwnerConversation } from "../../data/owners.js";
 import { openSessionPanel } from "../../data/session-panel.js";
 import { ProvidersPage, StateDot } from "./ProvidersPage.jsx";
-import { voiceValue, planOptions, paidOptions, usageLine, backendModelChoices, backendModelName, chatGPTVoiceChoices } from "./voice-settings-model.js";
+import { ownerCallsReading, voiceValue, planOptions, paidOptions, usageLine, backendModelChoices, backendModelName, chatGPTVoiceChoices } from "./voice-settings-model.js";
 import { attentionNotice, providersGroupValue } from "./providers-model.js";
 import { useProviderStatus } from "../../data/providers.js";
 import { formatUsd, normalizeKeepAlive } from "./keepalive-model.js";
@@ -128,7 +123,9 @@ export function Switch({ on, onChange, label, disabled }) {
 // Row — a setting. The <em> is the catalogue's: one line of what this does,
 // under its name, in the quiet tone. `value` is the reading on the right;
 // `onOpen` makes the row a door and gives it the caret.
-export function Row({ label, hint, value, loading, onOpen, children, pageLabel, attention = 0 }) {
+//
+// `tone` puts the state dot before a value that is a state (on, off, failing).
+export function Row({ label, hint, value, tone, loading, onOpen, children, pageLabel, attention = 0 }) {
   const body = (
     <>
       <span class="zl-set-l">{label}{hint && <em>{hint}</em>}</span>
@@ -136,7 +133,7 @@ export function Row({ label, hint, value, loading, onOpen, children, pageLabel, 
         <span class={`zl-set-v${loading ? " is-loading" : ""}`}>
           {/* A count of things that need the owner replaces the reading: the
               row's accessible name still says it in words. */}
-          {loading ? "…" : attention > 0 ? <span class="zl-set-count zl-data" aria-hidden="true">{attention}</span> : value}
+          {loading ? "…" : attention > 0 ? <span class="zl-set-count zl-data" aria-hidden="true">{attention}</span> : tone ? <StateDot tone={tone}>{value}</StateDot> : value}
           {onOpen && <span class="zl-set-caret" aria-hidden="true">›</span>}
         </span>
       )}
@@ -721,7 +718,7 @@ function useVoiceSettings(active) {
 
 // Calls: which plan a call uses, which paid provider is offered when
 // the plan fails (only ever on a tap), and what recent calls measured.
-export function VoicePage({ state, onProviders, onEditOwner }) {
+export function VoicePage({ state, onProviders }) {
   const { status, loaded, save } = state;
   if (loaded && !status) return <p class="zl-set-empty">Voice settings are unavailable on this server.</p>;
   const plans = planOptions(status);
@@ -777,12 +774,11 @@ export function VoicePage({ state, onProviders, onEditOwner }) {
           </div>
         </>
       )}
-      <OwnerCallsSettings state={state} onEditOwner={onEditOwner} />
       <span class="zl-set-k is-page">Recent calls</span>
       {recent.length === 0 ? (
         <p class="zl-set-empty">No calls since this server started.</p>
       ) : (
-        <ul class="zl-set-voice-recent">
+        <ul class="zl-set-voice-recent zl-set-card">
           {recent.map((u) => {
             const line = usageLine(u);
             return (
@@ -1087,418 +1083,6 @@ function DevicesPage({ state, onClose }) {
   );
 }
 
-// ── Remote MCP ─────────────────────────────────────────────────────────────
-// Self-contained: it mounts only when its group is on screen, reads on mount
-// and then every POLL_MS while mounted, so an approval request from a remote
-// agent shows up without the owner reloading anything.
-
-function CopyButton({ text, label }) {
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    if (!done) return undefined;
-    const timer = setTimeout(() => setDone(false), 1500);
-    return () => clearTimeout(timer);
-  }, [done]);
-  return (
-    <button
-      type="button"
-      class="zl-set-dev-act"
-      aria-label={label}
-      onClick={() => copyToClipboard(text).then((ok) => {
-        if (ok) setDone(true);
-        else addToast({ title: "Could not copy", type: "error" });
-      })}
-    >
-      <Copy size={14} strokeWidth={1.8} aria-hidden="true" />
-      {done ? "Copied" : "Copy"}
-    </button>
-  );
-}
-
-// The dot beside a watch's last delivery: sent is fine, a failure is red, a
-// pause waits on the owner; anything else (waiting, expired) is quiet.
-function watchTone(watch, line) {
-  if (line.failed) return "bad";
-  if (watch?.state === "paused") return "warn";
-  if (watch?.last_status === "delivered" || watch?.state === "fired") return "ok";
-  return "muted";
-}
-
-function RemoteMcpSection({ active }) {
-  const [state, setState] = useState(null);
-  const [failed, setFailed] = useState(false);
-  const [busy, setBusy] = useState([]);
-  const [naming, setNaming] = useState(false);
-  const [name, setName] = useState("");
-  const [creating, setCreating] = useState(false);
-  const [issued, setIssued] = useState(null);
-  const [code, setCode] = useState("");
-  const [approving, setApproving] = useState(false);
-  // The request the typed code names, shown for confirmation before it is
-  // approved: who asks and where it returns.
-  const [found, setFound] = useState(null);
-  const [hookForm, setHookForm] = useState(null);
-  const [savingHook, setSavingHook] = useState(false);
-  const [deletingHook, setDeletingHook] = useState(null);
-
-  const refetch = () => api("GET", "/api/remote-mcp", undefined, { cache: "no-store" })
-    .then((payload) => { setState(normalize(payload)); setFailed(false); })
-    .catch(() => setFailed(true));
-
-  useEffect(() => {
-    if (!active) return undefined;
-    let live = true;
-    const read = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      api("GET", "/api/remote-mcp", undefined, { cache: "no-store" })
-        .then((payload) => { if (live) { setState(normalize(payload)); setFailed(false); } })
-        .catch(() => { if (live) setFailed(true); });
-    };
-    read();
-    const timer = setInterval(read, POLL_MS);
-    return () => { live = false; clearInterval(timer); };
-  }, [active]);
-
-  const report = (title) => (error) => {
-    addToast({ title, detail: String(error?.message || error), type: "error" });
-  };
-  const guard = (id, run) => {
-    setBusy((ids) => [...ids, id]);
-    return run().finally(() => setBusy((ids) => ids.filter((x) => x !== id)));
-  };
-
-  // A cut whose save failed still took effect: the server answers with what
-  // holds and a warning, shown as is.
-  const warn = (title, payload) => {
-    if (payload?.warning) addToast({ title, detail: payload.warning, type: "error", sticky: true });
-  };
-  const setEnabled = (enabled) => {
-    setState((s) => withEnabled(s, enabled));
-    return api("PATCH", "/api/remote-mcp", { enabled })
-      .then((payload) => {
-        setState(normalize(payload));
-        warn("Remote control is off, but not saved as asked", payload);
-      })
-      .catch((error) => {
-        // Show what the server holds, never the state from before the tap.
-        report("Could not change Remote control")(error);
-        return refetch();
-      });
-  };
-  const act = (id, path, title, warning) => guard(id, () => api("POST", path, {})
-    .then((payload) => { warn(warning, payload); return refetch(); })
-    .catch((error) => { report(title)(error); return refetch(); }));
-  const revoke = (client) => act(client.id, `/api/remote-mcp/clients/${encodeURIComponent(client.id)}/revoke`, `Could not revoke ${client.name}`, `${client.name} is revoked, but not saved as asked`);
-  const lookupCode = (event) => {
-    event?.preventDefault?.();
-    if (approving || !code.trim()) return;
-    setApproving(true);
-    api("POST", "/api/remote-mcp/authorizations/approve", { code: code.trim() })
-      .then((payload) => setFound(payload))
-      .catch(report("Could not find that code"))
-      .finally(() => setApproving(false));
-  };
-  const cancelFound = () => { setFound(null); setCode(""); };
-  const confirmFound = () => {
-    if (approving) return;
-    setApproving(true);
-    api("POST", "/api/remote-mcp/authorizations/approve", { code: code.trim(), confirm: true })
-      .then((payload) => {
-        setFound(null);
-        setCode("");
-        addToast({ title: `${payload?.client_name || "The app"} can connect now`, detail: "Finish in the app's window." });
-        return refetch();
-      })
-      .catch(report("Could not approve"))
-      .finally(() => setApproving(false));
-  };
-
-  const setHookField = (key) => (event) => {
-    const value = event.currentTarget.value;
-    setHookForm((form) => ({ ...form, [key]: value }));
-  };
-  const addWebhook = (event) => {
-    event?.preventDefault?.();
-    if (savingHook || !hookForm) return;
-    setSavingHook(true);
-    const body = {
-      name: hookForm.name.trim(),
-      url: hookForm.url.trim(),
-      secret: hookForm.secret,
-      headers: webhookHeaders(hookForm.headerName, hookForm.headerValue) || {},
-      default: false,
-    };
-    api("POST", "/api/remote-mcp/webhooks", body)
-      .then(() => { setHookForm(null); return refetch(); })
-      .catch(report("Could not add the webhook"))
-      .finally(() => setSavingHook(false));
-  };
-  const testWebhook = (hook) => guard(hook.id, () => api("POST", `/api/remote-mcp/webhooks/${encodeURIComponent(hook.id)}/test`, {})
-    .then((result) => {
-      if (result?.ok) addToast({ title: `Test sent${result.status ? ` · ${result.status}` : ""}` });
-      else addToast({ title: `Test to ${hook.name} failed`, detail: result?.error || "No answer", type: "error" });
-      return refetch();
-    })
-    .catch((error) => { report(`Could not test ${hook.name}`)(error); return refetch(); }));
-  const remove = (id, path, title) => guard(id, () => api("DELETE", path)
-    .then(() => refetch())
-    .catch((error) => { report(title)(error); return refetch(); }));
-  const deleteWebhook = (hook) => {
-    setDeletingHook(null);
-    return remove(hook.id, `/api/remote-mcp/webhooks/${encodeURIComponent(hook.id)}`, `Could not delete ${hook.name}`);
-  };
-  const deleteWatch = (watch) => remove(watch.id, `/api/remote-mcp/watches/${encodeURIComponent(watch.id)}`, "Could not delete the watch");
-
-  const createToken = (event) => {
-    event?.preventDefault?.();
-    if (creating) return;
-    setCreating(true);
-    api("POST", "/api/remote-mcp/tokens", { name: tokenName(name) })
-      .then((payload) => {
-        setIssued({ name: payload?.client?.name || tokenName(name), token: payload?.token || "" });
-        setNaming(false);
-        setName("");
-        return refetch();
-      })
-      .catch(report("Could not create the token"))
-      .finally(() => setCreating(false));
-  };
-
-  if (!state) {
-    return failed
-      ? <p class="zl-set-sum">Could not read Remote MCP. Check the connection and try again.</p>
-      : <p class="zl-set-sum" aria-busy="true">…</p>;
-  }
-  if (!state.configured) return <p class="zl-set-sum">{CONFIG_HINT}</p>;
-
-  const clients = sortClients(state.clients);
-  return (
-    <>
-      {found ? (
-        <div class="zl-set-rm-ask" role="group" aria-label="Confirm the connection">
-          <p class="zl-set-rm-ask-t">Connect {found.client_name}?</p>
-          <p class="zl-set-rm-ask-d">It will act as you. It returns to <strong>{found.redirect_host || "an unknown site"}</strong>: continue only if you started this there.</p>
-          <span class="zl-set-dev-ask is-block">
-            <button type="button" class="zl-set-dev-cancel" onClick={cancelFound}>Cancel</button>
-            <button type="button" class="zl-set-rm-approve is-primary" disabled={approving} onClick={confirmFound}>Connect</button>
-          </span>
-        </div>
-      ) : (
-      <form class="zl-set-rm-ask" onSubmit={lookupCode} aria-label="Approve a connection">
-        <p class="zl-set-rm-ask-t">Connect an app</p>
-        <p class="zl-set-rm-ask-d">Enter the code its sign-in page shows.</p>
-        <span class="zl-set-rm-new">
-          <Field
-            class="zl-set-rm-name zl-set-rm-codein"
-            value={code}
-            placeholder="ABCD-1234"
-            aria-label="Connection code"
-            maxLength={20}
-            autoComplete="off"
-            autoCapitalize="characters"
-            spellcheck={false}
-            onInput={(event) => setCode(event.currentTarget.value)}
-          />
-          <button type="submit" class="zl-set-rm-approve is-primary" disabled={approving || !code.trim()}>Continue</button>
-        </span>
-      </form>
-      )}
-
-      <div class="zl-set-card">
-        <Row label="Remote control" hint="Off cuts every client at once">
-          <Switch on={state.enabled} onChange={setEnabled} label="Remote control" />
-        </Row>
-        {state.url && (
-          <Row label="MCP URL" hint={<span class="zl-set-rm-url zl-data">{state.url}</span>}>
-            <CopyButton text={state.url} label="Copy MCP URL" />
-          </Row>
-        )}
-      </div>
-
-      <div class="zl-set-rm-head">
-        <span class="zl-set-k">Clients</span>
-        {!naming && !issued && (
-          <button type="button" class="zl-set-rm-add" onClick={() => setNaming(true)}>
-            <Plus size={14} strokeWidth={1.9} aria-hidden="true" />New token
-          </button>
-        )}
-      </div>
-
-      {naming && (
-        <form class="zl-set-rm-new" onSubmit={createToken}>
-          <Field
-            class="zl-set-rm-name"
-            value={name}
-            placeholder="Script"
-            aria-label="Token name"
-            maxLength={60}
-            autoFocus
-            onInput={(event) => setName(event.currentTarget.value)}
-          />
-          <span class="zl-set-dev-ask is-block">
-            <button type="button" class="zl-set-dev-cancel" onClick={() => { setNaming(false); setName(""); }}>Cancel</button>
-            <button type="submit" class="zl-set-rm-approve" disabled={creating}>Create</button>
-          </span>
-        </form>
-      )}
-
-      {issued && (
-        <div class="zl-set-rm-issued" role="status">
-          <p class="zl-set-rm-ask-t">Token for {issued.name}</p>
-          <p class="zl-set-rm-token zl-data">{issued.token}</p>
-          <p class="zl-set-rm-ask-d">Copy it now: you won't see it again.</p>
-          <span class="zl-set-dev-ask is-block">
-            <CopyButton text={issued.token} label="Copy token" />
-            <button type="button" class="zl-set-dev-cancel" onClick={() => setIssued(null)}>Done</button>
-          </span>
-        </div>
-      )}
-
-      {clients.length === 0 ? (
-        <p class="zl-set-sum">No remote client is connected.</p>
-      ) : (
-        <div role="group" aria-label="Remote clients" class="zl-set-card is-list">
-          {clients.map((client) => (
-            <div class="zl-set-dev" key={client.id}>
-              <span class="zl-set-dev-txt">
-                <span class="zl-set-dev-n">
-                  {client.name} <span class="zl-set-rm-kind">{kindLabel(client.kind)}</span>
-                </span>
-                <span class="zl-set-dev-d">
-                  {lastUsedLine(client)}{client.last_action ? ` · ${client.last_action}` : ""}
-                </span>
-              </span>
-              <button
-                type="button"
-                class="zl-set-dev-act is-danger"
-                disabled={busy.includes(client.id)}
-                aria-label={`Revoke ${client.name}`}
-                onClick={() => revoke(client)}
-              >
-                Revoke
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div class="zl-set-rm-head">
-        <span class="zl-set-k">Webhooks</span>
-        {!hookForm && (
-          <button type="button" class="zl-set-rm-add" onClick={() => setHookForm({ name: "", url: "", secret: "", headerName: "", headerValue: "" })}>
-            <Plus size={14} strokeWidth={1.9} aria-hidden="true" />Add webhook
-          </button>
-        )}
-      </div>
-
-      {hookForm && (
-        <form class="zl-set-rm-new zl-set-rm-form" onSubmit={addWebhook} aria-label="Add a webhook">
-          <Field class="zl-set-rm-name" value={hookForm.name} placeholder="Grok routine" aria-label="Webhook name" maxLength={60} autoFocus onInput={setHookField("name")} />
-          <Field class="zl-set-rm-name" value={hookForm.url} placeholder="https://…" aria-label="Webhook URL" inputMode="url" autoComplete="off" autoCapitalize="none" spellcheck={false} onInput={setHookField("url")} />
-          <Field class="zl-set-rm-name" type="password" value={hookForm.secret} placeholder="Secret (optional)" aria-label="Signing secret" autoComplete="off" onInput={setHookField("secret")} />
-          <p class="zl-set-rm-ask-d">The secret signs each alert.</p>
-          <Field class="zl-set-rm-name" value={hookForm.headerName} placeholder="Authorization" aria-label="Header name" autoComplete="off" autoCapitalize="none" spellcheck={false} onInput={setHookField("headerName")} />
-          <Field class="zl-set-rm-name" type="password" value={hookForm.headerValue} placeholder="Bearer …" aria-label="Header value" autoComplete="off" onInput={setHookField("headerValue")} />
-          <span class="zl-set-dev-ask is-block">
-            <button type="button" class="zl-set-dev-cancel" onClick={() => setHookForm(null)}>Cancel</button>
-            <button type="submit" class="zl-set-rm-approve" disabled={savingHook || !hookForm.name.trim() || !hookForm.url.trim()}>Add</button>
-          </span>
-        </form>
-      )}
-
-      {state.webhooks.length === 0 ? (
-        <p class="zl-set-sum">No webhooks yet. Add one so connected apps can alert you.</p>
-      ) : (
-        <div role="group" aria-label="Webhooks" class="zl-set-card is-list">
-          {state.webhooks.map((hook) => {
-            const line = webhookLine(hook);
-            return (
-              <div class="zl-set-dev is-stacked" key={hook.id}>
-                <span class="zl-set-dev-txt">
-                  <span class="zl-set-dev-n">
-                    {hook.name}{hook.default && <span class="zl-set-rm-kind">Default</span>}
-                  </span>
-                  {line.meta && <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}</span>}
-                  {line.status && (
-                    <span class="zl-set-dev-d zl-set-rm-wrap">
-                      <StateDot tone={line.failed ? "bad" : hook.last_at ? "ok" : "muted"}>{line.status}</StateDot>
-                    </span>
-                  )}
-                  {deletingHook === hook.id && (
-                    <span class="zl-set-rm-ask-d">{deleteWebhookPrompt(hook)}</span>
-                  )}
-                </span>
-                {deletingHook === hook.id ? (
-                  <span class="zl-set-dev-ask">
-                    <button type="button" class="zl-set-dev-cancel" onClick={() => setDeletingHook(null)}>Cancel</button>
-                    <button type="button" class="zl-set-dev-go" disabled={busy.includes(hook.id)} onClick={() => deleteWebhook(hook)}>Delete</button>
-                  </span>
-                ) : (
-                  <span class="zl-set-dev-acts">
-                    <button type="button" class="zl-set-dev-act" disabled={busy.includes(hook.id)} aria-label={`Test ${hook.name}`} onClick={() => testWebhook(hook)}>
-                      <Send size={13} strokeWidth={1.8} aria-hidden="true" />Test
-                    </button>
-                    <button
-                      type="button"
-                      class="zl-set-dev-act is-danger"
-                      disabled={busy.includes(hook.id)}
-                      aria-label={`Delete ${hook.name}`}
-                      onClick={() => (hook.watches > 0 ? setDeletingHook(hook.id) : deleteWebhook(hook))}
-                    >
-                      Delete
-                    </button>
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      <div class="zl-set-rm-head">
-        <span class="zl-set-k">Watches</span>
-      </div>
-      {state.watches.length === 0 ? (
-        <p class="zl-set-sum">No watches. A connected app creates them when you ask it to tell you about something.</p>
-      ) : (
-        <div role="group" aria-label="Watches" class="zl-set-card is-list">
-          {state.watches.map((watch) => {
-            const line = watchLine(watch);
-            return (
-              <div class="zl-set-dev" key={watch.id}>
-                <span class="zl-set-dev-txt">
-                  <span class="zl-set-dev-n">{watchTitle(watch)}</span>
-                  {line.meta && <span class="zl-set-dev-d zl-set-rm-wrap">{line.meta}</span>}
-                  {line.status && (
-                    <span class="zl-set-dev-d zl-set-rm-wrap">
-                      <StateDot tone={watchTone(watch, line)}>{line.status}</StateDot>
-                    </span>
-                  )}
-                </span>
-                <button type="button" class="zl-set-dev-act is-danger" disabled={busy.includes(watch.id)} aria-label={`Delete watch ${watchTitle(watch)}`} onClick={() => deleteWatch(watch)}>Delete</button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {state.activity.length > 0 && (
-        <details class="zl-set-rm-log zl-set-card">
-          <summary>{activitySummary(state.activity)}</summary>
-          <ul>
-            {state.activity.map((entry, index) => (
-              <li key={`${entry.at}-${index}`} class={entry.ok ? "" : "is-failed"}>
-                <span class="zl-set-rm-when">{activityWhen(entry)}</span>
-                <span class="zl-set-rm-what">{activityLine(entry)}{entry.ok ? "" : " · failed"}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </>
-  );
-}
-
 // ── Passwords saved on this iPhone ─────────────────────────────────────────
 // Native app only: the list lives in the iPhone's Keychain and is read through
 // window.moaSavedSecrets. On the web the bridge does not exist, so there is no
@@ -1632,9 +1216,9 @@ export function Section({ label, note, children }) {
 // The pages under the one Settings opens on. The phone's stack always has the
 // index at its bottom, so the first page it opens on still slides back to it.
 function initialTrail(initialPage, phone) {
-  const parent = GROUP_OF[initialPage];
-  if (phone) return initialPage === "root" ? [] : parent ? ["root", parent] : ["root"];
-  return parent ? [parent] : [];
+  const above = ancestorsOf(initialPage);
+  if (phone) return initialPage === "root" ? [] : ["root", ...above];
+  return above;
 }
 
 export function GlobalSettings({
@@ -1700,6 +1284,8 @@ export function GlobalSettings({
   const devices = useDevices(open);
   const saved = useSavedSecrets(open);
   const voiceSettings = useVoiceSettings(open);
+  const remote = useRemoteMcp(open && group === "voice-devices");
+  const owners = useStore((s) => s.owners.list);
   const eventHooks = useStore(hooksSlice);
   useEffect(() => { if (open) loadEventHooks(); }, [open]);
 
@@ -1793,6 +1379,11 @@ export function GlobalSettings({
     ? backendModelName(voiceSettings.models, voiceSettings.status.backend_model)
     : null;
 
+  const callsReading = {
+    value: voiceValue(voiceSettings.status, voiceSettings.loaded),
+    tone: voiceSettings.status?.default ? "ok" : "muted",
+  };
+
   const groups = {
     "providers-models": (
       <>
@@ -1855,7 +1446,7 @@ export function GlobalSettings({
         <Section label="Compaction">
           <div class="zl-set-card">
             <Row
-              label="Before compacting"
+              label="Compact at"
               hint="How full the window gets before moa summarizes."
               value={compactAtValue(compactAt.tokens, compactAt.loaded)}
               loading={!compactAt.loaded}
@@ -1863,7 +1454,7 @@ export function GlobalSettings({
               pageLabel={SETTINGS_PAGES["compact-at"]}
             />
             <Row
-              label="Before the limit"
+              label="Before compacting"
               hint="What the agent is told before it happens."
               value={strategyValue(strategy.strategy, strategy.loaded)}
               loading={!strategy.loaded}
@@ -1903,39 +1494,58 @@ export function GlobalSettings({
     ),
     "voice-devices": (
       <>
-        <Section label="Calls">
-          <VoicePage state={voiceSettings} onProviders={() => goTo("providers-models")} onEditOwner={editOwner} />
-        </Section>
-        <Section label="This device">
+        <Section label="Voice">
           <div class="zl-set-card">
-            <Row label="Sound" hint="A chime when a session needs you.">
-              <Switch on={!!soundEnabled} onChange={toggleSound} label="Notification sound" />
-            </Row>
-            <Row label="Notifications" hint={PUSH_HINT[push]}>
-              <Switch
-                on={pushOn}
-                disabled={pushBusy}
-                onChange={(next) => (next ? enablePush() : disablePush())}
-                label="Push notifications on this device"
-              />
-            </Row>
-            {saved.available && (
-              <Row
-                label="Saved passwords"
-                hint="Kept on this iPhone, behind Face ID."
-                value={savedValue(saved.items.length, saved.loaded)}
-                loading={!saved.loaded}
-                onOpen={() => goTo("saved-secrets")}
-                pageLabel={SETTINGS_PAGES["saved-secrets"]}
-              />
-            )}
+            <Row
+              label="Calls"
+              hint="Which plan your calls use."
+              {...callsReading}
+              loading={!voiceSettings.loaded}
+              onOpen={() => goTo("calls")}
+            />
+            <Row
+              label="Calls from owners"
+              hint="Who can call you, and when."
+              {...ownerCallsReading(voiceSettings.status, owners)}
+              loading={!voiceSettings.loaded}
+              onOpen={() => goTo("owner-calls")}
+            />
           </div>
         </Section>
-        <Section label="Paired devices">
-          <DevicesPage state={devices} onClose={onClose} />
+        <Section label="Devices">
+          <div class="zl-set-card">
+            <Row
+              label="This device"
+              hint="How it tells you a session needs you."
+              {...thisDeviceReading(push, soundEnabled)}
+              onOpen={() => goTo("this-device")}
+            />
+            <Row
+              label="Paired devices"
+              hint="Phones and tablets that can open this moa."
+              value={devicesValue(devices.devices, devices.loaded, !!devices.failure)}
+              loading={!devices.loaded}
+              onOpen={() => goTo("paired-devices")}
+            />
+          </div>
         </Section>
-        <Section label="Remote MCP">
-          <RemoteMcpSection active={open} />
+        <Section label="Other apps">
+          <div class="zl-set-card">
+            <Row
+              label="Connected apps"
+              hint="Let Grok, ChatGPT or Claude use moa for you."
+              {...appsReading(remote)}
+              loading={!remote.state && !remote.failed}
+              onOpen={() => goTo("connected-apps")}
+            />
+            <Row
+              label="Alerts to apps"
+              hint="Where moa sends the alerts those apps ask for."
+              {...alertsReading(remote)}
+              loading={!remote.state && !remote.failed}
+              onOpen={() => goTo("app-alerts")}
+            />
+          </div>
         </Section>
       </>
     ),
@@ -1954,6 +1564,36 @@ export function GlobalSettings({
       {ROLES.map((role) => id === `dreaming-${role}` && (
         <DreamingModelPage key={role} state={dreaming} role={role} onDone={done} />
       ))}
+      {id === "calls" && <VoicePage state={voiceSettings} onProviders={() => goTo("providers-models")} />}
+      {id === "owner-calls" && <OwnerCallsSettings state={voiceSettings} onEditOwner={editOwner} />}
+      {id === "this-device" && (
+        <div class="zl-set-card is-page">
+          <Row label="Notifications" hint={PUSH_HINT[push]}>
+            <Switch
+              on={pushOn}
+              disabled={pushBusy}
+              onChange={(next) => (next ? enablePush() : disablePush())}
+              label="Push notifications on this device"
+            />
+          </Row>
+          <Row label="Sound" hint="A chime when a session needs you.">
+            <Switch on={!!soundEnabled} onChange={toggleSound} label="Notification sound" />
+          </Row>
+          {saved.available && (
+            <Row
+              label="Saved passwords"
+              hint="Kept on this iPhone, behind Face ID."
+              value={savedValue(saved.items.length, saved.loaded)}
+              loading={!saved.loaded}
+              onOpen={() => goTo("saved-secrets")}
+              pageLabel={SETTINGS_PAGES["saved-secrets"]}
+            />
+          )}
+        </div>
+      )}
+      {id === "paired-devices" && <DevicesPage state={devices} onClose={onClose} />}
+      {id === "connected-apps" && <ConnectedAppsPage remote={remote} />}
+      {id === "app-alerts" && <AlertsPage remote={remote} />}
       {id === "saved-secrets" && <SavedSecretsPage state={saved} />}
       {id === "voice-model" && <VoiceModelPage state={voiceSettings} onDone={done} />}
     </>

@@ -87,6 +87,7 @@
    accent fill, never a glow. A healthy card has none. */
 .zl-prov-btn.is-primary { background: var(--zl-accent); box-shadow: none; color: var(--zl-accent-ink); }
 .zl-prov-btn.is-primary svg { color: currentColor; }
+.zl-prov-btn.is-danger { background: var(--red-dim); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zl-red) 40%, transparent); color: var(--zl-red); }
 .zl-prov-btn.is-quiet { box-shadow: none; color: var(--zl-t3); padding: 0 8px; }
 .zl-prov-btn[disabled] { cursor: default; opacity: .45; }
 .zl-prov-btn:focus-visible, .zl-prov-link:focus-visible {
@@ -95,6 +96,7 @@
 }
 @media (hover: hover) {
   .zl-prov-btn:not([disabled]):hover { background: var(--zl-hi); color: var(--zl-t1); }
+  .zl-prov-btn.is-danger:not([disabled]):hover { background: color-mix(in srgb, var(--zl-red) 22%, transparent); color: var(--zl-red); }
   .zl-prov-btn.is-primary:not([disabled]):hover { background: color-mix(in srgb, var(--zl-accent) 88%, white); color: var(--zl-accent-ink); }
 }
 

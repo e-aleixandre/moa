@@ -803,7 +803,7 @@ button.zl-set-row[disabled] { cursor: default; }
 .zl-set-opt-wrap + .zl-set-opt-wrap { margin-top: 2px; }
 .zl-set-opt-wrap > .zl-set-inline { padding: 0 12px; color: var(--zl-yellow); }
 .zl-set-voice-recent { list-style: none; margin: 0; padding: 0; }
-.zl-set-voice-recent li { padding: 8px 0; border-top: 1px solid var(--zl-line); }
+.zl-set-voice-recent li { padding: 10px 14px; border-top: 1px solid var(--zl-line); }
 .zl-set-voice-recent li:first-child { border-top: 0; }
 
 /* The ☰ that leads the phone's root head is the places' shared button
@@ -1042,7 +1042,7 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
   align-items: center;
   justify-content: space-between;
   min-height: 32px;
-  margin: 22px 4px 8px;
+  margin: 22px 2px 8px;
 }
 .zl-set-rm-head .zl-set-k { margin: 0; }
 .zl-set-rm-add {
@@ -1062,10 +1062,25 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
 }
 .zl-set-rm-add:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; }
 @media (hover: hover) { .zl-set-rm-add:hover { color: var(--zl-t1); } }
-.zl-set-rm-new { display: block; margin: 0 0 12px; }
-.zl-set-rm-ask .zl-set-rm-new { display: flex; gap: 8px; align-items: stretch; margin: 12px 0 0; }
-.zl-set-rm-ask .zl-set-rm-new > :first-child { flex: 1; min-width: 0; }
+/* A field with its name over it and, under it, what to write in it. */
+.zl-set-lf { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.zl-set-lf-l { color: var(--zl-t1); font-size: 13px; font-weight: var(--weight-medium); }
+.zl-set-lf-l em { color: var(--zl-t4); font-style: normal; font-weight: var(--weight-regular); }
+.zl-set-lf-h { color: var(--zl-t3); font-size: 13px; line-height: 1.45; }
+.zl-set-lf-h.is-warn { color: var(--zl-yellow); }
+.zl-set-rm-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.zl-set-rm-pair > .zl-set-lf-h { grid-column: 1 / -1; }
+.zl-set-rm-ask.is-code { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
+.zl-set-rm-ask.is-code .zl-set-lf { display: contents; }
+.zl-set-rm-ask.is-code .zl-set-lf-l { grid-column: 1 / -1; margin-bottom: 6px; }
+.zl-set-rm-ask.is-code .zl-set-lf-h { grid-column: 1 / -1; grid-row: 3; margin-top: 8px; }
 .zl-set-rm-ask .zl-set-rm-approve { flex: none; padding: 0 16px; }
+/* The pages of Voice & Devices: headings like a group's, and the first card
+   clear of the head. */
+.zl-set-body.is-sub .zl-set-k.is-page,
+.zl-set-body.is-sub .zl-set-rm-head .zl-set-k { font-size: 15px; font-weight: 600; letter-spacing: -.015em; text-transform: none; color: var(--zl-t1); }
+.zl-set-body.is-sub .zl-set-k.is-page { margin: 22px 2px 10px; }
+.zl-set-card.is-page { margin-top: 12px; }
 .zl-set-rm-codein .field-input { font-family: var(--mono); letter-spacing: 0.06em; }
 /* A kind or role beside a name: flat words in a hairline, never a fill. */
 .zl-set-rm-kind {
@@ -1082,7 +1097,7 @@ button.zl-set-notice-go:focus-visible { outline: 2px solid var(--zl-accent); out
   font-weight: var(--weight-regular);
   vertical-align: 1px;
 }
-.zl-set-rm-form { display: flex; flex-direction: column; gap: var(--space-2); }
+.zl-set-rm-form { display: flex; flex-direction: column; gap: 16px; }
 .zl-set-rm-wrap { white-space: normal; overflow-wrap: anywhere; }
 .zl-set-rm-log { margin-top: 22px; padding: 0 14px; }
 .zl-set-rm-log summary {

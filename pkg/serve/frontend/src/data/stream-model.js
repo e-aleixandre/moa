@@ -177,6 +177,7 @@ import { toolMessage, messagePreview, subagentTaskLine } from './util/message-to
 import { converseResultThread } from './util/converse-result.js';
 import { ackOf, toolPhrase, taskTitleGiven, taskTitleIn } from './util/tool-phrase.js';
 import { parseReports } from './util/owner-report.js';
+import { parseHeartbeat } from './util/heartbeat.js';
 import { stripDecoration } from './util/owner-message.js';
 
 export const LIVE_FULL_MAX_LINES = 400;
@@ -343,7 +344,7 @@ export function projectStream(session) {
       currentLedger = { type: 'ledger', id: blockID('ledger', msg, index), rows: [] };
       doc.blocks.push(currentLedger);
     }
-    currentLedger.rows.push(toLedgerRow(msg, taskTitles));
+    currentLedger.rows.push(toLedgerRow(msg, taskTitles, session.pendingSecrets));
   }
 
   function closeLedger() {
@@ -797,6 +798,10 @@ export function projectStream(session) {
           body: joinText(msg.content),
           time: msg.timestamp,
           autorun: true,
+          // What it found, read from the text. Empty for a text in no known
+          // shape, which is then shown as it came.
+          count: facts,
+          facts: factsOf(msg, facts),
         });
         continue;
       }
@@ -1411,7 +1416,7 @@ function answerTitle(who, answers) {
 
 const ASYNC_ASK_ACK = /^Question\s+q_\S+\s+is open\./;
 
-function toLedgerRow(msg, taskTitles = null) {
+function toLedgerRow(msg, taskTitles = null, secrets = null) {
   const name = msg.tool_name || 'tool';
   // An answer given on the user's behalf starts with a label line for the
   // model; the row measures and quotes the answer itself.
@@ -1502,7 +1507,7 @@ function toLedgerRow(msg, taskTitles = null) {
   }
   const secretLabel = secretToolLabel(name);
   if (secretLabel) {
-    row.toolLabel = secretLabel;
+    row.toolLabel = secretStateLabel(name, msg, secrets) || secretLabel;
     const origin = secretToolOrigin(msg.result);
     if (origin) row.arg = { text: origin };
   }
@@ -1610,6 +1615,24 @@ function toLedgerRow(msg, taskTitles = null) {
   return row;
 }
 
+// secretStateLabel is what a password row says until the password has been used:
+// it is still being asked for, on its way, or was never given. Empty once the
+// tool's own past-tense label is true.
+function secretStateLabel(name, msg, secrets) {
+  const tool = name.toLowerCase();
+  const browser = tool === 'browser_fill_secret';
+  if (!browser && tool !== 'run_with_secret') return '';
+  if (msg.status === 'running' || msg.status === 'generating') {
+    const args = typeof msg.args === 'string' ? tryParse(msg.args) : msg.args;
+    const asking = (secrets || []).some((r) => (browser ? r.kind === 'browser' : r.kind === 'command' && r.command === args?.command));
+    if (asking) return browser ? 'Sign-in needed' : 'Password needed';
+    if (msg.status === 'generating') return browser ? 'Sign-in' : 'Password';
+    return browser ? 'Signing in' : 'Using a password';
+  }
+  if (msg.status === 'rejected' || msg.result === 'cancelled') return browser ? 'Not signed in' : 'Password not given';
+  return '';
+}
+
 // applyPhrase makes the row of one of moa's own tools say what it did. The
 // acknowledgement it answered with ("Created task #12: …") only repeats it, so
 // it leaves the row; a failure keeps its reason, and an answer keeps its words.
@@ -1679,6 +1702,17 @@ function reportsOf(msg) {
     parsedReports.set(msg, entries);
   }
   return entries;
+}
+
+// factsOf is reportsOf for a heartbeat.
+const parsedHeartbeats = new WeakMap();
+function factsOf(msg, count) {
+  let facts = parsedHeartbeats.get(msg);
+  if (!facts) {
+    facts = parseHeartbeat(joinText(msg.content), count);
+    parsedHeartbeats.set(msg, facts);
+  }
+  return facts;
 }
 
 // markLatestReports says which is the last report of each question, and of each

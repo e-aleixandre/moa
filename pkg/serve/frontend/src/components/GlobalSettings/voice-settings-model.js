@@ -2,6 +2,7 @@
 // the page offers, and how one call's usage reads. Every figure comes from
 // GET /api/voice/status; nothing here prices a call on its own.
 import { PROVIDER_NAMES } from '../../data/voice-call.js';
+import { ownerCallLevel, pausedLabel } from '../../data/owner-calls.js';
 
 export const PLAN_CHOICES = ['chatgpt-plan', 'grok-plan'];
 export const PAID_CHOICES = ['openai-live-api', 'xai-api'];
@@ -19,6 +20,17 @@ export function voiceValue(status, loaded) {
   if (!loaded) return null;
   if (!status) return 'Unavailable';
   return status.default ? voiceName(status.default) : 'Connect a plan';
+}
+
+// ownerCallsReading is the row of Calls from owners: whether one can call you
+// right now, and if so within which hours.
+export function ownerCallsReading(status, owners) {
+  if (!status) return { value: 'Unavailable', tone: 'muted' };
+  if (!(owners || []).some((o) => ownerCallLevel(o) !== 'never')) return { value: 'No one', tone: 'muted' };
+  const paused = pausedLabel(status.calls);
+  if (paused) return { value: paused, tone: 'warn' };
+  const hours = status.calls?.hours;
+  return { value: hours ? `${hours.from} to ${hours.until}` : 'Any time', tone: 'ok' };
 }
 
 export function planOptions(status) {

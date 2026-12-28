@@ -421,7 +421,7 @@ func (rm *RemoteMCP) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	// Without a known client and one of its own redirect URIs there is no
 	// safe place to send an error: say it here (RFC 6749 §4.1.2.1).
 	if !ok || !registered {
-		rm.renderAuthPage(w, http.StatusBadRequest, authPage{Title: "This connection link is not valid", Body: "Start the connection again from your app."})
+		renderAuthPage(w, http.StatusBadRequest, authPage{Title: "This connection link is not valid", Body: "Start the connection again from your app."})
 		return
 	}
 	state := q.Get("state")
@@ -429,7 +429,7 @@ func (rm *RemoteMCP) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	// redirect URI: whoever registered it could otherwise use moa's origin
 	// as an open redirect.
 	fail := func(_, desc string) {
-		rm.renderAuthPage(w, http.StatusBadRequest, authPage{Title: "This connection request is not valid", Body: desc + ". Start the connection again from your app."})
+		renderAuthPage(w, http.StatusBadRequest, authPage{Title: "This connection request is not valid", Body: desc + ". Start the connection again from your app."})
 	}
 	if q.Get("response_type") != "code" {
 		fail("unsupported_response_type", "only response_type=code is supported")
@@ -463,7 +463,7 @@ func (rm *RemoteMCP) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	if full {
 		// Refuse rather than evict: a flood must not push out the request
 		// the user is approving.
-		rm.renderAuthPage(w, http.StatusTooManyRequests, authPage{Title: "Too many connection requests", Body: "Wait a few minutes and start the connection again from your app."})
+		renderAuthPage(w, http.StatusTooManyRequests, authPage{Title: "Too many connection requests", Body: "Wait a few minutes and start the connection again from your app."})
 		return
 	}
 	rm.renderWaiting(w, req)
@@ -494,7 +494,7 @@ func (rm *RemoteMCP) handleAuthorizeWait(w http.ResponseWriter, r *http.Request)
 	rm.mu.Unlock()
 	switch {
 	case req == nil:
-		rm.renderAuthPage(w, http.StatusNotFound, authPage{Title: "This request expired", Body: "Start the connection again from your app."})
+		renderAuthPage(w, http.StatusNotFound, authPage{Title: "This request expired", Body: "Start the connection again from your app."})
 	case code != "":
 		redirectWith(w, r, snapshot.RedirectURI, url.Values{"code": {code}, "state": {snapshot.State}, "iss": {rm.baseURL(r)}})
 	default:
@@ -526,7 +526,7 @@ code{display:inline-block;margin:.5rem 0 1.25rem;padding:.6rem 1rem;border-radiu
 <p>{{.Body}}</p>
 </main></body></html>`))
 
-func (rm *RemoteMCP) renderAuthPage(w http.ResponseWriter, status int, page authPage) {
+func renderAuthPage(w http.ResponseWriter, status int, page authPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
 	w.Header().Set("X-Frame-Options", "DENY")
@@ -536,10 +536,10 @@ func (rm *RemoteMCP) renderAuthPage(w http.ResponseWriter, status int, page auth
 }
 
 func (rm *RemoteMCP) renderWaiting(w http.ResponseWriter, req *remoteAuthRequest) {
-	rm.renderAuthPage(w, http.StatusOK, authPage{
+	renderAuthPage(w, http.StatusOK, authPage{
 		Title:   "Approve " + req.ClientName + " in moa",
 		Code:    req.Code,
-		Body:    "Open moa, go to Settings › Voice & Devices › Remote MCP and enter this code. Only continue if you started this from " + redirectHost(req.RedirectURI) + ". This page continues on its own.",
+		Body:    "Open moa, go to Settings › Voice & Devices › Connected apps and enter this code. Only continue if you started this from " + redirectHost(req.RedirectURI) + ". This page continues on its own.",
 		Refresh: "/oauth/authorize/wait?request=" + url.QueryEscape(req.ID),
 	})
 }
