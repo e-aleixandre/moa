@@ -1,9 +1,9 @@
 // session-actions.js — API-backed session operations
 
-import { afterPendingInits, api, retryHistoryHydration, setAsleep } from './api.js';
+import { afterPendingInits, api, onSocketRefused, retryHistoryHydration, setAsleep } from './api.js';
 import { cutWhenLost } from './connection.js';
 import { forgetUnsentOf } from './unsent.js';
-import { UNREACHABLE } from './request-error.js';
+import { UNREACHABLE, failureReason } from './request-error.js';
 import { attentionNamespaceTransition, normalizeConversationProjection, normalizeHistory } from './ws-handlers.js';
 import { triggerAttention, triggerFailed, addToast } from './notifications.js';
 import { store, setState, updateSession, visibleSessionIds } from './store.js';
@@ -33,6 +33,15 @@ let nextRosterRequest = 0;
 let lastAppliedRosterRequest = 0;
 let lastRosterRevision = '';
 let lastInfos = new Map();
+
+// Conversations on screen that a restart left saved and are still to be loaded.
+const cutByRestart = new Set();
+
+// The saved ones refuse their sockets, which says nothing about the connection.
+// One still to be loaded after a restart is not back yet.
+function tellAsleep() {
+  setAsleep([...lastInfos.values()].filter((i) => i.state === 'saved' && !cutByRestart.has(i.id)).map((i) => i.id));
+}
 
 store.subscribe((s) => {
   if (!s.sessions || Object.keys(s.sessions).length === 0) {
@@ -366,17 +375,28 @@ export async function loadSessions() {
       throw new TypeError('/api/sessions response is neither an array nor a delta');
     }
     lastAppliedRosterRequest = request;
+    // Already saved in the previous roster: someone closed it, not a restart.
+    const closedBefore = new Set(visibleSessionIds(store.get()).filter((id) => lastInfos.get(id)?.state === 'saved'));
     lastRosterRevision = responseRev || (isDelta ? (res.revision || '') : '');
     if (!isDelta) lastInfos = new Map();
     else for (const id of res.deleted) lastInfos.delete(id);
     for (const info of isDelta ? res.upserted : res) lastInfos.set(info.id, info);
-    setAsleep([...lastInfos.values()].filter((info) => info.state === 'saved').map((info) => info.id));
     // Read the store AFTER the round-trip: WS handlers may have updated
     // sessions while the request was in flight, and rebuilding from a
     // pre-await snapshot would silently revert those (lost messages, perms).
     const state = store.get();
     const prev = state.sessions;
     const visible = new Set(visibleSessionIds(state));
+    for (const id of visible) {
+      const before = prev[id]?.serverInstance;
+      const now = lastInfos.get(id)?.server_instance;
+      if (before && now && now !== before && !closedBefore.has(id)) cutByRestart.add(id);
+    }
+    for (const id of cutByRestart) {
+      // Loaded again, off screen, or closed by the user meanwhile: nothing owed.
+      if (lastInfos.get(id)?.state !== 'saved' || !visible.has(id) || prev[id]?.state === 'saved') cutByRestart.delete(id);
+    }
+    tellAsleep();
     let sessions;
     const replacedVisibleSessions = [];
     let sessionsChanged = false;
@@ -450,7 +470,9 @@ export async function loadSessions() {
     // An existing socket belongs to the superseded runtime incarnation and
     // cannot restore the transcript authority that the roster just revoked.
     // Replace it rather than waiting for the old transport to notice the reset.
-    for (const id of replacedVisibleSessions) retryHistoryHydration(id);
+    // A saved one would refuse its new socket: loading it comes first.
+    for (const id of replacedVisibleSessions) if (!cutByRestart.has(id)) retryHistoryHydration(id);
+    for (const id of cutByRestart) reopenAfterRestart(id);
     // Clean deleted sessions from tile tree
     const validIds = new Set(Object.keys(sessions));
     retainAttentionArrivals(validIds);
@@ -559,6 +581,7 @@ export function invalidateRoster() {
 }
 
 export function startPolling({ resume = false } = {}) {
+  onSocketRefused(invalidateRoster);
   poll.start({ resume });
   if (!resume) liveDirty = false; // bootstrap or full foreground refresh
   else if (liveDirty) invalidateRoster();
@@ -678,8 +701,15 @@ export async function deleteSession(id) {
 // would kill. Surface that as a toast instead of failing silently: the user
 // needs to know the session is still open, and what to do about it.
 export async function closeSession(id) {
+  const close = () => api('POST', `/api/sessions/${id}/close`);
   try {
-    await api('POST', `/api/sessions/${id}/close`);
+    await close().catch(async (e) => {
+      // The server cannot close what it is still loading: wait, and close then.
+      const load = reopening.get(id);
+      if (e?.status !== 409 || !load) throw e;
+      await load.catch(() => {});
+      return close();
+    });
   } catch (e) {
     const busy = String(e.message || e).startsWith('409');
     addToast({
@@ -897,7 +927,8 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
   const sess = state.sessions[id];
   if (!sess) return;
 
-  const isIdle = sess.state === 'idle' || sess.state === 'error';
+  // A saved one is loaded by the send itself, and starts a run like an idle one.
+  const isIdle = sess.state === 'idle' || sess.state === 'error' || sess.state === 'saved';
   let optimisticMsg = null;
   let optimisticSteer = null;
   // Mint BOTH identities up front and send both: the local state we predict
@@ -960,7 +991,7 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
   const heavy = attachments.length > 0;
   const cut = cutWhenLost(heavy);
   try {
-    const res = await api('POST', `/api/sessions/${id}/send`, {
+    const body = {
       text,
       ...(coldReturnVisible ? { cold_return_visible: true } : {}),
       attachments: attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
@@ -969,7 +1000,15 @@ export async function sendMessage(id, text, attachments = [], { sessionMentions 
       once: true,
       ...(sessionMentions.length > 0 ? { session_mentions: sessionMentions } : {}),
       ...(redirect ? { redirect: true } : {}),
-    }, { timeoutMs: 0, signal: cut.signal, heavy });
+    };
+    const post = () => api('POST', `/api/sessions/${id}/send`, body, { timeoutMs: 0, signal: cut.signal, heavy });
+    // 404: the server does not have it loaded and took nothing. Sending is the
+    // user's order, so load it and send the same message.
+    const res = await post().catch(async (e) => {
+      if (e?.status !== 404) throw e;
+      await reopenSession(id);
+      return post();
+    });
     // It had arrived the first time. Its place is where the conversation has
     // it, which may be above what this client missed: read it again rather than
     // put it at the end.
@@ -1122,12 +1161,12 @@ export async function sendVoiceMessage(id, {
     return data;
   };
   let response;
+  let reopened = false;
   for (let attempt = 0; ; attempt++) {
     try {
       response = await doFetch(`/api/sessions/${id}/voice-send`, {
         method: 'POST', headers: { 'X-Moa-Request': '1' }, body: form(),
       });
-      break;
     } catch (e) {
       // No answer at all: the audio may or may not have arrived. Ask again
       // once the page is back; the msg_id makes the retry safe.
@@ -1138,7 +1177,13 @@ export async function sendVoiceMessage(id, {
       }
       await awake();
       await wait(VOICE_SEND_RETRY_DELAYS_MS[attempt]);
+      continue;
     }
+    // Not loaded (see sendMessage): the server answers before transcribing.
+    if (response.status !== 404 || reopened) break;
+    reopened = true;
+    await reopenSession(id);
+    attempt--;
   }
   const body = await response.text();
   if (!response.ok) {
@@ -1588,12 +1633,60 @@ export async function dismissAskUser(sessionId, askId, { strict = false } = {}) 
 // when the user closed it can tell its answer is stale.
 const closeCount = new Map();
 
+// How long to wait for a load someone else started (another tab, the server
+// waking what a restart cut), and how often to ask.
+const REOPEN_WAIT_MS = 30000;
+const REOPEN_RETRY_MS = 500;
+const reopening = new Map(); // id → the load in flight
+
+// reopenSession loads a saved session where it is: nothing on screen moves.
+// Loading starts no turn.
+export function reopenSession(id) {
+  let load = reopening.get(id);
+  if (!load) {
+    load = loadSaved(id).finally(() => reopening.delete(id));
+    reopening.set(id, load);
+  }
+  return load;
+}
+
+async function loadSaved(id) {
+  const closes = closeCount.get(id) || 0;
+  const until = Date.now() + REOPEN_WAIT_MS;
+  for (;;) {
+    try {
+      await api('POST', `/api/sessions/${id}/resume`, undefined, { timeoutMs: 0 });
+      break;
+    } catch (e) {
+      // 409: loaded already, or being loaded (or closed) right now.
+      if (e?.status !== 409 || Date.now() > until) throw e;
+      await loadSessions();
+      if (lastInfos.get(id)?.state !== 'saved') break;
+      await new Promise((resolve) => setTimeout(resolve, REOPEN_RETRY_MS));
+    }
+  }
+  // Closed while this was in flight: the later act of the user wins, also when
+  // the close got there before the load did.
+  if ((closeCount.get(id) || 0) !== closes) await api('POST', `/api/sessions/${id}/close`).catch(() => {});
+  await loadSessions();
+  // Do not sit out the backoff its refused socket has earned.
+  retryHistoryHydration(id);
+}
+
+function reopenAfterRestart(id) {
+  reopenSession(id).then(() => cutByRestart.delete(id), (e) => {
+    // No answer says nothing about the conversation: the next roster tries again.
+    if (e?.unanswered || !cutByRestart.delete(id)) return;
+    tellAsleep();
+    addToast({ sessionId: id, title: 'Could not reopen session', detail: failureReason(e), type: 'error' });
+  });
+}
+
 // resumeSession loads a saved session and shows it.
 export async function resumeSession(id) {
   const closes = closeCount.get(id) || 0;
-  let sess;
   try {
-    sess = await api('POST', `/api/sessions/${id}/resume`, undefined, { timeoutMs: 0 });
+    await reopenSession(id);
   } catch (e) {
     addToast({
       title: 'Could not reopen session',
@@ -1602,16 +1695,14 @@ export async function resumeSession(id) {
     });
     throw e;
   }
-  await loadSessions();
   // Closed while this was in flight: the later act of the user wins.
-  if ((closeCount.get(id) || 0) !== closes) return sess;
+  if ((closeCount.get(id) || 0) !== closes) return;
   const state = store.get();
   if (state.isMobile) {
-    setActiveSession(sess.id);
+    setActiveSession(id);
   } else {
-    assignToTile(state.focusedTile, sess.id);
+    assignToTile(state.focusedTile, id);
   }
-  return sess;
 }
 
 export async function configureSession(id, { model, thinking, permissionMode, compactAt }) {

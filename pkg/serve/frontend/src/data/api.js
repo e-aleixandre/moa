@@ -372,6 +372,10 @@ export function setAsleep(ids) {
   tellLost();
 }
 const tellLost = () => setDownSince(lost.size ? Math.min(...lost.values()) : null);
+// A socket refused before its init may be a server that restarted and no longer
+// has the conversation loaded, which only the roster can tell.
+let onRefused = null;
+export function onSocketRefused(fn) { onRefused = fn; }
 
 // doubtSockets — something else got no answer. The sockets may be half-open,
 // which no event tells: ask the open ones, and replace those that do not answer.
@@ -737,6 +741,7 @@ function openWs(sessionId, reason = 'open') {
     markLost(sessionId);
     failHistoryHydration(sessionId, retry && !current.initDone);
     scheduleReconnect(sessionId);
+    if (!current.initDone && !asleep.has(sessionId)) onRefused?.();
     flushAfterInits({ failed: true });
   };
 

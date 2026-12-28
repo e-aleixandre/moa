@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disappear until the next refresh. One that could not be sent now stays where
   it was, to try again or edit. Neither it nor what you were writing is lost when
   the app reloads.
+- **After moa restarts,** the conversations on screen come back on their own,
+  with what you were writing. Sending to a conversation that is not loaded
+  reopens it and delivers the message, instead of failing with “not found”.
 
 ## [0.54.0] - 2026-12-23
 
