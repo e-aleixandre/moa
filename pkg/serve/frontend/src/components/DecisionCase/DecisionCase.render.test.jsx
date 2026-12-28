@@ -6,6 +6,7 @@ import { installMiniDom } from "../../testing/mini-dom.js";
 const realHooks = { ...(await import("../../../node_modules/preact/hooks/dist/hooks.module.js")) };
 mock.module("preact/hooks", () => realHooks);
 const { DecisionCase } = await import("./DecisionCase.jsx?real-hooks");
+const { setState } = await import("../../data/store.js");
 
 const data = {
   id: "c1", askId: "c1", async: true, detailed: true, sessionId: "s1", session: "Flota", owner: null, project: "Norte", stopped: true, onlyYou: false,
@@ -26,7 +27,7 @@ const press = async (node) => { node.dispatch("click"); await flush(); };
 const options = () => root.byClass("dc-option").filter((n) => n.getAttribute("role") === "radio");
 const confirm = () => root.byClass("is-confirm")[0];
 
-beforeEach(() => { restore = installMiniDom(); root = document.createElement("div"); sent = []; });
+beforeEach(() => { restore = installMiniDom(); root = document.createElement("div"); sent = []; setState({ askOutbox: [] }); });
 afterEach(() => { render(null, root); restore(); });
 
 test("nothing is chosen for the user, not even the recommended option", async () => {
@@ -74,6 +75,63 @@ test("the thread promises a reply only while one can come", async () => {
   draw({ data: asked }); await flush();
   expect(root.textContent).not.toContain("Looking into it");
   expect(root.textContent).toContain("Norte stopped without answering here");
+});
+
+const say = async (text) => {
+  const field = root.byClass("dc-thread")[0].byClass("dc-field")[0];
+  field.value = text; field.dispatch("input"); await flush();
+  root.byClass("dc-send")[0].dispatch("click"); await flush(5);
+};
+
+const unsent = () => root.byClass("dc-unsent")[0].childNodes.filter((n) => n.nodeName === "BUTTON" || n.tagName === "BUTTON" || n.localName === "button");
+
+test("a message is on screen from the tap to its reply, whenever the thread brings it", async () => {
+  const posts = [];
+  draw({ onAsk: (text, id, client) => { posts.push([text, client]); return Promise.resolve(); } }); await flush();
+  await say("¿Cuánto?");
+  const mine = root.byClass("is-you")[0];
+  // Sent, but the thread has not brought it: the read that would was dropped.
+  expect(mine.textContent).toBe("¿Cuánto?");
+  expect(root.textContent).toContain("Looking into it");
+  const line = root.byClass("is-waiting")[0];
+  const [[, client_id]] = posts;
+  const asked = { id: 7, role: "user", text: "¿Cuánto?", client_id };
+  draw({ data: { ...data, thread: [asked], threadWaiting: true } }); await flush(5);
+  expect(root.byClass("is-you").length).toBe(1);
+  expect(root.byClass("is-you")[0] === mine).toBe(true);
+  expect(root.byClass("is-waiting")[0] === line).toBe(true);
+  // The reply takes the place of the line that waited for it.
+  draw({ data: { ...data, thread: [asked, { id: 8, role: "agent", text: "Dos horas." }] } }); await flush(5);
+  expect(root.byClass("is-agent").length).toBe(1);
+  expect(root.byClass("is-agent")[0] === line).toBe(true);
+  expect(line.textContent).toBe("Dos horas.");
+});
+
+test("a message survives closing the question before the server has it", async () => {
+  draw({ onAsk: () => new Promise(() => {}) }); await flush();
+  await say("¿Cuánto?");
+  render(null, root);
+  draw(); await flush();
+  expect(root.byClass("is-you").map((n) => n.textContent)).toEqual(["¿Cuánto?"]);
+});
+
+test("a message that could not be sent stays, and is tried again as the same one or rewritten", async () => {
+  const posts = [];
+  let fail = true;
+  draw({ onAsk: (text, id, client) => { posts.push(client); return fail ? Promise.reject(new Error("offline")) : Promise.resolve(); } }); await flush();
+  await say("¿Cuánto?");
+  expect(root.byClass("is-you")[0].textContent).toContain("Not sent.");
+  expect(root.byClass("is-waiting").length).toBe(0);
+  expect(root.textContent).not.toContain("stopped without answering");
+  fail = false;
+  await press(unsent()[0]); await flush(5);
+  expect(posts[1]).toBe(posts[0]);
+  expect(root.byClass("dc-unsent").length).toBe(0);
+  fail = true;
+  await say("¿Y si no?");
+  await press(unsent()[1]);
+  expect(root.byClass("is-you").length).toBe(1);
+  expect(root.byClass("dc-thread")[0].byClass("dc-field")[0].value).toBe("¿Y si no?");
 });
 
 test("a question too long to send says so and keeps its text", async () => {

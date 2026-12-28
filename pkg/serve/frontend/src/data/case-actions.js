@@ -23,11 +23,13 @@ export function dismissCase(sessionId, id) {
   return refreshOnConflict(dismissAskUser(sessionId, id, { strict: true }));
 }
 
-// askAboutCase resolves once the message is in the thread this client shows.
-// Repeating a send with the same clientId is the same message.
+// askAboutCase resolves once the server has the message; the thread shows it
+// with the next For you that is kept, which may be a later one (ask-outbox.js
+// holds it meanwhile). Repeating a send with the same clientId is the same
+// message.
 export function askAboutCase(sessionId, id, text, clientId) {
   return refreshOnConflict(api('POST', `${questionPath(sessionId, id)}/messages`, { text, client_id: clientId }))
-    .then(() => reloadAfterChange());
+    .then(() => { reloadAfterChange(); });
 }
 
 // readOutcome says how a question that left For you ended. One that is still

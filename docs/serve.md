@@ -1220,7 +1220,8 @@ material is a copy made when the question was asked.
 
 **Ask** opens a conversation about the question. Your message goes to the
 session that asked and its reply appears there, so you can leave and come
-back. A question takes up to 20 messages; after that, choose an option or
+back. A message that could not be sent stays there, with **Try again** and
+**Edit**. A question takes up to 20 messages; after that, choose an option or
 write your own. Asking never answers the question or authorizes anything, including
 questions only you can answer. If the session stops without replying, the question
 says so. A question that blocks its session cannot be asked about.

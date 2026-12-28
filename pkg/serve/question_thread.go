@@ -26,6 +26,9 @@ const (
 	maxThreadListedBytes  = 12 << 10
 )
 
+// threadClientPrefix keeps the user's sends apart from the agent's calls.
+const threadClientPrefix = "user:"
+
 // threadTail is the newest part of a thread that fits in max bytes, at least
 // its last message, and how many earlier ones it leaves out.
 func threadTail(thread []tasks.QuestionMessage, max int) (tail []tasks.QuestionMessage, omitted int) {
@@ -62,7 +65,7 @@ func (q *questionService) Ask(ctx context.Context, sessionID, id, clientID, text
 	if err := q.checkOrigin(ctx, sessionID, id); err != nil {
 		return err
 	}
-	if err := q.repo.AskAboutQuestion(ctx, sessionID, id, "user:"+clientID, text, renderQuestionMessage); err != nil {
+	if err := q.repo.AskAboutQuestion(ctx, sessionID, id, threadClientPrefix+clientID, text, renderQuestionMessage); err != nil {
 		return err
 	}
 	q.m.notices.nudge()
@@ -178,6 +181,9 @@ type ForYouMessage struct {
 	Role string    `json:"role"` // user | agent
 	Text string    `json:"text"`
 	At   time.Time `json:"at"`
+	// ClientID is the one the user's client sent it with, so that client can
+	// tell its own message once it is here.
+	ClientID string `json:"client_id,omitempty"`
 }
 
 // questionThreadView is a thread as For you shows it. waiting: the user's last
@@ -187,7 +193,11 @@ type ForYouMessage struct {
 func (m *Manager) questionThreadView(sessionID string, thread []tasks.QuestionMessage) (out []ForYouMessage, waiting bool) {
 	shown, _ := threadTail(thread, maxThreadShownBytes)
 	for _, msg := range shown {
-		out = append(out, ForYouMessage{ID: msg.ID, Role: msg.Role, Text: msg.Body, At: time.UnixMilli(msg.CreatedAt)})
+		view := ForYouMessage{ID: msg.ID, Role: msg.Role, Text: msg.Body, At: time.UnixMilli(msg.CreatedAt)}
+		if msg.Role == tasks.QuestionRoleUser {
+			view.ClientID = strings.TrimPrefix(msg.ClientID, threadClientPrefix)
+		}
+		out = append(out, view)
 	}
 	if len(thread) == 0 {
 		return nil, false

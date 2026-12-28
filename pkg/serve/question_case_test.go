@@ -260,6 +260,9 @@ func TestCaseThreadAsksWithoutAnswering(t *testing.T) {
 		it := forYouQuestion(t, e)
 		return it != nil && len(it.Thread) == 2 && it.Thread[1].Role == "agent" && !it.ThreadWaiting
 	})
+	if thread := forYouQuestion(t, e).Thread; thread[0].ClientID != "c1" || thread[1].ClientID != "" {
+		t.Fatalf("the user's client cannot tell its message: %+v", thread)
+	}
 	f1Settle(t, sess)
 	msgs := threadMessages(sess.History())
 	if len(msgs) != 1 || msgs[0].Custom["question_id"] != qid || msgs[0].Custom["message"] != "Yes, do it. How long to undo?" ||

@@ -57,13 +57,14 @@ type QuestionMessage struct {
 	QuestionID   string
 	Role         string
 	Body         string
+	ClientID     string // names the send, for whoever made it
 	NoticeID     string
 	CreatedAt    int64
 	NoticeState  string
 	NoticeMethod string
 }
 
-const questionMessageCols = `m.id, m.session_id, m.question_id, m.role, m.body, m.notice_id, m.created_at,
+const questionMessageCols = `m.id, m.session_id, m.question_id, m.role, m.body, m.client_id, m.notice_id, m.created_at,
 	COALESCE(n.state, ''), COALESCE(n.method, '')`
 
 const questionMessageFrom = ` FROM question_messages m LEFT JOIN task_notifications n ON n.id = m.notice_id AND m.notice_id <> '' `
@@ -77,7 +78,7 @@ func queryQuestionMessages(ctx context.Context, q querier, where string, args ..
 	var out []QuestionMessage
 	for rows.Next() {
 		var m QuestionMessage
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.QuestionID, &m.Role, &m.Body, &m.NoticeID, &m.CreatedAt, &m.NoticeState, &m.NoticeMethod); err != nil {
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.QuestionID, &m.Role, &m.Body, &m.ClientID, &m.NoticeID, &m.CreatedAt, &m.NoticeState, &m.NoticeMethod); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

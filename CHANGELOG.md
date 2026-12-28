@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sessions with an error and late runs** are said beside that number, by name,
   instead of being added to it.
 
+### Fixed
+
+- **[Ask](docs/serve.md#questions-and-decisions):** what you ask about a question
+  stays on screen from the moment you send it. On a slow connection it could
+  disappear until the next refresh. One that could not be sent now stays where
+  it was, to try again or edit.
+
 ## [0.54.0] - 2026-12-23
 
 ### Added

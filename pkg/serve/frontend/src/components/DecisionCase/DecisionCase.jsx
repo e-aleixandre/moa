@@ -8,6 +8,8 @@ import { hasBlockingOverlay } from "../../data/overlays.js";
 import { hasOpenLayer } from "../../data/overlay-layers.js";
 import { skipAnswers } from "../../data/ask-user-machine.js";
 import { NO_CHOICE, answerOf, caseSignature, closedText, keepUnits, nextBlank, pick, writeOwn } from "../../data/decision-case.js";
+import { askOutbox, forgetAsks, unseenAsks } from "../../data/ask-outbox.js";
+import { store } from "../../data/store.js";
 import { useKeyboardBox } from "../../hooks/useKeyboardBox.js";
 import { CaseOptions, LETTERS } from "./CaseOptions.jsx";
 import { CaseEvidence } from "./CaseEvidence.jsx";
@@ -173,6 +175,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
     setStatus(during);
     request().then(() => {
       drafts.delete(c.id);
+      forgetAsks(unseenAsks(askOutbox(store.get()), [c.askId, ...c.replaces], []).map((e) => e.id));
       tap("impact");
       setStatus(after);
       timer.current = setTimeout(() => onDone(after === "sent" ? "answered" : "dismissed"), SENT_MS);
@@ -264,7 +267,7 @@ export function DecisionCase({ data, initial = data, phone = false, shortcuts = 
 
   const origin = useCallback((i) => root.current?.querySelector(`[data-shot="${i}"] img`), []);
   const closeView = useCallback(() => setView(null), []);
-  const thread = <CaseThread messages={live.thread} pending={live.threadWaiting} blocked={live.blocked} full={live.threadFull} omitted={live.threadOmitted} project={c.project} closed={gone || changed} owner={c.owner} draft={ask} onDraft={setAsk} onAsk={(text, clientId) => onAsk(text, c.askId, clientId)} fieldRef={askRef} docked={phone} />;
+  const thread = <CaseThread askIds={[c.askId, ...c.replaces]} messages={live.thread} pending={live.threadWaiting} blocked={live.blocked} full={live.threadFull} omitted={live.threadOmitted} project={c.project} closed={gone || changed} owner={c.owner} draft={ask} onDraft={setAsk} onAsk={(text, clientId) => onAsk(text, c.askId, clientId)} fieldRef={askRef} docked={phone} />;
   const lastReply = live.thread[live.thread.length - 1];
 
   // A tap that began on a field can end on the foot, lifted there meanwhile by

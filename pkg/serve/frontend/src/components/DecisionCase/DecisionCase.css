@@ -177,12 +177,20 @@
 .dc-ask-inline .dc-msgs:not(:has(.dc-thread-empty)) { margin-top: 8px; }
 .dc-msg { display: flex; gap: 12px; max-width: 100%; animation: dc-arrive var(--motion-fast) var(--motion-ease); }
 @keyframes dc-arrive { from { opacity: 0; transform: translateY(var(--motion-rise)); } }
-.dc-msg.is-you { align-self: flex-end; max-width: 84%; padding: 8px 14px; border-radius: 18px; background: var(--zl-control); color: var(--zl-t1); }
+.dc-msg.is-you { align-self: flex-end; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 84%; }
+.dc-msg.is-you > p { padding: 8px 14px; border-radius: 18px; background: var(--zl-control); color: var(--zl-t1); transition: opacity var(--motion-fast) var(--motion-ease); }
 .dc-msg:not(.is-waiting) > p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.dc-msg.is-sending { opacity: 0.6; }
+.dc-msg.is-sending > p { opacity: 0.6; }
+.dc-msg.is-agent > p { animation: dc-appear var(--motion-fast) var(--motion-ease); }
+@keyframes dc-appear { from { opacity: 0; } }
+.dc-unsent { display: flex; align-items: center; gap: 12px; padding-right: 2px; color: var(--zl-red); }
+.dc-unsent button { position: relative; padding: 0; border: 0; background: none; color: var(--zl-t1); font-size: inherit; font-weight: 550; line-height: inherit; cursor: pointer; }
+.dc-unsent button::after { content: ""; position: absolute; inset: -12px -6px; }
+.dc-unsent button:disabled { color: var(--zl-t3); cursor: default; }
 .dc-msg.is-agent > p { padding-top: 1px; }
 .dc-msg.is-agent > :first-child:not(p) { flex: none; }
 .dc-msg.is-waiting { color: var(--zl-t3); }
+.dc-msg.is-waiting > p { animation-delay: var(--motion-base); animation-fill-mode: backwards; }
 .dc-composer { display: flex; align-items: flex-end; padding: 0 4px 0 14px; border-radius: 22px; background: var(--zl-control); cursor: text; }
 .dc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--zl-accent-line); }
 .dc-ask-inline .dc-composer { border-radius: var(--zl-r-md); background: var(--zl-raised); }
