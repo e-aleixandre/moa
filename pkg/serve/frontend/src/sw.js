@@ -237,10 +237,14 @@ self.addEventListener('notificationclick', (event) => {
   const rawRequestId = event.notification.data && event.notification.data.request_id;
   const callRequestId = event.notification.data && event.notification.data.kind === 'call_request'
     && typeof rawRequestId === 'string' && SAFE_ID.test(rawRequestId) ? rawRequestId : '';
+  // An answer opens the question it is about, over its conversation.
+  const questionId = sessionId && event.notification.data.kind === 'ask_reply'
+    && typeof rawRequestId === 'string' && SAFE_ID.test(rawRequestId) ? rawRequestId : '';
   // A call notification opens that request's card; if it already ended the app
   // falls back to the owner's conversation (?session=), never to an error.
   const url = callRequestId
     ? `/?call_request=${encodeURIComponent(callRequestId)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''}`
+    : questionId ? `/?session=${encodeURIComponent(sessionId)}&question=${encodeURIComponent(questionId)}`
     : sessionId ? `/?session=${encodeURIComponent(sessionId)}` : inbox ? '/?inbox=1' : '/';
 
   event.waitUntil((async () => {
@@ -256,6 +260,8 @@ self.addEventListener('notificationclick', (event) => {
         await client.focus();
         if (callRequestId) {
           if (await requestOpenCallRequest(client, callRequestId, sessionId)) return;
+        } else if (questionId) {
+          if (await requestOpenAnswer(client, sessionId, questionId)) return;
         } else if (sessionId) {
           if (await requestOpenSession(client, sessionId)) return;
         } else if (inbox) {
@@ -317,6 +323,26 @@ function requestOpenCallRequest(client, callRequestId, sessionId) {
       finish(!!data && data.type === 'open-call-request-ack' && data.requestId === requestId);
     };
     client.postMessage({ type: 'open-call-request', callRequestId, sessionId, requestId }, [channel.port2]);
+  });
+}
+
+function requestOpenAnswer(client, sessionId, questionId) {
+  if (typeof MessageChannel === 'undefined') return Promise.resolve(false);
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const channel = new MessageChannel();
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => finish(false), 1200);
+    const finish = (acknowledged) => {
+      clearTimeout(timeout);
+      channel.port1.onmessage = null;
+      channel.port1.close();
+      resolve(acknowledged);
+    };
+    channel.port1.onmessage = (event) => {
+      const data = event.data;
+      finish(!!data && data.type === 'open-answer-ack' && data.requestId === requestId);
+    };
+    client.postMessage({ type: 'open-answer', sessionId, questionId, requestId }, [channel.port2]);
   });
 }
 

@@ -88,3 +88,20 @@ test('an unsafe request id is dropped: the tap just opens the conversation', asy
   await w.run('notificationclick', click({ session_id: 's1', kind: 'call_request', request_id: '../x?y' }));
   expect(w.opened).toEqual(['/?session=s1']);
 });
+
+test('the notification of an answer opens its question, cold or in the open window', async () => {
+  const data = { title: 'Alameda answered you', body: 'Dos horas.', session_id: 's1', tag: 'reply:q1', kind: 'ask_reply', level: 'active', request_id: 'q1' };
+  const cold = worker();
+  await cold.run('push', push(data));
+  expect(cold.shown[0].options).toMatchObject({ tag: 'reply:q1', silent: false, data: { kind: 'ask_reply', request_id: 'q1' } });
+  const notification = { close() {}, data: cold.shown[0].options.data };
+  await cold.run('notificationclick', { notification });
+  expect(cold.opened).toEqual(['/?session=s1&question=q1']);
+
+  const got = [];
+  const client = { url: 'https://moa.test/', focus: async () => {}, postMessage: (m, [port]) => { got.push(m); port.postMessage({ type: 'open-answer-ack', requestId: m.requestId }); } };
+  const warm = worker({ clients: [client] });
+  await warm.run('notificationclick', { notification });
+  expect(got[0]).toMatchObject({ type: 'open-answer', sessionId: 's1', questionId: 'q1' });
+  expect(warm.opened).toEqual([]);
+});

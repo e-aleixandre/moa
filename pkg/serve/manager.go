@@ -87,6 +87,8 @@ type ManagedSession struct {
 	// (live_tasks.go). Set once, when the session is built.
 	work *sessionWork
 
+	// replyAnnounced: this run's answer beside a question sent a notification.
+	replyAnnounced atomic.Bool
 	// missedCallFrom is the owner whose call request went unanswered, set
 	// while its written question is open: that question's push then reads
 	// «Missed call from <owner>» in place of the ringing notification it

@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/e-aleixandre/moa/pkg/askuser"
+	"github.com/e-aleixandre/moa/pkg/attention"
 	"github.com/e-aleixandre/moa/pkg/bus"
 	"github.com/e-aleixandre/moa/pkg/core"
+	"github.com/e-aleixandre/moa/pkg/push"
 	"github.com/e-aleixandre/moa/pkg/tasks"
 )
 
@@ -161,6 +164,7 @@ func (q *questionService) reply(ctx context.Context, sess *ManagedSession, param
 	var conflict *tasks.ErrQuestionConflict
 	switch {
 	case err == nil:
+		q.announceReply(ctx, sess, id, text)
 		return core.TextResult(fmt.Sprintf("Replied on question %s. It is still open: your reply answers nothing and authorizes nothing.", id))
 	case errors.Is(err, tasks.ErrQuestionNotFound):
 		return core.ErrorResult(fmt.Sprintf("This session has no question %s.", id))
@@ -173,6 +177,37 @@ func (q *questionService) reply(ctx context.Context, sess *ManagedSession, param
 		return core.TextResult(fmt.Sprintf("Question %s is already %s, so the reply was not posted.", id, conflict.State))
 	}
 	return core.ErrorResult("could not save the reply: " + err.Error())
+}
+
+// maxReplyPushRunes is how much of an answer its notification says.
+const maxReplyPushRunes = 180
+
+// announceReply tells the user, who has left moa, that what they asked about a
+// question was answered. In moa, on any device, they see it arrive. It is
+// checked again as it leaves: by then they may be back, or the question closed.
+func (q *questionService) announceReply(ctx context.Context, sess *ManagedSession, id, text string) {
+	if q.m.pushPolicy == nil {
+		return
+	}
+	thread, err := q.repo.QuestionThread(ctx, id)
+	if err != nil || !slices.ContainsFunc(thread, func(msg tasks.QuestionMessage) bool { return msg.Role == tasks.QuestionRoleUser }) {
+		return // the user asked nothing
+	}
+	inMoa := func() bool { return q.m.callRequests().clients.watched() || q.m.anyViewerVisible() }
+	s := push.Signal{
+		Kind: push.KindAskReply, SessionID: sess.ID, Title: sess.title(), RequestID: id,
+		Text: attention.PlainText(text, maxReplyPushRunes), Watched: inMoa(),
+		StillPending: func() bool {
+			cur, err := q.repo.GetQuestion(q.m.baseCtx, id)
+			return err == nil && cur.State == tasks.QuestionOpen && !inMoa()
+		},
+	}
+	if s.Title != "" {
+		s.Headline = s.Title + " answered you"
+	}
+	// The turn that only answered says it once: not "finished" too.
+	sess.replyAnnounced.Store(!s.Watched)
+	q.m.pushPolicy.Handle(s)
 }
 
 // ForYouMessage is one message of a question's thread.

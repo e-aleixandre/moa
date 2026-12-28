@@ -3,6 +3,7 @@ import { openSession } from './tile-actions.js';
 import { loadSessions } from './session-actions.js';
 import { openInbox } from './events.js';
 import { openCallRequestLink } from './call-requests.js';
+import { openAnswer, openLatestAnswer } from './answer-notice.js';
 
 export function isPushSessionID(value) {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -18,6 +19,7 @@ export function installOpenSessionNavigation({
   selectSession = openSession,
   refreshSessions = loadSessions,
   openCallRequest = openCallRequestLink,
+  openQuestionAnswer = openAnswer,
 } = {}) {
   if (!serviceWorker) return () => {};
 
@@ -90,6 +92,16 @@ export function installOpenSessionNavigation({
         });
       return;
     }
+    if (data?.type === 'open-answer' && isPushSessionID(data.questionId) && isPushSessionID(data.sessionId)) {
+      const port = event.ports?.[0];
+      // Told as soon as the conversation is open: the question follows over it.
+      openSessionInPlace(data.sessionId, { selectSession, refreshSessions, timeoutMs: 1000 }).then((opened) => {
+        if (!opened) return;
+        if (typeof port?.postMessage === 'function') port.postMessage({ type: 'open-answer-ack', requestId: data.requestId });
+        openQuestionAnswer(data.sessionId, data.questionId);
+      });
+      return;
+    }
     if (!data || data.type !== 'open-session' || !isPushSessionID(data.sessionId)) return;
     pending = {
       sessionId: data.sessionId,
@@ -158,7 +170,12 @@ export function installNativeNavigation(target = globalThis) {
   if (!target) return () => {};
   const api = Object.freeze({
     version: 1,
-    openSession: (sessionId) => openSessionInPlace(sessionId),
+    // The container knows only the session of the notification it was tapped
+    // on; an answer that is the last thing it has for the user is what it said.
+    openSession: (sessionId) => openSessionInPlace(sessionId).then((opened) => {
+      if (opened) openLatestAnswer(sessionId);
+      return opened;
+    }),
     openInbox: () => {
       openInbox();
       return true;

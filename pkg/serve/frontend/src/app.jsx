@@ -40,12 +40,13 @@ import { adoptBuild } from "./data/stale-build.js";
 import { addToast } from "./data/notifications.js";
 import { watchSecretSignal } from "./data/secret-signal.js";
 import { refreshPushState, watchNativeVisibleSession } from "./data/push-client.js";
-import { installOpenSessionNavigation, installNativeNavigation } from "./data/push-navigation.js";
+import { installOpenSessionNavigation, installNativeNavigation, isPushSessionID } from "./data/push-navigation.js";
+import { openAnswer, openLatestAnswer, watchAnswerNotices } from "./data/answer-notice.js";
 import { installNativeBack } from "./data/native-back.js";
 import { installShareNavigation, openShare, dismissShare } from "./data/share.js";
 import { installNativeShareNavigation } from "./data/native-share.js";
 import { shareIdFromLocation } from "./data/share-target.js";
-import { detectShell, applyShell } from "./data/shell.js";
+import { SHELL_NATIVE, detectShell, applyShell } from "./data/shell.js";
 import {
   setMobile, autoFillTiles, autoSelectMobile, openSession, afterVisibilityChange, watchLanding,
 } from "./data/tile-actions.js";
@@ -83,6 +84,7 @@ function useBootstrap() {
   // The native app opens a tapped notification's session in this page when it is
   // already loaded, instead of reloading it (which would lose a draft).
   useEffect(() => installNativeNavigation(), []);
+  useEffect(() => watchAnswerNotices(), []);
   // The Android app asks the page what its Back button should do.
   useEffect(() => installNativeBack(), []);
   useEffect(() => watchSecretSignal(), []);
@@ -150,6 +152,12 @@ function useBootstrap() {
           // keeps the URL in sync with the store's seeded view.
           params.delete("session");
           stripped = true;
+          // The notification of an answer also names its question; the
+          // installed app's links only name the conversation.
+          const question = params.get("question");
+          if (isPushSessionID(question)) openAnswer(wanted, question);
+          else if (detectShell() === SHELL_NATIVE) openLatestAnswer(wanted);
+          params.delete("question");
         } else if (store.get().isMobile) {
           autoSelectMobile();
         } else {

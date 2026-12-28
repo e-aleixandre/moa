@@ -15,14 +15,16 @@ import (
 // Notification is the payload delivered (encrypted) to the service worker, which
 // turns it into a system notification. Keep it minimal: it ends up on the lock
 // screen, so no prompts, tool args, paths, diffs or final text — just a type and
-// the session title.
+// the session title. The one exception is ask_reply, which carries the first
+// words of an answer because the user asked for it.
 type Notification struct {
 	Title     string `json:"title"`
 	Body      string `json:"body,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
 	Tag       string `json:"tag,omitempty"` // coalesces same-session notifications on the device
-	// RequestID names the owner's call request of a call_request push, so a
-	// tap opens that request's card. Additive: absent on every other kind.
+	// RequestID names the owner's call request of a call_request push, or the
+	// question of an ask_reply, so a tap opens it. Additive: absent on every
+	// other kind.
 	RequestID string `json:"request_id,omitempty"`
 	// Inbox asks the client to open the event inbox (pending events have no
 	// session to deep-link). The service worker turns this into /?inbox=1.

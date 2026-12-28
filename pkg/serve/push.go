@@ -109,6 +109,7 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 	type runInfo struct {
 		start  time.Time
 		digest bool
+		event  bool // started by an event, as what the user asks about a question is
 	}
 	runs := map[uint64]*runInfo{}
 	// An input that lands in a digest run and did not come from a report (the
@@ -144,7 +145,7 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 			case bus.PermissionResolved:
 				pol.Resolved(push.KindPermission, sess.ID, e.ID)
 			case bus.RunStarted:
-				runs[e.RunGen] = &runInfo{start: e.At, digest: e.Origin.Source == reportSource}
+				runs[e.RunGen] = &runInfo{start: e.At, digest: e.Origin.Source == reportSource, event: e.Origin.Source == eventOrigin}
 			case bus.Steered:
 				landed(e.RunGen, e.Custom)
 			case bus.UserMessageAppended:
@@ -152,10 +153,13 @@ func (m *Manager) subscribePush(sess *ManagedSession) {
 			case bus.RunEnded:
 				r := runs[e.RunGen]
 				delete(runs, e.RunGen)
+				announced := sess.replyAnnounced.Swap(false)
 				if e.Err != nil || e.Cancelled || !allowed(push.KindDone) {
 					return
 				}
 				switch {
+				case announced && r != nil && r.event:
+					// it was to answer the user, and that notification is out
 				case r != nil && r.digest:
 					s := signal(push.KindDigest)
 					s.Project = sess.CWD

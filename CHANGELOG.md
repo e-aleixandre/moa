@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   computer. The question says when you have talked about it and when there is an
   answer to read, and the conversation keeps one line that opens it, also once
   the question is closed. Answers show their formatting.
+- **An answer to what you asked** sends a
+  [notification](docs/serve.md#push-notifications) when moa is not on screen on
+  any device: who answers and how it begins. Tapping it opens the answer.
 
 ### Fixed
 

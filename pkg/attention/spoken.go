@@ -280,6 +280,15 @@ func firstSentence(s string, max int) string {
 	return s
 }
 
+// PlainText is a message as plain words on one line, up to max characters.
+func PlainText(s string, max int) string {
+	s = stripMarkdown(s)
+	if runes := []rune(s); len(runes) > max {
+		return strings.TrimSpace(string(runes[:max])) + "…"
+	}
+	return s
+}
+
 // stripMarkdown removes code fences, inline code, and common markdown markers
 // so a spoken summary doesn't read symbols aloud. Deterministic.
 func stripMarkdown(s string) string {

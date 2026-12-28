@@ -25,6 +25,7 @@ const (
 	KindCall        Kind = "call"         // an incoming voice call invitation (VoIP destinations only)
 	KindCallRequest Kind = "call_request" // an owner asks to talk (request_call); an ordinary urgent notification, never VoIP
 	KindProblem     Kind = "problem"      // a session published a problem in For you › News
+	KindAskReply    Kind = "ask_reply"    // an agent answered what the user asked about a question
 )
 
 // Level is how hard a notification should interrupt.
@@ -92,6 +93,9 @@ type Signal struct {
 	Title string
 	// Headline replaces the default headline of the kind (events name their source).
 	Headline string
+	// Text is the body of an ask_reply: the first words of the answer, which
+	// the user chose to read there. No other kind says what was said.
+	Text string
 	// Project groups digests: one notification per project, the next replacing
 	// the previous. Source does the same for events.
 	Project string
@@ -255,6 +259,18 @@ func (p *Policy) decide(s Signal) decision {
 		setTitle("moa wants to talk")
 		n.Level = LevelUrgent
 		n.Tag = "req:" + s.SessionID
+		n.RequestID = s.RequestID
+		return decision{send: true, n: n}
+	case KindAskReply:
+		// Watched here is anyone in moa at all: the answer shows by itself
+		// wherever they are. One per question, on a tag of its own, so it never
+		// takes the place of what still waits for the user.
+		if s.Watched {
+			return decision{}
+		}
+		setTitle("moa answered you")
+		n.Body = s.Text
+		n.Level, n.Tag = LevelActive, "reply:"+s.RequestID
 		n.RequestID = s.RequestID
 		return decision{send: true, n: n}
 	case KindDone:
