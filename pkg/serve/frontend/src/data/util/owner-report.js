@@ -22,8 +22,9 @@ const FIELDS = [
   [/^the user answered ask_id \S+(?: \((.*?)\))?: (.*)$/, 'answer'],
   [/^answered \(ask_id [^)]*\) by (.*)$/, 'answered'],
   [/^now: (.*)$/, 'now'],
+  [/^(\d+ background jobs? still running.*)$/, 'background'],
   [/^(?:origin|directory|conversation|canonical|git|book delta): /, ''],
-  [/^(?:follow-up of|yours to handle|it needs the user's own tap|linked task #|already delivered|queued for the session|\d+ background jobs? )/, ''],
+  [/^(?:follow-up of|yours to handle|it needs the user's own tap|linked task #|already delivered|queued for the session)/, ''],
 ];
 
 const CUT = /\s*\[\.\.\. \d+ of \d+ characters truncated — [^\]]*\]\s*/;
@@ -62,7 +63,7 @@ function outcome(e) {
     if (e.answered.length > 0 && e.asking == null && e.approval == null) return { word: 'Question answered' };
     return { word: e.approval != null ? 'Asked for approval' : 'Asked a question', waits: 'permission' };
   }
-  if (/\d+ background jobs? still running/.test(e.now || e.raw.replace(e.said || '', ''))) return { word: 'Still working' };
+  if (/^\d+ background jobs? still running/.test(e.now || e.background || '')) return { word: 'Still working' };
   if (/next scheduled run /.test(e.now || '')) return { word: 'Continues later' };
   if (/^nothing — /.test(e.said || '')) return { word: 'Stopped without a message' };
   return { word: 'Finished' };
@@ -139,7 +140,7 @@ function restartEntry(lines, sessions) {
   return {
     restart: true,
     title: crashed ? 'moa crashed and started again' : 'moa restarted',
-    word: cut.length ? `Cut ${cut.length} ${cut.length === 1 ? 'session' : 'sessions'}` : '',
+    word: cut.length ? `Cut ${cut.length} ${cut.length === 1 ? 'session' : 'sessions'}` : 'Cut this conversation',
     lead: cut.map((s) => s.title).filter(Boolean).join(', '),
     sessions: cut,
     said: [],
@@ -148,7 +149,8 @@ function restartEntry(lines, sessions) {
 }
 
 // parseReports returns the entries of a batch in order, or [] for a text it
-// does not recognise (the caller shows it as it came).
+// does not recognise whole — an entry with no status, a session it could not
+// find — so the caller shows the text as it came instead of half of it.
 export function parseReports(text, sessions = []) {
   const all = String(text || '');
   const end = all.lastIndexOf(FOOTER);
@@ -159,8 +161,12 @@ export function parseReports(text, sessions = []) {
     const m = ENTRY.exec(line);
     if ((m && (!known.size || known.has(m[1]))) || RESTART.test(line)) starts.push(i);
   });
-  return starts.map((from, n) => {
+  const entries = starts.map((from, n) => {
     const own = lines.slice(from, starts[n + 1] ?? lines.length);
-    return ENTRY.test(own[0]) ? finish(readEntry(own)) : restartEntry(own, sessions);
+    return ENTRY.test(own[0]) ? readEntry(own) : restartEntry(own, sessions);
   });
+  const found = new Set(entries.map((e) => e.id));
+  const missing = sessions.some((s) => s.status !== 'restart' && !found.has(s.id));
+  if (missing || entries.some((e) => !e.restart && !e.status)) return [];
+  return entries.map((e) => (e.restart ? e : finish(e)));
 }

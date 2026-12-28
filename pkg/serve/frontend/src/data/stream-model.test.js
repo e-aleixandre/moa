@@ -1544,7 +1544,7 @@ test('a single report carries no count in its title', () => {
     _msg_id: 'rep-msg-2',
     custom: { source: 'report', batch: 'rep_def', count: 1 },
   })]));
-  expect(block).toMatchObject({ kind: 'event', source: 'reports', title: '' });
+  expect(block).toMatchObject({ kind: 'event', source: 'reports', title: 'Report from a session' });
 });
 
 test('a report retains its structured child sessions', () => {

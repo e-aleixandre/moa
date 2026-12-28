@@ -11,6 +11,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ArrowUpRight, ChevronRight, Import } from "lucide-preact";
 import { useStore } from "../../hooks/useStore.js";
 import { renderMarkdown, splitBookDeltaTokens } from "../../data/util/markdown.js";
+import { waitsForYou } from "../../data/util/format.js";
 import { sessionRowReason } from "../../layout/Sidebar/sessions.js";
 import { SessionChip } from "../SessionChip/SessionChip.jsx";
 import { CodeBlock } from "../CodeBlock/CodeBlock.jsx";
@@ -24,11 +25,13 @@ export function reportBody(text) {
 }
 
 // stateOf is what the row says about the session. A report that asked for
-// somebody borrows the sidebar's words and colour while the session still
-// waits, and only on the session's last report.
-export function stateOf(entry, session) {
-  const reason = entry.waits && session ? sessionRowReason(session) : null;
-  if (reason && (reason.tone === "yellow" || reason.tone === "red") && session.state !== "running") return reason;
+// somebody takes the sidebar's words and colour while the session still waits
+// for that same thing. An error is checked here, not through the sidebar's
+// reason: a session its owner launched never rises there, and it is the one
+// that reports.
+export function stateOf(entry, session, latest = true) {
+  if (latest && entry.waits === "error" && session?.state === "error") return { text: entry.word, tone: "red" };
+  if (latest && entry.waits === "permission" && waitsForYou(session)) return sessionRowReason(session);
   return { text: entry.word, tone: "" };
 }
 
@@ -76,7 +79,7 @@ function ReportRow({ entry, latest, age, onOpenSession, onExpand }) {
   const [open, setOpen] = useState(false);
   const rowRef = useRef(null);
   const session = useStore((state) => (entry.id ? state.sessions?.[entry.id] || null : null));
-  const state = stateOf(latest ? entry : { ...entry, waits: "" }, session);
+  const state = stateOf(entry, session, latest);
   const title = (session?.title || "").trim() || entry.title || "Session";
   useLayoutEffect(() => {
     if (open && rowRef.current && onExpand) onExpand(rowRef.current);

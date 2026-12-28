@@ -81,7 +81,7 @@ test("folded, the head survives whole and only the message waits", () => {
   });
   const text = textContent(block);
 
-  expect(text).toContain("started");
+  expect(text).toContain("Started session");
   expect(text).toContain("Las notificaciones no funcionan");
   expect(text).toContain("/home/x/dev/moa/main · terra · medium");
   expect(byClass(block, "smsg-disc").props["aria-expanded"]).toBe(false);
@@ -112,7 +112,6 @@ test("a long answer folds under what it actually holds", () => {
   expect(byClass(block, "smsg-disc")).toBeDefined();
   expect(byClass(block, "smsg-answers")).toBeUndefined();
   expect(textContent(block)).toContain("2 answers");
-  expect(textContent(block)).toContain("ask_1");
 });
 
 test("a short answer is not worth a tap", () => {
@@ -128,10 +127,11 @@ test("the fold borrows the transcript's disclosure grammar", () => {
   expect(css).toMatch(/min-height: var\(--control-touch\)/);
 });
 
-test("the result of the call sits under the message", () => {
+// Ids and the acknowledgement are for who opens a long message.
+test("a short message carries no acknowledgement under it", () => {
   const block = SessionMessage({ action: "send", sessionId: "abc", text: "Pushea la rama.", result: "Queued for abc (it is working)." });
-  expect(byClass(block, "smsg-result")).toBeDefined();
-  expect(textContent(block)).toContain("Queued for abc (it is working).");
+  expect(byClass(block, "smsg-result")).toBeUndefined();
+  expect(textContent(block)).not.toContain("Queued for abc");
 });
 
 test("an answer is rendered as markdown, not literal text", () => {

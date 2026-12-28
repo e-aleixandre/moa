@@ -121,6 +121,16 @@ function Chevron({ open }) {
   );
 }
 
+// taskTitle — a task's title from the store. Every row naming a task asks on
+// every store change, so the list is indexed once per version of it.
+const titlesByList = new WeakMap();
+function taskTitle(tasks, id) {
+  if (!tasks?.list) return "";
+  let titles = titlesByList.get(tasks.list);
+  if (!titles) titlesByList.set(tasks.list, titles = new Map(tasks.list.map((t) => [t.id, t.title])));
+  return titles.get(id) || tasks.details?.[id]?.title || "";
+}
+
 // LedgerSubject — the thing a row is about, by its current title when the row
 // only knows its id.
 function LedgerSubject({ arg, tail }) {
@@ -128,8 +138,7 @@ function LedgerSubject({ arg, tail }) {
   const known = useStore((state) => {
     if (!ref) return "";
     if (ref.kind === "session") return state.sessions?.[ref.id]?.title || "";
-    const tasks = state.tasks;
-    return tasks?.list?.find((t) => t.id === ref.id)?.title || tasks?.details?.[ref.id]?.title || "";
+    return taskTitle(state.tasks, ref.id);
   });
   const name = known.trim() || arg.text;
   return (

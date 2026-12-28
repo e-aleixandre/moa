@@ -73,7 +73,10 @@ if (!skip) before(async () => {
         "import { h, render as mount } from 'preact';" +
         "import { Prose } from './src/components/AssistantDocument/AssistantDocument.jsx';" +
         "import { mountSessionMentions } from './src/components/SessionChip/SessionMention.jsx';" +
-        "window.md = { renderMarkdown, renderMarkdownWithCaret, renderStreamingMarkdown, renderStreamingAssistantMarkdown, renderAssistantMarkdownWithCaret, streamingHtml, corpus, h, mount, Prose, mountSessionMentions };",
+        "import { ReportRows } from './src/components/ReportRows/ReportRows.jsx';" +
+        "import { projectStream } from './src/data/stream-model.js';" +
+        "import * as reports from './src/testing/owner-reports.js';" +
+        "window.md = { ReportRows, projectStream, reports, renderMarkdown, renderMarkdownWithCaret, renderStreamingMarkdown, renderStreamingAssistantMarkdown, renderAssistantMarkdownWithCaret, streamingHtml, corpus, h, mount, Prose, mountSessionMentions };",
       resolveDir: frontend,
     },
     bundle: true, write: false, format: "iife", platform: "browser", logLevel: "silent",
@@ -91,7 +94,7 @@ if (!skip) before(async () => {
       return res.end(PNG);
     }
     res.setHeader("content-type", "text/html");
-    res.end("<!doctype html><body><div id=root></div><script src=/bundle.js></script>");
+    res.end("<!doctype html><meta charset=utf-8><body><div id=root></div><script src=/bundle.js></script>");
   });
   serverB = http.createServer((req, res) => {
     bRequests.push(req.url);
@@ -455,4 +458,48 @@ run("the streaming closing prose DOM equals the full render, Book delta included
   // Frames inside a committed section keep the wrapper node.
   assert.ok(r.keptWrapper > 0, JSON.stringify(r));
   console.log(`# closing prose DOM: ${JSON.stringify(r)}`);
+});
+
+// A session's report is text from outside the owner: what it says reaches the
+// row, the opened report and the original text, and none may run or fetch.
+run("a hostile report neither runs, styles nor fetches", async () => {
+  bRequests.length = 0;
+  const r = await page.evaluate(async (evil) => {
+    const { h, mount, ReportRows, projectStream, reports } = window.md;
+    const root = document.getElementById("root");
+    root.textContent = "";
+    window.pwned = 0;
+    const text = [
+      `<img src=x onerror="window.pwned++"> done`, "",
+      `<script>window.pwned++</script>`, `<style>body{--audit-css:injected}</style>`,
+      `<iframe srcdoc="<script>parent.pwned++</script>"></iframe>`,
+      `<p style="background:url(${evil}/css.png)">styled</p>`,
+      `[go](javascript:window.pwned++)`, "",
+      `- ok`, "", "The **end**.",
+    ].join("\n");
+    const title = `<img src=x onerror="window.pwned++">`;
+    const { A, batch, entry, reportMessage } = reports;
+    const waiting = entry(A, title, { status: "needs_input", before: [`  asking (ask_id q): ${text}`], said: text });
+    const [block] = projectStream({ id: "o", messages: [reportMessage(batch(waiting), [{ id: A, title, status: "needs_input" }])] });
+    mount(h(ReportRows, block), root);
+    const closedImages = root.querySelectorAll("img").length;
+    root.querySelector(".rpt-row").click();
+    await new Promise((d) => setTimeout(d, 50));
+    [...root.querySelectorAll(".rpt-act")].at(-1).click();
+    await new Promise((d) => setTimeout(d, 400));
+    root.querySelectorAll(".rpt-prose a").forEach((a) => a.click());
+    const out = {
+      pwned: window.pwned, closedImages,
+      title: root.querySelector(".rpt-title").textContent === title,
+      prose: root.querySelectorAll(".rpt-prose").length,
+      strong: root.querySelectorAll(".rpt-prose strong").length,
+      raw: root.querySelector(".rpt-raw").textContent.includes("<script>window.pwned++</script>"),
+      bad: root.querySelectorAll("script, style, iframe, [onerror], .rpt-prose [style], a[href^='javascript']").length,
+      css: getComputedStyle(document.body).getPropertyValue("--audit-css"),
+    };
+    mount(null, root);
+    return out;
+  }, `http://127.0.0.1:${portB}`);
+  assert.deepEqual(r, { pwned: 0, closedImages: 0, title: true, prose: 2, strong: 2, raw: true, bad: 0, css: "" });
+  assert.deepEqual(bRequests, []);
 });

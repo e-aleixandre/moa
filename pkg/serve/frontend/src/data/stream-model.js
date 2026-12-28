@@ -769,7 +769,7 @@ export function projectStream(session) {
           kind: 'event',
           id: blockID('report', msg, i),
           source: 'reports',
-          title: count > 1 ? `${count} sessions` : '',
+          title: count > 1 ? `${count} sessions` : (msg.custom.sessions?.[0]?.title || 'Report from a session'),
           body: joinText(msg.content),
           time: msg.timestamp,
           autorun: true,

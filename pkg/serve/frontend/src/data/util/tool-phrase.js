@@ -54,8 +54,9 @@ const V = {
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const task = (id) => (id ? { ref: { kind: 'task', id: Number(id) }, text: `#${id}` } : { text: '' });
 const session = (id) => (str(id) ? { ref: { kind: 'session', id: str(id) }, text: str(id).slice(0, 8) } : { text: '' });
-// The body of a text sent to somebody follows whoever it went to.
-const saying = (target, text) => ({ ...target, detail: messageLines(str(text)) });
+// The body of a text sent to somebody follows whoever it went to. The row shows
+// two lines of it at most, and it is made again on every streamed frame.
+const saying = (target, text) => ({ ...target, detail: messageLines(str(text).slice(0, 400)) });
 
 function tasksPhrase(a, result) {
   switch (a.action) {
