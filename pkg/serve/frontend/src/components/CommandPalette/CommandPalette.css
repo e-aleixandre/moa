@@ -895,3 +895,64 @@
 .row.pal-msg.sel .pal-msg-snippet { color: var(--zl-t1); }
 .row.pal-msg.sel { background: var(--zl-hi); box-shadow: var(--zl-rim); }
 .palette .pal-msg-enter { align-self: center; flex: none; }
+
+/* The identity and the reason for the match have separate lines on both
+   surfaces, so a long path never competes with the conversation title. */
+.m-row .pal-sess {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pal-detail {
+  display: flex;
+  gap: 6px;
+  color: var(--zl-t3);
+  font-size: 13px;
+  line-height: 18px;
+  min-width: 0;
+}
+.pal-detail > span, .pal-msg-project, .pal-group, .pal-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pal-detail > span + span::before, .pal-msg-project::before { content: "· "; color: var(--zl-t4); }
+.pal-detail .err { color: var(--zl-red); }
+.pal-detail .y { color: var(--zl-yellow); }
+.pal-result .when, .pal-project .when { font-family: var(--font); font-size: 12px; color: var(--zl-t3); }
+.pal-msg-project { font-size: 12px; color: var(--zl-t3); max-width: 36%; }
+.pal-msg-when { margin-left: auto; }
+.pal-project .name { font-size: 16px; font-weight: 550; color: var(--zl-t1); }
+.pal-project .pal-parent { font-weight: 400; color: var(--zl-t3); }
+.pal-project-face { display: flex; justify-content: center; flex: none; width: 28px; color: var(--zl-t3); }
+.row.pal-project { align-items: center; padding-block: 9px; }
+.pal-project.is-nested { padding-inline-start: 52px; }
+.pal-more { font-size: 14px; color: var(--zl-accent); padding-left: 26px; }
+.pal-more[aria-expanded=true] svg { transform: rotate(90deg); }
+.pal-list .path, .m-list .path { font: 15px var(--font); color: var(--zl-t2); }
+.pal-list .pal-note, .m-list .pal-note { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
+.pal-note:not(.err) { color: var(--zl-t3); }
+.m-list > .pal-group:first-child { margin-top: 0; }
+.m-list { padding-bottom: max(20px, var(--shell-bottom)); }
+.m-sheet .create-bar { padding-bottom: max(8px, var(--shell-bottom)); }
+.m-sheet .btn-create { width: 100%; justify-content: center; }
+.btn-create, .pal-input, .model-row .model-change { min-height: 44px; }
+.m-sheet .crumb-chip, .palette .crumb-chip { min-height: 44px; }
+.pal-result .name {
+  flex: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.pal-project .name { flex: none; }
+.pal-more { overflow-wrap: anywhere; }
+.pal-more svg, .create-bar .cancel { flex: none; }
+.btn-create { min-width: 0; }
+.btn-create > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-sheet .model-change { min-height: 0; }
+.m-sheet .crumb-chip { background: transparent; box-shadow: none; padding-inline: 0; }
+.m-sheet .crumb-chip::after { content: ""; width: 1px; height: 18px; background: var(--zl-line-2); margin-left: 4px; }

@@ -350,3 +350,65 @@ func TestGlobalMessageSearch_WithoutRecallIsUnavailable(t *testing.T) {
 		t.Fatalf("%d %s, want 503", code, body)
 	}
 }
+
+func TestGlobalMessageSearch_ReadableFlag(t *testing.T) {
+	prov := &scriptedProvider{fn: func(req core.Request) <-chan core.AssistantEvent {
+		last := lastMessage(req)
+		if last.Role == "user" && len(last.Content) > 0 && last.Content[0].Text == "run the check" {
+			return toolCallResponse("tc-1", "missing_probe", map[string]any{"command": "grep godwit"})
+		}
+		return simpleResponse("check finished")
+	}}
+	env := newRecallTestManager(t, prov)
+	mgr := env.mgr
+	cwd := gitRepo(t, "alpha")
+	sess, err := mgr.CreateSession(CreateOpts{CWD: cwd, Title: "Godwit work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recallSendAndWait(t, mgr, sess, "run the check")
+	// The run saves more than once; wait for the reply that follows the call.
+	pollUntil(t, 10*time.Second, "reply saved", func() bool {
+		saved, _, err := session.FindSessionReadOnly(filepath.Join(filepath.Dir(env.codebases), "sessions"), sess.ID)
+		if err != nil {
+			return false
+		}
+		raw, err := json.Marshal(saved)
+		return err == nil && strings.Contains(string(raw), "check finished")
+	})
+	recallSendAndWait(t, mgr, sess, "the godwit is in the report")
+	if err := env.svc.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h := NewServer(mgr)
+	search := func(extra url.Values) (globalSearchResponse, string) {
+		t.Helper()
+		params := url.Values{"q": {"godwit"}}
+		for k, v := range extra {
+			params[k] = v
+		}
+		code, body := searchGET(t, h, "/api/search/messages", params)
+		if code != http.StatusOK {
+			t.Fatalf("%d %s", code, body)
+		}
+		return decodeGlobal(t, body), string(body)
+	}
+
+	res, body := search(url.Values{"readable": {"1"}, "limit": {"1"}})
+	if len(res.Matches) != 1 || res.HasMore {
+		t.Fatalf("readable: %s", body)
+	}
+	if m := res.Matches[0]; m.SessionID != sess.ID || m.CWD != cwd || m.SessionTitle != "Godwit work" || m.MessageID == "" ||
+		m.Role != "user" || m.Timestamp == 0 || !strings.Contains(m.Snippet, "in the report") {
+		t.Fatalf("readable match: %+v", m)
+	}
+
+	res, body = search(nil)
+	if len(res.Matches) != 2 || res.HasMore || strings.Contains(body, `"cwd"`) {
+		t.Fatalf("legacy: %s", body)
+	}
+	// Both may share a second, so their relative order is not asserted here.
+	if roles := res.Matches[0].Role + res.Matches[1].Role; roles != "userassistant" && roles != "assistantuser" {
+		t.Fatalf("legacy lost the tool call: %s", body)
+	}
+}

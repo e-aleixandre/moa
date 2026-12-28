@@ -37,7 +37,10 @@ mock.module("preact/hooks", () => ({
     cursor++;
     if (deps && areEqual(cell.deps, deps)) return;
     cell.deps = deps;
-    effects.push(fn);
+    effects.push(() => {
+      cell.cleanup?.();
+      cell.cleanup = fn();
+    });
   },
   useLayoutEffect() {},
   useRef(initial) {
@@ -124,6 +127,7 @@ async function flush(times = 8) {
 }
 
 async function mount(overrides = {}) {
+  for (const cell of hooks) cell?.cleanup?.();
   hooks = [];
   effects = [];
   created.length = 0;
@@ -177,6 +181,34 @@ async function click(node) {
   on(node, "onClick")({});
   await flush();
 }
+
+// First mount matters: capabilities are cached across palette openings.
+test("cold Browse waits for home instead of ever requesting the filesystem root", async () => {
+  const realFetch = globalThis.fetch;
+  const paths = [];
+  let release;
+  const delayed = new Promise((resolve) => { release = resolve; });
+  globalThis.fetch = async (url, opts) => {
+    if (url === "/api/capabilities") await delayed;
+    if (url.startsWith("/api/fs/complete?")) paths.push(new URL(url, "http://localhost").searchParams.get("path"));
+    return realFetch(url, opts);
+  };
+  try {
+    await mount({ context: "mobile" });
+    await Bun.sleep(180);
+    expect(paths).toEqual([]);
+    release();
+    await Bun.sleep(0);
+    await flush();
+    await Bun.sleep(180);
+    await flush();
+    expect(paths).toEqual(["/home/u/"]);
+    expect(groups()).toContain("Browse · Home");
+  } finally {
+    release();
+    globalThis.fetch = realFetch;
+  }
+});
 
 test("create opens on the default model and creates with it in one keystroke", async () => {
   await mount();
@@ -240,6 +272,8 @@ test("Escape and Backspace back out of the model step without losing the create"
 test("the directory the create step was left on survives a trip to the model step", async () => {
   await mount();
   await type("/home/u/dev/other/");
+  await Bun.sleep(180);
+  await flush();
   expect(text(byClass("btn-create")[0])).toContain("other");
 
   await press("m", { metaKey: true });
@@ -459,7 +493,11 @@ test("a query lists matching messages under Messages, and choosing one jumps to 
     return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)), json: () => Promise.resolve(body) });
   };
   setState({
-    sessions: { s9: { id: "s9", title: "Invoice formatting", state: "idle", updated: Date.now() } },
+    sessions: {
+      s9: { id: "s9", title: "Invoice formatting", state: "idle", updated: Date.now() },
+      byFolder: { id: "byFolder", cwd: "/dev/currency", title: "Untitled", state: "idle", updated: 500 },
+      byTitle: { id: "byTitle", cwd: "/dev/money", title: "Currency export", state: "idle", updated: 100 },
+    },
     owners: { list: [{ id: "own", name: "Billing", root: "/repo", session_id: "o1", session_state: "idle", updated: Date.now() }], loaded: true },
     messageJump: null,
   });
@@ -473,8 +511,12 @@ test("a query lists matching messages under Messages, and choosing one jumps to 
     await type("currency");
     await new Promise((r) => setTimeout(r, 220));
     await flush();
-    expect(asked.filter((u) => u.includes("q=currency"))).toEqual(["/api/search/messages?q=currency&limit=10"]);
-    expect(groups()).toContain("Messages2 matches");
+    expect(asked.filter((u) => u.includes("q=currency"))).toEqual(["/api/search/messages?q=currency&limit=10&readable=1"]);
+    expect(groups()).toEqual(["Sessions", "Messages2 matches", "By project"]);
+    expect(rowTexts()).toEqual([
+      expect.stringContaining("Currency export"), expect.stringContaining("Invoice formatting"),
+      expect.stringContaining("Billing"), expect.stringContaining("Untitled"),
+    ]);
     const rows = byClass("pal-msg");
     expect(rows.map(text)).toEqual([
       expect.stringContaining("Invoice formatting"),
@@ -530,3 +572,63 @@ for (const context of ["conversation", "mobile"]) {
     }
   });
 }
+
+
+test("name hits lead, then exact titles, then prefix hits by recency, ignoring accents", async () => {
+  const { setState } = await import("../../data/store.js");
+  const titles = ["Menú", "Menú de verano", "Menú de invierno", "Nuevo menú"];
+  const sessions = Object.fromEntries(titles.map((title, i) => [`s${i}`, { id: `s${i}`, title, updated: i + 10 }]));
+  setState({ sessions, owners: { list: [{ id: "o", session_id: "own", name: "Menú", root: "/repo", updated: 1 }] } });
+  try {
+    await mount({ initialStep: "search" });
+    await type("menu");
+    expect(byClass("pal-result")[0].key).toBe("own");
+    expect(byClass("pal-result").map((row) => row.key)).toEqual(["own", "s0", "s2", "s1", "s3"]);
+  } finally {
+    setState({ sessions: {}, owners: { list: [], loaded: true } });
+  }
+});
+
+test("new session distinguishes names, indents expanded folders and searches collapsed ones", async () => {
+  const { setState } = await import("../../data/store.js");
+  const paths = ["/home/u/north/dev/portal", "/home/u/south/dev/portal", "/home/u/dev/moa/reports",
+    "/home/u/studio/winter/guide-to-restaurants-on-the-coast"];
+  const sessions = Object.fromEntries(paths.map((cwd, i) => [`s${i}`, { cwd, ownerId: i === 2 ? "o" : "" }]));
+  setState({ sessions, owners: { list: [{ id: "o", root: "/home/u/dev/moa", name: "Moa", session_id: "own" }] } });
+  try {
+    await mount({ context: "mobile" });
+    const labels = byClass("name").map(text);
+    expect(labels).toContain("portal · north");
+    expect(labels).toContain("portal · south");
+    expect(labels).not.toContain("reports");
+    expect(byClass("pal-detail").map(text)).toContain("~/…/guide-to-restaurants-on-the-coast");
+    await click(byClass("pal-more")[0]);
+    expect(byClass("is-nested").map((n) => n.props.title)).toEqual([paths[2]]);
+    await click(byClass("pal-more")[0]);
+    expect(byClass("is-nested")).toHaveLength(0);
+    await type("reports");
+    expect(byClass("pal-project").map((n) => n.props.title)).toEqual([paths[2]]);
+  } finally {
+    setState({ sessions: {}, owners: { list: [], loaded: true } });
+  }
+});
+
+test("a broad mobile query renders one page, not 5,100 session options", async () => {
+  const { setState } = await import("../../data/store.js");
+  const sessions = {};
+  for (let i = 0; i < 5100; i++) sessions[i] = { id: String(i), title: `Report ${i}`, updated: i };
+  setState({ sessions });
+  try {
+    await mount({ initialStep: "search", context: "mobile" });
+    await type("report");
+    expect(byClass("pal-result")).toHaveLength(8);
+    expect(nodes().filter((n) => n.props?.role === "option").length).toBeLessThan(30);
+    expect(text(byClass("pal-result")[0])).toContain("Report 5099");
+    await click(byClass("pal-more")[0]);
+    expect(byClass("pal-result")).toHaveLength(16);
+    await type("report 1888");
+    expect(byClass("pal-result").map(text)).toEqual([expect.stringContaining("Report 1888")]);
+  } finally {
+    setState({ sessions: {} });
+  }
+});

@@ -30,10 +30,10 @@ import { navigate } from "../../data/router.js";
 import { allTileIds, findTile } from "../../data/tileTree.js";
 import { addToast } from "../../data/notifications.js";
 import {
-  sessionTitle, sessionDisplayDotState, isRecentSession, projectLabel,
-  tildify, expandHome, basename, modelCodename,
+  sessionTitle, sessionDisplayDotState, projectLabel, projectName,
+  tildify, basename, modelCodename,
 } from "../../data/util/format.js";
-import { ordinarySessions, sessionSearchMatch } from "../../data/util/project-sessions.js";
+import { searchText } from "../../data/util/project-sessions.js";
 import { modLabel } from "../../data/util/shortcut.js";
 import { OwnerAvatarFor } from "../Owners/OwnerAvatar.jsx";
 import { SearchSnippet } from "../MessageSearch/SearchSnippet.jsx";
@@ -45,20 +45,29 @@ import { ownerRows, ownerState } from "../../data/owners-model.js";
 import { deriveModelSpecs } from "../../data/selectors.js";
 import {
   activePaletteSession, defaultModelSpec, extractSessionMilestones, filterMilestones,
-  modelStepItems, ownerPaletteFacts, recentRank, scrollToMilestone, stepBack,
+  modelStepItems, scrollToMilestone, stepBack,
 } from "./command-palette-model.js";
+import { browsePath, conversationIndex, conversationMatches, recentProjects } from "./palette-results.js";
 import "./CommandPalette.css";
 
 // ── Cached capabilities (workspaceRoot / homeDir / defaultModel). Module-level
 // so it's fetched once across every palette open (getCaps pattern from the old
 // SPA + Composer.jsx). Models are cached lazily on first entry to create.
 let _caps = null;
+let capsRequest;
 function getCaps() {
   if (_caps) return Promise.resolve(_caps);
-  return fetch("/api/capabilities", { headers: { "X-Moa-Request": "1" } })
-    .then((r) => r.json())
-    .then((c) => { _caps = c; return c; })
-    .catch(() => ({}));
+  if (!capsRequest) {
+    capsRequest = api("GET", "/api/capabilities")
+      .then((caps) => {
+        if (!caps.homeDir) return { ...caps, unavailable: true };
+        _caps = caps;
+        return caps;
+      })
+      .catch(() => ({ unavailable: true }))
+      .finally(() => { capsRequest = null; });
+  }
+  return capsRequest;
 }
 let _models = null;
 function getModels() {
@@ -80,36 +89,23 @@ function getPinnedIDs() {
     .catch(() => []);
 }
 
-// ── Pure path helpers — ported verbatim from the old SPA's NewSessionSheet.
-// tildify/expandHome/basename moved to data/util/format.js once the mobile
-// drawer's new-session screen needed the same ~ handling; parentDir and
-// truncMiddle stay here because only the palette's rows use them.
-function parentDir(p) {
-  const parts = p.split("/").filter(Boolean);
-  parts.pop();
-  return "/" + parts.join("/");
-}
 function truncMiddle(path, home, max = 40) {
   const s = tildify(path, home);
   if (s.length <= max) return s;
   const parts = s.split("/");
-  let head = parts[0];
-  if (parts.length > 3 && (parts[0] + "/" + parts[1]).length + 4 < max / 2) {
-    head = parts[0] + "/" + parts[1];
+  // Drop only whole ancestors. If even the leaf is too wide, the row's
+  // text-overflow clips its end at the actual available width.
+  if (parts.length <= 2) return s;
+  const leaf = parts.at(-1);
+  const first = parts.slice(0, 2).join("/");
+  const head = parts.length > 3 && `${first}/…/${leaf}`.length <= max ? first : parts[0];
+  let tail = leaf;
+  for (let i = parts.length - 2; i > 0; i--) {
+    const candidate = `${parts[i]}/${tail}`;
+    if (`${head}/…/${candidate}`.length > max) break;
+    tail = candidate;
   }
-  const headSegs = head.split("/").length;
-  let tailStart = parts.length - 1;
-  while (tailStart - 1 > headSegs - 1) {
-    const cand = parts.slice(tailStart - 1).join("/");
-    if ((head + "/…/" + cand).length <= max) tailStart--; else break;
-  }
-  let tail = parts.slice(tailStart).join("/");
-  let out = head + "/…/" + tail;
-  if (out.length > max) {
-    tail = "…" + tail.slice(tail.length - Math.max(0, max - head.length - 4));
-    out = head + "/" + tail;
-  }
-  return out;
+  return `${head}/…/${tail}`;
 }
 function relativeWhen(ms) {
   if (!ms) return "";
@@ -150,7 +146,7 @@ function liveStatus(sess) {
     return { text: tool ? `needs you — ${tool}` : "needs you", tone: "y" };
   }
   if (st === "error") {
-    return { text: sess.error ? String(sess.error) : "error", tone: "" };
+    return { text: "Stopped with an error", tone: "err" };
   }
   if (st === "saved") {
     return { text: "saved", tone: "" };
@@ -198,7 +194,8 @@ function Highlight({ text, query }) {
   return <>{out}</>;
 }
 
-const CAP_NO_QUERY = 8; // spec §2 — cap the no-query session list; scroll for more
+const PAGE_SIZE = 8;
+
 const PALETTE_CLOSED = Object.freeze({ sessions: {}, tileTree: null, focusedTile: null, owners: null });
 
 // shareSummary — the one line that says WHAT is being placed, so the list of
@@ -264,11 +261,9 @@ export function CommandPalette({
   const modelRef = useRef("");
   modelRef.current = model;
   const [pinnedIDs, setPinnedIDs] = useState(_pinnedIDs || []);
-  const [exploreDir, setExploreDir] = useState("");
-  const [dirFilter, setDirFilter] = useState("");
-  const [browseEntries, setBrowseEntries] = useState([]);
-  const [loadingDir, setLoadingDir] = useState(false);
-  const [browseErr, setBrowseErr] = useState(false);
+  const [folder, setFolder] = useState(null);
+  const [expanded, setExpanded] = useState("");
+  const [pages, setPages] = useState({});
   const [creating, setCreating] = useState(false);
 
   const inputRef = useRef(null);
@@ -284,6 +279,9 @@ export function CommandPalette({
   // The create-step query parked while the model step is open (see goToModel).
   const createQueryRef = useRef("");
   const homeDir = caps.homeDir || "";
+  const { dir: exploreDir, filter: dirFilter, isPath } = browsePath(query, homeDir);
+  const currentFolder = folder?.dir === exploreDir ? folder : null;
+  const terms = useMemo(() => searchText(query).trim().split(/\s+/).filter(Boolean), [query]);
   const serverCwd = caps.workspaceRoot || "";
 
   // On open: remember the opener (to restore focus on close), reset transient
@@ -297,7 +295,8 @@ export function CommandPalette({
     setSelectedIdx(0);
     setCreating(false);
     inFlightRef.current = false;
-    setBrowseErr(false);
+    setPages({});
+    setFolder(null);
     getCaps().then(setCaps);
     requestAnimationFrame(() => inputRef.current?.focus());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -321,8 +320,7 @@ export function CommandPalette({
     if (!open || step !== "create" || cameFromModel) return;
     setQuery("");
     setSelectedIdx(0);
-    setExploreDir(serverCwd || homeDir || "/");
-    setDirFilter("");
+    setExpanded("");
     // Seed the default from BOTH answers at once: the server's default model
     // is in caps, but only the catalogue can tell whether that spec exists, and
     // whichever request lands second must not overwrite an explicit choice —
@@ -346,7 +344,7 @@ export function CommandPalette({
 
   // Messages are a server search, so they follow the query at a pause rather
   // than per key, and an answer for an older query is dropped.
-  const messageQuery = open && step === "search" && !sharing ? query.trim() : "";
+  const messageQuery = open && step === "search" && !sharing && scope === "all" ? query.trim() : "";
   useEffect(() => {
     if (messageQuery.length < MIN_QUERY_CHARS) {
       setMessageHits((h) => (h.q || h.matches.length ? { q: "", matches: [], hasMore: false } : h));
@@ -356,56 +354,36 @@ export function CommandPalette({
     const timer = setTimeout(() => {
       searchAllMessages(messageQuery, { limit: 10 })
         .then((res) => { if (live) setMessageHits({ q: messageQuery, matches: res?.matches || [], hasMore: !!res?.has_more }); })
-        .catch(() => { if (live) setMessageHits({ q: messageQuery, matches: [], hasMore: false }); });
+        .catch(() => { if (live) setMessageHits({ q: messageQuery, matches: [], failed: true }); });
     }, SEARCH_DEBOUNCE_MS);
     return () => { live = false; clearTimeout(timer); };
   }, [messageQuery]);
 
-  // ── SEARCH: recent-projects for the create step (dedupe basename) ───────────
-  const recents = useMemo(() => {
-    const byCwd = {};
-    for (const sess of ordinarySessions(Object.values(state.sessions))) {
-      const cwd = sess.cwd || "";
-      if (!cwd) continue;
-      const updated = sess.updated || 0;
-      if (!byCwd[cwd] || updated > byCwd[cwd].updated) byCwd[cwd] = { cwd, updated };
-    }
-    if (serverCwd && !byCwd[serverCwd]) byCwd[serverCwd] = { cwd: serverCwd, updated: 0, isDefault: true };
-    else if (serverCwd && byCwd[serverCwd]) byCwd[serverCwd].isDefault = true;
-    const list = Object.values(byCwd).sort((a, b) => {
-      if (a.isDefault) return -1;
-      if (b.isDefault) return 1;
-      return b.updated - a.updated;
-    });
-    const baseCounts = {};
-    for (const r of list) baseCounts[basename(r.cwd)] = (baseCounts[basename(r.cwd)] || 0) + 1;
-    for (const r of list) {
-      const base = basename(r.cwd);
-      r.name = base;
-      r.ctx = baseCounts[base] > 1 ? basename(parentDir(r.cwd)) + " / " : "";
-    }
-    return list;
-  }, [state.sessions, serverCwd]);
+  const recents = useMemo(() => step === "create"
+    ? recentProjects(state.sessions, state.owners?.list || [], serverCwd) : [],
+  [step, state.sessions, state.owners?.list, serverCwd]);
 
-  // Debounced /api/fs/complete for the create-step explorer (ported from the
-  // old NewSessionSheet: trailing slash = "list this dir", cancelled on cleanup
-  // so a stale response can't clobber a newer directory).
+  // Do not request a directory until capabilities supplies the home path.
+  // Tag the answer with its directory so yesterday's entries cannot be
+  // activated under a new parent while a request is in flight.
   useEffect(() => {
     if (!open || step !== "create" || !exploreDir) return;
-    let cancelled = false;
-    setLoadingDir(true);
-    setBrowseErr(false);
-    const timer = setTimeout(() => {
-      fetch("/api/fs/complete?path=" + encodeURIComponent(exploreDir + "/"), { headers: { "X-Moa-Request": "1" } })
-        .then((r) => r.json())
-        .then((data) => {
-          if (cancelled) return;
-          setBrowseEntries(Array.isArray(data.entries) ? data.entries : []);
-          setLoadingDir(false);
-        })
-        .catch(() => { if (!cancelled) { setBrowseEntries([]); setLoadingDir(false); setBrowseErr(true); } });
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const path = exploreDir === "/" ? "/" : exploreDir + "/";
+        const res = await fetch("/api/fs/complete?path=" + encodeURIComponent(path), {
+          headers: { "X-Moa-Request": "1" }, signal: controller.signal,
+        });
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        if (data.isDir === false || !Array.isArray(data.entries)) throw new Error();
+        if (!controller.signal.aborted) setFolder({ dir: exploreDir, entries: data.entries });
+      } catch {
+        if (!controller.signal.aborted) setFolder({ dir: exploreDir, error: true });
+      }
     }, 130);
-    return () => { cancelled = true; clearTimeout(timer); };
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [open, step, exploreDir]);
 
   // goToCreate — the ONE way into "new session" from the palette. On desktop
@@ -416,6 +394,8 @@ export function CommandPalette({
   // guard had to be fixed here and was never fixed there. One create flow,
   // and on a phone it is already a bottom sheet.
   const goToCreate = useCallback(() => {
+    setQuery("");
+    setSelectedIdx(0);
     setStep("create");
   }, []);
 
@@ -607,78 +587,34 @@ export function CommandPalette({
   }, [context, forYouPending, onClose, goToCreate]);
 
   // ── Build the flat item list for the SEARCH step ───────────────────────────
+  const index = useMemo(() => step === "search" ? conversationIndex(state.sessions, state.owners?.list) : [],
+    [step, state.sessions, state.owners?.list]);
+  const matches = useMemo(() => conversationMatches(index, terms, sharing), [index, terms, sharing]);
   const searchItems = useMemo(() => {
     const q = query.toLowerCase().trim();
     const out = [];
-
-    // Sessions (MRU). No query → recent, capped. Session rows use the same
-    // word matcher as both session lists: sentence-length titles make command
-    // fuzzy matching return distracting subsequence false positives. Actions
-    // below deliberately retain their established command-palette fuzzy match.
-    // Owner-created children are deliberately absent from the user's sidebar,
-    // but the palette remains an explicit route to every conversation.
-    const all = Object.values(state.sessions).filter((s) => (s.kind || "") !== "owner").sort((a, b) => (b.updated || 0) - (a.updated || 0));
-    const sessRows = [];
-    for (const sess of all) {
-      const cwd = sess.cwd || "";
-      const cwdLabel = projectLabel(cwd);
-      const title = sessionTitle(sess);
-      if (q) {
-        if (!sessionSearchMatch(query, { ...sess, title, path: cwdLabel })) continue;
-      } else {
-        // Sessions an owner launched stay out of RECENT (they would push the
-        // user's own down); typing anything brings them back.
-        if (sess.origin === "owner" || !isRecentSession(sess)) continue;
+    if (step !== "search") return out;
+    function addSessions(key, label) {
+      const rows = matches[key];
+      if (!showSessions || !rows.length) return;
+      const limit = q ? pages[key] || PAGE_SIZE : rows.length;
+      out.push({ kind: "group", label, count: rows.length > limit ? rows.length : null });
+      for (const row of rows.slice(0, limit)) {
+        const { id, title, owner, saved, sess, updated, cwd } = row;
+        const hidden = terms.filter((t) => !row.name.includes(t) && !row.place.includes(t));
+        const modelHit = hidden.some((t) => !row.path.includes(t) && row.model.includes(t));
+        const pathHit = hidden.some((t) => row.path.includes(t));
+        const place = pathHit ? cwd : row.label;
+        out.push({
+          kind: owner ? "owner" : "session", id, title, owner, saved,
+          metadataHit: key === "other",
+          cwdLabel: modelHit ? `${sess.model} · ${place}` : place,
+          when: relativeWhen(updated), dotState: owner ? null : sessionDisplayDotState(sess),
+          live: owner ? null : liveStatus(sess), origin: sess?.origin,
+          paneN: owner ? null : paneOf(state.tileTree, id),
+        });
       }
-      sessRows.push({
-        kind: "session",
-        id: sess.id,
-        title,
-        dotState: sessionDisplayDotState(sess),
-        live: liveStatus(sess),
-        cwdLabel,
-        when: relativeWhen(sess.updated),
-        paneN: paneOf(state.tileTree, sess.id),
-        saved: sess.state === "saved",
-        origin: sess.origin || "",
-        updated: sess.updated || 0,
-        rank: recentRank(sess),
-      });
-    }
-    // Project owners live in their own slice: their conversation is filtered
-    // out above, so each owner appears once, as a row of its own. They join
-    // the same list by recency, and are searchable by name or project. While
-    // sharing they are the likeliest destination, so without a query every
-    // owner is listed, ahead of the capped sessions, whatever its age.
-    const ownerRows = [];
-    for (const own of state.owners?.list || []) {
-      if (!own.session_id) continue;
-      const place = projectLabel(own.root || "");
-      const facts = ownerPaletteFacts(own, state.sessions);
-      if (q) {
-        if (!sessionSearchMatch(query, { title: own.name, path: place, cwd: own.root })) continue;
-      } else if (!sharing && !isRecentSession({ updated: facts.updated })) continue;
-      ownerRows.push({
-        kind: "owner",
-        id: own.session_id,
-        owner: own,
-        title: own.name,
-        cwdLabel: place,
-        when: relativeWhen(facts.updated),
-        updated: facts.updated,
-        saved: facts.saved,
-        rank: recentRank(facts.sess),
-      });
-    }
-    const byRecency = (a, b) => (b.updated ?? 0) - (a.updated ?? 0);
-    const byRankThenRecency = (a, b) => (b.rank ?? 0) - (a.rank ?? 0) || byRecency(a, b);
-    let cappedSessions;
-    if (q) {
-      cappedSessions = [...sessRows, ...ownerRows].sort(byRecency);
-    } else if (sharing) {
-      cappedSessions = [...ownerRows.sort(byRecency), ...sessRows.sort(byRecency).slice(0, CAP_NO_QUERY)];
-    } else {
-      cappedSessions = [...sessRows, ...ownerRows].sort(byRankThenRecency).slice(0, CAP_NO_QUERY);
+      if (rows.length > limit) out.push({ kind: "more", id: key, label: "Show more", run: () => setPages((p) => ({ ...p, [key]: limit + PAGE_SIZE })) });
     }
     const showCtx = !sharing && contextActions.length > 0 && (scope === "all" || scope === "context");
     const showGoTo = !sharing && scope === "all";
@@ -688,11 +624,13 @@ export function CommandPalette({
       ? contextActions.filter((a) => !q || fuzzyMatch(q, a.label.toLowerCase()) || (a.sublabel && fuzzyMatch(q, a.sublabel.toLowerCase())))
       : [];
     const ctxShown = q || scope === "context" ? ctxMatches : ctxMatches.slice(0, 5);
-    if (ctxShown.length) {
+    function addContext() {
+      if (!ctxShown.length) return;
       const ctxTitle = activeOwner ? `This owner · ${activeOwner.name}` : "This session";
       out.push({ kind: "group", label: ctxTitle });
       for (const a of ctxShown) out.push({ kind: "action", ...a });
     }
+    if (!q) addContext();
 
     const actRows = showGoTo ? actions.filter((a) => !q || fuzzyMatch(q, a.label.toLowerCase())) : [];
     const goToBeforeRecent = !q && ctxShown.length > 0;
@@ -701,10 +639,7 @@ export function CommandPalette({
       for (const a of actRows) out.push({ kind: "action", ...a });
     }
 
-    if (showSessions && cappedSessions.length) {
-      out.push({ kind: "group", label: q ? "Sessions" : "Recent" });
-      out.push(...cappedSessions);
-    }
+    addSessions("names", q ? "Sessions" : "Recent");
 
     // Messages that say what was typed, in any conversation: under the
     // conversations whose names match, since a name is the stronger hit.
@@ -720,6 +655,7 @@ export function CommandPalette({
           owner: own,
           title: m.owner_name || m.session_title || "Untitled session",
           when: searchWhen(m.timestamp),
+          cwdLabel: projectName(m.cwd || state.sessions[m.session_id]?.cwd || own?.root),
           snippet: m.snippet || "",
         });
       }
@@ -730,6 +666,12 @@ export function CommandPalette({
       out.push(...messageRows);
     }
 
+    const waiting = messageQuery.length >= MIN_QUERY_CHARS && messageHits.q !== messageQuery;
+    const failed = messageQuery && messageHits.q === messageQuery && messageHits.failed;
+    if (waiting || failed) out.push({ kind: "note", error: failed,
+      text: failed ? "Couldn’t search messages. Try again in a moment." : "Searching messages…" });
+    addSessions("other", matches.modelHit ? "By project or model" : "By project");
+    if (q) addContext();
     if (actRows.length && !goToBeforeRecent) {
       out.push({ kind: "group", label: "Go to" });
       for (const a of actRows) out.push({ kind: "action", ...a });
@@ -737,60 +679,67 @@ export function CommandPalette({
 
     // Empty state (spec §7): zero session AND zero action hits → one selectable
     // "create from query" row (CORE fallback = open create with the query).
-    const hasHits = (showSessions && cappedSessions.length > 0) || ctxShown.length > 0 || actRows.length > 0 || messageRows.length > 0;
-    if (q && !hasHits) {
+    const hasHits = (showSessions && (matches.names.length || matches.other.length)) || ctxShown.length > 0 || actRows.length > 0 || messageRows.length > 0;
+    if (q && !hasHits && !waiting) {
+      if (!sharing && !failed) out.push({ kind: "note", text: "No results. Try a different name or phrase." });
       out.push(sharing
         ? { kind: "note", text: `No session matches “${query}”` }
         : { kind: "create-from-query", query });
     }
     return out;
-  }, [state.sessions, state.owners, state.tileTree, query, actions, contextActions, activeOwner, scope, sharing, messageHits]);
+  }, [step, matches, terms, pages, state.sessions, state.owners, state.tileTree, query, actions, contextActions, activeOwner, scope, sharing, messageHits, messageQuery]);
 
   // ── Build the flat item list for the CREATE step ───────────────────────────
   const createItems = useMemo(() => {
     const out = [];
-    const raw = query;
-    const isPath = raw.startsWith("/") || raw.startsWith("~");
+    if (step !== "create") return out;
     if (!isPath) {
-      // Recents view: filter recent projects by basename / tildified path.
-      const f = raw.toLowerCase().trim();
-      const filtered = recents.filter(
-        (r) => !f || basename(r.cwd).toLowerCase().includes(f) || tildify(r.cwd, homeDir).toLowerCase().includes(f),
-      );
-      if (filtered.length) {
-        out.push({ kind: "group", label: "Recent projects" });
-        for (const r of filtered) {
-          out.push({
-            kind: "project",
-            cwd: r.cwd,
-            display: truncMiddle(r.cwd, homeDir, 44),
-            badge: r.isDefault ? "default" : null,
-            when: relativeWhen(r.updated),
+      const projects = [];
+      const limit = pages.projects || PAGE_SIZE;
+      let count = 0;
+      projectGroups: for (const group of recents) {
+        const [main] = group;
+        const openGroup = expanded === main.cwd;
+        for (const r of group) {
+          if (terms.length) {
+            const text = searchText(`${r.name} ${r.cwd}`);
+            if (!terms.every((t) => text.includes(t))) continue;
+          } else if (r !== main && !openGroup) continue;
+          if (count++ >= limit) {
+            projects.push({ kind: "more", id: "projects", label: "Show more projects", run: () => setPages((p) => ({ ...p, projects: limit + PAGE_SIZE })) });
+            break projectGroups;
+          }
+          const short = truncMiddle(r.cwd, homeDir, isMobile ? 36 : 66);
+          const display = terms.some((t) => !searchText(`${r.name} ${short}`).includes(t)) ? r.cwd : short;
+          projects.push({
+            ...r, kind: "project", display, when: relativeWhen(r.updated),
+            nested: !terms.length && r !== main,
           });
+          if (!terms.length && r === main && group.length > 1) {
+            const n = group.length - 1;
+            projects.push({ kind: "more", id: main.cwd, expanded: openGroup,
+              label: openGroup ? "Hide other folders" : `${n} more folder${n === 1 ? "" : "s"} in ${main.name}`,
+              run: () => setExpanded(openGroup ? "" : main.cwd) });
+          }
         }
       }
+      if (projects.length) out.push({ kind: "group", label: "Recent projects" }, ...projects);
+      else if (terms.length) out.push({ kind: "note", text: "No matching projects. Browse below or enter a path." });
     }
-    // Browse view (path typed, or always show the current dir's children so the
-    // explorer is reachable). Shown whenever there are entries or it's loading.
-    const f = dirFilter.toLowerCase();
-    const shown = browseEntries.filter((n) => !f || n.toLowerCase().startsWith(f));
-    if (isPath || shown.length || loadingDir || browseErr) {
-      out.push({ kind: "group", label: `Browse · ${tildify(exploreDir, homeDir)}` });
-      if (browseErr) {
-        out.push({ kind: "note", text: "Could not read this folder" , error: true });
-      } else if (loadingDir && browseEntries.length === 0) {
-        out.push({ kind: "note", text: "Loading…" });
-      } else if (shown.length === 0) {
-        out.push({ kind: "note", text: dirFilter ? `No folder starts with “${dirFilter}”` : "No subfolders — ⏎ creates here" });
-      } else {
-        for (const name of shown) {
-          const full = exploreDir === "/" ? "/" + name : exploreDir + "/" + name;
-          out.push({ kind: "dir", name, path: full });
-        }
-      }
+    const here = exploreDir === homeDir ? "Home" : truncMiddle(exploreDir, homeDir, isMobile ? 32 : 58);
+    out.push({ kind: "group", label: here ? `Browse · ${here}` : "Browse" });
+    if (currentFolder?.error || (!exploreDir && caps.unavailable)) {
+      out.push({ kind: "note", text: "Couldn’t open this folder. Try another path.", error: true });
+    } else if (!currentFolder) {
+      out.push({ kind: "note", text: "Loading folders…" });
+    } else {
+      const f = searchText(dirFilter);
+      const shown = currentFolder.entries.filter((n) => !f || searchText(n).startsWith(f));
+      if (!shown.length) out.push({ kind: "note", text: dirFilter ? `No folder starts with “${dirFilter}”` : "No subfolders. You can create a session here." });
+      for (const name of shown) out.push({ kind: "dir", name, path: (exploreDir === "/" ? "" : exploreDir) + "/" + name });
     }
     return out;
-  }, [query, recents, homeDir, dirFilter, browseEntries, loadingDir, browseErr, exploreDir]);
+  }, [step, isPath, pages, recents, expanded, terms, homeDir, dirFilter, currentFolder, exploreDir, isMobile, caps]);
 
   // ── Build the flat item list for the MODEL step ────────────────────────────
   // Same rows/keyboard/search as every other step — the model choice is a step
@@ -843,15 +792,15 @@ export function CommandPalette({
   // the actions below them, not one opaque total.
   const searchCount = useMemo(() => {
     const n = (pred) => selectable.filter(pred).length;
-    const sess = n((it) => it.kind === "session" || it.kind === "owner");
+    const sess = scope === "context" ? 0 : matches.names.length + matches.other.length;
     const acts = n((it) => it.kind === "action");
     const msgs = n((it) => it.kind === "message");
     const parts = [];
     if (sess) parts.push(`${sess} session${sess === 1 ? "" : "s"}`);
     if (msgs) parts.push(`${msgs} message${msgs === 1 ? "" : "s"}`);
     if (acts) parts.push(`${acts} action${acts === 1 ? "" : "s"}`);
-    return parts.length ? parts.join(" · ") : `${selectable.length} result${selectable.length === 1 ? "" : "s"}`;
-  }, [selectable]);
+    return parts.join(" · ");
+  }, [selectable, scope, matches]);
 
   // Clamp selection when the list shrinks.
   useEffect(() => {
@@ -866,7 +815,7 @@ export function CommandPalette({
   // people hold the arrow key reads as flicker rather than movement.
   useEffect(() => {
     const el = listRef.current?.querySelector(`[data-sel="${selectedIdx}"]`);
-    if (el) el.scrollIntoView({ block: "nearest" });
+    if (el && (!isMobile || selectedIdx > 0)) el.scrollIntoView({ block: "nearest" });
 
     const list = listRef.current;
     if (!list) return;
@@ -876,7 +825,7 @@ export function CommandPalette({
     list.style.setProperty("--pal-cursor-y", `${el.offsetTop}px`);
     list.style.setProperty("--pal-cursor-h", `${el.offsetHeight}px`);
     list.style.setProperty("--pal-cursor-opacity", "1");
-  }, [selectedIdx, items]);
+  }, [selectedIdx, items, isMobile]);
 
   // createTarget — the cwd the create bar will use: the selected project row's
   // cwd, else the navigated explore dir (spec §5).
@@ -884,10 +833,13 @@ export function CommandPalette({
     if (step !== "create") return "";
     const sel = selectable[selectedIdx];
     if (sel && sel.kind === "project") return sel.cwd;
-    if (query.startsWith("/") || query.startsWith("~")) return exploreDir;
-    if (sel && sel.kind === "dir") return exploreDir; // hovering a dir → parent as fallback
-    return exploreDir || serverCwd;
-  }, [step, selectable, selectedIdx, query, exploreDir, serverCwd]);
+    if (sel?.kind === "more" || !currentFolder || currentFolder.error) return "";
+    return exploreDir;
+  }, [step, selectable, selectedIdx, currentFolder, exploreDir]);
+  const selectedProject = selectable[selectedIdx];
+  const targetName = selectedProject?.kind === "project" ? [selectedProject.name, selectedProject.context].filter(Boolean).join(" · ")
+    : createTarget === homeDir && homeDir ? "Home" : basename(createTarget);
+  const createLabel = creating ? "Creating…" : createTarget ? `Create in ${targetName}` : "Create session";
 
   // ── Session activation (verbs by context, spec §4) ──────────────────────────
   const activateSession = useCallback(async (item, secondary) => {
@@ -925,8 +877,8 @@ export function CommandPalette({
         // mobile
         if (item.saved) { await resumeSession(id); } else { openSession(id); }
       }
-    } catch (e) {
-      addToast({ title: "Could not open session", detail: String(e.message || e), type: "error" });
+    } catch {
+      addToast({ title: "Could not open session", detail: "Try again in a moment.", type: "error" });
       inFlightRef.current = false;
       return;
     }
@@ -947,8 +899,8 @@ export function CommandPalette({
       else if (item.owner && !sess) openOwnerConversation(item.owner);
       else await resumeSession(id);
       if (context === "grid" || store.get().view) navigate(null, { session: id });
-    } catch (e) {
-      addToast({ title: "Could not open the conversation", detail: String(e.message || e), type: "error" });
+    } catch {
+      addToast({ title: "Could not open the conversation", detail: "Try again in a moment.", type: "error" });
       inFlightRef.current = false;
       return;
     }
@@ -968,8 +920,8 @@ export function CommandPalette({
       if (model) opts.model = model;
       await createSession(opts);
       onClose();
-    } catch (e) {
-      addToast({ title: "Could not create session", detail: String(e.message || e), type: "error" });
+    } catch {
+      addToast({ title: "Could not create session", detail: "Check the folder and try again.", type: "error" });
       setCreating(false);
       inFlightRef.current = false;
     }
@@ -977,9 +929,9 @@ export function CommandPalette({
 
   // Enter a directory in the create explorer.
   const goToDir = useCallback((path) => {
-    setExploreDir(path);
-    setDirFilter("");
-    setQuery(tildify(path, homeDir));
+    if (listRef.current) listRef.current.scrollTop = 0;
+    inputRef.current?.focus({ preventScroll: true });
+    setQuery(tildify(path, homeDir) + "/");
     setSelectedIdx(0);
   }, [homeDir]);
 
@@ -1036,51 +988,25 @@ export function CommandPalette({
     }
     if (sel.kind === "session" || sel.kind === "owner") { activateSession(sel, secondary); return; }
     if (sel.kind === "message") { activateMessage(sel); return; }
+    if (sel.kind === "more") { inputRef.current?.focus({ preventScroll: true }); sel.run(); return; }
     if (sel.kind === "action") { sel.run(); return; }
-    if (sel.kind === "create-from-query") {
-      // CORE fallback: open create with the query preserved (recents/browse
-      // filter by it). NICE-TO-HAVE: send the query as the first message.
-      // TODO: create then sendMessage(newId, query).
-      goToCreate();
-      return;
-    }
+    if (sel.kind === "create-from-query") { goToCreate(); return; }
     if (sel.kind === "project") { doCreate(sel.cwd); return; }
     if (sel.kind === "model") { chooseModel(sel.spec.id); return; }
     if (sel.kind === "milestone") { activateMilestone(sel); return; }
     if (sel.kind === "dir") {
-      if (secondary) doCreate(exploreDir); else goToDir(sel.path);
+      if (secondary) doCreate(); else goToDir(sel.path);
       return;
     }
-  }, [selectable, selectedIdx, step, activateSession, activateMessage, doCreate, goToDir, exploreDir, goToCreate, chooseModel, activateMilestone]);
+  }, [selectable, selectedIdx, step, activateSession, activateMessage, doCreate, goToDir, goToCreate, chooseModel, activateMilestone]);
 
-  // create-step input handler (recents filter vs path explorer — ported from
-  // NewSessionSheet.onInput).
-  const onCreateInput = useCallback((v) => {
-    setQuery(v);
-    setSelectedIdx(0);
-    const isPath = v.startsWith("/") || v.startsWith("~");
-    if (!isPath) { setDirFilter(""); return; }
-    const expanded = expandHome(v.replace(/\/+$/, ""), homeDir) || "/";
-    if (v.endsWith("/")) {
-      setExploreDir(expanded);
-      setDirFilter("");
-    } else {
-      const cut = expanded.lastIndexOf("/");
-      const parent = cut <= 0 ? "/" : expanded.slice(0, cut);
-      setExploreDir(parent);
-      setDirFilter(expanded.slice(cut + 1));
-    }
-  }, [homeDir]);
-
-  // Input handler shared by both chassis: the create step has its own path/
-  // recents parsing, every other step is a plain filter. Typing always hands
-  // the cursor back to "first hit".
   const onInput = useCallback((v) => {
     syncModelSelectionRef.current = false;
-    if (step === "create") { onCreateInput(v); return; }
+    setPages({});
     setQuery(v);
     setSelectedIdx(0);
-  }, [step, onCreateInput]);
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, []);
 
   // goBack — one back gesture for Escape, ⌫-on-empty-query and the crumb
   // chip, so all three agree on where a step returns to (stepBack).
@@ -1091,17 +1017,19 @@ export function CommandPalette({
     setQuery("");
     setSelectedIdx(0);
     setStep(to);
+    if (listRef.current) listRef.current.scrollTop = 0;
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [step, initialStep, onClose, backToCreate]);
 
   const onKeyDown = useCallback((e) => {
     const meta = e.metaKey || e.ctrlKey;
     // Focus trap: Tab never leaves the palette (input always keeps focus).
+    if (e.isComposing) return;
     if (e.key === "Tab") { e.preventDefault(); return; }
     if (e.key === "Escape") {
       e.preventDefault();
       // Sub-steps back out instead of throwing the whole flow away.
-      if (step === "model" || step === "milestones" || step === "sessionModel") goBack(); else onClose();
+      goBack();
       return;
     }
     if (meta && (e.key === "n" || e.key === "N") && step === "search" && !sharing) {
@@ -1144,12 +1072,12 @@ export function CommandPalette({
   const placeholder = sharing
     ? "Search the conversation to put this in…"
     : step === "create"
-      ? "Search a project or type a path…"
+      ? "Project or path…"
       : (step === "model" || step === "sessionModel")
         ? "Search models…"
         : step === "milestones"
           ? "Filter milestones…"
-          : "Run a command or jump to session…";
+          : "Search sessions, messages, commands…";
 
   // The share banner: what is being placed, above the list of where it can go.
   // The copy instructs the next action rather than explaining the feature —
@@ -1239,29 +1167,25 @@ export function CommandPalette({
       "data-sel": si,
       class: `${isMobile ? "m-row" : "row"}${sel ? " sel" : ""}`,
       onMouseEnter: isMobile ? undefined : () => { syncModelSelectionRef.current = false; setSelectedIdx(si); },
+      onMouseDown: (e) => e.preventDefault(),
       onClick: () => { setSelectedIdx(si); requestAnimationFrame(() => activateSelectedFor(si)); },
     };
-    if (it.kind === "owner") {
-      const face = <span class="pal-face"><OwnerAvatarFor owner={it.owner} state={ownerState(it.owner)} size={20} /></span>;
-      const hl = <Highlight text={it.title} query={query.toLowerCase().trim()} />;
-      if (isMobile) {
-        return (
-          <div {...common} key={`owner:${it.owner.id}`}>
-            {face}
-            <span class="name">{hl}</span>
-            <span class="cwd">{it.cwdLabel}</span>
-            {it.when && <span class="when">{it.when}</span>}
-          </div>
-        );
-      }
+    if (it.kind === "owner" || it.kind === "session") {
+      const status = it.live?.text;
+      const useful = status && status !== "idle" && status !== "saved";
       return (
-        <div {...common} key={`owner:${it.owner.id}`}>
-          {face}
+        <div {...common} key={it.id} class={`${common.class} pal-result`}>
+          {it.owner ? <span class="pal-face"><OwnerAvatarFor owner={it.owner} state={ownerState(it.owner)} size={20} /></span>
+            : <span class={`state-dot ${it.dotState}`} />}
           <span class="pal-sess">
-            <span class="name">{hl}</span>
-            {it.cwdLabel && <span class="live">{it.cwdLabel}</span>}
+            <span class="name" title={it.title}><SearchSnippet literal text={it.title} terms={terms} lead={isMobile ? 26 : 46} /></span>
+            <span class="pal-detail">
+              <span>{it.metadataHit ? <SearchSnippet literal text={it.cwdLabel} terms={terms} lead={10} /> : it.cwdLabel}</span>
+              {useful && <span class={it.live.tone}>{status}</span>}
+            </span>
           </span>
-          <span class="badge origin">owner</span>
+          {!isMobile && it.paneN && <span class="badge pane">P{it.paneN}</span>}
+          {(it.owner || it.origin === "owner") && <span class="badge origin">owner</span>}
           {it.when && <span class="when">{it.when}</span>}
         </div>
       );
@@ -1276,40 +1200,19 @@ export function CommandPalette({
           <span class="pal-msg-body">
             <span class="pal-msg-head">
               <span class="pal-msg-name">{it.title}</span>
-              {it.when && <span class="pal-msg-when">· {it.when}</span>}
+              {it.cwdLabel && <span class="pal-msg-project">{it.cwdLabel}</span>}
+              {it.when && <span class="pal-msg-when">{it.when}</span>}
             </span>
-            <span class="pal-msg-snippet"><SearchSnippet text={it.snippet} terms={queryTerms(query)} /></span>
+            <span class="pal-msg-snippet"><SearchSnippet text={it.snippet} terms={queryTerms(query)} lead={isMobile ? 36 : 58} /></span>
           </span>
           {!isMobile && sel && <kbd class="kbd pal-msg-enter" aria-hidden="true">↵</kbd>}
         </div>
       );
     }
-    if (it.kind === "session") {
-      if (isMobile) {
-        return (
-          <div {...common} key={it.id}>
-            <span class={`state-dot ${it.dotState}`} />
-            <span class="name"><Highlight text={it.title} query={query.toLowerCase().trim()} /></span>
-            <span class="cwd">{it.cwdLabel}</span>
-            {it.when && <span class="when">{it.when}</span>}
-          </div>
-        );
-      }
-      const live = it.live?.text;
-      const useful = live && live !== "idle" && live !== "saved";
-      const sub = useful ? live : (it.cwdLabel || "");
+    if (it.kind === "more") {
       return (
-        <div {...common} key={it.id}>
-          <span class={`state-dot ${it.dotState}`} />
-          <span class="pal-sess">
-            <span class="name"><Highlight text={it.title} query={query.toLowerCase().trim()} /></span>
-            {sub && (
-              <span class={`live${it.live?.tone ? " " + it.live.tone : ""}`}>{sub}</span>
-            )}
-          </span>
-          {it.paneN && <span class="badge pane">P{it.paneN}</span>}
-          {it.origin === "owner" && <span class="badge origin">owner</span>}
-          {it.when && <span class="when">{it.when}</span>}
+        <div {...common} key={`more:${it.id}`} class={`${common.class} pal-more`} aria-expanded={it.expanded}>
+          <ChevronRight size={15} aria-hidden="true" />{it.label}
         </div>
       );
     }
@@ -1339,17 +1242,21 @@ export function CommandPalette({
       return (
         <div {...common} key="cfq">
           <span class="act-ic"><Plus size={14} /></span>
-          <span class="act-name">Start “{it.query}” as a new session</span>
+          <span class="act-name">New session</span>
           {!isMobile && <CornerDownLeft class="enter" size={14} />}
         </div>
       );
     }
     if (it.kind === "project") {
       return (
-        <div {...common} key={it.cwd}>
-          <span class="dir-ic"><FolderOpen size={14} /></span>
-          <span class="path"><Highlight text={it.display} query={query.toLowerCase().trim()} /></span>
-          {it.badge === "default" && <span class="badge default">server cwd</span>}
+        <div {...common} class={`${common.class} pal-project${it.nested ? " is-nested" : ""}`} key={it.cwd} title={it.cwd}>
+          <span class="pal-project-face">{it.owner
+            ? <OwnerAvatarFor owner={it.owner} state={ownerState(it.owner)} size={28} title={it.owner.name} />
+            : <FolderOpen size={20} aria-hidden="true" />}</span>
+          <span class="pal-sess">
+            <span class="name"><SearchSnippet literal text={it.name} terms={terms} />{it.context && <span class="pal-parent"> · {it.context}</span>}</span>
+            <span class="pal-detail"><span><SearchSnippet literal text={it.display} terms={terms} lead={12} /></span></span>
+          </span>
           {it.when && <span class="when">{it.when}</span>}
         </div>
       );
@@ -1374,8 +1281,8 @@ export function CommandPalette({
       return (
         <div {...common} key={it.path}>
           <span class="dir-ic grey"><Folder size={14} /></span>
-          <span class="path"><Highlight text={it.name} query={dirFilter.toLowerCase()} /></span>
-          {!isMobile && <ChevronRight class="enter" size={14} />}
+          <span class="path"><SearchSnippet literal text={it.name} terms={dirFilter ? [searchText(dirFilter)] : []} /></span>
+          <ChevronRight class="enter" size={14} />
         </div>
       );
     }
@@ -1388,6 +1295,7 @@ export function CommandPalette({
     if (!sel) return;
     if (sel.kind === "session" || sel.kind === "owner") { activateSession(sel, false); return; }
     if (sel.kind === "message") { activateMessage(sel); return; }
+    if (sel.kind === "more") { inputRef.current?.focus({ preventScroll: true }); sel.run(); return; }
     if (sel.kind === "action") { sel.run(); return; }
     if (sel.kind === "create-from-query") { goToCreate(); return; }
     if (sel.kind === "project") { doCreate(sel.cwd); return; }
@@ -1403,6 +1311,10 @@ export function CommandPalette({
     // One verb: there is no "also open it in a pane" for a share — the session
     // it goes to is brought into view anyway.
     primaryHint = "put it here";
+  } else if (step === "search" && selectable[selectedIdx]?.kind === "more") {
+    primaryHint = "show more";
+  } else if (step === "search" && selectable[selectedIdx]?.kind === "create-from-query") {
+    primaryHint = "choose project";
   } else if (step === "search" && selectable[selectedIdx]?.kind === "message") {
     primaryHint = "jump to message";
   } else if (step === "search") {
@@ -1426,17 +1338,6 @@ export function CommandPalette({
   const currentModelSpec = modelSpecs.find((spec) => spec.id === model);
   const currentModelLabel = currentModelSpec?.codename || model.split("/").pop() || "default";
 
-  // Back from the "create" step — same rule the Backspace shortcut already
-  // follows: step back to search only if that is where we CAME FROM. Opened
-  // straight into create (the drawer's +), search is not a previous screen, and
-  // falling into it would drop the user in a second session list they never
-  // asked for.
-  const onCrumbBack = () => {
-    if (initialStep === "create") { onClose(); return; }
-    setStep("search");
-    inputRef.current?.focus();
-  };
-
   // ── Mobile chassis (bottom sheet) ───────────────────────────────────────────
   // The palette doesn't use Sheet — it has its own two chassis (mobile bottom
   // sheet / desktop centered veil) and its own Escape, which steps back from
@@ -1458,7 +1359,7 @@ export function CommandPalette({
           {contextStrip}
           <div class="m-input-row">
             {step === "create"
-              ? <button type="button" class="crumb-chip" onClick={onCrumbBack}><ArrowLeft size={11} /> New session</button>
+              ? <button type="button" class="crumb-chip" onClick={goBack}><ArrowLeft size={11} /> New session</button>
               : <Search size={16} aria-hidden="true" />}
             <input
               ref={inputRef}
@@ -1497,7 +1398,7 @@ export function CommandPalette({
               </button>
               <div class="pal-foot create-bar">
                 <button type="button" class="btn-create" disabled={!createTarget || creating} onClick={() => doCreate()}>
-                  {creating ? "Creating…" : `Create in ${basename(createTarget) || "…"}`}
+                  <span>{createLabel}</span>
                 </button>
               </div>
             </>
@@ -1564,7 +1465,7 @@ export function CommandPalette({
           <div class="pal-foot create-bar">
             <span class="cancel"><kbd class="kbd">⌫</kbd> back on empty query</span>
             <button type="button" class="btn-create" disabled={!createTarget || creating} onClick={() => doCreate()}>
-              {creating ? "Creating…" : `Create in ${basename(createTarget) || "…"}`}
+              <span>{createLabel}</span>
               {!creating && <kbd class="kbd">{modLabel}⏎</kbd>}
             </button>
           </div>

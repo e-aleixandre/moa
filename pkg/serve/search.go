@@ -227,6 +227,7 @@ const (
 type globalSearchMatch struct {
 	SessionID    string `json:"session_id"`
 	SessionTitle string `json:"session_title"`
+	CWD          string `json:"cwd,omitempty"`
 	OwnerID      string `json:"owner_id,omitempty"`
 	OwnerName    string `json:"owner_name,omitempty"`
 	MessageID    string `json:"message_id"`
@@ -241,7 +242,7 @@ type globalSearchResponse struct {
 }
 
 // handleGlobalMessageSearch searches the messages of every session (or of one
-// project), newest first, through the recall index.
+// project) through recall. Only readable=1 opts into ranked conversation text.
 func handleGlobalMessageSearch(m *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if m.recall == nil {
@@ -263,7 +264,7 @@ func handleGlobalMessageSearch(m *Manager) http.HandlerFunc {
 			writeJSON(w, http.StatusOK, out)
 			return
 		}
-		query := recall.MessageQuery{Text: q, Limit: limit}
+		query := recall.MessageQuery{Text: q, Limit: limit, Readable: r.URL.Query().Get("readable") == "1"}
 		if cwd := r.URL.Query().Get("cwd"); cwd != "" {
 			key, ok := m.recall.Project("", cwd)
 			if !ok {
@@ -293,6 +294,9 @@ func handleGlobalMessageSearch(m *Manager) http.HandlerFunc {
 				}
 			}
 			match := globalSearchMatch{SessionID: h.SessionID, SessionTitle: title, MessageID: h.MessageID, Role: h.Role, Timestamp: h.Timestamp, Snippet: h.Snippet}
+			if query.Readable {
+				match.CWD = h.CWD
+			}
 			if own, ok := owners[h.SessionID]; ok {
 				match.OwnerID, match.OwnerName = own.ID, own.Name
 			}

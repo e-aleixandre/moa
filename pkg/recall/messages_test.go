@@ -179,3 +179,88 @@ func TestSearchMessages_CommonWordTakesTheSameAnswer(t *testing.T) {
 		t.Fatalf("hits = %s more=%v, want %s more=true", got, res.HasMore, want)
 	}
 }
+
+// toolTurn appends an assistant message running command, after prose if any.
+func (s *fsess) toolTurn(prose, command string) string {
+	var content []core.Content
+	if prose != "" {
+		content = append(content, core.TextContent(prose))
+	}
+	content = append(content, core.ToolCallContent(fmt.Sprintf("tc%03d", s.n+1), "bash", map[string]any{"command": command}))
+	return s.msg(core.AgentMessage{Message: core.Message{Role: "assistant", Content: content}})
+}
+
+func TestSearchMessages_ReadableExcludesToolCalls(t *testing.T) {
+	f := newFixture(t)
+	s := f.newSession(f.repo("kappa"), "Kappa", nil)
+	only := s.toolTurn("", "grep puffin notes.txt")
+	mixed := s.toolTurn("the curlew report is ready", "grep puffin curlew.txt")
+	f.sync()
+
+	if res := f.messages(MessageQuery{Text: "puffin", Readable: true}); len(res.Hits) != 0 || res.HasMore {
+		t.Fatalf("tool calls matched: %s more=%v", hitIDs(res), res.HasMore)
+	}
+	// Words split between prose and a call are not a readable match either.
+	if res := f.messages(MessageQuery{Text: "report puffin", Readable: true}); len(res.Hits) != 0 {
+		t.Fatalf("match completed by a tool call: %s", hitIDs(res))
+	}
+	res := f.messages(MessageQuery{Text: "curlew", Readable: true})
+	if got := hitIDs(res); got != mixed {
+		t.Fatalf("hits = %s, want %s", got, mixed)
+	}
+	if snippet := res.Hits[0].Snippet; !strings.Contains(snippet, "curlew report") || strings.Contains(snippet, "puffin") {
+		t.Fatalf("snippet is not the prose alone: %q", snippet)
+	}
+
+	for query, want := range map[string]string{"puffin": mixed + "," + only, "report puffin": mixed} {
+		if got := hitIDs(f.messages(MessageQuery{Text: query})); got != want {
+			t.Fatalf("legacy %q: hits = %s, want %s", query, got, want)
+		}
+	}
+}
+
+func TestSearchMessages_ReadableFiltersBeforeTheLimit(t *testing.T) {
+	f := newFixture(t)
+	s := f.newSession(f.repo("lambda"), "Lambda", nil)
+	s.batch = true
+	// Older and longer than every call, so it ranks last if calls are not
+	// filtered out in the query itself.
+	prose := s.say("assistant", "dunlin "+strings.Repeat("filler words ", 40), nil)
+	var last string
+	for range messageSlack + 20 {
+		last = s.toolTurn("", "grep dunlin")
+	}
+	s.save()
+	f.sync()
+
+	res := f.messages(MessageQuery{Text: "dunlin", Limit: 1, Readable: true})
+	if got := hitIDs(res); got != prose || res.HasMore {
+		t.Fatalf("hits = %s more=%v, want %s more=false", got, res.HasMore, prose)
+	}
+	res = f.messages(MessageQuery{Text: "dunlin", Limit: 1})
+	if got := hitIDs(res); got != last || !res.HasMore {
+		t.Fatalf("legacy: hits = %s more=%v, want %s more=true", got, res.HasMore, last)
+	}
+}
+
+func TestSearchMessages_ReadableCarriesMetadata(t *testing.T) {
+	f := newFixture(t)
+	repo := f.repo("mu")
+	s := f.newSession(repo, "Mu work", map[string]any{session.MetaKind: session.KindOwner})
+	id := s.say("user", "the avocet plan", nil)
+	f.sync()
+
+	res := f.messages(MessageQuery{Text: "avocet", Readable: true})
+	if len(res.Hits) != 1 {
+		t.Fatalf("hits = %s, want %s", hitIDs(res), id)
+	}
+	h := res.Hits[0]
+	if h.MessageID != id || h.SessionID != s.s.ID || h.SessionTitle != "Mu work" || h.Role != "user" ||
+		h.Kind != session.KindOwner || h.CWD != repo || h.Timestamp == 0 || !strings.Contains(h.Snippet, "avocet") {
+		t.Fatalf("unexpected hit: %+v", h)
+	}
+	legacy := f.messages(MessageQuery{Text: "avocet"})
+	if len(legacy.Hits) != 1 || legacy.Hits[0].CWD != "" {
+		t.Fatalf("legacy hits: %+v", legacy.Hits)
+	}
+}

@@ -145,7 +145,7 @@ export function searchSessionMessages(sessionId, query, { limit = 50 } = {}) {
 }
 
 export function searchAllMessages(query, { limit = 20, cwd = '' } = {}) {
-  let path = `/api/search/messages?q=${encodeURIComponent(query.trim())}&limit=${limit}`;
+  let path = `/api/search/messages?q=${encodeURIComponent(query.trim())}&limit=${limit}&readable=1`;
   if (cwd) path += `&cwd=${encodeURIComponent(cwd)}`;
   return api('GET', path);
 }

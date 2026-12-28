@@ -163,7 +163,7 @@ export function pruneDrawerCollapsed(drawerCollapsed, sessions) {
   return Object.fromEntries(Object.entries(drawerCollapsed).filter(([key]) => keys.has(key)));
 }
 
-function searchText(value) {
+export function searchText(value) {
   return String(value || "")
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
