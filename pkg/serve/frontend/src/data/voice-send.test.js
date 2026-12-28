@@ -92,7 +92,7 @@ test('a refusal is not retried, and an endless outage gives up with a clear erro
   const lost = await sendVoiceMessage('s1', { audio, filename: 'r.mp4' }, { fetch: down, ...noWait }).catch((e) => e);
   expect(calls).toBe(VOICE_SEND_RETRY_DELAYS_MS.length + 1);
   expect(lost.status).toBeNull();
-  expect(lost.message).toContain('Connection lost');
+  expect(lost.message).toBe('Couldn’t reach moa. Try again.');
 });
 
 test('joinVoiceText matches the server join', () => {

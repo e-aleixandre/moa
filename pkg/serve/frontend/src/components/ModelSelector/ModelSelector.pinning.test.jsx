@@ -153,7 +153,7 @@ async function flush(times = 12) {
   for (let i = 0; i < times; i++) {
     dirty = false;
     renderOnce();
-    for (let t = 0; t < 12; t++) await Promise.resolve();
+    for (let t = 0; t < 30; t++) await Promise.resolve();
     if (!dirty && !effects.length) break;
   }
 }

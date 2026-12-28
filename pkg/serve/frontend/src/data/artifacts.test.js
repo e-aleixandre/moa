@@ -51,14 +51,14 @@ afterEach(() => {
   setState({ isMobile: false, activeSession: null });
 });
 
+const settled = () => new Promise((r) => setTimeout(r));
+
 test('opening an entry scopes the drawer to that conversation and fetches the list', async () => {
   const calls = serveImmediately({ A: ['a1', 'a2'] });
   openArtifactsList('A');
   expect(artifactsSlice(store.get()).ownerSessionId).toBe('A');
   expect(artifactsSlice(store.get()).status).toBe('loading');
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settled();
   const slice = artifactsSlice(store.get());
   expect(slice.status).toBe('ready');
   expect(slice.items.map((a) => a.id)).toEqual(['a1', 'a2']);
@@ -82,15 +82,11 @@ test('a late response from A never paints B, and B still gets its own list', asy
 
   const [first, second] = pending;
   first.resolve(new Response(JSON.stringify(artifactsFor('A', ['a1'])), { status: 200 }));
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settled();
   expect(artifactsSlice(store.get()).items).toEqual([]);
 
   second.resolve(new Response(JSON.stringify(artifactsFor('B', ['b1'])), { status: 200 }));
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settled();
   const slice = artifactsSlice(store.get());
   expect(slice.ownerSessionId).toBe('B');
   expect(slice.items.map((a) => a.id)).toEqual(['b1']);

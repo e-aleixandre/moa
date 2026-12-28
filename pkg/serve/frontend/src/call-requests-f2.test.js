@@ -46,14 +46,14 @@ test('F11: a network failure cancelling a held request rejects and keeps the req
   const held = { ...req, state: 'held' };
   setCallRequests([held]);
   globalThis.fetch = async () => { throw new TypeError('offline'); };
-  await expect(writeCallRequest(held.id)).rejects.toThrow('offline');
+  await expect(writeCallRequest(held.id)).rejects.toThrow('Couldn’t reach moa. Try again.');
   expect(currentCallRequests()[0]?.state).toBe('held');
 });
 
 test('F11: a failure choosing held Call rejects before touching the current call', async () => {
   const calls = [];
   globalThis.fetch = async (path) => { calls.push(path); throw new TypeError('offline'); };
-  await expect(callHeldRequest({ ...req, state: 'held' })).rejects.toThrow('offline');
+  await expect(callHeldRequest({ ...req, state: 'held' })).rejects.toThrow('Couldn’t reach moa. Try again.');
   expect(calls).toHaveLength(1);
   expect(calls[0]).toContain('/accept');
 });

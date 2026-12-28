@@ -25,13 +25,14 @@ test('getVersion bypasses the HTTP cache', async () => {
 test('api aborts a request that exceeds its timeout', async () => {
   const originalFetch = globalThis.fetch;
   let signal;
-  globalThis.fetch = (_, options) => new Promise((_, reject) => {
+  globalThis.fetch = (path, options) => new Promise((_, reject) => {
+    if (path !== '/api/sessions') return; // what the timeout makes it ask the server
     signal = options.signal;
     signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
   });
   try {
     await expect(api('GET', '/api/sessions', undefined, { timeoutMs: 5 }))
-      .rejects.toThrow('Request timed out after 5ms: GET /api/sessions');
+      .rejects.toMatchObject({ name: 'TimeoutError', unanswered: true, message: 'moa took too long to answer. Try again.' });
     expect(signal.aborted).toBe(true);
   } finally {
     globalThis.fetch = originalFetch;

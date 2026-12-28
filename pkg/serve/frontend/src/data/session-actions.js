@@ -2,6 +2,7 @@
 
 import { afterPendingInits, api, retryHistoryHydration } from './api.js';
 import { cutWhenLost } from './connection.js';
+import { forgetUnsentOf } from './unsent.js';
 import { UNREACHABLE } from './request-error.js';
 import { attentionNamespaceTransition, normalizeConversationProjection, normalizeHistory } from './ws-handlers.js';
 import { triggerAttention, triggerFailed, addToast } from './notifications.js';
@@ -656,6 +657,8 @@ export async function deleteSession(id) {
   // keep showing its collection. Closing (unloading) does not need this: the
   // artifacts API answers for a saved session.
   closeArtifactsForSession(id);
+  // So do the messages that never left this device.
+  forgetUnsentOf(id);
   // Its dossier goes with it, for the same reason.
   closeSessionPanelForSession(id);
   setState({ sessions, tileTree, activeSession });

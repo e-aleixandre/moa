@@ -1147,6 +1147,29 @@ Moa also rejects requests whose `Host` header isn't `localhost`, an IP literal, 
 xAI login and plan-usage support do not change this security model or expose a
 new Serve authentication route.
 
+## Without a connection
+
+When moa cannot be reached, the line above the message box says so and goes away
+by itself when it can again:
+
+| It says | When |
+|---|---|
+| Nothing | For the first 4 seconds. Returning to the app or a short restart fits in them |
+| **Reconnecting…** | From then on |
+| **No connection** | The device itself has no network |
+| **Can’t reach moa** | The device has a network, but 20 seconds have passed: check the VPN or the server |
+
+The last two also say when the screen was last updated and offer **Reconnect**.
+The counters and movement of running work stop meanwhile, because whether it
+still runs is not known.
+
+A message that gets no answer stays at the end of its conversation as **Not
+sent**, with **Try again** and **Edit**. It is never sent by itself. It is kept
+on that device with its attachments, for up to 30 days, also across reloads and
+in every tab; if the device has no room for it, the message says so. **Try
+again** cannot send it twice, even if the first try did arrive. **Edit** makes
+it a new message.
+
 ## Session WebSocket resume
 
 `GET /api/sessions/{id}/ws` sends an `init` event before live events. A client
@@ -1629,6 +1652,7 @@ Beyond the per-session WebSocket, Serve exposes a few global read/write endpoint
 | `GET /api/commands` | The built-in slash commands and their arguments |
 | `GET /api/attention` | Cross-session snapshot of unresolved attention items |
 | `POST /api/transcribe` | Speech-to-text for voice input |
+| `POST /api/sessions/{id}/send` | Send a message: `text`, `attachments`, `msg_id`, `steer_id`, `session_mentions`, `redirect`. With `once: true`, `msg_id` identifies the message: sending it again answers `202` with `duplicate: true` and sends nothing, also after a restart, a compaction or a rewind. One withdrawn from the queue stays withdrawn until moa restarts. Without `once`, every request is delivered |
 | `POST /api/sessions/{id}/voice-send` | Dictation's send-now: multipart `audio` plus `before`/`after` (the message text around the transcript), `msg_id`, `steer_id`, `session_mentions`, `attachments` and `redirect` as in `/send`. The server transcribes and sends even if the client disconnects after the upload; a retry with the same `msg_id` gets the first attempt's answer |
 | `POST /api/sessions/{id}/secrets` | Stage a short-lived secret batch; returns its directory and aliases, never values |
 | `GET /api/sessions/{id}/artifacts` | List the conversation's published artifacts, including saved conversations |

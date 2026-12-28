@@ -168,6 +168,7 @@ test('H1 GET errors cannot hide confirmed Ring or prevent Never without another 
   const gets = [], requests = [];
   let refuse = false;
   globalThis.fetch = async (path, init) => {
+    if (path === '/api/version') return Response.json({}); // the connection check
     const body = init.body && JSON.parse(init.body);
     requests.push({ path, method: init.method, body });
     if (init.method === 'PATCH') {
@@ -180,7 +181,7 @@ test('H1 GET errors cannot hide confirmed Ring or prevent Never without another 
   await setOwnerCallLevel('errors', 'ring');
   gets[0].reject(new Error('GET failed')); await g0;
   expect(owner('errors').call_level).toBe('ring');
-  expect(store.get().owners.error).toContain('GET failed');
+  expect(store.get().owners.error).toBe('Couldn’t reach moa. Try again.');
   let levelTree = () => render(CallLevelField, { owner: owner('errors'), status: { default: 'chatgpt-plan' } });
   event(button(levelTree(), 'Never'), 'onClick'); await tick();
   expect(owner('errors').call_level).toBe('never');

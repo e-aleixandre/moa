@@ -102,7 +102,7 @@ test("Stop is on the live bar, with its confirmation intact", () => {
   expect(view).toMatch(/SubagentLiveBar[\s\S]*zl-live-stop/);
   expect(view).toMatch(/confirmCancel \? "sure\?" : "Stop"/);
   // Both surfaces route the same armed flag into the same bar.
-  expect(mobile).toMatch(/<SubagentLiveBar view=\{view\} onStop=\{onStop\} confirmCancel=\{confirmCancel\} \/>/);
+  expect(mobile).toMatch(/<SubagentLiveBar view=\{view\} onStop=\{onStop\} confirmCancel=\{confirmCancel\} link=\{link\} \/>/);
   // And the phone keeps a 44px target for it: LiveBar.css sizes it for
   // `.mconv`, and the push (`.msa`) is outside that host.
   expect(sheet).toMatch(/\.msa \.zl-live-stop\s*\{[^}]*height:\s*44px/s);

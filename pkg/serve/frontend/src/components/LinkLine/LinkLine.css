@@ -26,3 +26,17 @@
 .zl-link-retry::after { content: ""; position: absolute; inset: -14px 0; }
 .zl-link-retry:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 2px; border-radius: 6px; }
 @media (hover: hover) { .zl-link-retry:hover { text-decoration: underline; text-underline-offset: 3px; } }
+
+/* Without a connection nothing here is known to be still running, so what says
+   "running" by moving stands still (the counters stop in use-elapsed.js). */
+:root[data-link-gone] .zl-lg-mark.is-live::before,
+:root[data-link-gone] .zl-lg-mark.is-live::after,
+:root[data-link-gone] .zl-lg-row.is-live::after,
+:root[data-link-gone] .zl-lg-cursor::after,
+:root[data-link-gone] .dlg-agent .a-act .cur::after,
+:root[data-link-gone] .dlg-ibar i,
+:root[data-link-gone] .bashlog .bashlog-cursor::after,
+:root[data-link-gone] .wk-dot.is-running,
+:root[data-link-gone] .state-dot.running { animation: none; }
+/* The ring is pure motion: stopped, it would only make the mark heavier. */
+:root[data-link-gone] .zl-lg-mark.is-live::after { opacity: 0; }

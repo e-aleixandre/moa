@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **[No connection](docs/serve.md#without-a-connection)** is said above the
+  message box before you write, and tells a device without a network from a moa
+  that cannot be reached. A message that could not be sent stays in the
+  conversation, attachments included, to try again or edit.
+
 ### Changed
 
 - **[Questions from an owner's sessions](docs/owners.md#questions-from-its-sessions)**
@@ -31,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Errors without a connection** say that moa could not be reached instead of
+  “Failed to fetch”.
+- **Reconnecting while the agent works** no longer takes up to 16 seconds to
+  bring the conversation up to date.
 - **Sheets you type in** move with the phone's keyboard instead of jumping.
 - **[Ask](docs/serve.md#questions-and-decisions):** what you ask about a question
   stays on screen from the moment you send it. On a slow connection it could

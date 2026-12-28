@@ -22,7 +22,11 @@ let timers = [];
 
 export function setLinkCheck(fn) { ask = fn; }
 
-const put = (link) => setState({ link });
+function put(link) {
+  setState({ link });
+  // For the marks of running work (LinkLine.css), wherever they are drawn.
+  globalThis.document?.documentElement?.toggleAttribute?.('data-link-gone', !!link && link.phase !== 'doubt');
+}
 
 // noteContact — the server was just heard. Called for every socket frame.
 export function noteContact() {

@@ -426,6 +426,13 @@ function cancelReconnect(sessionId, { stale = false } = {}) {
   finishHistoryHydration(sessionId, { stale });
 }
 
+// A full init that did not arrive is still what this transcript needs. Asking
+// for a delta again would only have it rejected again, and each rejection
+// clears the backoff the failures are earning.
+function keepFullInit(sessionId, entry) {
+  if (entry.fullInit && !entry.initDone) forceFullInit.add(sessionId);
+}
+
 function scheduleReconnect(sessionId) {
   if (!wantedIds.has(sessionId) || pendingTimers.has(sessionId)) return;
   const delay = retryBackoff.get(sessionId) ?? INITIAL_BACKOFF;
@@ -480,6 +487,7 @@ function noteInitProgress(sessionId, entry) {
   hydrationTimers.set(sessionId, setTimeout(() => {
     if (connections.get(sessionId) !== entry) return;
     connections.delete(sessionId);
+    keepFullInit(sessionId, entry);
     doubtLink();
     failHistoryHydration(sessionId, true);
     try { entry.ws.close(); } catch (_) { /* already closing */ }
@@ -574,6 +582,7 @@ function openWs(sessionId, reason = 'open') {
     initDone: false,
     initParts: null,
     openLatencyMs: Infinity,
+    fullInit: skipDelta,
   };
   connections.set(sessionId, entry);
   noteInitProgress(sessionId, entry);
@@ -685,6 +694,7 @@ function openWs(sessionId, reason = 'open') {
     const current = connections.get(sessionId);
     if (current?.ws !== ws) return; // superseded
     connections.delete(sessionId);
+    keepFullInit(sessionId, current);
     const onTraffic = current.onTraffic;
     current.onTraffic = null;
     if (onTraffic) onTraffic(false);

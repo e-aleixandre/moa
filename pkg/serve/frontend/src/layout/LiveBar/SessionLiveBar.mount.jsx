@@ -11,6 +11,7 @@ globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v)
 globalThis.fetch = async () => new Response(JSON.stringify({ requests: [], checklist: [], scheduled: [] }), { status: 200 });
 
 const { store, setState, updateSession, TASKS_INITIAL } = await import("../../data/store.js");
+const { noteContact } = await import("../../data/connection.js");
 const { offerNextQuestion } = await import("../../data/next-question.js");
 const { SessionLiveBar } = await import("./SessionLiveBar.jsx");
 const { getToasts } = await import("../../data/notifications.js");
@@ -51,6 +52,9 @@ const tap = (node, props) => { act(() => node.dispatch("click")); paint(props); 
 const ask = (id, extra = {}) => ({ id, async: true, requires_tap: true, questions: [{ question: `Ship ${id}?`, options: ["Yes", "No"] }], ...extra });
 const set = (patch, props) => { act(() => updateSession("s1", patch)); paint(props); };
 const titles = () => root.byClass("zl-group").map((n) => n.childNodes[0].textContent);
+
+// There is no server here: what the bar says about the connection is not its test.
+store.subscribe(() => { if (store.get().link) noteContact(); });
 
 act(() => setState({
   isMobile: true, activeSession: "s1", sessionsLoaded: true, view: null, drawerOpen: false,

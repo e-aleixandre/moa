@@ -1521,7 +1521,7 @@ test('a Stop whose reply is lost after its broadcast still restores, never a tas
     return Promise.reject(new TypeError('network lost after the server stopped'));
   };
 
-  await expect(stopRun('s1')).rejects.toThrow('network lost');
+  await expect(stopRun('s1')).rejects.toThrow('Couldn’t reach moa. Try again.');
 
   expect(store.get().composerDrops.s1?.text).toBe('preserve this text');
 });
@@ -1532,7 +1532,7 @@ test('a Stop whose reply is lost before its broadcast restores when the broadcas
   setState({ sessions: { s1: { id: 's1', state: 'running', pendingSteers: [{ id: 'q1', text: 'first', confirmed: true }] } } });
   globalThis.fetch = (_, opts) => { calls.push(opts); return Promise.reject(new TypeError('network lost')); };
 
-  await expect(stopRun('s1')).rejects.toThrow('network lost');
+  await expect(stopRun('s1')).rejects.toThrow('Couldn’t reach moa. Try again.');
   expect(store.get().composerDrops.s1).toBeUndefined();
   handleWsSteersCanceled('s1', ['q1'], opIdsOf(calls)[0]);
 
@@ -1546,7 +1546,7 @@ test('an empty discard of someone else does not cost our lost Stop its later dis
   setState({ sessions: { s1: { id: 's1', state: 'running', pendingSteers: [{ id: 'q1', text: 'first', confirmed: true }] } } });
   globalThis.fetch = (_, opts) => { calls.push(opts); return Promise.reject(new TypeError('network lost')); };
 
-  await expect(stopRun('s1')).rejects.toThrow('network lost');
+  await expect(stopRun('s1')).rejects.toThrow('Couldn’t reach moa. Try again.');
   handleWsSteersCanceled('s1', [], 'recall-from-another-tab');
   handleWsSteersCanceled('s1', [], undefined);
   handleWsSteersCanceled('s1', ['q1'], opIdsOf(calls)[0]);
@@ -1560,7 +1560,7 @@ test('a lost Stop never restores another client\'s discard, in this run or a lat
   setState({ sessions: { s1: { id: 's1', state: 'running', pendingSteers: [] } } });
   globalThis.fetch = (_, opts) => { calls.push(opts); return Promise.reject(new TypeError('network lost before the server')); };
 
-  await expect(stopRun('s1')).rejects.toThrow('network lost');
+  await expect(stopRun('s1')).rejects.toThrow('Couldn’t reach moa. Try again.');
   // Run B: another tab recalls a new steer.
   updateSession('s1', { pendingSteers: [{ id: 'q-b', text: 'Another client owns this recall' }] });
   handleWsSteersCanceled('s1', ['q-b'], 'recall-from-another-tab');
@@ -1579,7 +1579,7 @@ test('a Stop already restored by its broadcast and then failing does not adopt l
     return Promise.reject(new TypeError('network lost'));
   };
 
-  await expect(stopRun('s1')).rejects.toThrow('network lost');
+  await expect(stopRun('s1')).rejects.toThrow('Couldn’t reach moa. Try again.');
   consumeComposerDrop('s1');
   updateSession('s1', { pendingSteers: [{ id: 'q2', text: 'someone else' }] });
   handleWsSteersCanceled('s1', ['q2']);
@@ -1653,7 +1653,7 @@ test('a failed Stop with no discard announced restores nothing', async () => {
   setState({ sessions: { s1: { id: 's1', state: 'running', pendingSteers: [{ id: 'q1', text: 'still queued' }] } } });
   globalThis.fetch = () => Promise.reject(new TypeError('offline'));
 
-  await expect(stopRun('s1')).rejects.toThrow('offline');
+  await expect(stopRun('s1')).rejects.toThrow('Couldn’t reach moa. Try again.');
 
   expect(store.get().composerDrops.s1).toBeUndefined();
   expect(store.get().sessions.s1.pendingSteers).toEqual([{ id: 'q1', text: 'still queued' }]);
@@ -1945,7 +1945,7 @@ test('sendMessage lists the picked sessions only when there are some', async () 
   setState({ sessions: { s1: { id: 's1', state: 'idle', subagents: {}, pendingSteers: null, messages: [] } } });
 
   await sendMessage('s1', 'plain', []);
-  expect(Object.keys(bodies[0]).sort()).toEqual(['attachments', 'msg_id', 'steer_id', 'text']);
+  expect(Object.keys(bodies[0]).sort()).toEqual(['attachments', 'msg_id', 'once', 'steer_id', 'text']);
 
   await sendMessage('s1', 'read @Fix', [], { sessionMentions: ['full-id-1'] });
   expect(bodies[1].session_mentions).toEqual(['full-id-1']);

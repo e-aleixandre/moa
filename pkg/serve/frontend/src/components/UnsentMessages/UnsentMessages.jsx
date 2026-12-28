@@ -24,6 +24,7 @@ export function UnsentMessages({ session, render }) {
           </>
         )}
       </div>
+      {e.saved === false && <p class="unsent-note">Couldn’t save it on this device. Keep moa open until it’s sent.</p>}
     </div>
   ));
 }

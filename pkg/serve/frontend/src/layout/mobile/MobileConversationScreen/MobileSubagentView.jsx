@@ -1,3 +1,5 @@
+import { linkShown } from "../../../data/connection.js";
+import { useStore } from "../../../hooks/useStore.js";
 import { useEffect, useState } from "preact/hooks";
 import { Composer } from "../../Composer/Composer.jsx";
 import { MobileStream } from "./MobileStream.jsx";
@@ -82,6 +84,7 @@ export function MobileSubagentView({ session, jobId, onBack, onDraggingChange })
   // Activity clock: re-render once a second while live so the elapsed timer
   // (derived from startedAtMs in the view model) advances on its own.
   const [, setTick] = useState(0);
+  const link = useStore(linkShown);
   useEffect(() => {
     if (!view || view.terminal) return;
     const t = setInterval(() => setTick((n) => n + 1), 1000);
@@ -142,7 +145,7 @@ function MobileSubagentLive({ view, session, jobId, onBack, onStop, confirmCance
       />
 
       <div class="mcomposer zl-dock msa-foot">
-        <SubagentLiveBar view={view} onStop={onStop} confirmCancel={confirmCancel} />
+        <SubagentLiveBar view={view} onStop={onStop} confirmCancel={confirmCancel} link={link} />
         <Composer
           key={`steer-${jobId}`}
           sessionId={session.id}

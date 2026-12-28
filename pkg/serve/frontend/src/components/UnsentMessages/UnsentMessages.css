@@ -29,3 +29,4 @@
 .unsent-foot button::after { content: ""; position: absolute; inset: -14px -12px; }
 .unsent-foot button:focus-visible { outline: 2px solid var(--zl-accent); outline-offset: 4px; border-radius: 4px; }
 @media (hover: hover) { .unsent-foot button:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.unsent-note { margin: -8px 2px 14px; color: var(--zl-t3); font-size: var(--zl-fs-meta); text-align: right; }

@@ -194,8 +194,7 @@ export function SubagentActions({ view, phone = false, onPromote }) {
 //
 // It is `.zl-live` verbatim, the parent conversation's own bar, so stopping a
 // child is the same gesture in the same place as stopping the parent.
-export function SubagentLiveBar({ view, onStop, confirmCancel }) {
-  const link = useStore(linkShown);
+export function SubagentLiveBar({ view, onStop, confirmCancel, link = null }) {
   if (link) return <div class="zl-live"><div class="zl-live-bar"><LinkLine link={link} /></div></div>;
   if (view.lifecycleUnverified) return null;
   if (!view.action && !view.elapsed && !onStop) return null;
@@ -242,6 +241,7 @@ export function SubagentQueue({ session, jobId }) {
 // live bar and the steer composer are the foot. This is the functional reason
 // the fork deserves a whole screen.
 function SubagentLive({ view, session, jobId, onBack, onStop, confirmCancel }) {
+  const link = useStore(linkShown);
   return (
     <>
       <div class="sa-body">
@@ -254,7 +254,7 @@ function SubagentLive({ view, session, jobId, onBack, onStop, confirmCancel }) {
         />
       </div>
 
-      <SubagentLiveBar view={view} onStop={onStop} confirmCancel={confirmCancel} />
+      <SubagentLiveBar view={view} onStop={onStop} confirmCancel={confirmCancel} link={link} />
       <Composer
         key={`steer-${jobId}`}
         sessionId={session.id}
