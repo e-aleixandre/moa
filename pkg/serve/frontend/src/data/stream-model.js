@@ -954,47 +954,6 @@ export function projectStream(session) {
   return withNoteTimes(withOwnerWrites(blocks));
 }
 
-// reportsOf reads a report message once: the transcript is projected again on
-// every streamed frame and the message does not change.
-const parsedReports = new WeakMap();
-function reportsOf(msg) {
-  let entries = parsedReports.get(msg);
-  if (!entries) {
-    entries = parseReports(joinText(msg.content), Array.isArray(msg.custom.sessions) ? msg.custom.sessions : []);
-    parsedReports.set(msg, entries);
-  }
-  return entries;
-}
-
-// markLatestReports says which is each session's last report that asked for
-// somebody: only that one can still be waiting. A later report does not settle
-// it — a session that left a question open keeps working and reporting.
-function markLatestReports(blocks) {
-  const seen = new Set();
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    if (!blocks[i].reports?.length) continue;
-    blocks[i].latest = blocks[i].reports.map(() => false);
-    for (let n = blocks[i].reports.length - 1; n >= 0; n--) {
-      const { id, waits } = blocks[i].reports[n];
-      if (!waits || seen.has(`${waits}:${id}`)) continue;
-      seen.add(`${waits}:${id}`);
-      blocks[i].latest[n] = true;
-    }
-  }
-}
-
-// taskTitlesOf maps the tasks this conversation names to their titles, for a
-// call that only carries the number.
-function taskTitlesOf(messages) {
-  const titles = new Map();
-  for (const msg of messages) {
-    if (msg?._type !== 'tool_start' || msg.tool_name !== 'tasks' || msg.status !== 'done') continue;
-    const found = taskTitleIn(msg.result);
-    if (found) titles.set(...found);
-  }
-  return titles;
-}
-
 // spanMessage records that message `index` ended up in the last block: blocks
 // carry msgFirst/msgLast, the range of session.messages they draw, so the
 // reader's place (read-cursor.js) can be told in blocks and back in messages.
@@ -1694,6 +1653,47 @@ function searchCount(msg) {
   if (/^(?:No |Nothing )/.test(msg.result || '')) return 'none';
   const m = /^(?:Showing \d+ of )?(\d+)(?: matching)? (files?|sessions?|memories)\b/.exec(String(msg.result || '').replace(/\(s\)/, 's'));
   return m ? `${m[1]} ${m[1] === '1' ? m[2].replace(/s$/, '').replace(/ie$/, 'y') : m[2]}` : '';
+}
+
+// reportsOf reads a report message once: the transcript is projected again on
+// every streamed frame and the message does not change.
+const parsedReports = new WeakMap();
+function reportsOf(msg) {
+  let entries = parsedReports.get(msg);
+  if (!entries) {
+    entries = parseReports(joinText(msg.content), Array.isArray(msg.custom.sessions) ? msg.custom.sessions : []);
+    parsedReports.set(msg, entries);
+  }
+  return entries;
+}
+
+// markLatestReports says which is each session's last report that asked for
+// somebody: only that one can still be waiting. A later report does not settle
+// it — a session that left a question open keeps working and reporting.
+function markLatestReports(blocks) {
+  const seen = new Set();
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (!blocks[i].reports?.length) continue;
+    blocks[i].latest = blocks[i].reports.map(() => false);
+    for (let n = blocks[i].reports.length - 1; n >= 0; n--) {
+      const { id, waits } = blocks[i].reports[n];
+      if (!waits || seen.has(`${waits}:${id}`)) continue;
+      seen.add(`${waits}:${id}`);
+      blocks[i].latest[n] = true;
+    }
+  }
+}
+
+// taskTitlesOf maps the tasks this conversation names to their titles, for a
+// call that only carries the number.
+function taskTitlesOf(messages) {
+  const titles = new Map();
+  for (const msg of messages) {
+    if (msg?._type !== 'tool_start' || msg.tool_name !== 'tasks' || msg.status !== 'done') continue;
+    const found = taskTitleIn(msg.result);
+    if (found) titles.set(...found);
+  }
+  return titles;
 }
 
 // liveFullTextLines retains the newest streaming content within a fixed DOM
