@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/tasks"
@@ -160,6 +161,24 @@ func (d *deltaTracker[K, V]) pruneTombstonesLocked() {
 	if maxDropped > d.minRev {
 		d.minRev = maxDropped
 	}
+}
+
+type savedOwnerCount struct {
+	Count         int       `json:"count"`
+	LatestUpdated time.Time `json:"latest_updated,omitzero"`
+}
+
+type savedSessionCounts struct {
+	Total       int                        `json:"total"`
+	AllOrdinary int                        `json:"all_ordinary"`
+	ByProject   map[string]int             `json:"by_project"`
+	ByOwner     map[string]savedOwnerCount `json:"by_owner,omitempty"`
+}
+
+type sessionRosterLite struct {
+	Sessions    []SessionInfo      `json:"sessions"`
+	Revision    string             `json:"revision"`
+	SavedCounts savedSessionCounts `json:"saved_counts"`
 }
 
 type sessionRosterDelta struct {

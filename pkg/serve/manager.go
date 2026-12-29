@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1967,6 +1968,107 @@ func (m *Manager) ListWith(opts ListOptions) []SessionInfo {
 		return list[i].ID < list[j].ID
 	})
 	return list
+}
+
+const liteRecentSavedLimit = 12
+
+func sessionProjectKey(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	if trimmed := strings.TrimRight(cwd, "/"); trimmed != "" {
+		return trimmed
+	}
+	return "/"
+}
+
+func isOrdinarySessionInfo(info SessionInfo) bool {
+	return info.Kind != session.KindOwner && (info.Origin != "owner" || info.OwnerID == "")
+}
+
+func (m *Manager) forYouReferencedSessionIDs(ctx context.Context) map[string]bool {
+	if m.tasks == nil {
+		return nil
+	}
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out := make(map[string]bool)
+	if reqs, err := m.tasks.OpenTaskRequests(qctx); err == nil {
+		for _, r := range reqs {
+			if r.RequesterSessionID != "" {
+				out[r.RequesterSessionID] = true
+			}
+		}
+	}
+	if news, err := m.tasks.ListNews(qctx); err == nil {
+		for _, n := range news {
+			if n.SessionID != "" {
+				out[n.SessionID] = true
+			}
+		}
+	}
+	return out
+}
+
+// liteRoster filters an already-sorted full roster into the cold-start subset
+// (active sessions, owners, saved sessions asking/unseen/referenced by For you,
+// the 12 most recent ordinary saved sessions, and any explicit `also` IDs) plus
+// the saved counts that keep sidebar groups and owners steady until the full
+// list arrives.
+func (m *Manager) liteRoster(ctx context.Context, all []SessionInfo, also []string) ([]SessionInfo, savedSessionCounts) {
+	extra := make(map[string]bool, len(also))
+	for _, raw := range also {
+		if id := strings.TrimSpace(raw); id != "" {
+			extra[id] = true
+		}
+	}
+	forYouIDs := m.forYouReferencedSessionIDs(ctx)
+	counts := savedSessionCounts{
+		ByProject: make(map[string]int),
+		ByOwner:   make(map[string]savedOwnerCount),
+	}
+	included := make([]SessionInfo, 0, 256)
+	recentSaved := 0
+
+	for _, info := range all {
+		if info.State != StateSaved {
+			included = append(included, info)
+			continue
+		}
+		if info.Kind != session.KindOwner && info.OwnerID != "" {
+			cur := counts.ByOwner[info.OwnerID]
+			cur.Count++
+			if info.Updated.After(cur.LatestUpdated) {
+				cur.LatestUpdated = info.Updated
+			}
+			counts.ByOwner[info.OwnerID] = cur
+		}
+		waitsOnUser := len(info.OpenQuestionIDs) > 0 || len(info.PendingSecretIDs) > 0
+		ordinary := isOrdinarySessionInfo(info)
+		if ordinary {
+			counts.AllOrdinary++
+			if !waitsOnUser {
+				counts.Total++
+				counts.ByProject[sessionProjectKey(info.CWD)]++
+			}
+		}
+		keep := info.Kind == session.KindOwner ||
+			waitsOnUser ||
+			info.Unseen ||
+			info.OwnerQuestion != nil ||
+			forYouIDs[info.ID] ||
+			extra[info.ID]
+		if !keep && ordinary && recentSaved < liteRecentSavedLimit {
+			recentSaved++
+			keep = true
+		} else if keep && ordinary && !waitsOnUser {
+			recentSaved++
+		}
+		if keep {
+			included = append(included, info)
+		}
+	}
+	return included, counts
 }
 
 // cachedSavedSessions returns saved sessions from disk, using a TTL cache.

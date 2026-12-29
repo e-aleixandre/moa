@@ -720,6 +720,7 @@ export function MoveList({
   }, [pending, phone, savedTarget]);
 
   const index = useMemo(() => moveIndex({ sessions, owners, projects }), [sessions, owners, projects]);
+  const incomplete = useStore((s) => !!s.sessionsIncomplete);
   // A new level starts at its top (its back row, its backlog), not where the
   // list above it was scrolled to.
   const root = useRef(null);
@@ -819,7 +820,7 @@ export function MoveList({
         {project.sessions.length > 0 && <div class="tk-pop-label">Sessions</div>}
         {needle ? hits.sessions.map((s) => <SessionItem key={s.id} s={s} withProject={false} />) : sessionsOf(project)}
         {needle && hits.more > 0 && <div class="tk-pop-none">{hits.more} more. Keep typing to narrow it.</div>}
-        {needle && hits.sessions.length === 0 && <div class="tk-pop-none">No session matches.</div>}
+        {needle && hits.sessions.length === 0 && <div class="tk-pop-none">{incomplete ? "Loading sessions…" : "No session matches."}</div>}
       </>
     );
   } else if (needle) {
@@ -836,7 +837,7 @@ export function MoveList({
         {hits.sessions.length > 0 && <div class="tk-pop-label">Sessions</div>}
         {hits.sessions.map((s) => <SessionItem key={s.id} s={s} />)}
         {hits.more > 0 && <div class="tk-pop-none">{hits.more} more. Keep typing to narrow it.</div>}
-        {none && <div class="tk-pop-none">Nothing matches.</div>}
+        {none && <div class="tk-pop-none">{incomplete ? "Loading sessions…" : "Nothing matches."}</div>}
       </>
     );
   } else {

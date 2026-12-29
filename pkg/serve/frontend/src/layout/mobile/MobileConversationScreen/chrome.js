@@ -250,9 +250,10 @@ export function mobileChromeEqual(a, b) {
 // session, so it is recomputed only when a roster, its owners, the calls
 // asking to talk, the events, the session on screen or the wall-clock bucket
 // (the lists print ages) change; a stream token changes none of them.
-const mobileRoster = memoRefs((roster, activeId, ownersList, callList, events, items) => {
-  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList), waitingByOwner(items, roster, ownersList));
+const mobileRoster = memoRefs((roster, activeId, ownersList, callList, events, items, savedCounts, incomplete) => {
+  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList), waitingByOwner(items, roster, ownersList), savedCounts?.byOwner || null);
   const lists = drawerSessions(roster, activeId);
+  const savedCount = savedCounts ? savedCounts.allOrdinary : lists.savedCount;
   const recentSaved = lists.saved.slice(0, 3).map((row) => ({
     id: row.id,
     title: row.title,
@@ -260,10 +261,10 @@ const mobileRoster = memoRefs((roster, activeId, ownersList, callList, events, i
     path: row.path || shortPath(row.cwd) || row.cwd || "",
   }));
   return {
-    lists,
+    lists: savedCount === lists.savedCount ? lists : { ...lists, savedCount },
     owners,
     attention: aggregateAttention(roster, activeId),
-    inbox: inboxCards(roster, events, owners), // wake-on-event
+    inbox: inboxCards(roster, events, owners, incomplete), // wake-on-event
     projects: drawerProjects(roster),
     recentSaved,
     recentOwners: recentOwners(owners, roster),
@@ -276,8 +277,10 @@ const mobileRoster = memoRefs((roster, activeId, ownersList, callList, events, i
 export function selectMobileChrome(state, forceMobile = false) {
   const activeId = forceMobile ? (state.activeSession || null) : focusedSessionId(state);
   const session = activeId ? state.sessions[activeId] : null;
+  const incomplete = !!state.sessionsIncomplete;
+  const savedCounts = incomplete ? state.savedCounts : null;
   const { lists, owners, attention, inbox, projects, recentSaved, recentOwners: faces } = mobileRoster(
-    rosterSessions(state.sessions), activeId, ownersSlice(state).list, state.callRequests?.list, state.events, forYouSlice(state).items, clockBucket(),
+    rosterSessions(state.sessions), activeId, ownersSlice(state).list, state.callRequests?.list, state.events, forYouSlice(state).items, savedCounts, incomplete, clockBucket(),
   );
   const next = {
     activeId,

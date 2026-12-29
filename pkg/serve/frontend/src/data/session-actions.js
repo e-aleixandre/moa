@@ -29,10 +29,14 @@ import { newerProviderExecution } from './provider-wait.js';
 import { secretIdsOf, withoutSecret } from './secret-action.js';
 import { closeHistoryWindow } from './history-window.js';
 
+export const FULL_ROSTER_TIMEOUT_MS = 300000;
+
 let nextRosterRequest = 0;
 let lastAppliedRosterRequest = 0;
 let lastRosterRevision = '';
 let lastInfos = new Map();
+let deletedSinceShort = new Set();
+let fullInFlight = null;
 
 // Conversations on screen that a restart left saved and are still to be loaded.
 const cutByRestart = new Set();
@@ -43,10 +47,27 @@ function tellAsleep() {
   setAsleep([...lastInfos.values()].filter((i) => i.state === 'saved' && !cutByRestart.has(i.id)).map((i) => i.id));
 }
 
+function resetRosterTracking() {
+  lastRosterRevision = '';
+  lastInfos = new Map();
+  deletedSinceShort.clear();
+  cutByRestart.clear();
+  fullInFlight = null;
+}
+
+export function __resetSessionsForTests() {
+  nextRosterRequest = 0;
+  lastAppliedRosterRequest = 0;
+  resetRosterTracking();
+  setState({ sessionsIncomplete: false, savedCounts: null });
+}
+
+let prevSessionsRef = store.get().sessions;
 store.subscribe((s) => {
-  if (!s.sessions || Object.keys(s.sessions).length === 0) {
-    lastRosterRevision = '';
-    lastInfos = new Map();
+  const hadSessions = prevSessionsRef && Object.keys(prevSessionsRef).length > 0;
+  prevSessionsRef = s.sessions;
+  if (hadSessions && (!s.sessions || Object.keys(s.sessions).length === 0)) {
+    resetRosterTracking();
   }
 });
 
@@ -347,153 +368,290 @@ function normalizeSessionInfo(info, existing, visible, requested = existing) {
   return { session: next, transcriptReset };
 }
 
-export function hasRosterDeltaRevision() {
-  return !!lastRosterRevision && Object.keys(store.get().sessions).length > 0;
+function revInstance(rev) {
+  const idx = typeof rev === 'string' ? rev.indexOf(':') : -1;
+  return idx > 0 ? rev.slice(0, idx) : '';
 }
 
-export async function loadSessions() {
+function normalizeSavedCounts(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const byProject = {};
+  for (const [k, v] of Object.entries(raw.by_project || {})) {
+    if (Number.isFinite(v) && v > 0) byProject[k] = v;
+  }
+  const byOwner = {};
+  for (const [id, entry] of Object.entries(raw.by_owner || {})) {
+    if (!entry || typeof entry !== 'object') continue;
+    byOwner[id] = {
+      count: Number.isFinite(entry.count) ? Math.max(0, entry.count) : 0,
+      latestUpdated: entry.latest_updated ? (Date.parse(entry.latest_updated) || 0) : 0,
+    };
+  }
+  const total = Number.isFinite(raw.total) ? Math.max(0, raw.total) : 0;
+  return {
+    total,
+    allOrdinary: Number.isFinite(raw.all_ordinary) ? Math.max(0, raw.all_ordinary) : total,
+    byProject,
+    byOwner,
+  };
+}
+
+function snapshotClosedVisible() {
+  return new Set(visibleSessionIds(store.get()).filter((id) => lastInfos.get(id)?.state === 'saved'));
+}
+
+function notifyHiddenAttention(changedIds, sessions, prev, visible, soundEnabled) {
+  for (const id of changedIds) {
+    const sess = sessions[id];
+    const prevSess = prev[id];
+    if (sess && prevSess && prevSess.state !== sess.state && (sess.state === 'permission' || sess.state === 'error')) {
+      if (!visible.has(id) && !(sess.secretIds?.length > 0)) {
+        if (sess.state === 'error') {
+          if (claimProviderToast(sess.errorDetail)) triggerFailed(sess, sess.error, soundEnabled);
+        } else {
+          triggerAttention(sess, null, soundEnabled);
+        }
+      }
+    }
+  }
+}
+
+function cleanMissingFromRoster(sessions) {
+  const validIds = new Set(Object.keys(sessions));
+  retainAttentionArrivals(validIds);
+  // The complete roster lists saved/closed conversations, so an owner missing
+  // from it was deleted and the shared drawer must drop its references.
+  closeArtifactsForMissingOwner(validIds);
+  const currentState = store.get();
+  let tree = currentState.tileTree;
+  let treeChanged = false;
+  for (const sid of allSessionIds(tree)) {
+    if (!validIds.has(sid)) {
+      tree = clearSession(tree, sid);
+      treeChanged = true;
+    }
+  }
+  if (treeChanged) setState({ tileTree: tree });
+  return treeChanged;
+}
+
+function applyProjectedInfos(infos, requested, { closedBefore = null, replace = false, deleted = [], patch = null, skipUnchangedSaved = null, complete = false } = {}) {
+  const state = store.get();
+  const prev = state.sessions;
+  const visible = new Set(visibleSessionIds(state));
+  for (const id of visible) {
+    const before = prev[id]?.serverInstance;
+    const now = lastInfos.get(id)?.server_instance;
+    if (before && now && now !== before && !closedBefore?.has(id)) cutByRestart.add(id);
+  }
+  for (const id of cutByRestart) {
+    // Loaded again, off screen, or closed by the user meanwhile: nothing owed.
+    if (lastInfos.get(id)?.state !== 'saved' || !visible.has(id) || prev[id]?.state === 'saved') cutByRestart.delete(id);
+  }
+  tellAsleep();
+  const sessions = replace ? {} : { ...prev };
+  let sessionsChanged = replace && Object.keys(prev).length !== infos.length;
+  for (const delId of deleted) {
+    if (Object.prototype.hasOwnProperty.call(sessions, delId)) {
+      delete sessions[delId];
+      sessionsChanged = true;
+    }
+  }
+  const replacedVisibleSessions = [];
+  const changedIds = [];
+  for (const info of infos) {
+    if (skipUnchangedSaved && !skipUnchangedSaved.has(info) && info.state === 'saved' && prev[info.id]?.state === 'saved') continue;
+    const existing = prev[info.id];
+    const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
+    if (samePolledSession(existing, next)) {
+      sessions[info.id] = existing;
+    } else {
+      sessions[info.id] = next;
+      sessionsChanged = true;
+      changedIds.push(info.id);
+    }
+    if (transcriptReset && visible.has(info.id) && existing?.state !== 'saved') {
+      replacedVisibleSessions.push(info.id);
+    }
+  }
+  notifyHiddenAttention(changedIds, sessions, prev, visible, state.soundEnabled);
+  const nextPatch = { ...(patch || {}) };
+  if (sessionsChanged) nextPatch.sessions = sessions;
+  if (complete) {
+    if (state.sessionsIncomplete) nextPatch.sessionsIncomplete = false;
+    if (state.savedCounts !== null) nextPatch.savedCounts = null;
+  }
+  if (Object.keys(nextPatch).length > 0) setState(nextPatch);
+  // A saved one would refuse its new socket: loading it comes first.
+  for (const id of replacedVisibleSessions) if (!cutByRestart.has(id)) retryHistoryHydration(id);
+  for (const id of cutByRestart) reopenAfterRestart(id);
+  let treeChanged = false;
+  if (!store.get().sessionsIncomplete) {
+    treeChanged = cleanMissingFromRoster(store.get().sessions);
+  } else if (deleted.length > 0) {
+    let tree = store.get().tileTree;
+    for (const delId of deleted) {
+      forgetAttentionArrival(delId);
+      closeArtifactsForSession(delId);
+      closeSessionPanelForSession(delId);
+      const nextTree = clearSession(tree, delId);
+      if (nextTree !== tree) { tree = nextTree; treeChanged = true; }
+    }
+    if (treeChanged) setState({ tileTree: tree });
+  }
+  if (sessionsChanged || treeChanged) afterVisibilityChange();
+}
+
+function applyAuthoritativeSnapshot(list, responseRev, request, requested) {
+  const closedBefore = snapshotClosedVisible();
+  lastAppliedRosterRequest = request;
+  lastRosterRevision = responseRev;
+  deletedSinceShort.clear();
+  lastInfos = new Map(list.map((info) => [info.id, info]));
+  applyProjectedInfos(list, requested, { closedBefore, replace: true, complete: true });
+}
+
+// gapFillFromList adds only IDs absent from lastInfos and not deleted since S,
+// leaving known rows and lastRosterRevision untouched.
+function gapFillFromList(list, requested, finishComplete) {
+  const closedBefore = snapshotClosedVisible();
+  const added = [];
+  for (const info of list) {
+    if (!info?.id || lastInfos.has(info.id) || deletedSinceShort.has(info.id)) continue;
+    lastInfos.set(info.id, info);
+    added.push(info);
+  }
+  if (finishComplete) deletedSinceShort.clear();
+  applyProjectedInfos(added, requested, { closedBefore, complete: finishComplete });
+}
+
+export function hasRosterDeltaRevision() {
+  const s = store.get();
+  return !!lastRosterRevision && (Object.keys(s.sessions).length > 0 || s.savedCounts !== null);
+}
+
+export function loadFullSessions() {
+  if (!store.get().sessionsIncomplete) return Promise.resolve(true);
+  if (fullInFlight) return fullInFlight;
   const request = ++nextRosterRequest;
   const requested = store.get().sessions;
-  const sinceRev = lastRosterRevision && Object.keys(requested).length > 0 ? lastRosterRevision : '';
+  let responseRev = '';
+  fullInFlight = api('GET', '/api/sessions?include=owners', null, {
+    timeoutMs: FULL_ROSTER_TIMEOUT_MS,
+    onResponseHeaders: (h) => { responseRev = h?.get?.('X-Moa-Sessions-Rev') || ''; },
+  })
+    .then((res) => {
+      if (!Array.isArray(res)) throw new TypeError('/api/sessions full response must be an array');
+      if (!store.get().sessionsIncomplete) return true;
+      const respInst = revInstance(responseRev) || res[0]?.server_instance || '';
+      const curInst = revInstance(lastRosterRevision);
+      if (!lastRosterRevision || (respInst && curInst && respInst !== curInst)) {
+        if (request < lastAppliedRosterRequest) return false;
+        applyAuthoritativeSnapshot(res, responseRev, request, requested);
+        return true;
+      }
+      gapFillFromList(res, requested, true);
+      return true;
+    })
+    .catch((e) => {
+      console.error('loadFullSessions failed:', e);
+      return false;
+    })
+    .finally(() => { fullInFlight = null; });
+  return fullInFlight;
+}
+
+export async function loadSessions({ lite = false, includeIds = null, backgroundFull = false } = {}) {
+  if (lite) {
+    const also = [...new Set((includeIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+    const query = `/api/sessions?include=owners&saved=counts${also.length ? `&also=${also.map(encodeURIComponent).join(',')}` : ''}`;
+    const gapFillOnly = also.length > 0 && !!lastRosterRevision && store.get().sessionsIncomplete;
+    if (!gapFillOnly && !store.get().sessionsIncomplete) setState({ sessionsIncomplete: true });
+    const request = ++nextRosterRequest;
+    const requested = store.get().sessions;
+    let responseRev = '';
+    try {
+      const res = await api('GET', query, null, {
+        ...(gapFillOnly ? { cache: 'no-store' } : {}),
+        onResponseHeaders: (h) => { responseRev = h?.get?.('X-Moa-Sessions-Rev') || ''; },
+      });
+      if (Array.isArray(res)) {
+        if (request >= lastAppliedRosterRequest) applyAuthoritativeSnapshot(res, responseRev, request, requested);
+        return;
+      }
+      if (!res || !Array.isArray(res.sessions) || res.saved_counts == null) {
+        throw new TypeError('/api/sessions short response is invalid');
+      }
+      if (!store.get().sessionsIncomplete) return;
+      if (gapFillOnly) {
+        const respInst = revInstance(responseRev || res.revision) || res.sessions[0]?.server_instance || '';
+        const curInst = revInstance(lastRosterRevision);
+        if (respInst && curInst && respInst !== curInst) {
+          await loadSessions({ backgroundFull });
+          return;
+        }
+        gapFillFromList(res.sessions, requested, false);
+        return;
+      }
+      if (request < lastAppliedRosterRequest) return;
+      const closedBefore = snapshotClosedVisible();
+      lastAppliedRosterRequest = request;
+      lastRosterRevision = responseRev || res.revision || '';
+      const kept = res.sessions.filter((info) => !deletedSinceShort.has(info.id));
+      for (const info of kept) lastInfos.set(info.id, info);
+      applyProjectedInfos(kept, requested, { closedBefore, patch: { savedCounts: normalizeSavedCounts(res.saved_counts) } });
+    } catch (e) {
+      console.error('loadSessions failed:', e);
+    }
+    return;
+  }
+
+  const retryFull = store.get().sessionsIncomplete && !fullInFlight ? loadFullSessions() : null;
+  if (store.get().sessionsIncomplete && !lastRosterRevision) {
+    if (!backgroundFull) await (retryFull || fullInFlight);
+    return;
+  }
+  const request = ++nextRosterRequest;
+  const preState = store.get();
+  const requested = preState.sessions;
+  const sinceRev = lastRosterRevision && (Object.keys(requested).length > 0 || preState.savedCounts !== null)
+    ? lastRosterRevision
+    : '';
   let responseRev = '';
   try {
-    // WITH the owners: an owner's conversation is a session you open, stream
-    // and read like any other, so the store has to hold it. What no list shows
-    // is an owner among the ordinary sessions, and that is a filter on `kind`
-    // at each projection rather than a hole in the roster — a roster missing a
-    // session the user is reading would have it vanish on the next poll.
     const res = await api('GET', '/api/sessions?include=owners', null, {
       ...(sinceRev ? { headers: { 'X-Moa-Sessions-Since': sinceRev }, cache: 'no-store' } : {}),
       onResponseHeaders: (h) => { responseRev = h?.get?.('X-Moa-Sessions-Rev') || ''; },
     });
-    // Polls are allowed to overlap. Once a newer response has updated the
-    // roster, an older snapshot is stale in every field, including the
-    // process-scoped attention namespace.
     if (request < lastAppliedRosterRequest) return;
-    const isDelta = !Array.isArray(res) && res?.delta === true && Array.isArray(res.upserted) && Array.isArray(res.deleted);
-    if (!isDelta && !Array.isArray(res)) {
+    if (Array.isArray(res)) {
+      applyAuthoritativeSnapshot(res, responseRev, request, requested);
+      return;
+    }
+    if (!(res?.delta === true && Array.isArray(res.upserted) && Array.isArray(res.deleted))) {
       throw new TypeError('/api/sessions response is neither an array nor a delta');
     }
     lastAppliedRosterRequest = request;
-    // Already saved in the previous roster: someone closed it, not a restart.
-    const closedBefore = new Set(visibleSessionIds(store.get()).filter((id) => lastInfos.get(id)?.state === 'saved'));
-    lastRosterRevision = responseRev || (isDelta ? (res.revision || '') : '');
-    if (!isDelta) lastInfos = new Map();
-    else for (const id of res.deleted) lastInfos.delete(id);
-    for (const info of isDelta ? res.upserted : res) lastInfos.set(info.id, info);
-    // Read the store AFTER the round-trip: WS handlers may have updated
-    // sessions while the request was in flight, and rebuilding from a
-    // pre-await snapshot would silently revert those (lost messages, perms).
-    const state = store.get();
-    const prev = state.sessions;
-    const visible = new Set(visibleSessionIds(state));
-    for (const id of visible) {
-      const before = prev[id]?.serverInstance;
-      const now = lastInfos.get(id)?.server_instance;
-      if (before && now && now !== before && !closedBefore.has(id)) cutByRestart.add(id);
+    const closedBefore = snapshotClosedVisible();
+    lastRosterRevision = responseRev || res.revision || '';
+    const incomplete = store.get().sessionsIncomplete;
+    for (const id of res.deleted) {
+      lastInfos.delete(id);
+      if (incomplete) deletedSinceShort.add(id);
     }
-    for (const id of cutByRestart) {
-      // Loaded again, off screen, or closed by the user meanwhile: nothing owed.
-      if (lastInfos.get(id)?.state !== 'saved' || !visible.has(id) || prev[id]?.state === 'saved') cutByRestart.delete(id);
+    for (const info of res.upserted) {
+      deletedSinceShort.delete(info.id);
+      lastInfos.set(info.id, info);
     }
-    tellAsleep();
-    let sessions;
-    const replacedVisibleSessions = [];
-    let sessionsChanged = false;
-    const changedIds = [];
-    if (isDelta) {
-      sessions = { ...prev };
-      for (const delId of res.deleted) {
-        if (Object.prototype.hasOwnProperty.call(sessions, delId)) {
-          delete sessions[delId];
-          sessionsChanged = true;
-        }
-      }
-      // Re-normalize every non-saved session from its latest server SessionInfo
-      // even on an empty delta: while a session was visible, normalizeSessionInfo
-      // dropped WS-owned fields from an earlier delta, and once the user leaves
-      // that session (or an optimistic local close was not mirrored on the
-      // server) the retained SessionInfo must take effect.
-      const fresh = new Set(res.upserted);
-      for (const info of lastInfos.values()) {
-        if (!fresh.has(info) && info.state === 'saved' && prev[info.id]?.state === 'saved') continue;
-        const existing = prev[info.id];
-        const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
-        if (samePolledSession(existing, next)) {
-          sessions[info.id] = existing;
-        } else {
-          sessions[info.id] = next;
-          sessionsChanged = true;
-          changedIds.push(info.id);
-        }
-        if (transcriptReset && visible.has(info.id) && existing?.state !== 'saved') {
-          replacedVisibleSessions.push(info.id);
-        }
-      }
-    } else {
-      const list = res;
-      sessions = {};
-      sessionsChanged = Object.keys(prev).length !== list.length;
-      for (const info of list) {
-        const existing = prev[info.id];
-        const { session: next, transcriptReset } = normalizeSessionInfo(info, existing, visible, requested[info.id]);
-        if (samePolledSession(existing, next)) {
-          sessions[info.id] = existing;
-        } else {
-          sessions[info.id] = next;
-          sessionsChanged = true;
-          changedIds.push(info.id);
-        }
-        if (transcriptReset && visible.has(info.id) && existing?.state !== 'saved') {
-          replacedVisibleSessions.push(info.id);
-        }
-      }
-    }
-    // Detect attention transitions (hidden sessions only)
-    for (const id of changedIds) {
-      const sess = sessions[id];
-      const prevSess = prev[id];
-      if (sess && prevSess && prevSess.state !== sess.state) {
-        if (sess.state === 'permission' || sess.state === 'error') {
-          if (!visible.has(id) && !(sess.secretIds?.length > 0)) {
-            if (sess.state === 'error') {
-              if (claimProviderToast(sess.errorDetail)) triggerFailed(sess, sess.error, state.soundEnabled);
-            }
-            else triggerAttention(sess, null, state.soundEnabled);
-          }
-        }
-      }
-    }
-		if (sessionsChanged) {
-			setState({ sessions });
-		}
-    // An existing socket belongs to the superseded runtime incarnation and
-    // cannot restore the transcript authority that the roster just revoked.
-    // Replace it rather than waiting for the old transport to notice the reset.
-    // A saved one would refuse its new socket: loading it comes first.
-    for (const id of replacedVisibleSessions) if (!cutByRestart.has(id)) retryHistoryHydration(id);
-    for (const id of cutByRestart) reopenAfterRestart(id);
-    // Clean deleted sessions from tile tree
-    const validIds = new Set(Object.keys(sessions));
-    retainAttentionArrivals(validIds);
-    // The roster is authoritative and still lists saved/closed conversations,
-    // so an owner missing from it was deleted — possibly by another client.
-    // Its references are gone, and the shared drawer must not keep showing
-    // them under a conversation this client no longer has.
-    closeArtifactsForMissingOwner(validIds);
-    const currentState = store.get();
-    let tree = currentState.tileTree;
-    let treeChanged = false;
-    for (const sid of allSessionIds(tree)) {
-      if (!validIds.has(sid)) {
-        tree = clearSession(tree, sid);
-        treeChanged = true;
-      }
-    }
-    if (treeChanged) setState({ tileTree: tree });
-    if (sessionsChanged || treeChanged) afterVisibilityChange();
+    applyProjectedInfos([...lastInfos.values()], requested, {
+      closedBefore,
+      deleted: res.deleted,
+      skipUnchangedSaved: new Set(res.upserted),
+    });
   } catch (e) {
     console.error('loadSessions failed:', e);
+  } finally {
+    if (retryFull && !backgroundFull) await retryFull;
   }
 }
 
@@ -569,7 +727,7 @@ export function invalidateRoster() {
       if (!poll.running() || !liveDirty) return;
       liveDirty = false;
       await Promise.all([
-        loadSessions(),
+        loadSessions({ backgroundFull: true }),
         import('./owners.js').then((m) => m.loadOwners()),
         import('./for-you.js').then((m) => m.reloadAfterChange()),
       ]);
@@ -643,6 +801,8 @@ export async function createSession(opts) {
   lastAppliedRosterRequest = ++nextRosterRequest;
   const state = store.get();
   const id = sess.id;
+  deletedSinceShort.delete(id);
+  lastInfos.set(id, sess);
   const visible = new Set(visibleSessionIds(state));
   const { session } = normalizeSessionInfo(sess, state.sessions[id], visible);
   setState({ sessions: { ...state.sessions, [id]: session } });
@@ -669,6 +829,10 @@ export async function deleteSession(id) {
   // Fence it before publishing local cleanup, as createSession does for a
   // pre-create roster snapshot.
   lastAppliedRosterRequest = ++nextRosterRequest;
+  lastInfos.delete(id);
+  cutByRestart.delete(id);
+  if (store.get().sessionsIncomplete) deletedSinceShort.add(id);
+  tellAsleep();
   // Read the store after the await so concurrent WS updates to other
   // sessions aren't clobbered by a stale pre-request snapshot.
   const state = store.get();
@@ -1656,7 +1820,7 @@ async function loadSaved(id) {
     if (e?.status !== 409) throw e;
     await loadedElsewhere(id);
   }
-  await loadSessions();
+  await loadSessions({ backgroundFull: true });
   // Do not sit out the backoff its refused socket has earned.
   retryHistoryHydration(id);
 }
@@ -1664,7 +1828,7 @@ async function loadSaved(id) {
 async function loadedElsewhere(id) {
   for (const ms of LOADED_CHECKS_MS) {
     await new Promise((resolve) => setTimeout(resolve, ms));
-    await loadSessions();
+    await loadSessions({ backgroundFull: true });
     if (lastInfos.get(id)?.state !== 'saved') return;
   }
   throw Object.assign(unanswered(TOO_LONG), { stillSaved: true });
@@ -1779,6 +1943,7 @@ export async function setOwnerDetached(id, detached) {
     // A roster GET started before this change still has the old owner fields.
     // Fence it before publishing this authoritative response.
     lastAppliedRosterRequest = ++nextRosterRequest;
+    lastInfos.set(id, res);
     updateSession(id, {
       ownerId: res.owner_id || '',
       ownerName: res.owner_name || '',
@@ -1807,7 +1972,7 @@ export async function renameSession(id, title) {
 export async function execCommand(id, command, steerId = '') {
   const res = await api('POST', `/api/sessions/${id}/command`, { command, id: steerId || undefined }, { timeoutMs: 0 });
   if (res && res.newSessionId) {
-    await loadSessions();
+    await loadSessions({ backgroundFull: true });
     const state = store.get();
     if (state.isMobile) {
       setActiveSession(res.newSessionId);

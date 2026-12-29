@@ -5,6 +5,13 @@ import { openInbox } from './events.js';
 import { openCallRequestLink } from './call-requests.js';
 import { openAnswer, openLatestAnswer } from './answer-notice.js';
 
+function refreshWithTarget(sessionId) {
+  if (sessionId && store.get().sessionsIncomplete) {
+    return loadSessions({ lite: true, includeIds: [sessionId] });
+  }
+  return loadSessions({ backgroundFull: true });
+}
+
 export function isPushSessionID(value) {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 }
@@ -17,7 +24,7 @@ export function isPushSessionID(value) {
 export function installOpenSessionNavigation({
   serviceWorker = typeof navigator === 'undefined' ? null : navigator.serviceWorker,
   selectSession = openSession,
-  refreshSessions = loadSessions,
+  refreshSessions = refreshWithTarget,
   openCallRequest = openCallRequestLink,
   openQuestionAnswer = openAnswer,
 } = {}) {
@@ -53,7 +60,7 @@ export function installOpenSessionNavigation({
       return; // no ACK: the service worker will navigate to its deep link
     }
     request.refreshing = true;
-    Promise.resolve(refreshSessions())
+    Promise.resolve(refreshSessions(request.sessionId))
       .catch(() => {})
       .then(() => {
         if (pending !== request) return;
@@ -129,7 +136,7 @@ export function installOpenSessionNavigation({
 // falls back to loading the ?session= deep link.
 export function openSessionInPlace(sessionId, {
   selectSession = openSession,
-  refreshSessions = loadSessions,
+  refreshSessions = refreshWithTarget,
   timeoutMs = 10000,
 } = {}) {
   if (!isPushSessionID(sessionId)) return Promise.resolve(false);
@@ -155,7 +162,7 @@ export function openSessionInPlace(sessionId, {
     if (!ready) return false;
     if (select()) return true;
     try {
-      await refreshSessions();
+      await refreshSessions(sessionId);
     } catch (_) {
       return false;
     }

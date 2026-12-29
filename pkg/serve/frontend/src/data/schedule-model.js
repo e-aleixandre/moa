@@ -8,6 +8,7 @@
 
 import { quoteSummary } from './quotes.js';
 import { projectName, sessionTitle } from './util/format.js';
+import { store } from './store.js';
 
 export const DEFAULT_DELIVERY = Object.freeze({ busy: 'steer', saved: 'wake', late: 'ask' });
 
@@ -261,7 +262,7 @@ export function targetName(target, sessions = {}, owners = []) {
   if (target.kind === 'owner') return owners.find((o) => o.id === target.id)?.name || 'Owner';
   if (target.kind === 'new') return `New session · ${projectName(target.cwd || '') || target.project || ''}`;
   const s = sessions[target.id];
-  return s ? sessionTitle(s) : 'Deleted session';
+  return s ? sessionTitle(s) : (store.get().sessionsIncomplete ? 'Session' : 'Deleted session');
 }
 
 // targetFromDest — the Send to picker speaks the Move picker's levels. An

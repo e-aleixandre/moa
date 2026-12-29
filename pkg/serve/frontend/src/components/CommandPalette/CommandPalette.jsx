@@ -681,6 +681,9 @@ export function CommandPalette({
       out.push(...messageRows);
     }
 
+    const waitingSaved = showSessions && !!state.sessionsIncomplete;
+    if (q && waitingSaved) out.push({ kind: "note", text: "Loading saved sessions…" });
+
     const waiting = messageQuery.length >= MIN_QUERY_CHARS && messageHits.q !== messageQuery;
     const failed = messageQuery && messageHits.q === messageQuery && messageHits.failed;
     if (waiting || failed) out.push({ kind: "note", error: failed,
@@ -694,14 +697,14 @@ export function CommandPalette({
     // Empty state (spec §7): zero session AND zero action hits → one selectable
     // "create from query" row (CORE fallback = open create with the query).
     const hasHits = (showSessions && (matches.names.length || matches.other.length)) || ctxShown.length > 0 || actRows.length > 0 || messageRows.length > 0;
-    if (q && !hasHits && !waiting) {
+    if (q && !hasHits && !waiting && !waitingSaved) {
       if (!sharing && !failed) out.push({ kind: "note", text: "No results. Try a different name or phrase." });
       out.push(sharing
         ? { kind: "note", text: `No session matches “${query}”` }
         : { kind: "create-from-query", query });
     }
     return out;
-  }, [step, matches, terms, pages, state.sessions, state.owners, state.tileTree, query, actions, contextActions, activeOwner, scope, sharing, messageHits, messageQuery, showMore]);
+  }, [step, matches, terms, pages, state.sessions, state.owners, state.tileTree, state.sessionsIncomplete, query, actions, contextActions, activeOwner, scope, sharing, messageHits, messageQuery, showMore]);
 
   // ── Build the flat item list for the CREATE step ───────────────────────────
   const createItems = useMemo(() => {

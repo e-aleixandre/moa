@@ -574,8 +574,13 @@ func handleListSessions(mgr *Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Owner conversations are hidden by default: they are not work waiting
 		// for the user. ?include=owners is for the client that shows them.
-		opts := ListOptions{IncludeOwners: r.URL.Query().Get("include") == "owners"}
+		q := r.URL.Query()
+		opts := ListOptions{IncludeOwners: q.Get("include") == "owners"}
+		lite := q.Get("saved") == "counts" || strings.TrimSpace(r.Header.Get("X-Moa-Sessions-Saved")) == "counts"
 		since := strings.TrimSpace(r.Header.Get("X-Moa-Sessions-Since"))
+		if lite {
+			since = ""
+		}
 		tracker := mgr.sessionRosterTracker(opts.IncludeOwners)
 		list, rev, upserted, deleted, isDelta, err := tracker.observe(r.Context(), since, func() ([]SessionInfo, error) {
 			return mgr.ListWith(opts), nil
@@ -585,6 +590,7 @@ func handleListSessions(mgr *Manager) http.HandlerFunc {
 		}
 		w.Header().Set("X-Moa-Sessions-Rev", rev)
 		w.Header().Add("Vary", "X-Moa-Sessions-Since")
+		w.Header().Add("Vary", "X-Moa-Sessions-Saved")
 		if isDelta {
 			w.Header().Set("Cache-Control", "no-store")
 			writeJSON(w, http.StatusOK, sessionRosterDelta{
@@ -592,6 +598,19 @@ func handleListSessions(mgr *Manager) http.HandlerFunc {
 				Revision: rev,
 				Upserted: upserted,
 				Deleted:  deleted,
+			})
+			return
+		}
+		if lite {
+			var also []string
+			if raw := q.Get("also"); raw != "" {
+				also = strings.Split(raw, ",")
+			}
+			sessions, counts := mgr.liteRoster(r.Context(), list, also)
+			writeJSONConditional(w, r, sessionRosterLite{
+				Sessions:    sessions,
+				Revision:    rev,
+				SavedCounts: counts,
 			})
 			return
 		}

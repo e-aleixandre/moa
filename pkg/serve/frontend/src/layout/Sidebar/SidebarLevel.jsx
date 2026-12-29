@@ -101,7 +101,7 @@ export function SavedDoor({ n, project, onOpen }) {
 // it: `waiting` is the number on For you, and only that; `failed` counts the
 // sessions stopped by an error, which For you does not list.
 function LevelFrame({
-  edge, phone, title, total, found, waiting = 0, failed = 0, placeholder,
+  edge, phone, title, total, found, loading = false, waiting = 0, failed = 0, placeholder,
   query, onQuery, onFirst, none, listRef, children,
 }) {
   const titleRef = useRef(null);
@@ -181,8 +181,8 @@ function LevelFrame({
             <span class="sl-title" role="heading" aria-level="2" tabIndex={-1} ref={titleRef}>{title}</span>
             {stopped && <span class="sl-stopped">{stopped}</span>}
           </span>
-          <span class="sl-n zl-data" role="status" aria-label={filtering ? `${count(found)} of ${count(total)}` : undefined}>
-            {filtering ? `${count(found)}/${count(total)}` : count(total)}
+          <span class="sl-n zl-data" role="status" aria-label={filtering && !loading ? `${count(found)} of ${count(total)}` : undefined}>
+            {filtering && !loading ? `${count(found)}/${count(total)}` : count(total)}
           </span>
         </div>
         <Field
@@ -212,7 +212,11 @@ function LevelFrame({
         /* Scrolling the results puts the keyboard away, as in any iOS search. */
         onTouchMove={() => { if (document.activeElement === inputRef.current) inputRef.current.blur(); }}
       >
-        {found > 0 ? children : (
+        {found > 0 ? (
+          <>{children}{loading && <div class="sl-none" role="status"><p>Loading saved sessions…</p></div>}</>
+        ) : loading ? (
+          <div class="sl-none" role="status"><p>Loading saved sessions…</p></div>
+        ) : (
           <div class="sl-none">
             <p>{none}{filtering && <> matches <q>{query.trim()}</q></>}</p>
             {filtering && <button type="button" class="sl-none-clear" onClick={clear}>Clear filter</button>}
@@ -324,7 +328,7 @@ export function OwnersLevel({ edge, phone, waiting, failed, waitingInside = fals
 // and its path without the home directory, which every one of them shares.
 const sessionText = (s) => `${s.title} ${projectName(s.cwd)} ${shortPath(s.cwd, Infinity)}`;
 
-export function SavedLevel({ edge, phone, waiting, failed, sessions, project = "", renderRow, onOpen }) {
+export function SavedLevel({ edge, phone, waiting, failed, sessions, totalCount, loading = false, project = "", renderRow, onOpen }) {
   const { query, setQuery, found } = useFilter(sessions, sessionText);
   const listRef = useRef(null);
   const { n, endRef } = useGrowingList(listRef, found, query);
@@ -340,8 +344,9 @@ export function SavedLevel({ edge, phone, waiting, failed, sessions, project = "
       edge={edge}
       phone={phone}
       title={project || "Saved"}
-      total={sessions.length}
+      total={totalCount ?? sessions.length}
       found={found.length}
+      loading={loading}
       waiting={waiting}
       failed={failed}
       placeholder={project ? "Filter saved by title" : "Filter by title or project"}

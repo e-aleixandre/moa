@@ -360,7 +360,7 @@ export function afterVisibilityChange() {
   }
   previouslyVisible = new Set(visible);
 
-  const connectable = visible.filter(id => state.sessions[id]?.state !== 'saved');
+  const connectable = visible.filter(id => state.sessions[id] && state.sessions[id].state !== 'saved');
   // Opening a socket synchronously marks its retained history pending. Do that
   // before considering an unread badge: tapping a stale transcript must not
   // acknowledge the result until init makes the history authoritative.

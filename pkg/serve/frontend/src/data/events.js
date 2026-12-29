@@ -400,7 +400,7 @@ export async function dismissSource(source) {
 //
 // Saved sessions are not candidates: an event delivered to a session nobody is
 // running would sit unread with no turn behind it.
-export function inboxCards(sessions, events, owners = []) {
+export function inboxCards(sessions, events, owners = [], incomplete = store.get().sessionsIncomplete) {
   if (!events || events.length === 0) return [];
   // An owner's own conversation is never a SESSION destination (the backend
   // refuses one too) — it is offered separately below, as the project's
@@ -481,7 +481,7 @@ export function inboxCards(sessions, events, owners = []) {
       projectName: event.project ? basename(event.project) : '',
       routedToTitle: routedOwner?.name || (routedTo ? sessionTitle(routedTo) : ''),
       routedToOwner: Boolean(routedOwner || routedTo?.kind === 'owner'),
-      routedToAvailable: Boolean(routedTo),
+      routedToAvailable: Boolean(routedTo || routedOwner || (sessionId && incomplete)),
     };
   });
 }

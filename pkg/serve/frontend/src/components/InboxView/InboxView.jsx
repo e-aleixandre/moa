@@ -154,16 +154,17 @@ function InboxRow({ card, hooks, onOpen }) {
   const state = event.state || "new";
   const routed = state === "routed";
   const unavailable = routed && !card.routedToAvailable;
+  const destTitle = card.routedToTitle || "Session";
   let sub = null;
   if (pending) sub = <span class="zi-row-sub">{destinationReason(card, hooks, true)}</span>;
   else if (state === "routing") sub = <span class="zi-row-sub is-live"><span class="zi-dot is-running" aria-hidden="true" />Delivering to {card.routedToTitle || "session"}…</span>;
   else if (unavailable) sub = <span class="zi-row-sub is-broken"><ArrowRight size={14} aria-hidden="true" /> Its destination no longer exists</span>;
-  else if (routed) sub = <span class="zi-row-sub is-dest"><ArrowRight size={14} aria-hidden="true" /> {card.routedToTitle}</span>;
+  else if (routed) sub = <span class="zi-row-sub is-dest"><ArrowRight size={14} aria-hidden="true" /> {destTitle}</span>;
   else sub = <span class="zi-row-sub">Ignored</span>;
   const label = pending
     ? `${event.source}, ${card.age}, ${event.title} — choose where to send it`
     : routed && !unavailable
-      ? `${event.source}, ${card.age}, ${event.title} — delivered to ${card.routedToTitle}, view details`
+      ? `${event.source}, ${card.age}, ${event.title} — delivered to ${destTitle}, view details`
       : `${event.source}, ${card.age}, ${event.title} — view details`;
   return (
     <button type="button" class={`zi-row${pending ? "" : " is-settled"}`} aria-label={label} onClick={() => onOpen(card)}>
@@ -359,7 +360,7 @@ function EventHead({ card, hooks, onOpenSession }) {
         <div class="zi-delivery">
           <div>
             <div class="zi-ev-label">{card.routedToOwner ? "Owner" : "Session"}</div>
-            {card.routedToAvailable ? card.routedToTitle : "It no longer exists"}
+            {card.routedToAvailable ? (card.routedToTitle || "Session") : "It no longer exists"}
           </div>
           {sessionId && card.routedToAvailable && (
             <button type="button" class="zi-btn" disabled={event.queued} onClick={() => onOpenSession(sessionId, event.message_id)}>

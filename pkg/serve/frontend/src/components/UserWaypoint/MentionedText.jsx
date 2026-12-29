@@ -24,7 +24,7 @@ export function mentionTarget(mention, owners, sessionIds) {
   return sessionIds.has(mention.id) ? { open: mention.id } : null;
 }
 
-function Pill({ mention, target }) {
+function Pill({ mention, target, incomplete = false }) {
   return (
     <>
       <span class="md-mention-lead">
@@ -33,19 +33,20 @@ function Pill({ mention, target }) {
           : <StateDot state="saved" size={7} />}
       </span>
       <span class="md-mention-label">{`@${mention.label}`}</span>
-      {!target && <span class="md-mention-tag">deleted</span>}
+      {!target && !incomplete && <span class="md-mention-tag">deleted</span>}
     </>
   );
 }
 
-export function renderPill(span, mention, target) {
+export function renderPill(span, mention, target, incomplete = false) {
   span.title = `@${mention.label}`;
-  render(<Pill mention={mention} target={target} />, span);
+  render(<Pill mention={mention} target={target} incomplete={incomplete} />, span);
 }
 
 export function MentionedText({ text, mentions }) {
   const ref = useRef(null);
   const owners = useStore((s) => s.owners?.list);
+  const incomplete = useStore((s) => !!s.sessionsIncomplete);
   // A primitive, so the message re-renders only when a target appears or goes.
   const present = useStore((s) => mentions
     .filter((m) => m.type === "session" && s.sessions[m.id])
@@ -63,9 +64,10 @@ export function MentionedText({ text, mentions }) {
       const mention = mentions[index];
       if (!mention) continue;
       const target = mentionTarget(mention, owners, sessionIds);
+      const pending = !target && incomplete && mention.type === "session";
       if (!span.dataset.painted) span.textContent = "";
       span.dataset.painted = "1";
-      span.className = `md-mention md-mention-${index} is-${mention.type}${target ? "" : " is-deleted"}`;
+      span.className = `md-mention md-mention-${index} is-${mention.type}${target || pending ? "" : " is-deleted"}`;
       if (target?.open) {
         span.setAttribute("role", "button");
         span.setAttribute("tabindex", "0");
@@ -75,11 +77,11 @@ export function MentionedText({ text, mentions }) {
         span.removeAttribute("tabindex");
         delete span.dataset.open;
       }
-      renderPill(span, mention, target);
+      renderPill(span, mention, target, pending);
       spans.push(span);
     }
     return () => { for (const span of spans) render(null, span); };
-  }, [html, mentions, owners, present]);
+  }, [html, mentions, owners, present, incomplete]);
 
   const open = (e) => {
     const id = e.target.closest?.(".md-mention")?.dataset.open;

@@ -154,6 +154,10 @@ let state = {
   // conversation screen can distinguish LOADING (no fetch yet) from EMPTY (fetch
   // returned no visible session). Set by the App bootstrap.
   sessionsLoaded: false,
+  // True only between the cold-start short roster and the full roster that
+  // follows right after first paint.
+  sessionsIncomplete: false,
+  savedCounts: null,
 
   usage: null, // global plan usage snapshot from /api/usage (null until first poll)
 
@@ -311,7 +315,8 @@ function commitStateChange(previous) {
   // A stream token replaces `sessions` without touching anything a folder is
   // made of, so the prune only runs when the roster itself changed.
   if (state.sessions !== previous.sessions && rosterChanged(previous.sessions, state.sessions)) {
-    const drawerCollapsed = pruneDrawerCollapsed(state.drawerCollapsed, Object.values(state.sessions));
+    const savedByProject = state.sessionsIncomplete ? state.savedCounts?.byProject : null;
+    const drawerCollapsed = pruneDrawerCollapsed(state.drawerCollapsed, Object.values(state.sessions), savedByProject);
     if (Object.keys(drawerCollapsed).length !== Object.keys(state.drawerCollapsed).length) state = { ...state, drawerCollapsed };
   }
   if (

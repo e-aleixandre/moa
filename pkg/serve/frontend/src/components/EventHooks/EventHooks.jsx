@@ -487,9 +487,16 @@ function TargetPage({ target, broken, owners, onPick }) {
   const [kind, setKind] = useState(target?.kind && !broken ? target.kind : target?.kind === "project" ? "project" : "owner");
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
-  // Read once: a list that reorders under the finger picks the wrong row.
-  const [sessions] = useState(() => ordinarySessions(Object.values(store.get().sessions || {}))
+  const incomplete = useStore((s) => !!s.sessionsIncomplete);
+  // Read once per roster completion: a list that reorders under the finger picks the wrong row.
+  const [sessions, setSessions] = useState(() => ordinarySessions(Object.values(store.get().sessions || {}))
     .sort((a, b) => (b.updated || 0) - (a.updated || 0)));
+  useEffect(() => {
+    if (!incomplete) {
+      setSessions(ordinarySessions(Object.values(store.get().sessions || {}))
+        .sort((a, b) => (b.updated || 0) - (a.updated || 0)));
+    }
+  }, [incomplete]);
   const open = sessions.filter((s) => s.state !== "saved");
   const pick = async (next) => {
     setBusy(true);

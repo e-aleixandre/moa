@@ -434,6 +434,7 @@ export function SchedDetail({
   const [sub, setSub] = useState("");
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const incomplete = useStore((s) => !!s.sessionsIncomplete);
   useEscape(!!pop, () => setPop(null));
 
   const dirty = !isNew && !!base && schedDirty(draft, base);
@@ -625,7 +626,7 @@ export function SchedDetail({
             <dd class="tk-anchor sch-prop-dd">
               <button type="button" class={`tk-prop-btn${draft.target ? "" : " sch-empty"}`} aria-expanded={pop === "target"} onClick={openTarget}>
                 {draft.target?.kind === "owner" && <span class="sch-kind">Owner</span>}
-                <span class={`tk-prop-v${draft.target?.kind === "session" && !sessions[draft.target.id] ? " sch-gone" : ""}`}>{tName}</span>
+                <span class={`tk-prop-v${draft.target?.kind === "session" && !sessions[draft.target.id] && !incomplete ? " sch-gone" : ""}`}>{tName}</span>
                 <ChevronDown size={13} aria-hidden="true" />
               </button>
               {openable && <OpenSessionButton sessions={sessions} id={tSession} phone={phone} onOpen={onOpenSession} />}
