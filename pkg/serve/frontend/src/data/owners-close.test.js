@@ -71,8 +71,10 @@ test('a Resume answered after Close does not select the closed session again', a
   };
   setState({ activeSession: null, sessions: { oa: { id: 'oa', kind: 'owner', state: 'saved', updated: 1 } } });
   const pending = resumeSession('oa');
-  expect(await closeOwner(own)).toBe(true);
+  // The close waits for the load before it reaches the server.
+  const closing = closeOwner(own);
   release();
+  expect(await closing).toBe(true);
   await pending;
   expect(store.get().activeSession).toBeNull();
 });

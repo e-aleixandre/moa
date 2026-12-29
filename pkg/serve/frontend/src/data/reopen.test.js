@@ -30,7 +30,7 @@ function fakeServer(ids) {
       }
       this.calls.push(`${action} ${id}`);
       if (action === 'resume') {
-        const own = this.resume?.(id);
+        const own = this.resume?.(id, init);
         if (own) return own;
         if (this.loaded.has(id)) return reply('session already active', 409);
         this.loaded.add(id);
@@ -68,11 +68,23 @@ async function show(panes, { hidden = [], mobile = panes.length === 1 } = {}) {
   }));
 }
 
+// Runs the waits of a load at once, and notes which were asked for.
+const realSetTimeout = globalThis.setTimeout;
+function hurry() {
+  const waited = [];
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (![500, 1000, 2000, 4000, 8000, 60000].includes(ms)) return realSetTimeout(fn, ms, ...args);
+    waited.push(ms);
+    return realSetTimeout(fn, 1, ...args);
+  };
+  return waited;
+}
+
 beforeEach(() => {
   globalThis.fetch = (url, init) => Promise.resolve(server.fetch(url, init));
   getToasts().forEach(({ id }) => removeToast(id));
 });
-afterEach(() => { stopPolling(); setState({ sessions: {} }); });
+afterEach(() => { stopPolling(); setState({ sessions: {} }); globalThis.setTimeout = realSetTimeout; });
 
 test('a restart reloads every conversation on screen, only those, and moves nothing', async () => {
   await show(['a', 'b'], { hidden: ['c'] });
@@ -174,20 +186,89 @@ test('after a restart, one that cannot be loaded is said once and not asked agai
   expect(getToasts().map((t) => t.title)).toEqual(['Could not reopen session']);
 });
 
-test('one being loaded by someone else is waited for, not reported', async () => {
+test('one being loaded by someone else is waited for, not asked again', async () => {
   await show(['busy']);
   server.restart();
-  let asked = 0;
-  server.resume = (id) => {
-    if (++asked === 2) server.loaded.add(id);
-    return reply('session already active', 409);
-  };
+  server.resume = () => reply('session already active', 409);
+  const waited = hurry();
+  server.fetch = ((base) => (url, init) => {
+    if (waited.length === 2) server.loaded.add('busy');
+    return base(url, init);
+  })(server.fetch.bind(server));
   await loadSessions();
-  await new Promise((r) => setTimeout(r, 700));
+  await settle();
 
   expect(store.get().sessions.busy.state).toBe('idle');
+  expect(resumes()).toEqual(['resume busy']);
   expect(getToasts()).toHaveLength(0);
+});
+
+test('one still saved after the wait is left so, without a word', async () => {
+  await show(['stuck']);
+  server.restart();
+  server.resume = () => reply('session already active', 409);
+  const waited = hurry();
+  await loadSessions();
+  await settle();
+  await loadSessions();
+  await settle();
+
+  expect(waited.filter((ms) => ms !== 60000)).toEqual([500, 1000, 2000, 4000, 8000]);
+  expect(resumes()).toEqual(['resume stuck']);
+  expect(getToasts()).toHaveLength(0);
+});
+
+test('a send that cannot wait it out stays as not sent', async () => {
+  await show(['stuck-send']);
+  server.loaded.delete('stuck-send');
+  server.resume = () => reply('session already active', 409);
+  hurry();
+
+  await expect(sendMessage('stuck-send', 'hello')).rejects.toMatchObject({ unanswered: true, ids: expect.anything() });
+});
+
+test('a load that never answers ends the send as not sent', async () => {
+  await show(['silent']);
+  server.loaded.delete('silent');
+  server.resume = (id, init) => new Promise((_, no) => init.signal?.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError'))));
+  const waited = hurry();
+
+  const hung = new Promise((_, no) => realSetTimeout(() => no(new Error('still sending')), 500));
+  await expect(Promise.race([sendMessage('silent', 'hello'), hung])).rejects.toMatchObject({ unanswered: true, ids: expect.anything() });
+  expect(waited).toContain(60000);
+});
+
+test('a second restart while the first load is on its way loads it again', async () => {
+  await show(['twice']);
+  server.restart();
+  let release;
+  server.resume = () => new Promise((r) => { release = () => r(reply({ id: 'twice' })); });
+  await loadSessions();
+  server.restart();
+  await loadSessions();
+  server.resume = null;
+  release();
+  await settle();
+  await loadSessions();
+  await settle();
+
+  expect(server.loaded.has('twice')).toBe(true);
+  expect(resumes()).toHaveLength(2);
+});
+
+test('a recording that may have arrived is not sent again after a 404', async () => {
+  await show(['unsure']);
+  server.loaded.delete('unsure');
+  let asked = 0;
+  const doFetch = (url, init) => {
+    if (++asked === 1) return Promise.reject(new TypeError('Failed to fetch'));
+    return Promise.resolve(server.fetch(url, init));
+  };
+
+  await expect(sendVoiceMessage('unsure', { audio: new Blob(['x']), filename: 'a.webm' },
+    { fetch: doFetch, wait: () => {}, awake: () => {} })).rejects.toThrow('not found');
   expect(asked).toBe(2);
+  expect(resumes()).toEqual([]);
 });
 
 test('a load that got no answer is asked again with the next roster', async () => {
@@ -205,32 +286,24 @@ test('a load that got no answer is asked again with the next roster', async () =
   expect(getToasts()).toHaveLength(0);
 });
 
-// The close may reach the server before the load does, or find it loading.
-for (const [name, busy] of [['before the load', false], ['while it loads', true]]) {
-  test(`a close that lands ${name} wins`, async () => {
-    const id = `close-${busy}`;
-    await show([id]);
-    server.restart();
-    let release;
-    server.resume = () => new Promise((r) => { release = () => { server.loaded.add(id); r(reply({ id })); }; });
-    const base = server.fetch.bind(server);
-    let refused = busy;
-    server.fetch = (url, init) => {
-      if (refused && String(url).endsWith('/close')) { refused = false; return reply('session is busy', 409); }
-      return base(url, init);
-    };
-    await loadSessions();
-    const closing = closeSession(id);
-    await settle();
-    release();
-    await closing;
-    await settle();
+test('a close while it loads waits for it and closes once', async () => {
+  await show(['closing']);
+  server.restart();
+  let release;
+  server.resume = () => new Promise((r) => { release = () => { server.loaded.add('closing'); r(reply({ id: 'closing' })); }; });
+  await loadSessions();
+  const closing = closeSession('closing');
+  await settle();
+  expect(server.calls).not.toContain('close closing');
+  release();
+  await closing;
+  await settle();
 
-    expect(server.loaded.has(id)).toBe(false);
-    expect(store.get().activeSession).not.toBe(id);
-    expect(getToasts()).toHaveLength(0);
-  });
-}
+  expect(server.calls.filter((c) => c === 'close closing')).toHaveLength(1);
+  expect(server.loaded.has('closing')).toBe(false);
+  expect(store.get().activeSession).not.toBe('closing');
+  expect(getToasts()).toHaveLength(0);
+});
 
 test('a socket refused before its init reads the roster at once', async () => {
   await show(['sock']);

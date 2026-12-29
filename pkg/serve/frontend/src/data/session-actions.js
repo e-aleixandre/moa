@@ -3,7 +3,7 @@
 import { afterPendingInits, api, onSocketRefused, retryHistoryHydration, setAsleep } from './api.js';
 import { cutWhenLost } from './connection.js';
 import { forgetUnsentOf } from './unsent.js';
-import { UNREACHABLE, failureReason } from './request-error.js';
+import { TOO_LONG, UNREACHABLE, failureReason, unanswered } from './request-error.js';
 import { attentionNamespaceTransition, normalizeConversationProjection, normalizeHistory } from './ws-handlers.js';
 import { triggerAttention, triggerFailed, addToast } from './notifications.js';
 import { store, setState, updateSession, visibleSessionIds } from './store.js';
@@ -701,15 +701,15 @@ export async function deleteSession(id) {
 // would kill. Surface that as a toast instead of failing silently: the user
 // needs to know the session is still open, and what to do about it.
 export async function closeSession(id) {
-  const close = () => api('POST', `/api/sessions/${id}/close`);
+  // The server cannot close what it is still loading: let it finish first.
+  const load = reopening.get(id);
+  if (load) {
+    // A Resume waiting on it must not show what is about to close.
+    closeCount.set(id, (closeCount.get(id) || 0) + 1);
+    await load.catch(() => {});
+  }
   try {
-    await close().catch(async (e) => {
-      // The server cannot close what it is still loading: wait, and close then.
-      const load = reopening.get(id);
-      if (e?.status !== 409 || !load) throw e;
-      await load.catch(() => {});
-      return close();
-    });
+    await api('POST', `/api/sessions/${id}/close`);
   } catch (e) {
     const busy = String(e.message || e).startsWith('409');
     addToast({
@@ -1161,7 +1161,6 @@ export async function sendVoiceMessage(id, {
     return data;
   };
   let response;
-  let reopened = false;
   for (let attempt = 0; ; attempt++) {
     try {
       response = await doFetch(`/api/sessions/${id}/voice-send`, {
@@ -1179,11 +1178,10 @@ export async function sendVoiceMessage(id, {
       await wait(VOICE_SEND_RETRY_DELAYS_MS[attempt]);
       continue;
     }
-    // Not loaded (see sendMessage): the server answers before transcribing.
-    if (response.status !== 404 || reopened) break;
-    reopened = true;
+    // Not loaded (see sendMessage): the server answers before transcribing. After
+    // an unanswered attempt, that one may have been taken: do not send it again.
+    if (response.status !== 404 || attempt > 0) break;
     await reopenSession(id);
-    attempt--;
   }
   const body = await response.text();
   if (!response.ok) {
@@ -1633,10 +1631,10 @@ export async function dismissAskUser(sessionId, askId, { strict = false } = {}) 
 // when the user closed it can tell its answer is stale.
 const closeCount = new Map();
 
-// How long to wait for a load someone else started (another tab, the server
-// waking what a restart cut), and how often to ask.
-const REOPEN_WAIT_MS = 30000;
-const REOPEN_RETRY_MS = 500;
+const RESUME_TIMEOUT_MS = 60000;
+// When to look again for a load someone else started (another tab, the server
+// waking what a restart cut) before giving it up.
+const LOADED_CHECKS_MS = [500, 1000, 2000, 4000, 8000];
 const reopening = new Map(); // id → the load in flight
 
 // reopenSession loads a saved session where it is: nothing on screen moves.
@@ -1651,34 +1649,35 @@ export function reopenSession(id) {
 }
 
 async function loadSaved(id) {
-  const closes = closeCount.get(id) || 0;
-  const until = Date.now() + REOPEN_WAIT_MS;
-  for (;;) {
-    try {
-      await api('POST', `/api/sessions/${id}/resume`, undefined, { timeoutMs: 0 });
-      break;
-    } catch (e) {
-      // 409: loaded already, or being loaded (or closed) right now.
-      if (e?.status !== 409 || Date.now() > until) throw e;
-      await loadSessions();
-      if (lastInfos.get(id)?.state !== 'saved') break;
-      await new Promise((resolve) => setTimeout(resolve, REOPEN_RETRY_MS));
-    }
+  try {
+    await api('POST', `/api/sessions/${id}/resume`, undefined, { timeoutMs: RESUME_TIMEOUT_MS });
+  } catch (e) {
+    // 409: someone else is loading it, or has. Asking again would undo a close.
+    if (e?.status !== 409) throw e;
+    await loadedElsewhere(id);
   }
-  // Closed while this was in flight: the later act of the user wins, also when
-  // the close got there before the load did.
-  if ((closeCount.get(id) || 0) !== closes) await api('POST', `/api/sessions/${id}/close`).catch(() => {});
   await loadSessions();
   // Do not sit out the backoff its refused socket has earned.
   retryHistoryHydration(id);
 }
 
+async function loadedElsewhere(id) {
+  for (const ms of LOADED_CHECKS_MS) {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await loadSessions();
+    if (lastInfos.get(id)?.state !== 'saved') return;
+  }
+  throw Object.assign(unanswered(TOO_LONG), { stillSaved: true });
+}
+
+// What is owed is settled by the roster that lists it loaded, not by the answer:
+// the server may have restarted again since it was asked.
 function reopenAfterRestart(id) {
-  reopenSession(id).then(() => cutByRestart.delete(id), (e) => {
+  reopenSession(id).catch((e) => {
     // No answer says nothing about the conversation: the next roster tries again.
-    if (e?.unanswered || !cutByRestart.delete(id)) return;
+    if ((e?.unanswered && !e.stillSaved) || !cutByRestart.delete(id)) return;
     tellAsleep();
-    addToast({ sessionId: id, title: 'Could not reopen session', detail: failureReason(e), type: 'error' });
+    if (!e?.stillSaved) addToast({ sessionId: id, title: 'Could not reopen session', detail: failureReason(e), type: 'error' });
   });
 }
 
