@@ -254,6 +254,7 @@ func TestFirstPaintConcurrentRace(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		ids = append(ids, save(fmt.Sprintf("s%d", i), "", "", time.Duration(i)*time.Hour).ID)
 	}
+	deletesDone := make(chan struct{})
 	var wg sync.WaitGroup
 	for w := 0; w < 6; w++ {
 		wg.Add(1)
@@ -297,7 +298,8 @@ func TestFirstPaintConcurrentRace(t *testing.T) {
 					delete(have, id)
 				}
 			}
-			// Final full gap-fill if worker didn't run it mid-stream, plus one final delta.
+			// Final full gap-fill if worker didn't run it mid-stream, then wait for
+			// concurrent deletions to finish before the final settled delta check.
 			if worker%2 == 1 {
 				rf := getWithSinceHeader(t, srv, "/api/sessions?include=owners", "X-Moa-Sessions-Since", "")
 				var full []SessionInfo
@@ -309,6 +311,7 @@ func TestFirstPaintConcurrentRace(t *testing.T) {
 					}
 				}
 			}
+			<-deletesDone
 			rd := getWithSinceHeader(t, srv, "/api/sessions?include=owners", "X-Moa-Sessions-Since", since)
 			var d sessionRosterDelta
 			_ = json.Unmarshal([]byte(readMaybeGzipBody(t, rd)), &d)
@@ -334,5 +337,6 @@ func TestFirstPaintConcurrentRace(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	close(deletesDone)
 	wg.Wait()
 }
