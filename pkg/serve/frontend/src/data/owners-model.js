@@ -325,13 +325,13 @@ export function ownerRows(owners = [], sessions = {}, now = Date.now(), wantsToT
     if (state === "error" && !waiting) {
       reason = asks ? null : sessionRowReason({ state }, now);
     }
-    const savedMeta = savedByOwner?.[own.id] || null;
+    const savedMeta = savedByOwner ? (savedByOwner[own.id] || { count: 0 }) : null;
     return {
       ...own,
       pendingReports: mine ? mine.pendingReports : own.pending_reports,
       session_state: asks ? "permission" : state,
       children: byOwner.get(own.id) || [],
-      ...(savedMeta ? { savedChildrenCount: savedMeta.count, lastChildUpdated: savedMeta.latestUpdated || 0 } : {}),
+      ...(savedMeta ? { savedChildrenCount: savedMeta.count, lastChildUpdated: Date.parse(savedMeta.latest_updated) || 0 } : {}),
       unseen: mine ? !!mine.unseen : !!own.unseen,
       waitingCount: waitingFor?.get(own.id) || 0,
       ownReason: reason?.text || "",

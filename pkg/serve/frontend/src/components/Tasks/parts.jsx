@@ -783,7 +783,7 @@ export function MoveList({
     ));
   };
   const projectSub = (p) => joinMeta([
-    p.sessions.length ? `${p.sessions.length} session${p.sessions.length === 1 ? "" : "s"}` : "No sessions",
+    p.sessions.length ? `${p.sessions.length} session${p.sessions.length === 1 ? "" : "s"}` : (incomplete ? "Loading sessions…" : "No sessions"),
     p.working ? <span class="tk-word-working">{p.working} working</span> : null,
   ]);
   const ProjectRow = ({ p }) => (

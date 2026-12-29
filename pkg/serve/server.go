@@ -576,7 +576,7 @@ func handleListSessions(mgr *Manager) http.HandlerFunc {
 		// for the user. ?include=owners is for the client that shows them.
 		q := r.URL.Query()
 		opts := ListOptions{IncludeOwners: q.Get("include") == "owners"}
-		lite := q.Get("saved") == "counts" || strings.TrimSpace(r.Header.Get("X-Moa-Sessions-Saved")) == "counts"
+		lite := q.Get("saved") == "counts"
 		since := strings.TrimSpace(r.Header.Get("X-Moa-Sessions-Since"))
 		if lite {
 			since = ""
@@ -590,7 +590,6 @@ func handleListSessions(mgr *Manager) http.HandlerFunc {
 		}
 		w.Header().Set("X-Moa-Sessions-Rev", rev)
 		w.Header().Add("Vary", "X-Moa-Sessions-Since")
-		w.Header().Add("Vary", "X-Moa-Sessions-Saved")
 		if isDelta {
 			w.Header().Set("Cache-Control", "no-store")
 			writeJSON(w, http.StatusOK, sessionRosterDelta{

@@ -218,9 +218,7 @@ function createMockSessionsServer() {
     }
     if (method === 'GET' && u.startsWith('/api/sessions?')) {
       const parsed = new URL(u, 'http://localhost');
-      const wantsLite = !srv.legacyMode && (
-        parsed.searchParams.get('saved') === 'counts' || headers['X-Moa-Sessions-Saved'] === 'counts'
-      );
+      const wantsLite = !srv.legacyMode && parsed.searchParams.get('saved') === 'counts';
       if (!wantsLite) {
         const since = headers['X-Moa-Sessions-Since'] || '';
         const isFullAttempt = !since || !since.startsWith(`${srv.instance}:owners:`);
@@ -707,7 +705,7 @@ describe('first-paint roster v2', () => {
       const m = selectMobileChrome({ ...st, isMobile: true }, true);
       const savedTotal = st.sessionsIncomplete ? st.savedCounts.total : d.saved.length;
       const byProj = st.sessionsIncomplete
-        ? st.savedCounts.byProject
+        ? st.savedCounts.by_project
         : d.saved.reduce((acc, x) => ({ ...acc, [projectKey(x.cwd)]: (acc[projectKey(x.cwd)] || 0) + 1 }), {});
       return {
         savedTotal,
@@ -762,8 +760,21 @@ describe('first-paint roster v2', () => {
     expect(root.querySelector('.sch-gone')).toBeNull();
     render(null, root);
 
-    // MoveList filter while incomplete says "Loading sessions…", never "Nothing matches."
-    render(<MoveList sessions={selectSessionDirectory(store.get())} owners={[]} projects={[]} mode="move" onPick={() => {}} />, root);
+    // MoveList project row without loaded sessions says "Loading sessions…", never "No sessions",
+    // and filter while incomplete says "Loading sessions…", never "Nothing matches."
+    render(
+      <MoveList
+        sessions={selectSessionDirectory(store.get())}
+        owners={[]}
+        projects={[{ key: '/proj/unloaded', label: 'unloaded', cwd: '/proj/unloaded', cwds: ['/proj/unloaded'] }]}
+        mode="move"
+        onPick={() => {}}
+      />,
+      root,
+    );
+    await tick(10);
+    expect(root.textContent).toContain('Loading sessions');
+    expect(root.textContent).not.toContain('No sessions');
     const moveInput = root.all((n) => n.localName === 'input')[0];
     moveInput.value = 'Saved 39';
     moveInput.dispatch('input');
@@ -790,13 +801,24 @@ describe('first-paint roster v2', () => {
 
     // 4. CommandPalette: query for 'Saved 39' says "Loading saved sessions…", never "No results"
     render(<CommandPalette open onClose={() => {}} context="conversation" />, root);
-    await tick(10);
+    await tick(30);
     const palInput = globalThis.document.body.all((n) => n.localName === 'input')[0];
     palInput.value = 'Saved 39';
     palInput.dispatch('input');
     await tick(20);
     expect(globalThis.document.body.textContent).toContain('Loading saved sessions');
     expect(globalThis.document.body.textContent).not.toContain('No results');
+    render(null, root);
+
+    // CommandPalette create step: unmatched project query says "Loading saved sessions…", never "No matching projects"
+    render(<CommandPalette open initialStep="create" onClose={() => {}} context="conversation" />, root);
+    await tick(30);
+    const createInput = globalThis.document.body.all((n) => n.localName === 'input')[0];
+    createInput.value = 'unloaded-proj';
+    createInput.dispatch('input');
+    await tick(20);
+    expect(globalThis.document.body.textContent).toContain('Loading saved sessions');
+    expect(globalThis.document.body.textContent).not.toContain('No matching projects');
     render(null, root);
 
     // 5. SavedLevel: says "Loading saved sessions…", never "No saved sessions"
@@ -817,11 +839,24 @@ describe('first-paint roster v2', () => {
     expect(root.textContent).not.toContain('No saved sessions');
     render(null, root);
 
-    // 6. OwnerOverview: says "Loading saved sessions…", never "No session has run in this project yet."
+    // 6. OwnerOverview: says "Loading saved sessions…", never "No session has run in this project yet.",
+    // and never claims a partial "All · 1" when saved children are unloaded.
     render(<OwnerOverview owner={{ id: 'o1', name: 'Moa', session_id: 'own', children: [], savedChildrenCount: 1 }} onOpenChild={() => {}} />, root);
     await tick(10);
     expect(root.textContent).toContain('Loading saved sessions');
     expect(root.textContent).not.toContain('No session has run in this project yet.');
+    render(null, root);
+
+    const runningChild = { id: 'c-run', title: 'Active task', state: 'running', running: true, saved: false };
+    render(<OwnerOverview owner={{ id: 'o1', name: 'Moa', session_id: 'own', children: [runningChild], savedChildrenCount: 20 }} onOpenChild={() => {}} />, root);
+    await tick(10);
+    expect(root.textContent).toContain('All · 21');
+    expect(root.textContent).not.toContain('All · 1');
+    render(null, root);
+
+    render(<OwnerOverview owner={{ id: 'o1', name: 'Moa', session_id: 'own', children: [runningChild] }} onOpenChild={() => {}} />, root);
+    await tick(10);
+    expect(root.textContent).not.toContain('All · 1');
     render(null, root);
 
     // 7. R15 Owner For you: read news of saved child 'kid' is present BEFORE full arrives!
@@ -875,9 +910,9 @@ describe('first-paint roster v2', () => {
     };
     expect(forYouForSession(fyStateAfter, 'own', ownersList).news).toHaveLength(1);
 
-    // 5. CommandPalette after full arrives: finds 'Saved 39' AND says "No results" for unmatched query!
+    // 5. CommandPalette after full arrives: finds 'Saved 39' AND says "No results" / "No matching projects" for unmatched queries!
     render(<CommandPalette open onClose={() => {}} context="conversation" />, root);
-    await tick(10);
+    await tick(30);
     const palInputAfter = globalThis.document.body.all((n) => n.localName === 'input')[0];
     palInputAfter.value = 'Saved 39';
     palInputAfter.dispatch('input');
@@ -888,6 +923,29 @@ describe('first-paint roster v2', () => {
     palInputAfter.dispatch('input');
     await tick(350);
     expect(globalThis.document.body.textContent).toContain('No results');
+    render(null, root);
+
+    render(<CommandPalette open initialStep="create" onClose={() => {}} context="conversation" />, root);
+    await tick(30);
+    const createInputAfter = globalThis.document.body.all((n) => n.localName === 'input')[0];
+    createInputAfter.value = 'unloaded-proj';
+    createInputAfter.dispatch('input');
+    await tick(20);
+    expect(globalThis.document.body.textContent).toContain('No matching projects');
+    render(null, root);
+
+    render(
+      <MoveList
+        sessions={selectSessionDirectory(store.get())}
+        owners={[]}
+        projects={[{ key: '/proj/unloaded', label: 'unloaded', cwd: '/proj/unloaded', cwds: ['/proj/unloaded'] }]}
+        mode="move"
+        onPick={() => {}}
+      />,
+      root,
+    );
+    await tick(10);
+    expect(root.textContent).toContain('No sessions');
     render(null, root);
 
     // 6. OwnerOverview after full arrives: genuinely empty owner says "No session has run in this project yet."
@@ -945,18 +1003,24 @@ describe('first-paint roster v2', () => {
       render(<BootHarness />, root);
       await tick(40);
 
-      // Short list requested with `also=live-main,deleted-pane`; NO bogus WS opened for `deleted-pane`!
+      // Short list requested with `also=live-main,deleted-pane`; incoming-call feed is already open; NO bogus WS opened for `deleted-pane`!
       const firstBootSessions = S.log.find((c) => c.url.startsWith('/api/sessions'));
       expect(firstBootSessions.url).toContain('saved=counts');
       expect(firstBootSessions.url).toContain('deleted-pane');
-      expect(sockets.map((w) => w.url)).toEqual(['ws://moa.test/api/sessions/live-main/ws?init_chunks=1&stream=2']);
+      expect(sockets.map((w) => w.url)).toEqual([
+        'ws://moa.test/api/voice/requests/ws',
+        'ws://moa.test/api/sessions/live-main/ws?init_chunks=1&stream=2',
+      ]);
+      // Deleted pane was cleared as soon as the short roster answered, without waiting for full list:
+      expect(JSON.stringify(store.get().tileTree)).not.toContain('deleted-pane');
       // Secondary loads and full list are still waiting behind live-main's WS init:
       expect(S.log.some((c) => c.url === '/api/models')).toBe(false);
       expect(S.log.some((c) => c.url === '/api/sessions?include=owners' && !c.sinceHeader)).toBe(false);
       expect(store.get().sessionsIncomplete).toBe(true);
 
       // Deliver WS init for live-main: secondary loads run now, and full list runs right after idle!
-      sockets[0].onmessage({
+      const liveWS = sockets.find((w) => w.url.includes('/api/sessions/live-main/ws'));
+      liveWS.onmessage({
         data: JSON.stringify({
           type: 'init',
           data: { messages: [], subagents: [], server_instance: 'srv-1', attention_namespace: 'srv-1:1' },
@@ -968,7 +1032,6 @@ describe('first-paint roster v2', () => {
       expect(S.log.some((c) => c.url === '/api/for-you')).toBe(true);
       expect(store.get().sessionsIncomplete).toBe(false);
       expect(store.get().sessions['sv-29']?.title).toBe('Saved 29');
-      // And now that the full list arrived, 'deleted-pane' is cleaned from tileTree!
       expect(JSON.stringify(store.get().tileTree)).not.toContain('deleted-pane');
 
       render(null, root);
@@ -993,6 +1056,110 @@ describe('first-paint roster v2', () => {
       expect(store.get().activeSession).toBe('sv-28');
       expect(S.resumed).toContain('sv-28');
       expect(store.get().link).toBeNull();
+    } finally {
+      render(null, root);
+      syncConnections([]);
+      globalThis.location = prevLoc;
+      globalThis.history = prevHist;
+      globalThis.WebSocket = prevWS;
+      globalThis.window.matchMedia = prevMQ;
+    }
+  });
+
+  test('persisted desktop pane pointing to a deleted conversation lands on a live conversation in single and grid views', async () => {
+    const { useBootstrap } = await import('../app.jsx?fpr-boot');
+    function BootHarness() {
+      useBootstrap();
+      return null;
+    }
+
+    const sockets = [];
+    class FakeWS {
+      constructor(url) {
+        this.url = String(url);
+        this.readyState = 1;
+        sockets.push(this);
+      }
+      send() {}
+      close() { this.readyState = 3; this.onclose?.(); }
+    }
+    const prevLoc = globalThis.location;
+    const prevHist = globalThis.history;
+    const prevWS = globalThis.WebSocket;
+    const prevMQ = globalThis.window.matchMedia;
+    globalThis.WebSocket = FakeWS;
+    globalThis.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    globalThis.history = { replaceState() {} };
+
+    try {
+      for (const grid of [false, true]) {
+        __resetBootForTests();
+        SA.__resetSessionsForTests();
+        S = createMockSessionsServer();
+        globalThis.fetch = S.fetch;
+        seed(25);
+        S.put({ id: 'live-1', title: 'Live 1', state: 'running', updated: iso(0) });
+        S.put({ id: 'live-2', title: 'Live 2', state: 'idle', updated: iso(0.1) });
+
+        globalThis.location = {
+          protocol: 'http:',
+          host: 'moa.test',
+          pathname: '/',
+          search: grid ? '?view=grid' : '',
+        };
+        const deletedTile = { type: 'tile', id: 1, sessionId: 'aaaaaaaaaaaaaaaaaaaaaaaa' };
+        setState({
+          sessions: {},
+          isMobile: false,
+          view: grid ? 'grid' : null,
+          sessionsLoaded: false,
+          focusedTile: 1,
+          tileTree: grid
+            ? {
+              type: 'split',
+              direction: 'row',
+              ratio: [1, 1],
+              children: [deletedTile, { type: 'tile', id: 2, sessionId: 'live-2' }],
+            }
+            : deletedTile,
+        });
+
+        render(<BootHarness />, root);
+        await tick(40);
+
+        // Immediately after the short roster (before WS init / full roster), tile 1 is refilled with live-1!
+        expect(store.get().sessionsIncomplete).toBe(true);
+        const beforeFullTree = store.get().tileTree;
+        if (grid) {
+          expect(beforeFullTree.children[0].sessionId).toBe('live-1');
+          expect(beforeFullTree.children[1].sessionId).toBe('live-2');
+        } else {
+          expect(beforeFullTree.sessionId).toBe('live-1');
+        }
+
+        // Complete WS init + full roster: panes remain populated and never fall back to empty!
+        for (const ws of sockets.filter((w) => w.url.includes('/api/sessions/'))) {
+          ws.onmessage?.({
+            data: JSON.stringify({
+              type: 'init',
+              data: { messages: [], subagents: [], server_instance: 'srv-1', attention_namespace: 'srv-1:1' },
+            }),
+          });
+        }
+        await tick(260);
+        expect(store.get().sessionsIncomplete).toBe(false);
+        const afterFullTree = store.get().tileTree;
+        if (grid) {
+          expect(afterFullTree.children[0].sessionId).toBe('live-1');
+          expect(afterFullTree.children[1].sessionId).toBe('live-2');
+        } else {
+          expect(afterFullTree.sessionId).toBe('live-1');
+        }
+
+        render(null, root);
+        syncConnections([]);
+        sockets.length = 0;
+      }
     } finally {
       render(null, root);
       syncConnections([]);

@@ -6,7 +6,8 @@ import { closeArtifactsOutsideView } from "./data/artifacts.js";
 import { CommandPalette, ToastContainer, PulsePairingPanel, ArtifactsDrawer } from "./components/index.js";
 import { QuickShell } from "./components/QuickShell/QuickShell.jsx";
 import { isQuickShellOpen, subscribeQuickShellOpen, closeQuickShell } from "./data/quick-shell.js";
-import { store, setState as setStoreState, visibleSessionIds } from "./data/store.js";
+import { store, setState as setStoreState } from "./data/store.js";
+import { allSessionIds } from "./data/tileTree.js";
 import { useStore } from "./hooks/useStore.js";
 import { togglePalette, closePalette } from "./data/palette.js";
 import { navigate } from "./data/router.js";
@@ -261,13 +262,16 @@ export function useBootstrap() {
     const bootView = store.get().view;
     const bootParams = new URLSearchParams(location.search);
     const bootInbox = bootParams.get("inbox") === "1";
-    const includeIds = [...new Set([bootParams.get("session"), ...visibleSessionIds(store.get())].filter(Boolean))];
+    const includeIds = [...new Set([bootParams.get("session"), ...allSessionIds(store.get().tileTree)].filter(Boolean))];
     if (bootView === "foryou") loadForYou();
     if (bootView === "tasks") startTasksSync(invalidateRoster);
     if (bootInbox) loadEvents();
     // Both lists before deciding between the empty state and a landing: a
     // live child only points at its owner once the owners have answered.
     // loadOwners never rejects — a failed owners load lands as before.
+    // The owners are read with the first roster and again on return, like the
+    // model catalog: an owner is created by hand and their number is one per
+    // project, so nothing is gained by polling them on a timer of their own.
     Promise.all([loadSessions({ lite: true, includeIds }), loadOwners()])
       .then(() => {
         if (!mounted) return; // unmounted mid-flight: don't touch the store/view
@@ -322,24 +326,25 @@ export function useBootstrap() {
         afterPendingInits("bootstrap", () => {
           if (!mounted) return;
           if (bootView !== "foryou") loadForYou();
-          startUsagePolling();
+          if (!document.hidden) startUsagePolling();
+          // The model catalog is what turns a backend effort into the position
+          // the thinking meters draw, so it is loaded on open instead of
+          // waiting for someone to open a model selector. No polling: it only
+          // changes when the server does.
           loadModelCatalog();
+          startRememberedSecrets();
           if (!bootInbox) loadEvents();
           loadProviderStatus();
           if (bootView !== "tasks") startTasksSync(invalidateRoster);
-          startCallRequestsSync();
-          startRememberedSecrets();
           const onIdle = globalThis.requestIdleCallback
             ? (fn) => { const id = globalThis.requestIdleCallback(fn, { timeout: 1000 }); return () => globalThis.cancelIdleCallback?.(id); }
             : (fn) => { const id = setTimeout(fn, 200); return () => clearTimeout(id); };
-          cancelIdle = onIdle(() => {
-            if (!mounted || !store.get().sessionsIncomplete) return;
-            globalThis.performance?.mark?.("archive-start");
-            loadFullSessions().then((ok) => { if (ok) globalThis.performance?.mark?.("archive-applied"); });
-          });
+          cancelIdle = onIdle(() => { if (mounted && store.get().sessionsIncomplete) loadFullSessions(); });
         });
       });
     startPolling();
+    // Owners asking to talk: a call rings for seconds, so its card never waits.
+    startCallRequestsSync();
     // Reconcile the browser's actual push state on load (/next relies on the
     // root /sw.js, no SW registration here). Guarded internally for unsupported.
     refreshPushState();

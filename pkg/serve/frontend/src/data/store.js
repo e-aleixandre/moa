@@ -315,7 +315,7 @@ function commitStateChange(previous) {
   // A stream token replaces `sessions` without touching anything a folder is
   // made of, so the prune only runs when the roster itself changed.
   if (state.sessions !== previous.sessions && rosterChanged(previous.sessions, state.sessions)) {
-    const savedByProject = state.sessionsIncomplete ? state.savedCounts?.byProject : null;
+    const savedByProject = state.sessionsIncomplete ? state.savedCounts?.by_project : null;
     const drawerCollapsed = pruneDrawerCollapsed(state.drawerCollapsed, Object.values(state.sessions), savedByProject);
     if (Object.keys(drawerCollapsed).length !== Object.keys(state.drawerCollapsed).length) state = { ...state, drawerCollapsed };
   }

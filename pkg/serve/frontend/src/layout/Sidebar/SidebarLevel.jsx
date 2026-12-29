@@ -212,10 +212,8 @@ function LevelFrame({
         /* Scrolling the results puts the keyboard away, as in any iOS search. */
         onTouchMove={() => { if (document.activeElement === inputRef.current) inputRef.current.blur(); }}
       >
-        {found > 0 ? (
-          <>{children}{loading && <div class="sl-none" role="status"><p>Loading saved sessions…</p></div>}</>
-        ) : loading ? (
-          <div class="sl-none" role="status"><p>Loading saved sessions…</p></div>
+        {found > 0 || loading ? (
+          <>{found > 0 && children}{loading && <div class="sl-none" role="status"><p>Loading saved sessions…</p></div>}</>
         ) : (
           <div class="sl-none">
             <p>{none}{filtering && <> matches <q>{query.trim()}</q></>}</p>

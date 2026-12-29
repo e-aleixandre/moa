@@ -742,7 +742,7 @@ export function CommandPalette({
         }
       }
       if (projects.length) out.push({ kind: "group", label: "Recent projects" }, ...projects);
-      else if (terms.length) out.push({ kind: "note", text: "No matching projects. Browse below or enter a path." });
+      else if (terms.length) out.push({ kind: "note", text: state.sessionsIncomplete ? "Loading saved sessions…" : "No matching projects. Browse below or enter a path." });
     }
     const here = exploreDir === homeDir ? "Home" : truncMiddle(exploreDir, homeDir, isMobile ? 32 : 58);
     out.push({ kind: "group", label: here ? `Browse · ${here}` : "Browse" });
@@ -763,7 +763,7 @@ export function CommandPalette({
       for (const name of shown) out.push({ kind: "dir", name, path: (exploreDir === "/" ? "" : exploreDir) + "/" + name });
     }
     return out;
-  }, [step, isPath, pages, recents, expanded, terms, homeDir, dirFilter, currentFolder, folderRequest, exploreDir, isMobile, caps, showMore]);
+  }, [step, isPath, pages, recents, expanded, terms, homeDir, dirFilter, currentFolder, folderRequest, exploreDir, isMobile, caps, showMore, state.sessionsIncomplete]);
 
   // ── Build the flat item list for the MODEL step ────────────────────────────
   // Same rows/keyboard/search as every other step — the model choice is a step

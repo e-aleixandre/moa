@@ -37,6 +37,9 @@ let lastRosterRevision = '';
 let lastInfos = new Map();
 let deletedSinceShort = new Set();
 let fullInFlight = null;
+// The last request sent before the short roster landed. The server may have built its
+// answer before the short one, so it could bring back a session already deleted.
+let shortFence = 0;
 
 // Conversations on screen that a restart left saved and are still to be loaded.
 const cutByRestart = new Set();
@@ -58,6 +61,7 @@ function resetRosterTracking() {
 export function __resetSessionsForTests() {
   nextRosterRequest = 0;
   lastAppliedRosterRequest = 0;
+  shortFence = 0;
   resetRosterTracking();
   setState({ sessionsIncomplete: false, savedCounts: null });
 }
@@ -373,29 +377,7 @@ function revInstance(rev) {
   return idx > 0 ? rev.slice(0, idx) : '';
 }
 
-function normalizeSavedCounts(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const byProject = {};
-  for (const [k, v] of Object.entries(raw.by_project || {})) {
-    if (Number.isFinite(v) && v > 0) byProject[k] = v;
-  }
-  const byOwner = {};
-  for (const [id, entry] of Object.entries(raw.by_owner || {})) {
-    if (!entry || typeof entry !== 'object') continue;
-    byOwner[id] = {
-      count: Number.isFinite(entry.count) ? Math.max(0, entry.count) : 0,
-      latestUpdated: entry.latest_updated ? (Date.parse(entry.latest_updated) || 0) : 0,
-    };
-  }
-  const total = Number.isFinite(raw.total) ? Math.max(0, raw.total) : 0;
-  return {
-    total,
-    allOrdinary: Number.isFinite(raw.all_ordinary) ? Math.max(0, raw.all_ordinary) : total,
-    byProject,
-    byOwner,
-  };
-}
-
+// Already saved in the previous roster: someone closed it, not a restart.
 function snapshotClosedVisible() {
   return new Set(visibleSessionIds(store.get()).filter((id) => lastInfos.get(id)?.state === 'saved'));
 }
@@ -422,20 +404,16 @@ function cleanMissingFromRoster(sessions) {
   // The complete roster lists saved/closed conversations, so an owner missing
   // from it was deleted and the shared drawer must drop its references.
   closeArtifactsForMissingOwner(validIds);
-  const currentState = store.get();
-  let tree = currentState.tileTree;
-  let treeChanged = false;
-  for (const sid of allSessionIds(tree)) {
-    if (!validIds.has(sid)) {
-      tree = clearSession(tree, sid);
-      treeChanged = true;
-    }
-  }
-  if (treeChanged) setState({ tileTree: tree });
-  return treeChanged;
+  const before = store.get().tileTree;
+  const tree = allSessionIds(before).filter((sid) => !validIds.has(sid)).reduce(clearSession, before);
+  if (tree !== before) setState({ tileTree: tree });
+  return tree !== before;
 }
 
 function applyProjectedInfos(infos, requested, { closedBefore = null, replace = false, deleted = [], patch = null, skipUnchangedSaved = null, complete = false } = {}) {
+  // Read the store AFTER the round-trip: WS handlers may have updated
+  // sessions while the request was in flight, and rebuilding from a
+  // pre-await snapshot would silently revert those (lost messages, perms).
   const state = store.get();
   const prev = state.sessions;
   const visible = new Set(visibleSessionIds(state));
@@ -452,10 +430,7 @@ function applyProjectedInfos(infos, requested, { closedBefore = null, replace = 
   const sessions = replace ? {} : { ...prev };
   let sessionsChanged = replace && Object.keys(prev).length !== infos.length;
   for (const delId of deleted) {
-    if (Object.prototype.hasOwnProperty.call(sessions, delId)) {
-      delete sessions[delId];
-      sessionsChanged = true;
-    }
+    if (Object.prototype.hasOwnProperty.call(sessions, delId)) { delete sessions[delId]; sessionsChanged = true; }
   }
   const replacedVisibleSessions = [];
   const changedIds = [];
@@ -482,6 +457,9 @@ function applyProjectedInfos(infos, requested, { closedBefore = null, replace = 
     if (state.savedCounts !== null) nextPatch.savedCounts = null;
   }
   if (Object.keys(nextPatch).length > 0) setState(nextPatch);
+  // An existing socket belongs to the superseded runtime incarnation and
+  // cannot restore the transcript authority that the roster just revoked.
+  // Replace it rather than waiting for the old transport to notice the reset.
   // A saved one would refuse its new socket: loading it comes first.
   for (const id of replacedVisibleSessions) if (!cutByRestart.has(id)) retryHistoryHydration(id);
   for (const id of cutByRestart) reopenAfterRestart(id);
@@ -489,14 +467,15 @@ function applyProjectedInfos(infos, requested, { closedBefore = null, replace = 
   if (!store.get().sessionsIncomplete) {
     treeChanged = cleanMissingFromRoster(store.get().sessions);
   } else if (deleted.length > 0) {
-    let tree = store.get().tileTree;
+    const before = store.get().tileTree;
+    let tree = before;
     for (const delId of deleted) {
       forgetAttentionArrival(delId);
       closeArtifactsForSession(delId);
       closeSessionPanelForSession(delId);
-      const nextTree = clearSession(tree, delId);
-      if (nextTree !== tree) { tree = nextTree; treeChanged = true; }
+      tree = clearSession(tree, delId);
     }
+    treeChanged = tree !== before;
     if (treeChanged) setState({ tileTree: tree });
   }
   if (sessionsChanged || treeChanged) afterVisibilityChange();
@@ -526,8 +505,7 @@ function gapFillFromList(list, requested, finishComplete) {
 }
 
 export function hasRosterDeltaRevision() {
-  const s = store.get();
-  return !!lastRosterRevision && (Object.keys(s.sessions).length > 0 || s.savedCounts !== null);
+  return !!lastRosterRevision && Object.keys(store.get().sessions).length > 0;
 }
 
 export function loadFullSessions() {
@@ -543,6 +521,7 @@ export function loadFullSessions() {
     .then((res) => {
       if (!Array.isArray(res)) throw new TypeError('/api/sessions full response must be an array');
       if (!store.get().sessionsIncomplete) return true;
+      if (lastRosterRevision && request <= shortFence) return false;
       const respInst = revInstance(responseRev) || res[0]?.server_instance || '';
       const curInst = revInstance(lastRosterRevision);
       if (!lastRosterRevision || (respInst && curInst && respInst !== curInst)) {
@@ -561,7 +540,7 @@ export function loadFullSessions() {
   return fullInFlight;
 }
 
-export async function loadSessions({ lite = false, includeIds = null, backgroundFull = false } = {}) {
+export async function loadSessions({ lite = false, includeIds = null } = {}) {
   if (lite) {
     const also = [...new Set((includeIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
     const query = `/api/sessions?include=owners&saved=counts${also.length ? `&also=${also.map(encodeURIComponent).join(',')}` : ''}`;
@@ -583,46 +562,55 @@ export async function loadSessions({ lite = false, includeIds = null, background
         throw new TypeError('/api/sessions short response is invalid');
       }
       if (!store.get().sessionsIncomplete) return;
-      if (gapFillOnly) {
+      // Only the first short roster sets the revision; any later one just adds.
+      if (lastRosterRevision) {
+        if (request <= shortFence) return;
         const respInst = revInstance(responseRev || res.revision) || res.sessions[0]?.server_instance || '';
         const curInst = revInstance(lastRosterRevision);
-        if (respInst && curInst && respInst !== curInst) {
-          await loadSessions({ backgroundFull });
-          return;
-        }
+        if (respInst && curInst && respInst !== curInst) return loadSessions();
         gapFillFromList(res.sessions, requested, false);
         return;
       }
       if (request < lastAppliedRosterRequest) return;
       const closedBefore = snapshotClosedVisible();
       lastAppliedRosterRequest = request;
+      shortFence = nextRosterRequest;
       lastRosterRevision = responseRev || res.revision || '';
       const kept = res.sessions.filter((info) => !deletedSinceShort.has(info.id));
       for (const info of kept) lastInfos.set(info.id, info);
-      applyProjectedInfos(kept, requested, { closedBefore, patch: { savedCounts: normalizeSavedCounts(res.saved_counts) } });
+      applyProjectedInfos(kept, requested, { closedBefore, patch: { savedCounts: res.saved_counts } });
+      // Asked for by id and not there: deleted elsewhere. Its pane is free for the landing.
+      const before = store.get().tileTree;
+      const tree = also.filter((id) => !lastInfos.has(id)).reduce(clearSession, before);
+      if (tree !== before) setState({ tileTree: tree });
     } catch (e) {
       console.error('loadSessions failed:', e);
     }
     return;
   }
 
-  const retryFull = store.get().sessionsIncomplete && !fullInFlight ? loadFullSessions() : null;
-  if (store.get().sessionsIncomplete && !lastRosterRevision) {
-    if (!backgroundFull) await (retryFull || fullInFlight);
-    return;
+  // Without a revision there is nothing to add to: the full roster is the answer.
+  if (store.get().sessionsIncomplete) {
+    const full = loadFullSessions();
+    if (!lastRosterRevision) { await full; return; }
   }
   const request = ++nextRosterRequest;
-  const preState = store.get();
-  const requested = preState.sessions;
-  const sinceRev = lastRosterRevision && (Object.keys(requested).length > 0 || preState.savedCounts !== null)
-    ? lastRosterRevision
-    : '';
+  const requested = store.get().sessions;
+  const sinceRev = lastRosterRevision && Object.keys(requested).length > 0 ? lastRosterRevision : '';
   let responseRev = '';
   try {
+    // WITH the owners: an owner's conversation is a session you open, stream
+    // and read like any other, so the store has to hold it. What no list shows
+    // is an owner among the ordinary sessions, and that is a filter on `kind`
+    // at each projection rather than a hole in the roster — a roster missing a
+    // session the user is reading would have it vanish on the next poll.
     const res = await api('GET', '/api/sessions?include=owners', null, {
       ...(sinceRev ? { headers: { 'X-Moa-Sessions-Since': sinceRev }, cache: 'no-store' } : {}),
       onResponseHeaders: (h) => { responseRev = h?.get?.('X-Moa-Sessions-Rev') || ''; },
     });
+    // Polls are allowed to overlap. Once a newer response has updated the
+    // roster, an older snapshot is stale in every field, including the
+    // process-scoped attention namespace.
     if (request < lastAppliedRosterRequest) return;
     if (Array.isArray(res)) {
       applyAuthoritativeSnapshot(res, responseRev, request, requested);
@@ -643,6 +631,11 @@ export async function loadSessions({ lite = false, includeIds = null, background
       deletedSinceShort.delete(info.id);
       lastInfos.set(info.id, info);
     }
+    // Re-normalize every non-saved session from its latest server SessionInfo
+    // even on an empty delta: while a session was visible, normalizeSessionInfo
+    // dropped WS-owned fields from an earlier delta, and once the user leaves
+    // that session (or an optimistic local close was not mirrored on the
+    // server) the retained SessionInfo must take effect.
     applyProjectedInfos([...lastInfos.values()], requested, {
       closedBefore,
       deleted: res.deleted,
@@ -650,8 +643,6 @@ export async function loadSessions({ lite = false, includeIds = null, background
     });
   } catch (e) {
     console.error('loadSessions failed:', e);
-  } finally {
-    if (retryFull && !backgroundFull) await retryFull;
   }
 }
 
@@ -727,7 +718,7 @@ export function invalidateRoster() {
       if (!poll.running() || !liveDirty) return;
       liveDirty = false;
       await Promise.all([
-        loadSessions({ backgroundFull: true }),
+        loadSessions(),
         import('./owners.js').then((m) => m.loadOwners()),
         import('./for-you.js').then((m) => m.reloadAfterChange()),
       ]);
@@ -801,8 +792,6 @@ export async function createSession(opts) {
   lastAppliedRosterRequest = ++nextRosterRequest;
   const state = store.get();
   const id = sess.id;
-  deletedSinceShort.delete(id);
-  lastInfos.set(id, sess);
   const visible = new Set(visibleSessionIds(state));
   const { session } = normalizeSessionInfo(sess, state.sessions[id], visible);
   setState({ sessions: { ...state.sessions, [id]: session } });
@@ -829,10 +818,6 @@ export async function deleteSession(id) {
   // Fence it before publishing local cleanup, as createSession does for a
   // pre-create roster snapshot.
   lastAppliedRosterRequest = ++nextRosterRequest;
-  lastInfos.delete(id);
-  cutByRestart.delete(id);
-  if (store.get().sessionsIncomplete) deletedSinceShort.add(id);
-  tellAsleep();
   // Read the store after the await so concurrent WS updates to other
   // sessions aren't clobbered by a stale pre-request snapshot.
   const state = store.get();
@@ -1820,7 +1805,7 @@ async function loadSaved(id) {
     if (e?.status !== 409) throw e;
     await loadedElsewhere(id);
   }
-  await loadSessions({ backgroundFull: true });
+  await loadSessions();
   // Do not sit out the backoff its refused socket has earned.
   retryHistoryHydration(id);
 }
@@ -1828,7 +1813,7 @@ async function loadSaved(id) {
 async function loadedElsewhere(id) {
   for (const ms of LOADED_CHECKS_MS) {
     await new Promise((resolve) => setTimeout(resolve, ms));
-    await loadSessions({ backgroundFull: true });
+    await loadSessions();
     if (lastInfos.get(id)?.state !== 'saved') return;
   }
   throw Object.assign(unanswered(TOO_LONG), { stillSaved: true });
@@ -1943,7 +1928,6 @@ export async function setOwnerDetached(id, detached) {
     // A roster GET started before this change still has the old owner fields.
     // Fence it before publishing this authoritative response.
     lastAppliedRosterRequest = ++nextRosterRequest;
-    lastInfos.set(id, res);
     updateSession(id, {
       ownerId: res.owner_id || '',
       ownerName: res.owner_name || '',
@@ -1972,7 +1956,7 @@ export async function renameSession(id, title) {
 export async function execCommand(id, command, steerId = '') {
   const res = await api('POST', `/api/sessions/${id}/command`, { command, id: steerId || undefined }, { timeoutMs: 0 });
   if (res && res.newSessionId) {
-    await loadSessions({ backgroundFull: true });
+    await loadSessions();
     const state = store.get();
     if (state.isMobile) {
       setActiveSession(res.newSessionId);

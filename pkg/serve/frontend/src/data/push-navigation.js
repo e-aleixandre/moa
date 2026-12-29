@@ -6,10 +6,9 @@ import { openCallRequestLink } from './call-requests.js';
 import { openAnswer, openLatestAnswer } from './answer-notice.js';
 
 function refreshWithTarget(sessionId) {
-  if (sessionId && store.get().sessionsIncomplete) {
-    return loadSessions({ lite: true, includeIds: [sessionId] });
-  }
-  return loadSessions({ backgroundFull: true });
+  return sessionId && store.get().sessionsIncomplete
+    ? loadSessions({ lite: true, includeIds: [sessionId] })
+    : loadSessions();
 }
 
 export function isPushSessionID(value) {

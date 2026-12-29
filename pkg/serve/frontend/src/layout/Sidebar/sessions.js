@@ -243,7 +243,7 @@ const desktopRoster = memoRefs((roster, paneTree, ownersList, callList, events, 
 export function selectDesktopChrome(state) {
   const inGrid = state.view === "grid";
   const incomplete = !!state.sessionsIncomplete;
-  const savedByOwner = incomplete ? state.savedCounts?.byOwner : null;
+  const savedByOwner = incomplete && state.savedCounts ? (state.savedCounts.by_owner || {}) : null;
   const { active, saved, owners, inbox, inboxPending } = desktopRoster(
     rosterSessions(state.sessions), inGrid ? state.tileTree : null, ownersSlice(state).list, state.callRequests?.list, state.events, forYouSlice(state).items, savedByOwner, incomplete, clockBucket(),
   );

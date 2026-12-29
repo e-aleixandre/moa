@@ -527,9 +527,7 @@ export function Sidebar({
     const inUse = new Set(topOwners.map((o) => o.id));
     const counts = new Map();
     if (useCounts) {
-      for (const [k, v] of Object.entries(savedCounts.byProject || {})) {
-        if (v > 0) counts.set(k, v);
-      }
+      for (const [k, v] of Object.entries(savedCounts.by_project || {})) if (v > 0) counts.set(k, v);
     } else {
       for (const s of savedSessions) counts.set(projectKey(s.cwd), (counts.get(projectKey(s.cwd)) || 0) + 1);
     }
@@ -927,7 +925,7 @@ export function Sidebar({
           waiting={forYouN}
           failed={failedN}
           sessions={levelSaved}
-          totalCount={useCounts ? (level.project !== undefined ? (savedCounts.byProject?.[level.project] || 0) : savedTotal) : undefined}
+          totalCount={useCounts ? (level.project !== undefined ? (savedCounts.by_project?.[level.project] || 0) : savedTotal) : undefined}
           loading={incomplete}
           project={level.name}
           renderRow={renderSaved}

@@ -251,9 +251,9 @@ export function mobileChromeEqual(a, b) {
 // asking to talk, the events, the session on screen or the wall-clock bucket
 // (the lists print ages) change; a stream token changes none of them.
 const mobileRoster = memoRefs((roster, activeId, ownersList, callList, events, items, savedCounts, incomplete) => {
-  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList), waitingByOwner(items, roster, ownersList), savedCounts?.byOwner || null);
+  const owners = ownerRows(ownersList, roster, undefined, wantsToTalkIds(callList), waitingByOwner(items, roster, ownersList), savedCounts ? (savedCounts.by_owner || {}) : null);
   const lists = drawerSessions(roster, activeId);
-  const savedCount = savedCounts ? savedCounts.allOrdinary : lists.savedCount;
+  const savedCount = savedCounts ? savedCounts.all_ordinary : lists.savedCount;
   const recentSaved = lists.saved.slice(0, 3).map((row) => ({
     id: row.id,
     title: row.title,
