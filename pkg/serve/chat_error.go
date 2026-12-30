@@ -33,7 +33,7 @@ func handleChatError() http.HandlerFunc {
 		d := json.NewDecoder(r.Body)
 		d.DisallowUnknownFields()
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || media != "application/json" || d.Decode(&report) != nil || d.Decode(nil) != io.EOF ||
+		if err != nil || media != "application/json" || d.Decode(&report) != nil || d.Decode(&struct{}{}) != io.EOF ||
 			!validBuildID(report.Build) || session.ValidateID(report.Session) != nil || strings.ToLower(report.Session) != report.Session ||
 			!slices.Contains(chatErrorNames, report.Name) || !chatErrorKind.MatchString(report.Kind) || !validChatTrace(report.Trace) {
 			http.Error(w, "invalid chat error report", http.StatusBadRequest)

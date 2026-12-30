@@ -639,7 +639,7 @@ test('mobile: a pending secret request scrolls with the transcript, like ask_use
 test('mobile: with an ask and a secret pending, the ask comes first in the tail', () => {
   withSecretSession({ pendingAsk: { id: 'a1', questions: [] } }, () => {
     const stream = componentNode(MobileConversationScreen({}), 'MobileStream');
-    const names = [].concat(stream.props.tail.props.children).filter(Boolean).map((n) => n.type.name);
+    const names = stream.props.tail.filter(Boolean).map((boundary) => boundary.props.children.type.name);
     expect(names).toEqual(['AskUserPrompt', 'SecretActionPrompt']);
   });
 });
