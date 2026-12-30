@@ -5,7 +5,6 @@
 package compat
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -84,9 +83,11 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 	if err != nil {
 		return nil, fmt.Errorf("%s: building request: %w", p.id, err)
 	}
+	rb := retry.NewRequestBody(body)
+	defer rb.Release()
 
 	build := func() (*http.Request, error) {
-		r, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+endpoint, bytes.NewReader(body))
+		r, err := rb.NewRequest(ctx, http.MethodPost, p.baseURL+endpoint)
 		if err != nil {
 			return nil, err
 		}

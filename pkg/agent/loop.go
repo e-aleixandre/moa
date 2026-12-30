@@ -577,25 +577,36 @@ func (cfg *loopConfig) requestOptions() core.StreamOptions {
 
 // llmMessages converts the conversation into the messages of a provider
 // request: the conversion, attachment materialization and the last check
-// that no attachment is left unresolved. A prune turn goes through it too, so
-// its request repeats the conversation byte for byte.
+// that no attachment is left unresolved. A prune turn and keep-alive pings go
+// through buildLLMMessages too, so their requests repeat the conversation byte
+// for byte.
 func (cfg *loopConfig) llmMessages(ctx context.Context, messages []core.AgentMessage) ([]core.Message, error) {
+	return buildLLMMessages(ctx, messages, cfg.model.Provider, cfg.convertToLLM, cfg.materializeContent)
+}
+
+func buildLLMMessages(
+	ctx context.Context,
+	messages []core.AgentMessage,
+	provider string,
+	convertToLLM func([]core.AgentMessage) []core.Message,
+	materialize func(context.Context, []core.Message, string) ([]core.Message, error),
+) ([]core.Message, error) {
 	// Convert to LLM messages (filter custom messages)
 	var llmMessages []core.Message
-	if cfg.convertToLLM != nil {
-		llmMessages = cfg.convertToLLM(messages)
+	if convertToLLM != nil {
+		llmMessages = convertToLLM(messages)
 	} else {
 		llmMessages = defaultConvertToLLM(messages)
 	}
-	if cfg.materializeContent != nil {
-		materialized, err := cfg.materializeContent(ctx, llmMessages, cfg.model.Provider)
+	if materialize != nil {
+		materialized, err := materialize(ctx, llmMessages, provider)
 		if err != nil {
 			return nil, fmt.Errorf("materialize content: %w", err)
 		}
 		llmMessages = materialized
 	}
 
-	if cfg.model.Provider == "anthropic" {
+	if provider == "anthropic" {
 		llmMessages = core.ModelImageMessages(llmMessages)
 	}
 
@@ -611,6 +622,23 @@ func (cfg *loopConfig) llmMessages(ctx context.Context, messages []core.AgentMes
 		return nil, err
 	}
 	return llmMessages, nil
+}
+
+// prepareRequestMessages finishes the per-request message list over materialized
+// baseMessages without mutating baseMessages or history.
+func prepareRequestMessages(baseMessages []core.Message, repairPartial *core.Message, model core.Model, program string, provider core.Provider) []core.Message {
+	reqMessages := baseMessages
+	if repairPartial != nil {
+		reqMessages = append(append([]core.Message{}, reqMessages...), *repairPartial, streamContinueHint())
+	}
+	// History can carry thinking another model signed: a switch since
+	// these messages were prepared, or a restored session whose append-
+	// only tree keeps it. Only the request drops it; history keeps it.
+	reqMessages = withoutForeignThinking(reqMessages, model, program)
+	if !handlesMirrorTools(provider) {
+		reqMessages = withoutForeignMirrorTools(reqMessages)
+	}
+	return reqMessages
 }
 
 // newRequest is the provider request of an ordinary turn over msgs. program
@@ -1037,14 +1065,17 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 
 		inTurn = true
 		emitLifecycle(cfg, core.AgentEvent{Type: core.AgentEventTurnStart})
-		llmMessages, err := cfg.llmMessages(ctx, messages)
+		baseMessages, err := cfg.llmMessages(ctx, messages)
 		if err != nil {
 			loopErr = err
 			return loopErr
 		}
 
-		// Build request
-		baseMessages := llmMessages
+		// Build request. baseMessages and reqMessages are released right before
+		// streaming (and before any provider wait) so materialized base64
+		// payloads do not stay live while waiting for the response; retries and
+		// stream repairs re-materialize from messages on demand.
+		haveBase := true
 		materializedFor := cfg.model.Provider
 		var repairPartial *core.Message
 		var assistantMsg *core.Message
@@ -1091,28 +1122,19 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 				requestCompaction = next.compaction
 			}
 			bound := justPaused || repairPartial != nil
-			// A provider switch can land during materialization or retry. Never
-			// carry one provider's image choice into the other one's request.
-			if (materializedFor == "anthropic") != (cfg.model.Provider == "anthropic") {
+			// Re-prepare when a previous attempt released baseMessages, or when
+			// a provider switch crossed the Anthropic image-variant boundary.
+			if !haveBase || (materializedFor == "anthropic") != (cfg.model.Provider == "anthropic") {
 				baseMessages, err = cfg.llmMessages(ctx, messages)
 				if err != nil {
 					loopErr = err
 					return loopErr
 				}
+				haveBase = true
 				materializedFor = cfg.model.Provider
 			}
-			reqMessages := baseMessages
-			if repairPartial != nil {
-				reqMessages = append(append([]core.Message{}, reqMessages...), *repairPartial, streamContinueHint())
-			}
-			// History can carry thinking another model signed: a switch since
-			// these messages were prepared, or a restored session whose append-
-			// only tree keeps it. Only the request drops it; history keeps it.
 			cfg.requestProgram = cfg.accessProgram()
-			reqMessages = withoutForeignThinking(reqMessages, cfg.model, cfg.requestProgram)
-			if !handlesMirrorTools(cfg.provider) {
-				reqMessages = withoutForeignMirrorTools(reqMessages)
-			}
+			reqMessages := prepareRequestMessages(baseMessages, repairPartial, cfg.model, cfg.requestProgram, cfg.provider)
 			// Whatever got this request here (an unstable-source fallback, a
 			// compaction that found no cut, a transport repair appending the
 			// partial and a hint), it never leaves over the model window minus
@@ -1194,9 +1216,12 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			}
 			if ka := cfg.keepAlive(); ka != nil {
 				st := cfg.stateSnapshot()
-				ka.sending(req, cfg.provider, &st, cfg.requestRevision)
+				ka.sending(req, messages, repairPartial, cfg.convertToLLM, cfg.materializeContent, cfg.provider, &st, cfg.requestRevision)
 			}
+			baseMessages = nil
+			haveBase = false
 			ch, err := cfg.provider.Stream(ctx, req)
+			req.Messages = nil
 			if err != nil {
 				if errors.Is(err, core.ErrProviderReconfigured) {
 					retrySource = nil

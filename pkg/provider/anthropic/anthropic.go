@@ -170,6 +170,12 @@ func (a *Anthropic) Stream(ctx context.Context, req core.Request) (<-chan core.A
 		builtAt := time.Now().UTC()
 		observe(func() (core.RequestFingerprint, error) { return fingerprintRequestBody(body, builtAt) })
 	}
+	bodyHash := ""
+	if core.CacheDebug() {
+		bodyHash = sumHex(body)[:8]
+	}
+	rb := retry.NewRequestBody(body)
+	defer rb.Release()
 
 	fastMode := req.Options.Fast && core.SupportsFast(req.Model.ID)
 
@@ -182,7 +188,7 @@ func (a *Anthropic) Stream(ctx context.Context, req core.Request) (<-chan core.A
 				return nil, err
 			}
 		}
-		r, err := http.NewRequestWithContext(ctx, "POST", a.baseURL+"/v1/messages", bytes.NewReader(body))
+		r, err := rb.NewRequest(ctx, http.MethodPost, a.baseURL+"/v1/messages")
 		if err != nil {
 			return nil, err
 		}
@@ -285,7 +291,7 @@ func (a *Anthropic) Stream(ctx context.Context, req core.Request) (<-chan core.A
 	if core.CacheDebug() {
 		// Joins this response to the request fingerprint line by body hash and
 		// to Anthropic's own records by request-id. Hashes only.
-		slog.Info("anthropic response", "request_id", resp.Header.Get("request-id"), "cache_key", req.Options.PromptCacheKey, "model", req.Model.ID, "body", sumHex(body)[:8])
+		slog.Info("anthropic response", "request_id", resp.Header.Get("request-id"), "cache_key", req.Options.PromptCacheKey, "model", req.Model.ID, "body", bodyHash)
 	}
 
 	ch := make(chan core.AssistantEvent, 64)
@@ -932,7 +938,9 @@ func (a *Anthropic) Prewarm(ctx context.Context, req core.Request) (core.Usage, 
 			return core.Usage{}, err
 		}
 	}
-	r, err := http.NewRequestWithContext(ctx, "POST", a.baseURL+"/v1/messages", bytes.NewReader(body))
+	rb := retry.NewRequestBody(body)
+	defer rb.Release()
+	r, err := rb.NewRequest(ctx, http.MethodPost, a.baseURL+"/v1/messages")
 	if err != nil {
 		return core.Usage{}, err
 	}

@@ -104,6 +104,7 @@ moa serve [--host 127.0.0.1] [--port 8080] [--model sonnet] [--token <secret>] [
 | `--allowed-hosts` | | Comma-separated extra Host names accepted by the anti DNS-rebinding check (localhost/IP literals always allowed; e.g. a Tailscale MagicDNS name) |
 | `--preview-port` | `0` | Initial local port for the [Live Preview proxy](./serve.md#the-live-preview-proxy). With `0`, Moa suggests its own port plus one. The listener binds `127.0.0.1` on first use and closes when the preview does |
 | `--preview-public-url` | | Legacy fallback for API clients that do not send their own address. The web UI derives the address per browser from Moa's host and the listener port; this flag is not required |
+| `--pprof-addr` | | Optional loopback `IP:port` (such as `127.0.0.1:6060` or `[::1]:6060`) for an isolated [runtime `pprof` listener](./serve.md#runtime-profiling). Disabled when empty; non-loopback and wildcard addresses are rejected, and nothing is registered on the main HTTP port |
 
 See [Web UI](./serve.md) for details.
 

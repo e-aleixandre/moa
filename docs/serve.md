@@ -1730,3 +1730,21 @@ frontend, it navigates to the new versioned shell without installing or
 restarting Moa. Embedded assets use content ETags and revalidate before reuse.
 The mutable `MOA_SERVE_STATIC_DIR` tree instead uses `no-store`, and its build
 id updates without restarting the development server.
+
+## Runtime profiling
+
+Pass `--pprof-addr <loopback-ip>:<port>` to expose Go's standard `/debug/pprof/`
+endpoints on a dedicated listener:
+
+```bash
+moa serve --pprof-addr 127.0.0.1:6060
+go tool pprof http://127.0.0.1:6060/debug/pprof/heap
+```
+
+- **Off by default:** when `--pprof-addr` is empty, no profiling listener is
+  opened.
+- **Loopback IP literals only:** only loopback IP addresses such as
+  `127.0.0.1:6060` or `[::1]:6060` are accepted. Wildcards (`0.0.0.0:6060`,
+  `:6060`), external interfaces, and hostnames are refused at startup.
+- **Isolated router:** `pprof` runs on its own `http.ServeMux`; no `/debug/pprof`
+  routes are registered on the main `moa serve` port or `http.DefaultServeMux`.

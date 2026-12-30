@@ -4,7 +4,6 @@
 package openai
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -224,11 +223,13 @@ func (o *OpenAI) Stream(ctx context.Context, req core.Request) (<-chan core.Assi
 	if err != nil {
 		return nil, fmt.Errorf("openai: building request: %w", err)
 	}
+	rb := retry.NewRequestBody(body)
+	defer rb.Release()
 	searching := dialect.SupportsToolSearch && hasDeferred(req.Tools)
 
 	request := func(token string) func() (*http.Request, error) {
 		return func() (*http.Request, error) {
-			r, err := http.NewRequestWithContext(ctx, "POST", o.baseURL+o.endpoint, bytes.NewReader(body))
+			r, err := rb.NewRequest(ctx, http.MethodPost, o.baseURL+o.endpoint)
 			if err != nil {
 				return nil, err
 			}

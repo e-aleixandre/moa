@@ -35,7 +35,13 @@ func runServe(args []string) {
 	previewPublicURL := fs.String("preview-public-url", "", "Legacy fallback public URL for API clients; the web UI derives the address from each browser's host")
 	tokenFlag := fs.String("token", "", "Shared secret for opt-in auth. When set, requests must present a valid session cookie or ?token=<secret> in the URL (which sets the cookie). Overrides MOA_SERVE_TOKEN.")
 	automationTokenFlag := fs.String("automation-token", "", "Shared secret enabling the Automation API (POST /api/automation/runs), presented as 'Authorization: Bearer <secret>'. Separate from --token; without it the automation routes do not exist. Overrides MOA_AUTOMATION_TOKEN.")
+	pprofAddr := fs.String("pprof-addr", "", "Loopback IP:port for an isolated runtime pprof server (e.g. 127.0.0.1:6060 or [::1]:6060; disabled when empty)")
 	_ = fs.Parse(args)
+
+	if _, err := validatePprofAddr(*pprofAddr); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Token: flag wins over env.
 	token := *tokenFlag
@@ -264,6 +270,15 @@ func runServe(args []string) {
 				fmt.Fprintf(os.Stderr, "⚠️  Remote MCP stopped: %v\n", err)
 			}
 		}()
+	}
+
+	if *pprofAddr != "" {
+		boundPprof, err := startPprofServer(ctx, *pprofAddr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: pprof: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("moa pprof listening on http://%s/debug/pprof/\n", boundPprof)
 	}
 
 	if err := httpServer.ListenAndServe(); err != http.ErrServerClosed {

@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash"
 	"log/slog"
 	"slices"
 	"sync"
@@ -40,6 +42,12 @@ const pingSendMargin = 15 * time.Second
 // errPingStale is the dispatch gate's refusal: the ping stopped being worth
 // sending between its admission and its POST.
 var errPingStale = errors.New("cache keep-alive: ping no longer current")
+
+// errPingPrefixChanged refuses a ping whose re-materialized messages no longer
+// match the exact request that warmed the cache (e.g. a deleted document
+// attachment turned into an unavailability advisory). Sending it would write a
+// cold cache entry instead of refreshing the existing prefix.
+var errPingPrefixChanged = errors.New("cache keep-alive: rematerialized messages differ from sent prefix")
 
 // KeepAliveClock is the time source of keep-alive (fake in tests).
 type KeepAliveClock interface {
@@ -108,9 +116,17 @@ type KeepAliveEvent struct {
 }
 
 // keepAliveSnapshot is the last request sent, frozen at send time, and what
-// must still hold for it to be the prefix of the next one.
+// must still hold for it to be the prefix of the next one. req.Messages is kept
+// nil while idle and re-materialized from messages (which hold attachment
+// references rather than base64 payloads) only while a ping is in flight.
 type keepAliveSnapshot struct {
 	req           core.Request
+	messages      []core.AgentMessage
+	repairPartial *core.Message
+	convertToLLM  func([]core.AgentMessage) []core.Message
+	materialize   func(context.Context, []core.Message, string) ([]core.Message, error)
+	messagesHash  [32]byte
+	hashOK        bool
 	pw            core.CachePrewarmer
 	sentAt        time.Time // the last real request: the horizon's origin
 	anchor        time.Time // the last request or ping that refreshed the cache
@@ -287,8 +303,18 @@ func toolsHash(specs []core.ToolSpec) [32]byte {
 }
 
 // sending records req as the request the agent is about to send. Called by
-// the loop right before provider.Stream; it never blocks on a ping.
-func (ka *keepAlive) sending(req core.Request, provider core.Provider, state *AgentState, revision uint64) {
+// the loop right before provider.Stream; it never blocks on a ping and never
+// retains req.Messages (or any materialized base64) in the snapshot.
+func (ka *keepAlive) sending(
+	req core.Request,
+	messages []core.AgentMessage,
+	repairPartial *core.Message,
+	convertToLLM func([]core.AgentMessage) []core.Message,
+	materialize func(context.Context, []core.Message, string) ([]core.Message, error),
+	provider core.Provider,
+	state *AgentState,
+	revision uint64,
+) {
 	now := ka.clock.Now()
 	var snap *keepAliveSnapshot
 	ttl := cacheTTL(req.Options.CacheRetention)
@@ -297,8 +323,9 @@ func (ka *keepAlive) sending(req core.Request, provider core.Provider, state *Ag
 	// OpenAI and the rest: nothing (their OAuth backends refuse a prewarm).
 	if req.Model.Provider == "anthropic" && every > 0 && policy.RoleEnabled(ka.cfg.Role) {
 		if pw, ok := core.ProviderPrewarmer(provider); ok {
+			msgHash, hashOK := hashMessages(req.Messages)
 			ping := req
-			ping.Messages = slices.Clone(req.Messages)
+			ping.Messages = nil
 			ping.Tools = slices.Clone(req.Tools)
 			// The callbacks belong to the turn that sent it; the binding is
 			// set from the source that answers it.
@@ -309,8 +336,17 @@ func (ka *keepAlive) sending(req core.Request, provider core.Provider, state *Ag
 			ping.Options.ProviderBinding = nil
 			ping.Options.OnFastUnavailable = nil
 			ping.Options.OnRequestFingerprint = nil
+			var partialCopy *core.Message
+			if repairPartial != nil {
+				cp := *repairPartial
+				cp.Content = core.CloneContent(repairPartial.Content)
+				partialCopy = &cp
+			}
 			snap = &keepAliveSnapshot{
-				req: ping, pw: pw, sentAt: now, anchor: now, ttl: ttl, every: every,
+				req: ping, messages: cloneAgentMessages(messages), repairPartial: partialCopy,
+				convertToLLM: convertToLLM, materialize: materialize,
+				messagesHash: msgHash, hashOK: hashOK,
+				pw: pw, sentAt: now, anchor: now, ttl: ttl, every: every,
 				revision: revision, epoch: state.CompactionEpoch, trimMark: state.TrimWatermarkMsgID,
 				msgCount: len(state.Messages), toolsHash: toolsHash(req.Tools), provider: provider,
 			}
@@ -479,15 +515,128 @@ func (ka *keepAlive) evaluate() {
 	go ka.ping(ctx, cancel, s, gen, now, state)
 }
 
-func (ka *keepAlive) ping(ctx context.Context, cancel context.CancelFunc, s *keepAliveSnapshot, gen uint64, sentAt time.Time, state string) {
+func (s *keepAliveSnapshot) buildRequest(ctx context.Context) (core.Request, error) {
+	base, err := buildLLMMessages(ctx, s.messages, s.req.Model.Provider, s.convertToLLM, s.materialize)
+	if err != nil {
+		return core.Request{}, err
+	}
 	req := s.req
-	req.Options.OnProviderDispatch = func(context.Context, core.ProviderSource) error {
-		if !ka.stillCurrent(s, gen) {
-			return errPingStale
-		}
+	req.Messages = prepareRequestMessages(base, s.repairPartial, s.req.Model, s.req.Options.AccessProgram, s.provider)
+	if !s.hashOK {
+		return core.Request{}, errPingPrefixChanged
+	}
+	if got, ok := hashMessages(req.Messages); !ok || got != s.messagesHash {
+		return core.Request{}, errPingPrefixChanged
+	}
+	return req, nil
+}
+
+func cloneAgentMessages(msgs []core.AgentMessage) []core.AgentMessage {
+	if len(msgs) == 0 {
 		return nil
 	}
-	usage, err := s.pw.Prewarm(ctx, req)
+	out := make([]core.AgentMessage, len(msgs))
+	for i, m := range msgs {
+		m.Content = core.CloneContent(m.Content)
+		out[i] = m
+	}
+	return out
+}
+
+func hashMessages(msgs []core.Message) ([32]byte, bool) {
+	h := sha256.New()
+	var buf [4096]byte
+	writeStr := func(s string) {
+		var n [8]byte
+		binary.LittleEndian.PutUint64(n[:], uint64(len(s)))
+		_, _ = h.Write(n[:])
+		for len(s) > 0 {
+			copied := copy(buf[:], s)
+			_, _ = h.Write(buf[:copied])
+			s = s[copied:]
+		}
+	}
+	writeBool := func(v bool) {
+		if v {
+			_, _ = h.Write([]byte{1})
+		} else {
+			_, _ = h.Write([]byte{0})
+		}
+	}
+	writeInt64 := func(h hash.Hash, v int64) {
+		var n [8]byte
+		binary.LittleEndian.PutUint64(n[:], uint64(v))
+		_, _ = h.Write(n[:])
+	}
+	writeInt64(h, int64(len(msgs)))
+	for i := range msgs {
+		m := &msgs[i]
+		writeStr(m.Role)
+		writeStr(m.Provider)
+		writeStr(m.Model)
+		writeStr(m.Effort)
+		writeStr(m.TopLevelEffort)
+		writeStr(m.RequestedModel)
+		writeStr(m.AccessProgram)
+		writeStr(m.ToolCallID)
+		writeStr(m.ToolName)
+		writeBool(m.IsError)
+		writeInt64(h, int64(len(m.Content)))
+		for j := range m.Content {
+			c := &m.Content[j]
+			writeStr(c.Type)
+			writeStr(c.Text)
+			writeStr(c.TextSignature)
+			writeStr(c.Thinking)
+			writeStr(c.ThinkingSignature)
+			writeBool(c.Redacted)
+			writeStr(c.Data)
+			writeStr(c.MimeType)
+			writeStr(c.Filename)
+			writeStr(c.ModelData)
+			writeStr(c.ModelMimeType)
+			writeStr(c.AttachmentID)
+			writeInt64(h, c.AttachmentSize)
+			writeStr(c.ToolCallID)
+			writeStr(c.ToolName)
+			writeStr(c.ToolCallItemID)
+			if len(c.Arguments) == 0 {
+				writeInt64(h, 0)
+			} else {
+				b, err := json.Marshal(c.Arguments)
+				if err != nil {
+					return [32]byte{}, false
+				}
+				writeInt64(h, int64(len(b)))
+				_, _ = h.Write(b)
+			}
+		}
+	}
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum, true
+}
+
+func (ka *keepAlive) ping(ctx context.Context, cancel context.CancelFunc, s *keepAliveSnapshot, gen uint64, sentAt time.Time, state string) {
+	var (
+		usage core.Usage
+		err   error
+	)
+	if !ka.stillCurrent(s, gen) {
+		err = errPingStale
+	} else {
+		var req core.Request
+		req, err = s.buildRequest(ctx)
+		if err == nil {
+			req.Options.OnProviderDispatch = func(context.Context, core.ProviderSource) error {
+				if !ka.stillCurrent(s, gen) {
+					return errPingStale
+				}
+				return nil
+			}
+			usage, err = s.pw.Prewarm(ctx, req)
+		}
+	}
 	// Cancelled or stale at the gate: nothing was sent. Out of time is not
 	// silent: it may have hit after the POST left, with its usage lost, so it
 	// is reported as a failed ping and leaves a trace.

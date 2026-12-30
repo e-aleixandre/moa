@@ -2,7 +2,6 @@
 package meta
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -82,10 +81,12 @@ func (m *Meta) Stream(ctx context.Context, req core.Request) (<-chan core.Assist
 	if err != nil {
 		return nil, fmt.Errorf("meta: building request: %w", err)
 	}
+	rb := retry.NewRequestBody(body)
+	defer rb.Release()
 
 	request := func(token string) func() (*http.Request, error) {
 		return func() (*http.Request, error) {
-			r, err := http.NewRequestWithContext(ctx, http.MethodPost, m.baseURL+apiEndpoint, bytes.NewReader(body))
+			r, err := rb.NewRequest(ctx, http.MethodPost, m.baseURL+apiEndpoint)
 			if err != nil {
 				return nil, err
 			}

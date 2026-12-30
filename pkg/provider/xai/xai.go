@@ -2,7 +2,6 @@
 package xai
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -94,10 +93,12 @@ func (x *XAI) Stream(ctx context.Context, req core.Request) (<-chan core.Assista
 	if err != nil {
 		return nil, fmt.Errorf("xai: building request: %w", err)
 	}
+	rb := retry.NewRequestBody(body)
+	defer rb.Release()
 
 	request := func(token string) func() (*http.Request, error) {
 		return func() (*http.Request, error) {
-			r, err := http.NewRequestWithContext(ctx, http.MethodPost, x.baseURL+x.endpoint, bytes.NewReader(body))
+			r, err := rb.NewRequest(ctx, http.MethodPost, x.baseURL+x.endpoint)
 			if err != nil {
 				return nil, err
 			}
