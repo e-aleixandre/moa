@@ -29,8 +29,17 @@ type cachedSummary struct {
 // instead of being opened again. The zero value is ready to use and safe for
 // concurrent use.
 type SummaryCache struct {
-	mu      sync.Mutex
-	entries map[string]cachedSummary
+	mu         sync.Mutex
+	entries    map[string]cachedSummary
+	unreadable []string
+}
+
+// UnreadableIDs returns IDs present on disk but missing a usable summary in
+// the last sweep. Their attachments still belong to them.
+func (c *SummaryCache) UnreadableIDs() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.unreadable...)
 }
 
 // ListAll returns exactly what the package-level ListAll returns for the
@@ -46,6 +55,7 @@ func (c *SummaryCache) ListAll(baseDir string) ([]Summary, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	c.unreadable = nil
 	start := time.Now()
 	entries, err := os.ReadDir(baseDir)
 	if err != nil {
@@ -89,9 +99,13 @@ func (c *SummaryCache) listDir(dir string, start time.Time, next map[string]cach
 		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
 			continue
 		}
+		id := strings.TrimSuffix(f.Name(), ".json")
 		path := filepath.Join(dir, f.Name())
 		info, err := f.Info()
 		if err != nil {
+			if ValidateID(id) == nil {
+				c.unreadable = append(c.unreadable, id)
+			}
 			continue
 		}
 		size, mtime := info.Size(), info.ModTime().UnixNano()
@@ -101,6 +115,14 @@ func (c *SummaryCache) listDir(dir string, start time.Time, next map[string]cach
 			continue
 		}
 		sum, err := readSummary(path)
+		if (err != nil || sum.ID != id) && ValidateID(id) == nil {
+			c.unreadable = append(c.unreadable, id)
+			// A misplaced transcript could belong to either ID.
+			if ValidateID(sum.ID) == nil {
+				c.unreadable = append(c.unreadable, sum.ID)
+			}
+			continue
+		}
 		if err != nil || sum.ID == "" {
 			continue
 		}

@@ -684,6 +684,18 @@ func (s *Store) ReconcileExisting(liveSessionIDs map[string]bool) error {
 		if err != nil {
 			return fmt.Errorf("attachment: list session indexes: %w", err)
 		}
+		// A missing sessions volume looks just like a fresh install. Never
+		// discard existing attachments on the strength of an empty roster.
+		if len(liveSessionIDs) == 0 {
+			data, err := os.ReadFile(s.catalogPath())
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			var refs catalog
+			if len(entries) != 0 || (err == nil && (json.Unmarshal(data, &refs) != nil || len(refs) != 0)) {
+				return errors.New("attachment: empty session list with existing attachments; skipping cleanup")
+			}
+		}
 		for _, entry := range entries {
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 				continue

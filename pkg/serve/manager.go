@@ -1388,6 +1388,7 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 	// index requires the read error to preserve its fail-closed behavior; the
 	// attachment reconciler likewise only runs after a complete roster read.
 	summaries, summariesErr := m.loadSavedSessions()
+	unreadable := m.savedSummaries.UnreadableIDs()
 	m.automation = newAutomationIndexFromSummaries(cfg.SessionBaseDir, summaries, summariesErr)
 	if cfg.UpdateCheckEnabled && cfg.UpdateChecker != nil {
 		go func() {
@@ -1463,6 +1464,10 @@ func NewManager(ctx context.Context, cfg ManagerConfig) *Manager {
 		} else {
 			for _, summary := range summaries {
 				live[summary.ID] = true
+			}
+			for _, id := range unreadable {
+				live[id] = true
+				slog.Warn("attachment startup reconcile: keeping attachments for unreadable session", "session", id)
 			}
 			if err := m.attachStore.ReconcileExisting(live); err != nil {
 				slog.Warn("attachment startup reconcile", "error", err)

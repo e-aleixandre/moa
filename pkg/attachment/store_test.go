@@ -144,6 +144,23 @@ func TestRemoveRefRemovesOccurrenceAndGarbageCollects(t *testing.T) {
 	}
 }
 
+func TestReconcileExistingEmptyRoster(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.ReconcileExisting(nil); err != nil {
+		t.Fatal(err)
+	}
+	d := put(t, s, []byte("only catalog remains"))
+	if err := s.AddRef(sessionOne, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(s.sessionPath(sessionOne)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileExisting(nil); err == nil || readCatalog(t, s)[d.SHA256].RefCount != 1 {
+		t.Fatal("empty roster must not clear the catalog")
+	}
+}
+
 func TestReconcileExistingReleasesDeadIndexes(t *testing.T) {
 	s := newTestStore(t)
 	shared := []byte("shared")
