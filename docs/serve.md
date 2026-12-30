@@ -487,7 +487,8 @@ ID, an error class, a known row or tool kind, and up to five `app.js` line and
 column pairs. Unrecognized tools are reported as `mcp` or `unknown`. No error
 message, raw stack, URL, chat text, tool arguments or results are included.
 The page tries each combination of build, class, kind and positions once,
-up to 20 reports in total. A failed report is not retried.
+up to 20 reports in total. A failed report is not retried. Across browsers,
+the server logs each combination once, up to 100 distinct reports per process.
 
 ### Replies and reactions
 

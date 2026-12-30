@@ -2,12 +2,14 @@ package serve
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/e-aleixandre/moa/pkg/session"
 )
@@ -27,20 +29,34 @@ var chatErrorKinds = []string{
 	"run_with_secret", "browser_fill_secret", "mcp", "unknown",
 }
 
-func handleChatError(w http.ResponseWriter, r *http.Request) {
-	limitBody(w, r, 1024)
-	var build, id, name, kind string
-	var trace [][]int
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" || !decodeChatError(r.Body, map[string]any{
-		"build_id": &build, "session_id": &id, "name": &name, "kind": &kind, "trace": &trace,
-	}) || !validBuildID(build) || session.ValidateID(id) != nil || strings.ToLower(id) != id ||
-		!slices.Contains(chatErrorNames, name) || !slices.Contains(chatErrorKinds, kind) || !validChatTrace(trace) {
-		http.Error(w, "invalid chat error report", http.StatusBadRequest)
-		return
+// Browsers and reloads share this bound, without keeping any session IDs.
+func handleChatError() http.HandlerFunc {
+	var mu sync.Mutex
+	seen := make(map[string]bool)
+	return func(w http.ResponseWriter, r *http.Request) {
+		limitBody(w, r, 1024)
+		var build, id, name, kind string
+		var trace [][]int
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/json" || !decodeChatError(r.Body, map[string]any{
+			"build_id": &build, "session_id": &id, "name": &name, "kind": &kind, "trace": &trace,
+		}) || !validBuildID(build) || session.ValidateID(id) != nil || strings.ToLower(id) != id ||
+			!slices.Contains(chatErrorNames, name) || !slices.Contains(chatErrorKinds, kind) || !validChatTrace(trace) {
+			http.Error(w, "invalid chat error report", http.StatusBadRequest)
+			return
+		}
+		key := fmt.Sprintf("%s:%s:%s:%v", build, name, kind, trace)
+		mu.Lock()
+		first := len(seen) < 100 && !seen[key]
+		if first {
+			seen[key] = true
+		}
+		mu.Unlock()
+		if first {
+			slog.Warn("chat render error", "build_id", build, "session_id", id, "name", name, "kind", kind, "trace", trace)
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
-	slog.Warn("chat render error", "build_id", build, "session_id", id, "name", name, "kind", kind, "trace", trace)
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // Decoding into a struct would silently accept duplicate and case-folded keys.

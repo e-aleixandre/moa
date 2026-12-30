@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -122,5 +123,28 @@ func TestChatErrorStrictValidation(t *testing.T) {
 		if w.Code != http.StatusNoContent {
 			t.Errorf("%s without stack: got %d, want 204", kind, w.Code)
 		}
+	}
+}
+
+func TestChatErrorOnceAcrossBrowsers(t *testing.T) {
+	h, logs := chatErrorServer(t)
+	send := func(body string) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, chatErrorRequest(body))
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("got %d, want 204", w.Code)
+		}
+	}
+	send(chatErrorBody)
+	send(strings.Replace(chatErrorBody, "0123456789abcdef01234567", "1123456789abcdef01234567", 1))
+	send(strings.Replace(chatErrorBody, "012345abcdef", "112345abcdef", 1))
+	if n := strings.Count(logs.String(), "chat render error"); n != 2 {
+		t.Fatalf("logged %d times, want one per build", n)
+	}
+	for i := 1; i <= 120; i++ {
+		send(strings.Replace(chatErrorBody, "98765", strconv.Itoa(i), 1))
+	}
+	if n := strings.Count(logs.String(), "chat render error"); n != 100 {
+		t.Fatalf("logged %d times, want cap of 100", n)
 	}
 }
