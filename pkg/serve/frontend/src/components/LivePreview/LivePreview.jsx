@@ -1,3 +1,4 @@
+import { ChatBoundary } from "../ChatBoundary/ChatBoundary.jsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ArrowLeft, MousePointerClick, X, RotateCw, Smartphone, Tablet, Monitor, Scan, PencilLine, MoreHorizontal, Link, GripVertical, GripHorizontal, ExternalLink, Maximize2, Minimize2, ChevronDown } from "lucide-preact";
 import { Sheet } from "../Sheet/Sheet.jsx";
@@ -84,7 +85,14 @@ function useWide() {
   return wide;
 }
 
-export function LivePreview({ sessionId, open, onClose, inline = false }) {
+export function LivePreview(props) {
+  return <ChatBoundary sessionId={props.sessionId} kind="conversation" fallback={null}
+    phase={`${props.sessionId}:${props.open}`} onFailure={props.open ? props.onClose : undefined}>
+    <PreviewContent {...props} />
+  </ChatBoundary>;
+}
+
+function PreviewContent({ sessionId, open, onClose, inline = false }) {
   const session = useStore((s) => s.sessions[sessionId]);
   const isMobile = useStore((s) => s.isMobile);
   const wide = useWide();

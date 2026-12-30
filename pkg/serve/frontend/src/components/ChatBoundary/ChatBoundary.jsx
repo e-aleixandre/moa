@@ -20,6 +20,7 @@ export class ChatBoundary extends Component {
     if (!containChatErrors()) throw error;
     reportChatError(error, this.props.sessionId, this.props.kind);
     this.setState({ failed: true });
+    this.props.onFailure?.();
   }
 
   render({ children, panel, text, block, landmark, fallback, prompt, tail }, { failed }) {
@@ -39,7 +40,7 @@ export class ChatBoundary extends Component {
           <RotateCcw size={16} aria-hidden="true" />Try again
         </button>
       </div>
-      {tail && <div class={landmark ? 'mconv-blocking' : 'conversation-blocking'}>{tail}</div>}
+      {tail && <div class={landmark ? 'mconv-blocking chat-tail' : 'conversation-blocking chat-tail'}>{tail}</div>}
     </>;
   }
 }

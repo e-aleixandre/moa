@@ -1,3 +1,5 @@
+import { LivePreview } from '../../components/LivePreview/LivePreview.jsx';
+import { store, setState } from '../../data/store.js';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import DOMPurify from 'dompurify';
 import { render } from 'preact';
@@ -162,4 +164,37 @@ test('a waypoint never takes the blame for its predecessor', () => {
   const prev = { ...tool('p'), get role() { if (armed) return crash(); } };
   const next = { role: 'user', content: [{ type: 'text', text: 'hi' }], get custom() { armed = true; } };
   expect(projectStream({ messages: [prev, next] })[1]).toMatchObject({ kind: 'waypoint', midTurn: true });
+});
+
+test('closed preview failures stay local until opening or switching sessions', () => {
+  const { sessions } = store.get();
+  const reads = [];
+  const bad = id => ({ id, get messages() { reads.push(id); return crash(); } });
+  let closes = 0;
+  const show = (sessionId, open) => draw(<><button>Back</button><LivePreview sessionId={sessionId} open={open} onClose={() => closes++} /></>);
+  try {
+    setState({ sessions: { a: bad('a'), b: bad('b') } });
+    show('a', false);
+    show('a', false);
+    expect(root.textContent).toBe('Back');
+    expect(reads).toEqual(['a']);
+    expect(closes).toBe(0);
+    show('a', true);
+    expect(closes).toBe(1);
+    show('a', false);
+    show('a', true);
+    expect(closes).toBe(2);
+    show('b', true);
+    expect(reads).toEqual(['a', 'a', 'a', 'a', 'b']);
+  } finally { setState({ sessions }); }
+});
+
+test('a broken live bar still requires confirmation to stop the run', () => {
+  let calls = 0;
+  draw(<LiveBar session={malformed} onStop={() => calls++} />);
+  const tap = () => act(() => root.byClass('zl-live-stop')[0].dispatch('click'));
+  tap();
+  expect(calls).toBe(0);
+  tap();
+  expect(calls).toBe(1);
 });

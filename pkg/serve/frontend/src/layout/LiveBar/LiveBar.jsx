@@ -172,8 +172,46 @@ export function canStopForeground(session, sentence) {
 
 const NOTHING = [];
 
+function StopButton({ onStop, sentence }) {
+  const [stopArmed, setStopArmed] = useState(false);
+  useEffect(() => {
+    if (!stopArmed) return undefined;
+    const t = setTimeout(() => setStopArmed(false), 2000);
+    return () => clearTimeout(t);
+  }, [stopArmed]);
+
+  const stop = () => {
+    if (!stopArmed) { setStopArmed(true); return; }
+    setStopArmed(false);
+    onStop();
+  };
+
+  return (
+    <button
+      type="button"
+      class={`zl-live-stop${stopArmed ? " is-armed" : ""}`}
+      onClick={stop}
+      aria-label={stopArmed ? "Confirm stop" : sentence.kind === "summary" ? "Stop summarizing" : "Stop the run"}
+      title={stopArmed ? "Tap again to stop" : sentence.kind === "summary" ? "Stop — cancels the summary" : "Stop — ends the run (Esc in the composer)"}
+    >
+      <Square size={11} fill="currentColor" aria-hidden="true" />
+      <span class={stopArmed ? undefined : "zl-live-stop-t"}>{stopArmed ? "sure?" : "Stop"}</span>
+    </button>
+  );
+}
+
+function StopFallback({ session, onStop, link }) {
+  if (!onStop || link) return null;
+  // Derive eligibility without reading the activity label or messages.
+  const phase = activityPhase(session);
+  const sentence = phase ? { kind: "foreground", phase, waiting: phase === "waiting" }
+    : backgroundSummarizing(session) ? { kind: "summary" } : null;
+  if (!canStopForeground(session, sentence)) return null;
+  return <div class="zl-live"><div class="zl-live-bar"><StopButton sentence={sentence} onStop={onStop} /></div></div>;
+}
+
 export function LiveBar(props) {
-  return <ChatBoundary sessionId={props.session?.id} kind="ledger" phase={props.session?.state} fallback={null}><LiveContent {...props} /></ChatBoundary>;
+  return <ChatBoundary sessionId={props.session?.id} kind="ledger" phase={props.session?.state} fallback={<StopFallback {...props} />}><LiveContent {...props} /></ChatBoundary>;
 }
 
 function LiveContent({
@@ -305,22 +343,9 @@ function LiveContent({
   const line = said.current;
   const noticed = usePresence(notice.on, MOTION.exitBase);
 
-  const [stopArmed, setStopArmed] = useState(false);
-  useEffect(() => {
-    if (!stopArmed) return undefined;
-    const t = setTimeout(() => setStopArmed(false), 2000);
-    return () => clearTimeout(t);
-  }, [stopArmed]);
-
   if (!model) return null;
 
   const canStop = !!onStop && canStopForeground(session, model.sentence);
-  const stop = () => {
-    if (!stopArmed) { setStopArmed(true); return; }
-    setStopArmed(false);
-    onStop();
-  };
-
   // While the keyboard normally keeps the panel shut, an explicit tap is still
   // an unambiguous request to inspect the live work. This also provides a safe
   // escape hatch when Safari has not yet reported the keyboard closing.
@@ -531,18 +556,7 @@ function LiveContent({
           </button>
         )}
 
-        {canStop && (
-          <button
-            type="button"
-            class={`zl-live-stop${stopArmed ? " is-armed" : ""}`}
-            onClick={stop}
-            aria-label={stopArmed ? "Confirm stop" : sentence.kind === "summary" ? "Stop summarizing" : "Stop the run"}
-            title={stopArmed ? "Tap again to stop" : sentence.kind === "summary" ? "Stop — cancels the summary" : "Stop — ends the run (Esc in the composer)"}
-          >
-            <Square size={11} fill="currentColor" aria-hidden="true" />
-            <span class={stopArmed ? undefined : "zl-live-stop-t"}>{stopArmed ? "sure?" : "Stop"}</span>
-          </button>
-        )}
+        {canStop && <StopButton onStop={onStop} sentence={sentence} />}
       </div>
 
       {phone && (

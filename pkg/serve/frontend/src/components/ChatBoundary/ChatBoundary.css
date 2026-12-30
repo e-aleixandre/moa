@@ -31,3 +31,8 @@
 .chat-retry button:hover { background: var(--surface1); }
 .mconv .chat-retry { padding-top: calc(var(--shell-top) + 72px); }
 .mconv .chat-retry button { min-height: 44px; font-size: 15px; }
+
+/* The failed transcript no longer owns the prompts' scroll area. */
+.zl-transcript-frame.chat-retry:has(+ .chat-tail) { flex: 1 0 auto; }
+.zl-transcript-frame.chat-retry + .chat-tail { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.chat-tail > * { flex: none; }

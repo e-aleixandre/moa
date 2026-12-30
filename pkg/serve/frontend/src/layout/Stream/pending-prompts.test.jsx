@@ -52,6 +52,7 @@ for (const panel of [false, true]) test(`a broken ${panel ? 'transcript' : 'row'
     act(() => render(<Conversation panel={panel} />, root));
     expect(root.all(n => n.getAttribute('data-chat-fallback') === (panel ? 'conversation' : 'step'))).toHaveLength(1);
     expect(root.byClass('zl-sx')).toHaveLength(1);
+    expect(root.byClass("chat-tail")).toHaveLength(panel ? 1 : 0);
     expect(root.byClass('ask-q')[0].textContent).toBe('Continue?');
     const form = root.byClass('zl-sx')[0];
     const field = form.all(n => n.localName === 'input')[0];
@@ -105,4 +106,11 @@ test('each prompt fails independently, with a way forward', () => {
     Object.assign(globalThis, { window, requestAnimationFrame });
     restore();
   }
+});
+
+test('the failed transcript reserves retry space and scrolls prompts without shrinking cards', async () => {
+  const css = await Bun.file(new URL('../../components/ChatBoundary/ChatBoundary.css', import.meta.url)).text();
+  expect(css).toMatch(/\.chat-retry:has\(\+ \.chat-tail\)\s*\{[^}]*flex: 1 0 auto/);
+  expect(css).toMatch(/\.chat-retry \+ \.chat-tail\s*\{[^}]*overflow-y: auto/);
+  expect(css).toMatch(/\.chat-tail > \*\s*\{[^}]*flex: none/);
 });
