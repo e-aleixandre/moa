@@ -1074,9 +1074,13 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 		// Build request. baseMessages and reqMessages are released right before
 		// streaming (and before any provider wait) so materialized base64
 		// payloads do not stay live while waiting for the response; retries and
-		// stream repairs re-materialize from messages on demand.
+		// stream repairs re-materialize from messages on demand and verify the
+		// base messages still match the turn's first send.
 		haveBase := true
 		materializedFor := cfg.model.Provider
+		var baseHash [32]byte
+		baseHashOK := false
+		var lastProviderErr error
 		var repairPartial *core.Message
 		var assistantMsg *core.Message
 		var streamErr error
@@ -1124,14 +1128,39 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			bound := justPaused || repairPartial != nil
 			// Re-prepare when a previous attempt released baseMessages, or when
 			// a provider switch crossed the Anthropic image-variant boundary.
-			if !haveBase || (materializedFor == "anthropic") != (cfg.model.Provider == "anthropic") {
+			providerVariantChanged := (materializedFor == "anthropic") != (cfg.model.Provider == "anthropic")
+			if !haveBase || providerVariantChanged {
 				baseMessages, err = cfg.llmMessages(ctx, messages)
 				if err != nil {
-					loopErr = err
-					return loopErr
+					assistantMsg = nil
+					switch {
+					case streamErr != nil:
+						streamErr = fmt.Errorf("%w (not retried: %w)", streamErr, err)
+					case lastProviderErr != nil:
+						streamErr = fmt.Errorf("provider: %w (not retried: %w)", lastProviderErr, err)
+					default:
+						streamErr = err
+					}
+					break
 				}
 				haveBase = true
 				materializedFor = cfg.model.Provider
+				if providerVariantChanged || !baseHashOK {
+					baseHash, baseHashOK = hashMessages(baseMessages)
+				} else if gotHash, ok := hashMessages(baseMessages); !ok || gotHash != baseHash {
+					assistantMsg = nil
+					switch {
+					case streamErr != nil:
+						streamErr = fmt.Errorf("%w (not retried: %w)", streamErr, errRematerializedMessagesChanged)
+					case lastProviderErr != nil:
+						streamErr = fmt.Errorf("provider: %w (not retried: %w)", lastProviderErr, errRematerializedMessagesChanged)
+					default:
+						streamErr = errRematerializedMessagesChanged
+					}
+					break
+				}
+			} else if !baseHashOK {
+				baseHash, baseHashOK = hashMessages(baseMessages)
 			}
 			cfg.requestProgram = cfg.accessProgram()
 			reqMessages := prepareRequestMessages(baseMessages, repairPartial, cfg.model, cfg.requestProgram, cfg.provider)
@@ -1223,6 +1252,7 @@ func agentLoop(ctx context.Context, cfg *loopConfig) error {
 			ch, err := cfg.provider.Stream(ctx, req)
 			req.Messages = nil
 			if err != nil {
+				lastProviderErr = err
 				if errors.Is(err, core.ErrProviderReconfigured) {
 					retrySource = nil
 					transportAttempt = 0

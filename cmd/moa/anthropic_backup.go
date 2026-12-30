@@ -35,12 +35,20 @@ func backupReplaySupported(req core.Request) bool {
 // resolved again at each send; nothing is held between requests.
 func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request, secrets *secretSet) (<-chan core.AssistantEvent, error) {
 	req.Options.APIKey = ""
+	// Extract only the fields needed by dispatch/retry callbacks so closures
+	// attached to base.WithDispatch never capture req (or its base64 messages)
+	// across the SSE stream.
+	model := req.Model
+	onDispatch := req.Options.OnProviderDispatch
+	onPrepare := req.Options.OnProviderPrepare
+	onRetry := req.Options.OnProviderRetry
+	replayOK := backupReplaySupported(req)
 	dispatch := func(source core.ProviderSource) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if req.Options.OnProviderDispatch != nil {
-			return req.Options.OnProviderDispatch(ctx, source)
+		if onDispatch != nil {
+			return onDispatch(ctx, source)
 		}
 		return nil
 	}
@@ -63,22 +71,21 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 	}
 	// remembered marks a send that skipped every account on a remembered limit:
 	// it is admitted only while those limits still hold, else an account is asked.
-	streamBackup := func(revision auth.BackupRevision, notBefore, observedAt *time.Time, remembered bool) (<-chan core.AssistantEvent, error) {
-		if !backupReplaySupported(req) {
+	streamBackup := func(paidReq core.Request, revision auth.BackupRevision, notBefore, observedAt *time.Time, remembered bool) (<-chan core.AssistantEvent, error) {
+		if !replayOK {
 			return nil, errors.New("API backup cannot replay this model or mode. Stop and continue with a supported model, or wait for the plan")
 		}
-		if req.Options.OnProviderPrepare != nil {
-			if err := req.Options.OnProviderPrepare(ctx, core.ProviderSource{Kind: "api_backup", PrimaryGeneration: revision.Primary, BackupGeneration: revision.Key, WireProfile: "oauth", Provider: req.Model.Provider, Model: req.Model.ID, OAuthNotBefore: notBefore, OAuthQuotaObservedAt: observedAt}); err != nil {
+		if onPrepare != nil {
+			if err := onPrepare(ctx, core.ProviderSource{Kind: "api_backup", PrimaryGeneration: revision.Primary, BackupGeneration: revision.Key, WireProfile: "oauth", Provider: model.Provider, Model: model.ID, OAuthNotBefore: notBefore, OAuthQuotaObservedAt: observedAt}); err != nil {
 				return nil, err
 			}
 		}
-		paidReq := req
 		paidReq.Options.AnthropicWireProfile = "oauth"
 		// A paid retry remains this same rejected request; Agent control flow
 		// must carry its origin instead of resolving an ordinary OAuth request.
-		if wait := req.Options.OnProviderRetry; wait != nil {
+		if onRetry != nil {
 			paidReq.Options.OnProviderRetry = func(ctx context.Context, w core.ProviderWait) error {
-				err := wait(ctx, w)
+				err := onRetry(ctx, w)
 				var ready *core.ProviderRetryReady
 				if errors.As(err, &ready) {
 					copy := source
@@ -99,7 +106,7 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 					passed = true
 					return errPlanLimitPassed
 				}
-				next := core.ProviderSource{Kind: "api_backup", PrimaryGeneration: revision.Primary, BackupGeneration: revision.Key, WireProfile: "oauth", Provider: req.Model.Provider, Model: req.Model.ID, OAuthNotBefore: notBefore, OAuthQuotaObservedAt: observedAt}
+				next := core.ProviderSource{Kind: "api_backup", PrimaryGeneration: revision.Primary, BackupGeneration: revision.Key, WireProfile: "oauth", Provider: model.Provider, Model: model.ID, OAuthNotBefore: notBefore, OAuthQuotaObservedAt: observedAt}
 				if err := dispatch(next); err != nil {
 					return err
 				}
@@ -128,10 +135,10 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 		if excluded {
 			return nil, errors.New("API continuation not allowed in a turn moa started on its own. Continue explicitly")
 		}
-		if binding.Provider != req.Model.Provider || binding.Model != req.Model.ID || binding.WireProfile != "oauth" {
+		if binding.Provider != model.Provider || binding.Model != model.ID || binding.WireProfile != "oauth" {
 			return nil, errors.New("API continuation no longer matches this request. Stop and continue explicitly")
 		}
-		return streamBackup(auth.BackupRevision{Primary: binding.PrimaryGeneration, Key: binding.BackupGeneration}, binding.OAuthNotBefore, binding.OAuthQuotaObservedAt, false)
+		return streamBackup(req, auth.BackupRevision{Primary: binding.PrimaryGeneration, Key: binding.BackupGeneration}, binding.OAuthNotBefore, binding.OAuthQuotaObservedAt, false)
 	}
 
 	stub := func(generation string) auth.CredentialSnapshot {
@@ -139,20 +146,20 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 	}
 	// sendAccount makes one request over the account holding generation. The
 	// bool reports that nothing was dispatched: no account request was admitted.
-	sendAccount := func(generation string) (<-chan core.AssistantEvent, bool, error) {
+	sendAccount := func(generation string, accountReq core.Request) (<-chan core.AssistantEvent, bool, error) {
 		var accountSource core.ProviderSource
 		base := anthropic.NewWithKind("", true)
 		if p.httpClient != nil {
 			base.WithHTTPClient(p.httpClient)
 		}
-		base.WithDispatch(p.accountDispatch(generation, secrets, req.Model, func(next core.ProviderSource) error {
+		base.WithDispatch(p.accountDispatch(generation, secrets, model, func(next core.ProviderSource) error {
 			if err := dispatch(next); err != nil {
 				return err
 			}
 			accountSource = next
 			return nil
 		}))
-		ch, err := base.Stream(ctx, req)
+		ch, err := base.Stream(ctx, accountReq)
 		if err != nil {
 			return nil, accountSource.Kind == "", err
 		}
@@ -166,9 +173,9 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 	// try sends to one account. more reports that the request goes on to the
 	// next link: after a confirmed limit, or when the account vanished before
 	// anything was sent (a removed or replaced sign-in is not a re-dispatch).
-	try := func(generation string) (ch <-chan core.AssistantEvent, more bool, err error) {
+	try := func(generation string, accountReq core.Request) (ch <-chan core.AssistantEvent, more bool, err error) {
 		tried[generation] = true
-		ch, undispatched, err := sendAccount(generation)
+		ch, undispatched, err := sendAccount(generation, accountReq)
 		if err == nil {
 			return ch, false, nil
 		}
@@ -214,7 +221,7 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 			if !found {
 				break
 			}
-			ch, more, err := try(next)
+			ch, more, err := try(next, req)
 			if !more {
 				return ch, err
 			}
@@ -225,7 +232,7 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 
 		// Every account is exhausted, remembered or confirmed just now. The
 		// key comes last, and only for a request it can replay.
-		if backup.Active && backupReplaySupported(req) && (len(tried) > 0 || round == 0) {
+		if backup.Active && replayOK && (len(tried) > 0 || round == 0) {
 			var until time.Time
 			consider := func(t time.Time) {
 				if until.IsZero() || t.Before(until) {
@@ -248,7 +255,7 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 				observedAt = &quota.Wait.ObservedAt
 			}
 			remembered := len(tried) == 0
-			ch, err := streamBackup(backup.Revision, notBefore, observedAt, remembered)
+			ch, err := streamBackup(req, backup.Revision, notBefore, observedAt, remembered)
 			if remembered && errors.Is(err, errPlanLimitPassed) && round == 0 {
 				continue
 			}
@@ -265,7 +272,7 @@ func (p *snapshotProvider) streamAnthropic(ctx context.Context, req core.Request
 				first, firstReset = a.Generation, at
 			}
 		}
-		ch, more, err := try(first)
+		ch, more, err := try(first, req)
 		if !more {
 			return ch, err
 		}

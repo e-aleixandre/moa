@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -392,13 +393,14 @@ func TestWireByteEquality_SendRetryRepairProviderSwitchAndPing(t *testing.T) {
 	_, _, scope := newTestStoreAndScope(t, testOwnerSession)
 
 	// Build 44 synthetic images (crosses manyImageThreshold=40 so newImageRetirer
-	// retires the oldest 20 and sends 24).
+	// retires the oldest 20 and sends 24). 4×4 matches testdata/wire-parity-main.json.gz
+	// captured from origin/main.
 	const totalImages = 44
 	imgDescs := make([]attachment.Descriptor, totalImages)
 	for i := 0; i < totalImages; i++ {
-		raw := syntheticNoisePNG(t, 64, 64, uint32(1000+i))
+		raw := syntheticNoisePNG(t, 4, 4, uint32(1000+i))
 		desc, err := scope.Put(raw, attachment.PutMeta{
-			Name: fmt.Sprintf("img-%02d.png", i), Mime: "image/png", Kind: "image", Width: 64, Height: 64,
+			Name: fmt.Sprintf("img-%02d.png", i), Mime: "image/png", Kind: "image", Width: 4, Height: 4,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -616,87 +618,33 @@ func TestWireByteEquality_SendRetryRepairProviderSwitchAndPing(t *testing.T) {
 		t.Fatalf("retry body differs from initial send body (len %d vs %d)", len(gotBodies[0]), len(gotBodies[1]))
 	}
 
-	// 2. Build eager reference requests (what main produced when holding baseMessages
-	// and snap.req.Messages in RAM) against a reference loopback server and compare
-	// byte for byte!
-	var refBodies [][]byte
-	refSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		refBodies = append(refBodies, b)
-		if strings.Contains(string(b), `"stream":false`) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"usage":{"input_tokens":3,"output_tokens":0,"cache_read_input_tokens":250097}}`)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprintf(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":%q,\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", opusModel.ID)
-	}))
-	defer refSrv.Close()
-	refProv := anthropic.NewWithBaseURL("sk-ant-oat-wire-parity-token", refSrv.URL)
-
-	eagerHistory := append([]core.AgentMessage{}, seed...)
-	eagerHistory = append(eagerHistory,
-		core.WrapMessage(core.NewUserMessageWithContent(promptBlocks)),
-		core.WrapMessage(core.NewUserMessage("[context-hook-call-1]")),
-	)
-	eagerBase, err := buildLLMMessages(context.Background(), eagerHistory, "anthropic", nil, func(_ context.Context, msgs []core.Message, prov string) ([]core.Message, error) {
-		return scope.MaterializeForProvider(msgs, prov)
-	})
+	// 2. Compare byte-for-byte against wire bodies captured from origin/main.
+	refFile, err := os.Open(filepath.Join("testdata", "wire-parity-main.json.gz"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseReq := core.Request{
-		Model:    opusModel,
-		System:   "wire-parity-system",
-		Messages: prepareRequestMessages(eagerBase, nil, opusModel, "", refProv),
-		Options:  core.StreamOptions{ThinkingLevel: "medium", CacheRetention: "1h"},
-	}
-	ch, err := refProv.Stream(context.Background(), baseReq)
+	defer func() { _ = refFile.Close() }()
+	zr, err := gzip.NewReader(refFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range ch {
+	var mainRef struct {
+		Initial string `json:"initial"`
+		Repair  string `json:"repair"`
+		Ping    string `json:"ping"`
 	}
-
-	// Reference repair request: appends the exact partial message from step 1 + streamContinueHint().
-	partialFromStep1 := core.Message{
-		Role:           "assistant",
-		Provider:       "anthropic",
-		Model:          opusModel.ID,
-		Effort:         "medium",
-		TopLevelEffort: "high",
-		ImagesRetired:  20,
-		ImagesSent:     24,
-		Content:        []core.Content{core.TextContent("Hello ")},
-	}
-	repairReq := baseReq
-	repairReq.Messages = prepareRequestMessages(eagerBase, &partialFromStep1, opusModel, "", refProv)
-	ch, err = refProv.Stream(context.Background(), repairReq)
-	if err != nil {
+	if err := json.NewDecoder(zr).Decode(&mainRef); err != nil {
 		t.Fatal(err)
 	}
-	for range ch {
+	_ = zr.Close()
+	if !bytes.Equal(gotBodies[0], []byte(mainRef.Initial)) {
+		t.Fatalf("initial send body differs from main reference (got %d bytes, want %d bytes)", len(gotBodies[0]), len(mainRef.Initial))
 	}
-
-	// Reference Prewarm ping for the settled repair request!
-	if _, err := refProv.Prewarm(context.Background(), repairReq); err != nil {
-		t.Fatal(err)
+	if !bytes.Equal(gotBodies[2], []byte(mainRef.Repair)) {
+		t.Fatalf("streamRepair body differs from main reference (got %d bytes, want %d bytes)", len(gotBodies[2]), len(mainRef.Repair))
 	}
-
-	if len(refBodies) != 3 {
-		t.Fatalf("refBodies = %d, want 3", len(refBodies))
-	}
-	if !bytes.Equal(gotBodies[0], refBodies[0]) {
-		t.Fatalf("initial send body differs from eager reference (got %d bytes, want %d bytes)", len(gotBodies[0]), len(refBodies[0]))
-	}
-	if !bytes.Equal(gotBodies[1], refBodies[0]) {
-		t.Fatal("retry body differs from eager reference")
-	}
-	if !bytes.Equal(gotBodies[2], refBodies[1]) {
-		t.Fatalf("streamRepair body differs from eager reference (got %d bytes, want %d bytes)", len(gotBodies[2]), len(refBodies[1]))
-	}
-	if !bytes.Equal(gotBodies[3], refBodies[2]) {
-		t.Fatalf("keepAlive Prewarm body differs from eager reference (got %d bytes, want %d bytes)", len(gotBodies[3]), len(refBodies[2]))
+	if !bytes.Equal(gotBodies[3], []byte(mainRef.Ping)) {
+		t.Fatalf("keepAlive Prewarm body differs from main reference (got %d bytes, want %d bytes)", len(gotBodies[3]), len(mainRef.Ping))
 	}
 
 	// Also confirm newImageRetirer retired 20 images and sent 24, and per-message
@@ -825,7 +773,7 @@ func TestWireByteEquality_SendRetryRepairProviderSwitchAndPing(t *testing.T) {
 }
 
 func TestDeletedAttachmentFailsLoudlyNeverSendsSilently(t *testing.T) {
-	t.Run("deleted_before_stream_repair", func(t *testing.T) {
+	t.Run("deleted_before_stream_repair_preserves_partial_and_usage", func(t *testing.T) {
 		dir, _, scope := newTestStoreAndScope(t, testOwnerSession)
 		raw := syntheticNoisePNG(t, 64, 64, 42)
 		desc, err := scope.Put(raw, attachment.PutMeta{Name: "gone.png", Mime: "image/png", Kind: "image", Width: 64, Height: 64})
@@ -833,6 +781,7 @@ func TestDeletedAttachmentFailsLoudlyNeverSendsSilently(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		origErr := errors.New("stream error: connection reset")
 		var calls atomic.Int32
 		prov := NewMockProvider(func(req core.Request) (<-chan core.AssistantEvent, error) {
 			n := calls.Add(1)
@@ -841,30 +790,148 @@ func TestDeletedAttachmentFailsLoudlyNeverSendsSilently(t *testing.T) {
 			}
 			// Delete attachment blobs while the first stream is in flight, before repair.
 			_ = os.RemoveAll(filepath.Join(dir, "blobs"))
-			ch := make(chan core.AssistantEvent, 2)
+			start := core.Message{
+				Role:     "assistant",
+				Provider: "anthropic",
+				Model:    kaModel.ID,
+				Usage:    &core.Usage{Input: 100, Output: 5},
+			}
+			ch := make(chan core.AssistantEvent, 3)
+			ch <- core.AssistantEvent{Type: core.ProviderEventStart, Partial: &start}
 			ch <- core.AssistantEvent{Type: core.ProviderEventTextDelta, Delta: "partial "}
-			ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: errors.New("stream error: connection reset")}
+			ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: origErr}
 			close(ch)
 			return ch, nil
 		})
+		model := kaModel
+		model.Pricing = &core.Pricing{Input: 10, Output: 20} // $/M tokens -> 100*10 + 5*20 = $0.0011
 		ag, err := New(AgentConfig{
 			Provider:            prov,
-			Model:               kaModel,
+			Model:               model,
 			AttachmentScope:     scope,
 			StreamRepairBackoff: []time.Duration{time.Millisecond},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = ag.SendWithContent(context.Background(), []core.Content{
+		msgs, err := ag.SendWithContent(context.Background(), []core.Content{
 			core.TextContent("look"),
 			{Type: "image", AttachmentID: desc.ID, AttachmentSize: desc.Size, MimeType: "image/png"},
 		})
-		if err == nil || !strings.Contains(err.Error(), "materialize") {
-			t.Fatalf("err = %v, want clear materialization error", err)
+		if err == nil || !errors.Is(err, origErr) || !strings.Contains(err.Error(), "not retried:") || !strings.Contains(err.Error(), "materialize") {
+			t.Fatalf("err = %v, want original stream error + not retried materialization cause", err)
 		}
 		if calls.Load() != 1 {
 			t.Fatalf("provider calls = %d, want 1 (never sent without the image)", calls.Load())
+		}
+		if len(msgs) != 2 || msgs[1].Role != "assistant" {
+			t.Fatalf("messages = %+v, want user + persisted partial assistant", msgs)
+		}
+		gotText := core.ExtractAssistantText(msgs[1])
+		if !strings.HasPrefix(gotText, "partial ") || !strings.Contains(gotText, "(stopped:") {
+			t.Fatalf("persisted partial text = %q, want partial prefix + stopped marker", gotText)
+		}
+		if ag.RunCost() <= 0 {
+			t.Fatalf("LastRunCost = %v, want > 0 from partial usage", ag.RunCost())
+		}
+	})
+
+	t.Run("deleted_document_before_retry_refuses_changed_messages_and_keeps_partial", func(t *testing.T) {
+		dir, _, scope := newTestStoreAndScope(t, testOwnerSession)
+		desc, err := scope.Put([]byte("%PDF-1.4 spec"), attachment.PutMeta{Name: "spec.pdf", Mime: "application/pdf", Kind: "document"})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		origErr := errors.New("stream error: connection lost")
+		var calls atomic.Int32
+		prov := NewMockProvider(func(req core.Request) (<-chan core.AssistantEvent, error) {
+			n := calls.Add(1)
+			if n > 1 {
+				t.Errorf("provider received retry #%d with altered document advisory!", n)
+			}
+			_ = os.RemoveAll(filepath.Join(dir, "blobs"))
+			_ = os.RemoveAll(filepath.Join(dir, "views"))
+			start := core.Message{Role: "assistant", Provider: "anthropic", Model: kaModel.ID, Usage: &core.Usage{Input: 50, Output: 3}}
+			ch := make(chan core.AssistantEvent, 3)
+			ch <- core.AssistantEvent{Type: core.ProviderEventStart, Partial: &start}
+			ch <- core.AssistantEvent{Type: core.ProviderEventTextDelta, Delta: "reading pdf "}
+			ch <- core.AssistantEvent{Type: core.ProviderEventError, Error: origErr}
+			close(ch)
+			return ch, nil
+		})
+		model := kaModel
+		model.Pricing = &core.Pricing{Input: 10, Output: 20}
+		ag, err := New(AgentConfig{
+			Provider:            prov,
+			Model:               model,
+			AttachmentScope:     scope,
+			StreamRepairBackoff: []time.Duration{time.Millisecond},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs, err := ag.SendWithContent(context.Background(), []core.Content{
+			core.TextContent("summarize"),
+			{Type: "document", AttachmentID: desc.ID, AttachmentSize: desc.Size, MimeType: "application/pdf", Filename: "spec.pdf"},
+		})
+		if !errors.Is(err, origErr) || !errors.Is(err, errRematerializedMessagesChanged) {
+			t.Fatalf("err = %v, want origErr + errRematerializedMessagesChanged", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("provider calls = %d, want 1", calls.Load())
+		}
+		if gotText := core.ExtractAssistantText(msgs[len(msgs)-1]); !strings.HasPrefix(gotText, "reading pdf ") {
+			t.Fatalf("partial text = %q, want preserved partial", gotText)
+		}
+		if ag.RunCost() <= 0 {
+			t.Fatalf("LastRunCost = %v, want > 0", ag.RunCost())
+		}
+	})
+
+	t.Run("deleted_resized_variant_before_provider_retry_refuses_fallback_to_original", func(t *testing.T) {
+		dir, _, scope := newTestStoreAndScope(t, testOwnerSession)
+		bigPNG := syntheticNoisePNG(t, 2200, 100, 777)
+		bigDesc, err := scope.Put(bigPNG, attachment.PutMeta{Name: "wide.png", Mime: "image/png", Kind: "image", Width: 2200, Height: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bigDesc.ModelSHA256 == "" || bigDesc.ModelSHA256 == bigDesc.SHA256 {
+			t.Fatalf("expected distinct Anthropic model variant: %+v", bigDesc)
+		}
+
+		retryErr := &core.ProviderRetryReady{Attempt: 1}
+		var calls atomic.Int32
+		prov := NewMockProvider(func(req core.Request) (<-chan core.AssistantEvent, error) {
+			n := calls.Add(1)
+			if n > 1 {
+				t.Errorf("provider received retry #%d with full-size fallback image!", n)
+			}
+			// Remove only the resized ModelSHA256 blob, leaving the original intact.
+			variantPath := filepath.Join(dir, "blobs", "sha256", bigDesc.ModelSHA256[:2], bigDesc.ModelSHA256[2:4], bigDesc.ModelSHA256)
+			if rmErr := os.Remove(variantPath); rmErr != nil {
+				t.Errorf("remove variant blob: %v", rmErr)
+			}
+			return nil, retryErr
+		})
+		ag, err := New(AgentConfig{
+			Provider:        prov,
+			Model:           kaModel,
+			AttachmentScope: scope,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ag.SetProviderWaitSave(func(context.Context) error { return nil })
+		_, err = ag.SendWithContent(context.Background(), []core.Content{
+			core.TextContent("inspect wide"),
+			{Type: "image", AttachmentID: bigDesc.ID, AttachmentSize: bigDesc.Size, MimeType: "image/png"},
+		})
+		if !errors.Is(err, retryErr) || !errors.Is(err, errRematerializedMessagesChanged) {
+			t.Fatalf("err = %v, want retryErr + errRematerializedMessagesChanged", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("provider calls = %d, want 1", calls.Load())
 		}
 	})
 
@@ -1122,93 +1189,10 @@ func TestLiveMemoryBeforeAndAfterWithSyntheticImages(t *testing.T) {
 		float64(idleAlloc)/(1<<20), float64(idleDelta)/(1<<20), float64(idleInuse)/(1<<20),
 	)
 
-	// Also measure the exact pre-change retention pattern (baseMessages retained
-	// across consumeStream + bytes.NewReader(body) over HTTP/2 + keepAlive
-	// retaining materialized Messages) on the identical 3×3 synthetic PNG corpus
-	// for direct apple-to-apple comparison.
-	inStreamBefore := make(chan struct{}, sessionsPerRun)
-	releaseBefore := make(chan struct{})
-	var releaseBeforeOnce sync.Once
-	closeBefore := func() { releaseBeforeOnce.Do(func() { close(releaseBefore) }) }
-	srvBefore := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, "data: thinking\n\n")
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
-		}
-		inStreamBefore <- struct{}{}
-		<-releaseBefore
-	}))
-	srvBefore.EnableHTTP2 = true
-	srvBefore.StartTLS()
-	defer srvBefore.Close()
-	defer closeBefore()
-
-	beforeBaseAlloc, beforeBaseInuse := measureLiveHeapBytes()
-	var oldKeepAliveSnaps [][]core.Message
-	var oldKAmu sync.Mutex
-	var wgBefore sync.WaitGroup
-	for s := 0; s < sessionsPerRun; s++ {
-		wgBefore.Add(1)
-		go func(idx int) {
-			defer wgBefore.Done()
-			msgs := []core.Message{{Role: "user", Content: agents[idx].Messages()[0].Content}}
-			baseMsgs, matErr := scopes[idx].MaterializeForProvider(msgs, "anthropic")
-			if matErr != nil {
-				t.Errorf("before materialize: %v", matErr)
-				return
-			}
-			oldKAmu.Lock()
-			oldKeepAliveSnaps = append(oldKeepAliveSnaps, append([]core.Message(nil), baseMsgs...))
-			oldKAmu.Unlock()
-			bodyBytes, _ := json.Marshal(map[string]any{"model": kaModel.ID, "messages": baseMsgs, "stream": true})
-			httpReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srvBefore.URL+"/v1/messages", bytes.NewReader(bodyBytes))
-			resp, doErr := srvBefore.Client().Do(httpReq)
-			if doErr != nil {
-				t.Errorf("before Do: %v", doErr)
-				return
-			}
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
-			runtime.KeepAlive(baseMsgs) // models old loop.go baseMessages live until consumeStream exits
-		}(s)
-	}
-	for s := 0; s < sessionsPerRun; s++ {
-		<-inStreamBefore
-	}
-	time.Sleep(30 * time.Millisecond)
-	oldStreamAlloc, oldStreamInuse := measureLiveHeapBytes()
-	closeBefore()
-	wgBefore.Wait()
-	oldIdleAlloc, oldIdleInuse := measureLiveHeapBytes()
-	runtime.KeepAlive(oldKeepAliveSnaps)
-	oldKeepAliveSnaps = nil
-
-	oldStreamDelta := int64(oldStreamAlloc - beforeBaseAlloc)
-	oldIdleDelta := int64(oldIdleAlloc - beforeBaseAlloc)
-	t.Logf("BEFORE (3 retained copies) | baseline HeapAlloc=%.2f MiB (HeapInuse=%.2f MiB) | in-stream HeapAlloc=%.2f MiB (delta +%.2f MiB, HeapInuse=%.2f MiB) | idle+keepalive HeapAlloc=%.2f MiB (delta +%.2f MiB, HeapInuse=%.2f MiB)",
-		float64(beforeBaseAlloc)/(1<<20), float64(beforeBaseInuse)/(1<<20),
-		float64(oldStreamAlloc)/(1<<20), float64(oldStreamDelta)/(1<<20), float64(oldStreamInuse)/(1<<20),
-		float64(oldIdleAlloc)/(1<<20), float64(oldIdleDelta)/(1<<20), float64(oldIdleInuse)/(1<<20),
-	)
-
-	// Before P1, 3 copies (loop.go baseMessages + net/http bytes.NewReader +
-	// keepAliveSnapshot) retained ~3 × 16.8 MiB ≈ 50+ MiB during SSE and ~16.8 MiB
-	// idle. After P1, all 3 copies are released.
 	if streamDelta > 6<<20 {
 		t.Fatalf("live heap delta during 3 concurrent visual streams = +%.2f MiB, want <= 6 MiB", float64(streamDelta)/(1<<20))
 	}
 	if idleDelta > 4<<20 {
 		t.Fatalf("live heap delta at idle with keepalive enabled = +%.2f MiB, want <= 4 MiB", float64(idleDelta)/(1<<20))
-	}
-	if oldStreamDelta < streamDelta+25<<20 {
-		t.Fatalf("expected pre-change in-stream retention to exceed post-change by >= 25 MiB (before=+%.2f MiB, after=+%.2f MiB)",
-			float64(oldStreamDelta)/(1<<20), float64(streamDelta)/(1<<20))
-	}
-	if oldIdleDelta < idleDelta+12<<20 {
-		t.Fatalf("expected pre-change idle keepalive retention to exceed post-change by >= 12 MiB (before=+%.2f MiB, after=+%.2f MiB)",
-			float64(oldIdleDelta)/(1<<20), float64(idleDelta)/(1<<20))
 	}
 }

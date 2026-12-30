@@ -155,8 +155,10 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (<-chan core.As
 	// it; after a normal end there is no turn and this does nothing.
 	context.AfterFunc(ctx, func() { s.stop(run) })
 
+	reqModel := req.Model
+	req = core.Request{}
 	ch := make(chan core.AssistantEvent, 64)
-	go p.relay(ctx, s, run, req.Model, ch)
+	go p.relay(ctx, s, run, reqModel, ch)
 	return ch, nil
 }
 

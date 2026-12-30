@@ -43,6 +43,12 @@ const pingSendMargin = 15 * time.Second
 // sending between its admission and its POST.
 var errPingStale = errors.New("cache keep-alive: ping no longer current")
 
+// errRematerializedMessagesChanged refuses a retry whose re-materialized
+// messages differ from the turn's first send (e.g. a deleted document blob or
+// missing resized image variant). Sending altered bytes silently would rewrite
+// the prompt cache cold.
+var errRematerializedMessagesChanged = errors.New("rematerialized messages differ from initial request")
+
 // errPingPrefixChanged refuses a ping whose re-materialized messages no longer
 // match the exact request that warmed the cache (e.g. a deleted document
 // attachment turned into an unavailability advisory). Sending it would write a
