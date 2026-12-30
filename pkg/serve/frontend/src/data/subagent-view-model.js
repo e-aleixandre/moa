@@ -20,6 +20,7 @@ import {
   subagentAccentIndex,
   subagentLabel,
 } from './stream-model.js';
+import { containChatErrors, reportChatError } from './chat-error.js';
 import { shortModel, modelCodename } from './util/format.js';
 import { activityText, formatElapsed } from './util/activity.js';
 
@@ -132,6 +133,15 @@ function lastProgress(sub) {
 //     action?, elapsed?,      // live now-line segments (omitted when absent)
 //   }
 export function subagentView(session, jobId) {
+  try { return projectSubagent(session, jobId); }
+  catch (error) {
+    if (!containChatErrors()) throw error;
+    reportChatError(error, session?.id, 'subagent');
+    return null;
+  }
+}
+
+function projectSubagent(session, jobId) {
   if (!session || !jobId) return null;
   const subs = normalizeSubagents(session.subagents);
   const sub = subs[jobId];

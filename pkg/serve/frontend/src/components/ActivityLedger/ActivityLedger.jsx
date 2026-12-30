@@ -521,7 +521,7 @@ export function ActivityLedger({
         const Row = row.live ? LiveRow : DoneRow;
         const key = rowKey(row, i);
         if (row.failed) return <MissingRow key={key} />;
-        return <ChatBoundary key={key} sessionId={sessionId} kind={row.tool}>
+        return <ChatBoundary key={key} sessionId={sessionId} kind={row.tool} phase={!!row.live}>
           <Row row={row} detailFor={detailFor} arrive={slotOf(row.id)} />
         </ChatBoundary>;
       })}

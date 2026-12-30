@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import DOMPurify from 'dompurify';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { installMiniDom } from '../../testing/mini-dom.js';
@@ -7,15 +8,21 @@ import { extractSessionMilestones } from '../../components/CommandPalette/comman
 import { ActivityLedger } from '../../components/ActivityLedger/ActivityLedger.jsx';
 import { Stream } from './Stream.jsx';
 import { docChildren } from './ConversationStream.jsx';
+import { DelegationBlock } from '../../components/DelegationBlock/DelegationBlock.jsx';
+import { LiveBar } from '../LiveBar/LiveBar.jsx';
+import { subagentView } from '../../data/subagent-view-model.js';
 
-let root, restore;
+let root, restore, sanitize;
 beforeEach(() => {
   restore = installMiniDom();
+  sanitize = DOMPurify.sanitize;
+  DOMPurify.sanitize = html => html;
   root = document.createElement('div');
   globalThis.__MOA_TEST_CHAT_ERRORS__ = true;
 });
 afterEach(() => {
   act(() => render(null, root));
+  DOMPurify.sanitize = sanitize;
   restore();
   delete globalThis.__MOA_TEST_CHAT_ERRORS__;
 });
@@ -96,4 +103,63 @@ test('preparing inline tool details cannot break a sibling', () => {
   act(() => render(<div>{docChildren([{ type: 'ledger', id: 'l', rows }])}</div>, root));
   expect(root.textContent).toContain('read');
   expect(root.textContent).toContain("Couldn't show this step");
+});
+
+const draw = v => act(() => render(v, root));
+const fallbacks = () => root.all(n => n.hasAttribute('data-chat-fallback')).length;
+
+test('a row that broke while live is drawn once it finishes sane', () => {
+  draw(<ActivityLedger rows={[{ id: 'a', tool: 'bash', live: true, get liveLines() { return crash(); }, get arg() { return crash(); } }]} />);
+  expect(fallbacks()).toBe(1);
+  draw(<ActivityLedger rows={[{ id: 'a', tool: 'bash', arg: { text: 'ls' }, status: 'ok' }]} />);
+  expect(fallbacks()).toBe(0);
+});
+test('a failed subagent row recovers on completion', () => {
+  draw(<DelegationBlock agents={[{ id: 'j', state: 'running', get name() { return crash(); } }]} summary={{ total: 1 }} />);
+  expect(fallbacks()).toBe(1);
+  draw(<DelegationBlock agents={[{ id: 'j', state: 'done', name: 'Kid', accent: 'sky', bashJobs: [] }]} summary={{ total: 1, done: 1 }} />);
+  expect(fallbacks()).toBe(0);
+});
+
+test('a healthy expanded subagent stays open on completion', () => {
+  const agent = { id: 'j', name: 'Kid', message: { target: 'new subagent', text: 'Check it' } };
+  const show = state => draw(<DelegationBlock agents={[{ ...agent, state }]} summary={{ total: 1 }} />);
+  show('running');
+  act(() => root.byClass('dlg-outcome-summary')[0].dispatch('click'));
+  expect(root.byClass('dlg-result-body')).toHaveLength(1);
+  show('done');
+  expect(root.byClass('dlg-result-body')).toHaveLength(1);
+});
+
+test("a reused provider call id does not inherit another message's failure", () => {
+  const call = { ...tool('call_0', 'bash'), status: 'running' };
+  const row = msg => projectStream({ id: 'reuse', messages: [msg] })[0].blocks[0].rows[0];
+  expect(row({ ...call, _msg_id: 'a', get result() { return crash(); } }).failed).toBe(true);
+  expect(row({ ...call, _msg_id: 'b' }).failed).not.toBe(true);
+});
+
+const malformed = { id: 's', state: 'running', messages: [{ ...tool('x', 42), status: 'running' }] };
+test('a broken live bar leaves navigation mounted', () => {
+  draw(<><button>Back</button><LiveBar session={malformed} /></>);
+  expect(root.textContent).toBe('Back');
+});
+
+test('a subagent with a broken activity label returns to the parent', () => {
+  const sub = { ...malformed, jobId: 'j', title: 'Review', status: 'running' };
+  expect(subagentView({ id: 's', subagents: { j: sub } }, 'j')).toBeNull();
+});
+
+test('a diff failure leaves only the fallback, even in the first frame', () => {
+  const bad = { ...tool('e', 'edit'), result: '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-o\n+n\n', get _msg_id() { return crash(); } };
+  const session = { messages: [tool('a'), bad, tool('c')] };
+  const rows = () => projectStream(session)[0].blocks.flatMap(b => (b.rows || []).map(r => [r.id, !!r.failed]));
+  expect(rows()).toEqual([['a', false], ['e', true], ['c', false]]);
+  expect(rows()).toEqual([['a', false], ['e', true], ['c', false]]);
+});
+
+test('a waypoint never takes the blame for its predecessor', () => {
+  let armed = false;
+  const prev = { ...tool('p'), get role() { if (armed) return crash(); } };
+  const next = { role: 'user', content: [{ type: 'text', text: 'hi' }], get custom() { armed = true; } };
+  expect(projectStream({ messages: [prev, next] })[1]).toMatchObject({ kind: 'waypoint', midTurn: true });
 });

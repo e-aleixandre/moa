@@ -1,3 +1,4 @@
+import { ChatBoundary } from "../../components/ChatBoundary/ChatBoundary.jsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { AlertTriangle, ClockAlert, Clock3, Inbox, LoaderCircle, Lock, MessageCircleQuestionMark, Square } from "lucide-preact";
 import { activityPhase, activityText, backgroundSummarizing, formatElapsed } from "../../data/util/activity.js";
@@ -171,7 +172,11 @@ export function canStopForeground(session, sentence) {
 
 const NOTHING = [];
 
-export function LiveBar({
+export function LiveBar(props) {
+  return <ChatBoundary sessionId={props.session?.id} kind="ledger" phase={props.session?.state} fallback={null}><LiveContent {...props} /></ChatBoundary>;
+}
+
+function LiveContent({
   session,
   agents = [],
   nowMs: nowMsProp,

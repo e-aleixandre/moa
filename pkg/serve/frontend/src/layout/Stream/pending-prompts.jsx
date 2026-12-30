@@ -1,20 +1,16 @@
 import { AskUserPrompt, SecretActionPrompt } from "../../components/index.js";
+import { ChatBoundary } from "../../components/ChatBoundary/ChatBoundary.jsx";
 
-// pendingPromptsTail — what the session is waiting for the owner to answer
-// inline, as the stream's tail so it scrolls with the transcript (the owner
-// must be able to read earlier context while answering). The ask comes first;
-// the secret request follows. Both are keyed by session so a switch remounts,
-// and each keys its own card by request id so transcript updates never do.
-export function pendingPromptsTail(session) {
-  // An asynchronous question does not stop the session, so it does not take
-  // the transcript either: the live bar's tally holds it. Only a blocking question asks inline.
-  const ask = !!session.pendingAsk && !session.pendingAsk.async;
-  const secret = session.pendingSecrets?.length > 0;
-  if (!ask && !secret) return null;
-  return (
-    <>
-      {ask && <AskUserPrompt key={session.id} session={session} />}
-      {secret && <SecretActionPrompt key={`secret-${session.id}`} session={session} />}
-    </>
-  );
+// Only blocking questions scroll with the transcript. The grid puts secrets first.
+export function pendingPromptsTail(session, grid = false) {
+  const ask = session.pendingAsk;
+  const secret = session.pendingSecrets?.[0];
+  if ((!ask || ask.async) && !secret) return null;
+  const question = ask && !ask.async && <ChatBoundary key={ask.id} sessionId={session.id} kind="ask_user" prompt="question">
+    <AskUserPrompt session={session} />
+  </ChatBoundary>;
+  const password = secret && <ChatBoundary key={secret.id} sessionId={session.id} kind="run_with_secret" prompt="password request">
+    <SecretActionPrompt session={session} />
+  </ChatBoundary>;
+  return grid ? [password, question] : [question, password];
 }

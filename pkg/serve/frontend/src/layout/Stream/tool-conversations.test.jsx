@@ -7,6 +7,7 @@ import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { installMiniDom } from '../../testing/mini-dom.js';
 import { store, setState } from '../../data/store.js';
+import { projectStream } from '../../data/stream-model.js';
 import { subagentView } from '../../data/subagent-view-model.js';
 import { MOA_MCP_TOOLS } from '../../data/util/mirror-mcp.js';
 import * as ws from '../../data/ws-handlers.js';
@@ -17,26 +18,54 @@ const edit = { oldText: 'old', newText: 'new' };
 const job = { job_id: 'j1' };
 const agent = { title: 'Read main.go' };
 const tools = {
-  read: { path }, write: { path, content: 'package main' }, edit: { path, ...edit },
+  read: { path },
+  write: { path, content: 'package main' },
+  edit: { path, ...edit },
   multiedit: { path, edits: [edit] },
   apply_patch: { patch: '*** Begin Patch\n*** Add File: main.go\n+package main\n*** End Patch' },
-  ls: { path: '.' }, grep: { pattern: 'main' }, find: { pattern: '*.go' },
-  bash: { command: 'go version' }, bash_status: job, bash_wait: job, bash_cancel: job,
+  ls: { path: '.' },
+  grep: { pattern: 'main' },
+  find: { pattern: '*.go' },
+  bash: { command: 'go version' },
+  bash_status: job,
+  bash_wait: job,
+  bash_cancel: job,
   run_with_secret: { command: 'sudo -v', fields: [{ label: 'Password' }] },
   browser_fill_secret: { fields: [{ target: 'Password', element: 'e1', label: 'Password' }] },
-  web_search: { query: 'Go' }, fetch_content: { url: 'https://example.org' },
-  memory: { action: 'list' }, history: { action: 'search', query: 'main' },
-  tasks: { action: 'list' }, verify: {}, load_skill: { name: 'review' }, moa_docs: { path: 'tools.md' },
-  ask_user: { questions: [{ question: 'Continue?' }] }, send_file: { path },
-  subagent: { task: 'Review main.go' }, subagent_status: job, subagent_wait: job,
-  subagent_cancel: job, subagent_steer: { ...job, text: 'Check the tests' },
-  book: { action: 'read', path: 'PROJECT.md' }, sessions: { action: 'list' },
-  read_session: { session_id: 'other' }, recall: { query: 'main' }, dreaming_undo: {},
-  notify: { action: 'list' }, request_call: { reason: 'Discuss review', written_fallback: 'Continue?' },
-  converse: { to: 'Review', text: 'Ready' }, react: { emoji: '👍' },
-  checkpoint: {}, prune: { action: 'outline' }, report_friction: {}, tool_search: { query: 'weather' },
-  mcp__weather__forecast: { city: 'Oslo' }, unknown_extension: { value: 1 },
-  antigravity: agent, antigravity_approval: agent, acp: agent, acp_approval: agent,
+  web_search: { query: 'Go' },
+  fetch_content: { url: 'https://example.org' },
+  memory: { action: 'list' },
+  history: { action: 'search', query: 'main' },
+  tasks: { action: 'list' },
+  verify: {},
+  load_skill: { name: 'review' },
+  moa_docs: { path: 'tools.md' },
+  ask_user: { questions: [{ question: 'Continue?' }] },
+  send_file: { path },
+  subagent: { task: 'Review main.go' },
+  subagent_status: job,
+  subagent_wait: job,
+  subagent_cancel: job,
+  subagent_steer: { ...job, text: 'Check the tests' },
+  book: { action: 'read', path: 'PROJECT.md' },
+  sessions: { action: 'list' },
+  read_session: { session_id: 'other' },
+  recall: { query: 'main' },
+  dreaming_undo: {},
+  notify: { action: 'list' },
+  request_call: { reason: 'Discuss review', written_fallback: 'Continue?' },
+  converse: { to: 'Review', text: 'Ready' },
+  react: { emoji: '👍' },
+  checkpoint: {},
+  prune: { action: 'outline' },
+  report_friction: {},
+  tool_search: { query: 'weather' },
+  mcp__weather__forecast: { city: 'Oslo' },
+  unknown_extension: { value: 1 },
+  antigravity: agent,
+  antigravity_approval: agent,
+  acp: agent,
+  acp_approval: agent,
 };
 
 // internal/docsdrift.TestToolsDocumented checks these tables against the Go registry.
@@ -206,4 +235,19 @@ test('a child running a moa password tool through Gemini MCP, live and on reconn
   expect(childLabel()).toBe('Password needed');
   emit('tool_end', { ...call, result: results.run_with_secret });
   expect(childLabel()).toBe('Password used');
+});
+
+test('a repeated live provider id does not carry over a projection failure', () => {
+  globalThis.__MOA_TEST_CHAT_ERRORS__ = true;
+  try {
+    const call = { tool_name: 'bash', tool_call_id: 'call_0' };
+    const row = () => projectStream(session())[0].blocks[0].rows[0];
+    ws.handleWsToolStart(id, { ...call, args: { get command() { throw new Error('bad'); } } });
+    expect(row().failed).toBe(true);
+    ws.handleWsToolEnd(id, { ...call, result: 'done' });
+    ws.handleWsToolStart(id, { ...call, args: { command: 'pwd' } });
+    expect(row().command).toBe('pwd');
+  } finally {
+    delete globalThis.__MOA_TEST_CHAT_ERRORS__;
+  }
 });

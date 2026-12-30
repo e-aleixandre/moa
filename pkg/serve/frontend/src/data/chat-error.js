@@ -6,15 +6,15 @@ export function containChatErrors() {
   return import.meta.MOA_PRODUCTION === true || globalThis.__MOA_TEST_CHAT_ERRORS__ === true;
 }
 
-// Keep these closed lists in sync with chat_error.go. Tool names can be private.
+// Tool names can be private. Only send known kinds.
 const names = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError']);
 const kinds = new Set([
-  'user', 'assistant', 'conversation', 'ledger', 'delegation', 'event', 'file', 'skill',
+  'permission', 'user', 'assistant', 'conversation', 'ledger', 'delegation', 'event', 'file', 'skill',
   'document', 'streaming', 'system', 'compaction', 'waypoint', 'prose', 'diff', 'fanout',
   'read', 'ls', 'grep', 'find', 'write', 'edit', 'multiedit', 'apply_patch', 'bash',
   'bash_status', 'bash_wait', 'bash_cancel', 'web_search', 'fetch_content', 'load_skill',
   'ask_user', 'send_file', 'sessions', 'tasks', 'history', 'book', 'memory', 'notify',
-  'react', 'converse', 'request_call', 'checkpoint', 'verify', 'moa_docs', 'prune',
+  'react', 'converse', 'recall', 'read_session', 'tool_search', 'request_call', 'checkpoint', 'verify', 'moa_docs', 'prune',
   'subagent', 'subagent_wait', 'subagent_steer', 'subagent_cancel', 'subagent_status',
   'antigravity', 'antigravity_approval', 'acp', 'acp_approval',
   'run_with_secret', 'browser_fill_secret', 'mcp', 'unknown',

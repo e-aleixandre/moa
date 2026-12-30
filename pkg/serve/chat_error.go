@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -14,20 +15,8 @@ import (
 	"github.com/e-aleixandre/moa/pkg/session"
 )
 
-// Closed vocabulary shared with frontend/src/data/chat-error.js. Never log
-// arbitrary exception names or tool identifiers (including MCP server names).
 var chatErrorNames = []string{"Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError"}
-var chatErrorKinds = []string{
-	"user", "assistant", "conversation", "ledger", "delegation", "event", "file", "skill",
-	"document", "streaming", "system", "compaction", "waypoint", "prose", "diff", "fanout",
-	"read", "ls", "grep", "find", "write", "edit", "multiedit", "apply_patch", "bash",
-	"bash_status", "bash_wait", "bash_cancel", "web_search", "fetch_content", "load_skill",
-	"ask_user", "send_file", "sessions", "tasks", "history", "book", "memory", "notify",
-	"react", "converse", "request_call", "checkpoint", "verify", "moa_docs", "prune",
-	"subagent", "subagent_wait", "subagent_steer", "subagent_cancel", "subagent_status",
-	"antigravity", "antigravity_approval", "acp", "acp_approval",
-	"run_with_secret", "browser_fill_secret", "mcp", "unknown",
-}
+var chatErrorKind = regexp.MustCompile(`^[a-z_]{1,40}$`)
 
 // Browsers and reloads share this bound, without keeping any session IDs.
 func handleChatError() http.HandlerFunc {
@@ -35,17 +24,22 @@ func handleChatError() http.HandlerFunc {
 	seen := make(map[string]bool)
 	return func(w http.ResponseWriter, r *http.Request) {
 		limitBody(w, r, 1024)
-		var build, id, name, kind string
-		var trace [][]int
+		var report struct {
+			Build      string `json:"build_id"`
+			Session    string `json:"session_id"`
+			Name, Kind string
+			Trace      [][]int
+		}
+		d := json.NewDecoder(r.Body)
+		d.DisallowUnknownFields()
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || media != "application/json" || !decodeChatError(r.Body, map[string]any{
-			"build_id": &build, "session_id": &id, "name": &name, "kind": &kind, "trace": &trace,
-		}) || !validBuildID(build) || session.ValidateID(id) != nil || strings.ToLower(id) != id ||
-			!slices.Contains(chatErrorNames, name) || !slices.Contains(chatErrorKinds, kind) || !validChatTrace(trace) {
+		if err != nil || media != "application/json" || d.Decode(&report) != nil || d.Decode(nil) != io.EOF ||
+			!validBuildID(report.Build) || session.ValidateID(report.Session) != nil || strings.ToLower(report.Session) != report.Session ||
+			!slices.Contains(chatErrorNames, report.Name) || !chatErrorKind.MatchString(report.Kind) || !validChatTrace(report.Trace) {
 			http.Error(w, "invalid chat error report", http.StatusBadRequest)
 			return
 		}
-		key := fmt.Sprintf("%s:%s:%s:%v", build, name, kind, trace)
+		key := fmt.Sprintf("%s:%s:%s:%v", report.Build, report.Name, report.Kind, report.Trace)
 		mu.Lock()
 		first := len(seen) < 100 && !seen[key]
 		if first {
@@ -53,28 +47,10 @@ func handleChatError() http.HandlerFunc {
 		}
 		mu.Unlock()
 		if first {
-			slog.Warn("chat render error", "build_id", build, "session_id", id, "name", name, "kind", kind, "trace", trace)
+			slog.Warn("chat render error", "build_id", report.Build, "session_id", report.Session, "name", report.Name, "kind", report.Kind, "trace", report.Trace)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// Decoding into a struct would silently accept duplicate and case-folded keys.
-func decodeChatError(body io.Reader, fields map[string]any) bool {
-	d := json.NewDecoder(body)
-	if token, err := d.Token(); err != nil || token != json.Delim('{') {
-		return false
-	}
-	for d.More() {
-		token, err := d.Token()
-		key, ok := token.(string)
-		if err != nil || !ok || fields[key] == nil || d.Decode(fields[key]) != nil {
-			return false
-		}
-		delete(fields, key)
-	}
-	end, err := d.Token()
-	return err == nil && end == json.Delim('}') && len(fields) == 0 && d.Decode(&struct{}{}) == io.EOF
 }
 
 func validChatTrace(trace [][]int) bool {

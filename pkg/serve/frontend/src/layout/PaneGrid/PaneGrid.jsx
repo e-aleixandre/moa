@@ -1,3 +1,4 @@
+import { pendingPromptsTail } from "../Stream/pending-prompts.jsx";
 import { useCallback, useMemo, useRef, useState, useEffect, useLayoutEffect } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { MessageSquarePlus } from "lucide-preact";
@@ -7,7 +8,7 @@ import { Composer } from "../Composer/Composer.jsx";
 import { StatusStrip } from "../StatusStrip/StatusStrip.jsx";
 import { SessionLiveBar } from "../LiveBar/SessionLiveBar.jsx";
 import {
-  McpBanner, PermissionPrompt, SecretActionPrompt, AskUserPrompt, ModelSelector, ArtifactsPaneButton,
+  McpBanner, PermissionPrompt, ModelSelector, ArtifactsPaneButton,
 } from "../../components/index.js";
 import { PickerPopover } from "../../components/ModelSelector/ModelSelector.jsx";
 import { usePermissionMenu } from "../../components/PermissionControl/PermissionControl.jsx";
@@ -345,8 +346,7 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
     <>
       {session.untrustedMcp && <McpBanner key={session.id} sessionId={session.id} />}
       {session.pendingPerm && <PermissionPrompt key={session.id} session={session} />}
-      {session.pendingSecrets?.length > 0 && <SecretActionPrompt key={session.id} session={session} />}
-      {blockingAsk && <AskUserPrompt key={session.id} session={session} />}
+      {pendingPromptsTail(session, true)}
     </>
   ) : null;
 

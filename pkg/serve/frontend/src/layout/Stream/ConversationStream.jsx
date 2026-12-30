@@ -369,8 +369,9 @@ function quoteSource(block) {
 // drift between desktop and mobile implementations.
 export function ConversationStream(props) {
   const id = props.session?.id;
-  return <ChatBoundary key={id} sessionId={id} kind="conversation" panel landmark={props.landmark}>
-    <ProjectedStream {...props} />
+  const tail = props.tail && <ChatBoundary sessionId={id} kind="event">{props.tail}</ChatBoundary>;
+  return <ChatBoundary key={id} sessionId={id} kind="conversation" panel landmark={props.landmark} tail={!props.record && tail}>
+    <ProjectedStream {...props} tail={tail} />
   </ChatBoundary>;
 }
 

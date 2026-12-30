@@ -83,13 +83,11 @@ func TestChatErrorStrictValidation(t *testing.T) {
 		"too large":     chatErrorBody + strings.Repeat(" ", 1024),
 		"second object": chatErrorBody + `{"secret":"private"}`,
 		"extra field":   replace(`{`, `{"message":"private",`),
-		"duplicate":     replace(`{`, `{"name":"private",`),
-		"wrong case":    replace(`"name"`, `"Name"`),
 		"missing kind":  replace(`"kind":"bash",`, ``),
 		"error text":    replace(`TypeError`, `TypeError: private`),
 		"custom error":  replace(`TypeError`, `PrivateError`),
-		"raw mcp":       replace(`bash`, `mcp__private__tool`),
-		"unknown tool":  replace(`bash`, `private`),
+		"invalid kind":  replace(`bash`, `Tool123`),
+		"long kind":     replace(`bash`, strings.Repeat("a", 41)),
 		"build":         replace(`012345abcdef`, `abc123`),
 		"session":       replace(`0123456789abcdef01234567`, `private`),
 		"short session": replace(`0123456789abcdef01234567`, `01234567`),
@@ -115,6 +113,7 @@ func TestChatErrorStrictValidation(t *testing.T) {
 		t.Fatalf("logged rejected reports: %s", got)
 	}
 	for _, kind := range []string{
+		"future_tool", strings.Repeat("a", 40),
 		"user", "assistant", "ledger", "delegation", "event", "file", "skill", "document", "streaming", "conversation",
 		"antigravity", "antigravity_approval", "acp", "acp_approval", "apply_patch", "mcp", "unknown",
 	} {

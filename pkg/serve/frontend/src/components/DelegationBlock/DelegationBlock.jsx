@@ -232,7 +232,7 @@ export function DelegationBlock({ sessionId, agents = [], summary, settled, onOp
       {!collapsed &&
         agents.map((a) => {
           const Row = variant === "outcome" ? OutcomeAgentRow : a.state === "running" ? RunningAgentRow : DoneAgentRow;
-          return <ChatBoundary key={a.id ?? a.name} sessionId={sessionId} kind="subagent">
+          return <ChatBoundary key={a.id ?? a.name} sessionId={sessionId} kind="subagent" phase={a.state}>
             <Row agent={a} onOpenAgent={onOpenAgent} onPromoteAgent={onPromoteAgent} />
           </ChatBoundary>;
         })}

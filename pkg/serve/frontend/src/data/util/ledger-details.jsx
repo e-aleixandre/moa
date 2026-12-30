@@ -71,22 +71,11 @@ export function fuseLedgerDetails(rows, siblingDiff, sessionId) {
 // inside each row's own error boundary.
 export function ledgerDetailFor(rows, siblingDiff, sessionId) {
   const diffs = Array.isArray(siblingDiff) ? siblingDiff.filter(Boolean) : (siblingDiff ? [siblingDiff] : []);
-  const edits = [];
-  for (let i = 0; i < rows.length; i++) {
-    // `detailKind` lets a row declare that its detail behaves like an edit's
-    // (a book write/append) without renaming the tool it actually called.
-    if ((rows[i].detailKind || mapToolToKind(rows[i].tool)) === "edit") edits.push(rows[i]);
-  }
+  // A book write can declare edit details without changing its tool name.
+  const edits = rows.filter(row => (row.detailKind || mapToolToKind(row.tool)) === "edit");
+  const start = Math.max(0, edits.length - diffs.length);
   const diffByRow = new Map();
-  if (diffs.length === 1 && edits.length > 0) {
-    diffByRow.set(edits.at(-1), diffs[0]);
-  } else {
-    const start = Math.max(0, edits.length - diffs.length);
-    diffs.forEach((diff, k) => {
-      const row = edits[start + k];
-      if (row) diffByRow.set(row, diff);
-    });
-  }
+  diffs.forEach((diff, i) => { if (edits[start + i]) diffByRow.set(edits[start + i], diff); });
   return row => {
     if (row.live) return row; // the live row never carries a static detail
     const fusedRow = fuseRow(row);

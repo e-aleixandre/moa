@@ -260,10 +260,10 @@ function uniqueBy(list, key) {
 // Only failures are memoized. History keeps the same message objects; live
 // output replaces a running call on every delta, so remember its phase too.
 const brokenMessages = new WeakSet();
-const brokenCalls = new Set();
+const brokenCalls = new Map();
 function runningKey(session, msg) {
   if (!session.id || !msg?.tool_call_id || (msg.status !== 'running' && msg.status !== 'generating')) return null;
-  return `${session.id}:${session.secretRequester || ''}:${msg.tool_call_id}:${msg.status}`;
+  return `${session.id}:${session.secretRequester || ''}:${msg._msg_id || msg.msg_id || ''}:${msg.tool_call_id}:${msg.status}`;
 }
 
 function rememberFailure(session, msg, error) {
@@ -271,8 +271,11 @@ function rememberFailure(session, msg, error) {
   if (msg && typeof msg === 'object') brokenMessages.add(msg);
   const key = runningKey(session, msg);
   if (key) {
-    if (brokenCalls.size >= 64) brokenCalls.delete(brokenCalls.values().next().value);
-    brokenCalls.add(key);
+    if (brokenCalls.size >= 64) brokenCalls.delete(brokenCalls.keys().next().value);
+    // A live start can reuse both the id and the old row. Output deltas keep
+    // the same arguments object, but the next start replaces it.
+    const args = msg.status === 'running' && Object.getOwnPropertyDescriptor(msg, 'args')?.value;
+    brokenCalls.set(key, args && typeof args === 'object' ? new WeakSet([args]) : true);
   }
   reportChatError(error, session.id, msg?.tool_name || msg?.role || msg?._type);
 }
@@ -285,11 +288,13 @@ function plainWords(msg) {
   } catch { return ''; }
 }
 
-export function projectStream(session) {
+export function projectStream(session, canRetry = true) {
   if (!session) return [];
   const source = Array.isArray(session.messages) ? session.messages : [];
   const messages = source.map(msg => {
-    if (brokenMessages.has(msg) || (brokenCalls.size && brokenCalls.has(runningKey(session, msg)))) return null;
+    if (brokenMessages.has(msg)) return null;
+    const failed = brokenCalls.size && brokenCalls.get(runningKey(session, msg));
+    if (failed === true || (failed && failed.has(msg.args))) return null;
     try { return unwrapMoaMcpRow(msg); }
     catch (error) { rememberFailure(session, msg, error); return null; }
   });
@@ -389,13 +394,14 @@ export function projectStream(session) {
     currentDelegation = null;
   }
 
+  let retry = false, midTurn = false;
   for (let i = 0; i < messages.length; i++) {
     if (i > 0) spanMessage(blocks, i - 1);
     const msg = messages[i];
     if (!source[i]) continue;
     if (msg && !brokenMessages.has(msg)) {
       try { projectMessage(msg, i); continue; }
-      catch (error) { rememberFailure(session, source[i], error); }
+      catch (error) { rememberFailure(session, source[i], error); retry = true; }
     }
     const original = source[i];
     currentDelegation = currentVoiceCall = null;
@@ -409,6 +415,7 @@ export function projectStream(session) {
   }
 
   function projectMessage(msg, i) {
+    if (msg.role !== 'user') midTurn = msg._type === 'tool_start' || msg.role === 'tool_result';
     if (msg?._type === 'reaction') {
       currentDoc = currentLedger = currentDelegation = currentVoiceCall = null;
       return;
@@ -896,12 +903,7 @@ export function projectStream(session) {
       if (attachments.length > 0) wp.attachments = attachments;
       // Sent while moa was working: what precedes it is a tool, not a finished
       // answer. Rewinding it has to go back past that unfinished work.
-      // Steers delivered together sit one after another, so look past the user
-      // messages directly above.
-      let j = i - 1;
-      while (j >= 0 && messages[j]?.role === 'user') j--;
-      const before = j >= 0 ? messages[j] : null;
-      if (before && (before._type === 'tool_start' || before.role === 'tool_result')) wp.midTurn = true;
+      if (midTurn) wp.midTurn = true;
       // A task injected by the parent is a genuine child user-role message,
       // but it is not authored by the owner steering this child from the UI.
       // Its explicit backend provenance survives resumes and reconnects.
@@ -920,6 +922,8 @@ export function projectStream(session) {
     }
     // Unknown message shapes are ignored (robustness).
   }
+  // Discard partially built groups once, skipping all newly failed messages.
+  if (retry && canRetry) return projectStream(session, false);
   if (messages.length > 0) spanMessage(blocks, messages.length - 1);
 
   // ── Live work: streaming text/thinking, a trailing running tool, and the

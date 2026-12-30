@@ -48,7 +48,7 @@ test('recognized row families retain their kind; arbitrary names never get throu
   const { reportChatError } = await import('./chat-error.js?kinds');
   const kinds = [
     'user', 'assistant', 'ledger', 'delegation', 'event', 'file', 'skill', 'document',
-    'streaming', 'conversation', 'antigravity', 'antigravity_approval', 'acp', 'acp_approval', 'bash',
+    'streaming', 'conversation', 'antigravity', 'antigravity_approval', 'acp', 'acp_approval', 'bash', 'recall', 'read_session', 'tool_search',
   ];
   for (const kind of [...kinds, 'private', '__proto__', null]) {
     reportChatError({ name: 'PrivateError' }, session, kind);

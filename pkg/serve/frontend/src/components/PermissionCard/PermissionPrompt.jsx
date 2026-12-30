@@ -1,3 +1,4 @@
+import { ChatBoundary } from "../ChatBoundary/ChatBoundary.jsx";
 import { useState, useEffect, useRef } from "preact/hooks";
 import { PermissionCard } from "./PermissionCard.jsx";
 import { resolvePermission, addPermissionRule } from "../../data/session-actions.js";
@@ -58,6 +59,12 @@ function permissionScope(perm) {
 // shows inline on failure. State resets whenever the pending permission's id
 // changes (new prompt) or it disappears (resolved elsewhere/reconnect).
 export function PermissionPrompt({ session }) {
+  return <ChatBoundary key={session.pendingPerm?.id} sessionId={session.id} kind="permission" prompt="permission request">
+    <PermissionBody session={session} />
+  </ChatBoundary>;
+}
+
+function PermissionBody({ session }) {
   const perm = session.pendingPerm;
   const permissionMode = session.permissionMode || "yolo";
 
