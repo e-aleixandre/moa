@@ -35,5 +35,5 @@ function blockOf(entry) {
     ? { type: "image", data: a.data, mime_type: a.mime, filename: a.name }
     : { type: "document", mime_type: a.mime, filename: a.name }));
   if (entry.text) content.push({ type: "text", text: entry.text });
-  return projectStream({ messages: [{ role: "user", _msg_id: entry.id, content }] })[0];
+  return projectStream({ id: entry.sessionId, messages: [{ role: "user", _msg_id: entry.id, content }] })[0];
 }

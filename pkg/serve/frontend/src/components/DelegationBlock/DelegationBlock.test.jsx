@@ -27,6 +27,7 @@ const { docChildren } = await import("../../layout/Stream/ConversationStream.jsx
 function expand(node, depth = 0) {
   if (node == null || typeof node !== "object" || depth > 8) return node;
   if (Array.isArray(node)) return node.map((child) => expand(child, depth));
+  if (node.type?.prototype?.componentDidCatch) return expand(node.props.children, depth);
   if (typeof node.type === "function") return expand(node.type(node.props), depth + 1);
   return { ...node, props: { ...node.props, children: expand(node.props?.children, depth) } };
 }

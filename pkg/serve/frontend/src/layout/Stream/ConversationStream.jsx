@@ -1,3 +1,5 @@
+import { ChatBoundary, MissingRow } from "../../components/ChatBoundary/ChatBoundary.jsx";
+import { memo } from "preact/compat";
 import { Fragment } from "preact";
 import { waypointLabel, quoteAuthor } from "./waypoint-label.js";
 import { useRef, useLayoutEffect, useCallback, useEffect, useState } from "preact/hooks";
@@ -32,8 +34,8 @@ import { ownerThreadPage } from "../../data/owner-conversations.js";
 import { SkillInvocation } from "../../components/SkillInvocation/SkillInvocation.jsx";
 import { SecretBatchCard } from "../../components/SecretBatchCard/SecretBatchCard.jsx";
 import { ProviderErrorAction } from "../../components/ProviderErrorAction/ProviderErrorAction.jsx";
-import { turnFinalResponse, turnFinalMessageId } from "../../data/stream-model.js";
-import { fuseLedgerDetails } from "../../data/util/ledger-details.jsx";
+import { projectStream, turnFinalResponse, turnFinalMessageId } from "../../data/stream-model.js";
+import { fuseLedgerDetails, ledgerDetailFor } from "../../data/util/ledger-details.jsx";
 import { parsePreviewReference } from "../../data/util/preview-reference.js";
 import { parseDocNotes } from "../../data/doc-notes.js";
 import { DocNotesMessage } from "../../components/DocNotes/DocNotesMessage.jsx";
@@ -63,7 +65,7 @@ import {
 import { useUnreadVisit, landingOffset } from "../../data/stream-unread.js";
 import { findMessageNode, useMessageJump } from "../../data/stream-message-jump.js";
 import { markSearchHit, requestMessageJump } from "../../data/message-search.js";
-import { closeHistoryWindow, newSinceWindow } from "../../data/history-window.js";
+import { streamSession, closeHistoryWindow, newSinceWindow } from "../../data/history-window.js";
 import { store } from "../../data/store.js";
 import { useStore } from "../../hooks/useStore.js";
 import "./search-hit.css";
@@ -87,36 +89,31 @@ import { recallQueuedSteers, redirectQueuedSteers, promoteSubagent } from "../..
 // after the projected blocks, respectively, so they scroll WITH the transcript
 // instead of being pinned outside it.
 
-// renderProse turns a run of assistant markdown into sanitized HTML for
-// AssistantDocument's `html` mode. markdown.js (renderMarkdown) already runs
-// the markdown pipeline through DOMPurify, so the output is safe to inject; the
-// component's own sanitizeHtml pass is a second, allowlist-based guard. No raw
-// user/assistant text ever reaches innerHTML unsanitized.
+// Markdown conversion itself must run below the individual prose boundary.
+export function AssistantProse({ block: b, closing }) {
+  const html = b.caret ? undefined : (closing ? renderAssistantMarkdown(b.text) : renderMarkdown(b.text));
+  const stream = b.caret ? (closing ? renderStreamingAssistantMarkdown(b.text) : renderStreamingMarkdown(b.text)) : undefined;
+  return <Prose streaming={!!b.caret} live={!!b.caret} data-q-id={b.msgId || undefined}
+    html={html} stream={stream} onOpenSession={openSession} />;
+}
+
+// Projection creates fresh blocks every frame. Unchanged prose need not run
+// the markdown pipeline again just because a different row is streaming.
+const ProseRow = memo(AssistantProse, (a, b) => a.closing === b.closing &&
+  a.block.text === b.block.text && a.block.caret === b.block.caret && a.block.msgId === b.block.msgId);
+
 export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onExpandBlock, divider = null) {
   const out = [];
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     if (divider && b.type === "prose" && b.msgId === divider.msgId) out.push(divider.node);
+    const start = out.length;
     switch (b.type) {
-      case "prose": {
-        const isClosingProse = i === blocks.length - 1;
-        const html = b.caret ? undefined : (isClosingProse ? renderAssistantMarkdown(b.text) : renderMarkdown(b.text));
-        const stream = b.caret
-          ? (isClosingProse ? renderStreamingAssistantMarkdown(b.text) : renderStreamingMarkdown(b.text))
-          : undefined;
-        out.push(
-          <Prose
-            key={b.id}
-            streaming={!!b.caret}
-            live={!!b.caret}
-            data-q-id={b.msgId || undefined}
-            html={html}
-            stream={stream}
-            onOpenSession={openSession}
-          />
-        );
+      case "prose":
+        out.push(<ChatBoundary key={b.id} sessionId={sessionId} kind="assistant" text={b.text}>
+          <ProseRow block={b} closing={i === blocks.length - 1} />
+        </ChatBoundary>);
         break;
-      }
       case "ledger": {
         // Fuse every diff sibling that follows this ledger into its edit
         // rows (opens inside the card); don't render them standalone.
@@ -124,8 +121,8 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
         while (i + 1 < blocks.length && blocks[i + 1].type === "diff") {
           siblingDiffs.push(blocks[++i]);
         }
-        const rows = fuseLedgerDetails(b.rows, siblingDiffs, sessionId);
-        out.push(<ActivityLedger key={b.id} rows={rows} visibleDone={visibleDone} />);
+        const detailFor = ledgerDetailFor(b.rows, siblingDiffs, sessionId);
+        out.push(<ActivityLedger key={b.id} sessionId={sessionId} rows={b.rows} detailFor={detailFor} visibleDone={visibleDone} />);
         break;
       }
       case "diff":
@@ -162,6 +159,7 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
         out.push(
           <DelegationBlock
             key={b.id}
+            sessionId={sessionId}
             agents={b.agents}
             summary={b.summary}
             settled={b.settled}
@@ -172,6 +170,9 @@ export function docChildren(blocks, onOpenSubagent, visibleDone, sessionId, onEx
         break;
       default:
         break;
+    }
+    if (out.length > start && b.type !== "prose") {
+      out[start] = <ChatBoundary key={b.id} sessionId={sessionId} kind={b.type}>{out[start]}</ChatBoundary>;
     }
   }
   return out;
@@ -197,7 +198,16 @@ const bubbleHelpers = {
   ids: (blocks, finalId) => [...new Set([finalId, ...blocks.filter((b) => b.type === "prose" && b.msgId).map((b) => b.msgId)])],
 };
 
-export function StreamBlock({ reactionPills, reactionButton, block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable, divider }) {
+export function StreamBlock(props) {
+  const { block, sessionId } = props;
+  if (block.kind === "failed") return <MissingRow text={block.text} />;
+  const kind = block.kind === "waypoint" ? "user" : block.kind;
+  return <ChatBoundary key={block.id} sessionId={sessionId} kind={kind} block={block}>
+    <BlockContent {...props} />
+  </ChatBoundary>;
+}
+
+function BlockContent({ reactionPills, reactionButton, block, onOpenSubagent, sessionId, rewind, waypointAccent, visibleDone, onExpandBlock, quotable, divider }) {
   switch (block.kind) {
     case "system":
       if (block.systemType === "trim_marker") {
@@ -357,7 +367,22 @@ function quoteSource(block) {
 
 // Shared so the fragile hydration and read-anchor behavior cannot silently
 // drift between desktop and mobile implementations.
-export function ConversationStream({
+export function ConversationStream(props) {
+  const id = props.session?.id;
+  return <ChatBoundary key={id} sessionId={id} kind="conversation" panel landmark={props.landmark}>
+    <ProjectedStream {...props} />
+  </ChatBoundary>;
+}
+
+function ProjectedStream(props) {
+  // Subagent records already supply their own projected blocks.
+  if (props.record) return <TranscriptBody {...props} blocks={props.record.blocks} />;
+  if (props.blocks) return <TranscriptBody {...props} />;
+  const session = streamSession(props.session);
+  return <TranscriptBody {...props} session={session} blocks={projectStream(session)} />;
+}
+
+function TranscriptBody({
   session, blocks = [], lead = null, tail = null, onOpenSubagent, onScrollEl, rewind, waypointAccent,
   visibleDone, dense = false,
   // A subagent's view is not the session's conversation: nothing in it can be

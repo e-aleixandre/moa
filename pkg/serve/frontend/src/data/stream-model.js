@@ -155,6 +155,7 @@ export function systemReminderBody(text) {
   return m[1].trim();
 }
 
+import { containChatErrors, reportChatError } from './chat-error.js';
 import { unwrapMoaMcpRow } from './util/mirror-mcp.js';
 import { callBlockModel } from './call-requests-model.js';
 import {
@@ -256,9 +257,42 @@ function uniqueBy(list, key) {
   return list.filter((x) => { const k = key(x); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
+// Only failures are memoized. History keeps the same message objects; live
+// output replaces a running call on every delta, so remember its phase too.
+const brokenMessages = new WeakSet();
+const brokenCalls = new Set();
+function runningKey(session, msg) {
+  if (!session.id || !msg?.tool_call_id || (msg.status !== 'running' && msg.status !== 'generating')) return null;
+  return `${session.id}:${session.secretRequester || ''}:${msg.tool_call_id}:${msg.status}`;
+}
+
+function rememberFailure(session, msg, error) {
+  if (!containChatErrors()) throw error;
+  if (msg && typeof msg === 'object') brokenMessages.add(msg);
+  const key = runningKey(session, msg);
+  if (key) {
+    if (brokenCalls.size >= 64) brokenCalls.delete(brokenCalls.values().next().value);
+    brokenCalls.add(key);
+  }
+  reportChatError(error, session.id, msg?.tool_name || msg?.role || msg?._type);
+}
+
+function plainWords(msg) {
+  try {
+    const content = msg.content;
+    if (typeof content === 'string') return content;
+    return Array.isArray(content) ? content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('') : '';
+  } catch { return ''; }
+}
+
 export function projectStream(session) {
   if (!session) return [];
-  const messages = Array.isArray(session.messages) ? session.messages.map(unwrapMoaMcpRow) : [];
+  const source = Array.isArray(session.messages) ? session.messages : [];
+  const messages = source.map(msg => {
+    if (brokenMessages.has(msg) || (brokenCalls.size && brokenCalls.has(runningKey(session, msg)))) return null;
+    try { return unwrapMoaMcpRow(msg); }
+    catch (error) { rememberFailure(session, msg, error); return null; }
+  });
   // Positional IDs are only meaningful for the projection that produced them:
   // the same index names a different block once messages are prepended.
   unstableBlockIDs.clear();
@@ -285,9 +319,9 @@ export function projectStream(session) {
   // What each child was told, from the model's own call: the live entry and the
   // completion card both carry the task cut to the wire's bound and neither
   // knows `resume`, while the call (hidden once the job exists) is whole.
-  const subagentCalls = subagentCallMessages(messages, originToolCalls);
+  const subagentCalls = subagentCallMessages(messages, originToolCalls, session);
 
-  const taskTitles = taskTitlesOf(messages);
+  const taskTitles = taskTitlesOf(messages, session);
 
   // currentDoc = the document object for the turn currently being built; reset
   // to null at every user message (and system line) so the next assistant
@@ -339,12 +373,12 @@ export function projectStream(session) {
     return currentDoc;
   }
 
-  function addLedgerRow(doc, msg, index) {
+  function addLedgerRow(doc, msg, index, row = toLedgerRow(msg, taskTitles, session)) {
     if (!currentLedger) {
       currentLedger = { type: 'ledger', id: blockID('ledger', msg, index), rows: [] };
       doc.blocks.push(currentLedger);
     }
-    currentLedger.rows.push(toLedgerRow(msg, taskTitles, session));
+    currentLedger.rows.push(row);
   }
 
   function closeLedger() {
@@ -358,12 +392,29 @@ export function projectStream(session) {
   for (let i = 0; i < messages.length; i++) {
     if (i > 0) spanMessage(blocks, i - 1);
     const msg = messages[i];
+    if (!source[i]) continue;
+    if (msg && !brokenMessages.has(msg)) {
+      try { projectMessage(msg, i); continue; }
+      catch (error) { rememberFailure(session, source[i], error); }
+    }
+    const original = source[i];
+    currentDelegation = currentVoiceCall = null;
+    if (original._type === 'tool_start' && original.tool_name !== 'skill') {
+      addLedgerRow(ensureDoc(original, i), original, i, { id: original.tool_call_id, failed: true });
+    } else {
+      currentDoc = currentLedger = null;
+      const text = original.role === 'user' || original.role === 'assistant' ? plainWords(original) : '';
+      blocks.push({ kind: 'failed', failed: true, id: blockID('failed', original, i), text });
+    }
+  }
+
+  function projectMessage(msg, i) {
     if (msg?._type === 'reaction') {
       currentDoc = currentLedger = currentDelegation = currentVoiceCall = null;
-      continue;
+      return;
     }
     // The reaction itself is the visible result, not a work ledger.
-    if (msg?._type === 'tool_start' && msg.tool_name === 'react' && msg.status !== 'error' && msg.status !== 'rejected') continue;
+    if (msg?._type === 'tool_start' && msg.tool_name === 'react' && msg.status !== 'error' && msg.status !== 'rejected') return;
     if (msg && msg._type === 'system') {
       // System line breaks the turn: emit at top level, start fresh doc after.
       blocks.push({ kind: 'system', id: blockID('sys', msg, i), text: msg.text || '', systemType: msg.systemType });
@@ -371,7 +422,7 @@ export function projectStream(session) {
       currentLedger = null;
       closeDelegation();
       currentVoiceCall = null;
-      continue;
+      return;
     }
 
     if (msg && msg._type === 'compaction_marker') {
@@ -393,7 +444,7 @@ export function projectStream(session) {
         readFiles: Array.isArray(msg.readFiles) ? msg.readFiles : [],
         modifiedFiles: Array.isArray(msg.modifiedFiles) ? msg.modifiedFiles : [],
       });
-      continue;
+      return;
     }
 
     // A skill the user invoked with /<name> starts its own turn, as the message
@@ -413,14 +464,14 @@ export function projectStream(session) {
         // What the user typed, which is what a rewind puts back.
         command: args?.command || ('/' + (args?.name || '') + (args?.arguments ? ' ' + args.arguments : '')),
       });
-      continue;
+      return;
     }
 
     if (msg && msg._type === 'tool_start') {
       // subagent_wait is pure mechanism (launch + wait are two tool calls); it
       // only feeds the "parent is blocked waiting" state, never a row
       // (SUBAGENTS-REDESIGN-SPEC §4). Drop it from the projection entirely.
-      if (msg.tool_name === 'subagent_wait') continue;
+      if (msg.tool_name === 'subagent_wait') return;
 
       const doc = ensureDoc(msg, i);
 
@@ -429,7 +480,7 @@ export function projectStream(session) {
       if (msg.outputNotLoaded || msg.status === 'unknown') {
         closeDelegation();
         addLedgerRow(doc, msg, i);
-        continue;
+        return;
       }
 
       // A terminated subagent card folds into the turn's delegation block
@@ -467,23 +518,24 @@ export function projectStream(session) {
           // running row shows it. Once terminal, an async job gets its own
           // completion card and this tool call is a duplicate of it; sync jobs
           // never get one, so their tool call becomes the one done row.
-          if (origin && !isTerminalSubagent(origin)) continue;
-          if (canonicalSubagentJobIds.has(jobId)) continue;
+          if (origin && !isTerminalSubagent(origin)) return;
+          if (canonicalSubagentJobIds.has(jobId)) return;
         }
-        if (!currentDelegation) {
-          currentDelegation = { type: 'delegation', id: blockID('delegation', msg, i), agents: [], settled: true };
-          doc.blocks.push(currentDelegation);
-        }
-        currentDelegation.agents.push(delegationDoneAgent(
+        const agent = delegationDoneAgent(
           msg,
           subagentAccent(session.subagents, jobId, msg.accentIndex),
           jobId,
           openable,
           subagentIdentityOf(session.subagents, jobId),
           subagentCalls.get(jobId),
-        ));
+        );
+        if (!currentDelegation) {
+          currentDelegation = { type: 'delegation', id: blockID('delegation', msg, i), agents: [], settled: true };
+          doc.blocks.push(currentDelegation);
+        }
+        currentDelegation.agents.push(agent);
         closeLedger();
-        continue;
+        return;
       }
 
       // An owner writing to another owner is not a tool row: it reads as a
@@ -498,7 +550,7 @@ export function projectStream(session) {
         if (to) {
           const { threadId, subject } = converseResultThread(msg.result);
           (doc.ownerWrites ||= []).push({ ref: to, threadId, subject, time: msg.timestamp });
-          continue;
+          return;
         }
       }
 
@@ -518,6 +570,7 @@ export function projectStream(session) {
         && session.pendingAsk && !session.pendingAsk.async
         && ((msg.status === 'running' || msg.status === 'generating')
           || (msg.openQuestionId && msg.openQuestionId === session.pendingAsk.id));
+      const diff = toDiffBlock(msg);
       if (!file && !sessionMessage && !liveAskShownAsCard) {
         addLedgerRow(doc, msg, i);
       }
@@ -525,7 +578,6 @@ export function projectStream(session) {
       // An edit carrying a real unified diff emits a sibling for fusion into
       // that row. It must not close the ledger: consecutive edits belong in
       // the same tool-group card.
-      const diff = toDiffBlock(msg);
       if (diff) {
         diff.id = blockID('diff', msg, i);
         doc.blocks.push(diff);
@@ -543,7 +595,7 @@ export function projectStream(session) {
         doc.blocks.push(sessionMessage);
         closeLedger();
       }
-      continue;
+      return;
     }
 
     if (msg && msg._type === 'secret_batch') {
@@ -552,7 +604,7 @@ export function projectStream(session) {
       closeDelegation();
       currentVoiceCall = null;
       blocks.push({ kind: 'secret_batch', id: blockID('secret', msg, i), aliases: msg.aliases || [] });
-      continue;
+      return;
     }
 
     if (msg && msg.role === 'assistant') {
@@ -570,7 +622,7 @@ export function projectStream(session) {
         const pending = answerableExchange(currentVoiceCall);
         if (pending) {
           pending.answer = pending.answer ? `${pending.answer}\n\n${text}` : text;
-          continue;
+          return;
         }
         // A response served by a model other than the one requested is durable
         // provenance, not an alert: it rides as the same quiet system line the
@@ -586,7 +638,7 @@ export function projectStream(session) {
         closeDelegation();
         doc.blocks.push({ type: 'prose', id: blockID('prose', msg, i), text, msgId: msg._msg_id || msg.msg_id || '' });
       }
-      continue;
+      return;
     }
 
     if (msg && msg.role === 'user') {
@@ -607,7 +659,7 @@ export function projectStream(session) {
         const voiceKind = msg.custom.kind || 'question';
         // The wake that hands the minutes to the model is the model's input,
         // shown as the minutes block it carries, never as a message.
-        if (voiceKind === 'minutes_wake' || voiceKind === 'minutes_wake_stopped') continue;
+        if (voiceKind === 'minutes_wake' || voiceKind === 'minutes_wake_stopped') return;
         // The record a call leaves at hangup: its own block, with the
         // transcript to download. Not a waypoint and never a draft.
         if (voiceKind === 'minutes') {
@@ -620,7 +672,7 @@ export function projectStream(session) {
             minutes: msg.custom.minutes || null,
             attachments: (msg.content || []).filter((c) => c && (c.type === 'document' || c.type === 'image') && c.attachment_id),
           });
-          continue;
+          return;
         }
         // The raw question, when the server recorded it: the body of the
         // message is the prompt scaffolding wrapped around it.
@@ -656,7 +708,7 @@ export function projectStream(session) {
           answer: '',
           time: msg.timestamp * 1000,
         });
-        continue;
+        return;
       }
       // wake-on-event: an event is a user-role message only because that is
       // how the model must receive it; it is not the owner's turn, so it never
@@ -680,7 +732,7 @@ export function projectStream(session) {
         currentDoc = null;
         currentLedger = null;
         closeDelegation();
-        continue;
+        return;
       }
       // What the user asked about a question: one line for the whole talk,
       // where it last went on. It opens the question, with what was said.
@@ -696,7 +748,7 @@ export function projectStream(session) {
           message: String(msg.custom.message || '').replace(/\s+/g, ' ').trim(),
           time: msg.timestamp,
         });
-        continue;
+        return;
       }
       if (msg.custom?.source === 'event') {
         // A scheduled task's run arrives as its assignment notice. The server
@@ -718,7 +770,7 @@ export function projectStream(session) {
           // so older transcripts do not all claim they were skipped.
           autorun: msg.custom.autorun !== false,
         });
-        continue;
+        return;
       }
       // The late answer to an asynchronous ask_user: a user-role message only
       // because that is how the model receives it. Who answered and what comes
@@ -743,7 +795,7 @@ export function projectStream(session) {
           time: msg.timestamp,
           autorun: msg.custom.autorun !== false,
         });
-        continue;
+        return;
       }
       // A prompt the scheduler delivered: something the user queued earlier,
       // not something they typed now. Shown as an event mark that says when it
@@ -761,7 +813,7 @@ export function projectStream(session) {
           scheduledFor: msg.custom.scheduled_for || '',
           deliveredAt: msg.custom.delivered_at || '',
         });
-        continue;
+        return;
       }
       // A batch of reports from the sessions of a project reaches its owner as
       // a user-role message for the same reason an event does. It renders as
@@ -783,7 +835,7 @@ export function projectStream(session) {
           // known shape, which is then shown as it came.
           reports: reportsOf(msg),
         });
-        continue;
+        return;
       }
       // The owner's own clock: a deterministic evaluator woke it because
       // something in the project changed while nobody was talking to it. Same
@@ -803,7 +855,7 @@ export function projectStream(session) {
           count: facts,
           facts: factsOf(msg, facts),
         });
-        continue;
+        return;
       }
       // moa woke this session after a restart cut its turn: the note arrived,
       // nobody typed it. Same block as a heartbeat.
@@ -817,7 +869,7 @@ export function projectStream(session) {
           time: msg.timestamp,
           autorun: true,
         });
-        continue;
+        return;
       }
       const attachments = attachmentsOf(msg.content);
       const msgId = msg.msg_id || msg._msg_id || '';
@@ -864,7 +916,7 @@ export function projectStream(session) {
       // transcript don't, so the label shows for live-session steers only.
       if (msg._steer_id) wp.steer = true;
       blocks.push(wp);
-      continue;
+      return;
     }
     // Unknown message shapes are ignored (robustness).
   }
@@ -1190,7 +1242,7 @@ export function liveTrayAgents(session, sessions = {}, owners = []) {
   if (!session) return [];
   const seen = seenJobIdsOf(session.messages);
   const { subs, bash } = liveSubagents(session.subagents, seen);
-  const calls = subagentCallMessages(session.messages || [], originToolCallsOf(session.subagents));
+  const calls = subagentCallMessages(session.messages || [], originToolCallsOf(session.subagents), session);
   const chips = subs
     .filter((sub) => sub.async === true)
     .map((sub) => {
@@ -1758,15 +1810,17 @@ function markLatestReports(blocks) {
 // taskTitlesOf maps the tasks this conversation names to their titles, for a
 // call that only carries the number: the one to show, and every one a call gave
 // it, which are the ones an acknowledgement is checked against.
-function taskTitlesOf(messages) {
+function taskTitlesOf(messages, session) {
   const shown = new Map();
   const given = new Map();
   for (const msg of messages) {
     if (msg?._type !== 'tool_start' || msg.tool_name !== 'tasks' || msg.status !== 'done') continue;
-    const own = taskTitleGiven(typeof msg.args === 'string' ? tryParse(msg.args) : msg.args, msg.result);
-    if (own) given.set(own[0], [...(given.get(own[0]) || []), own[1]]);
-    const found = own || taskTitleIn(msg.result);
-    if (found) shown.set(...found);
+    try {
+      const own = taskTitleGiven(typeof msg.args === 'string' ? tryParse(msg.args) : msg.args, msg.result);
+      if (own) given.set(own[0], [...(given.get(own[0]) || []), own[1]]);
+      const found = own || taskTitleIn(msg.result);
+      if (found) shown.set(...found);
+    } catch (error) { rememberFailure(session, msg, error); }
   }
   return { shown, given };
 }
@@ -2107,7 +2161,7 @@ function attachSent(agent, sent, title) {
 // subagentCallMessages maps a job id to what its launching `subagent` call said.
 // Completion cards (`subagent-<id>`) are not calls; the call's job comes from
 // the live entry that names it as origin, or from the result it recorded.
-function subagentCallMessages(messages, originToolCalls) {
+function subagentCallMessages(messages, originToolCalls, session) {
   const byJob = new Map();
   for (const msg of messages) {
     if (!msg || msg._type !== 'tool_start' || msg.tool_name !== 'subagent') continue;
@@ -2116,8 +2170,11 @@ function subagentCallMessages(messages, originToolCalls) {
     const origin = originToolCalls.byID.get(id);
     const jobId = origin ? String(origin.jobId) : msg.subagentJobId;
     if (!jobId) continue;
-    const sent = toolMessage('subagent', msg.args);
-    if (sent) byJob.set(String(jobId), sent);
+    if (brokenMessages.has(msg)) continue;
+    try {
+      const sent = toolMessage('subagent', msg.args);
+      if (sent) byJob.set(String(jobId), sent);
+    } catch (error) { rememberFailure(session, msg, error); }
   }
   return byJob;
 }

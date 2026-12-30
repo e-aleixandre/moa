@@ -212,6 +212,10 @@ const config = {
   write: false,
   format: "esm",
   minify: !watch,
+  // Compile into the hashed output, not the build-id stamp appended afterwards.
+  define: {
+    "import.meta.MOA_PRODUCTION": String(!watch && process.env.NODE_ENV !== "test" && !process.argv.includes("--test")),
+  },
   sourcemap: watch,
   jsx: "automatic",
   jsxImportSource: "preact",

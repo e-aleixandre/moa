@@ -11,6 +11,7 @@ import {
 } from "../ModelSelector/model-selector-model.js";
 import { sessionDotState, waitsForYou } from "../../data/util/format.js";
 import { allTileIds, findTile } from "../../data/tileTree.js";
+import { containChatErrors, reportChatError } from "../../data/chat-error.js";
 import { projectStream } from "../../data/stream-model.js";
 import { plainMessageText } from "../../data/util/mentions.js";
 import { clockHHMM } from "../../data/util/clock.js";
@@ -117,6 +118,16 @@ function clipText(raw, max = 96) {
 // projected stream blocks (so every milestone id matches a real
 // `data-stream-anchor` element in ConversationStream).
 export function extractSessionMilestones(session) {
+  // This index is optional. A broken transcript must not disable navigation.
+  try { return milestonesOf(session); }
+  catch (error) {
+    if (!containChatErrors()) throw error;
+    reportChatError(error, session?.id, "conversation");
+    return [];
+  }
+}
+
+function milestonesOf(session) {
   if (!session || !Array.isArray(session.messages) || session.messages.length === 0) return [];
   const blocks = projectStream(session);
   const out = [];

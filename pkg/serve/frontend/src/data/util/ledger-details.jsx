@@ -64,26 +64,32 @@ function inputDetailNode(inputText, output, prompt = null) {
 // surface. Shared by the desktop Stream and mobile MobileStream so both fuse
 // identically (parity). Returns rows, each possibly with a `detail:{node}`.
 export function fuseLedgerDetails(rows, siblingDiff, sessionId) {
+  return rows.map(ledgerDetailFor(rows, siblingDiff, sessionId));
+}
+
+// Match diffs once, but build the expensive detail only for visible rows,
+// inside each row's own error boundary.
+export function ledgerDetailFor(rows, siblingDiff, sessionId) {
   const diffs = Array.isArray(siblingDiff) ? siblingDiff.filter(Boolean) : (siblingDiff ? [siblingDiff] : []);
-  const editIndexes = [];
+  const edits = [];
   for (let i = 0; i < rows.length; i++) {
     // `detailKind` lets a row declare that its detail behaves like an edit's
     // (a book write/append) without renaming the tool it actually called.
-    if ((rows[i].detailKind || mapToolToKind(rows[i].tool)) === "edit") editIndexes.push(i);
+    if ((rows[i].detailKind || mapToolToKind(rows[i].tool)) === "edit") edits.push(rows[i]);
   }
   const diffByRow = new Map();
-  if (diffs.length === 1 && editIndexes.length > 0) {
-    diffByRow.set(editIndexes[editIndexes.length - 1], diffs[0]);
+  if (diffs.length === 1 && edits.length > 0) {
+    diffByRow.set(edits.at(-1), diffs[0]);
   } else {
-    const start = Math.max(0, editIndexes.length - diffs.length);
+    const start = Math.max(0, edits.length - diffs.length);
     diffs.forEach((diff, k) => {
-      const idx = editIndexes[start + k];
-      if (idx != null) diffByRow.set(idx, diff);
+      const row = edits[start + k];
+      if (row) diffByRow.set(row, diff);
     });
   }
-  return rows.map((row, i) => {
+  return row => {
     if (row.live) return row; // the live row never carries a static detail
-    const fusedRow = fuseRow(row, i);
+    const fusedRow = fuseRow(row);
     // The picture a tool returned opens with the row, ahead of any text output.
     // Closed, nothing is fetched: a session full of reads costs no image bytes
     // until one is looked at.
@@ -93,10 +99,10 @@ export function fuseLedgerDetails(rows, siblingDiff, sessionId) {
       return { ...fusedRow, detail: { node: existing ? <>{pictures}{existing}</> : pictures } };
     }
     return fusedRow;
-  });
+  };
 
-  function fuseRow(row, i) {
-    const fused = diffByRow.get(i);
+  function fuseRow(row) {
+    const fused = diffByRow.get(row);
     const lazyOutput = row.detailUrl
       ? <ProjectedToolDetail url={row.detailUrl} tool={row.tool} path={row.arg?.text || ''} />
       : null;

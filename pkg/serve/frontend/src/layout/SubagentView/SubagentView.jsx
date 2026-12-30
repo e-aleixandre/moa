@@ -248,7 +248,7 @@ function SubagentLive({ view, session, jobId, onBack, onStop, confirmCancel }) {
         <Stream
           quotable={false}
           session={{ id: session.id, messages: [] }}
-          blocks={view.blocks}
+          record={view}
           waypointAccent={view.accent}
           tail={<SubagentQueue session={session} jobId={jobId} />}
         />
@@ -351,7 +351,7 @@ export function SubagentReport({ view, session, phone = false }) {
       <Stream
         quotable={false}
         session={{ id: `${session?.id}:${view.jobId}`, messages: [] }}
-        blocks={view.blocks}
+        record={view}
         waypointAccent={view.accent}
         dense={phone}
         visibleDone={phone ? 1 : undefined}

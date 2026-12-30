@@ -1,0 +1,33 @@
+.chat-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mconv .zl-lg-row[data-chat-fallback] { min-height: 44px; }
+.zl-transcript-frame.chat-retry {
+  align-items: center;
+  justify-content: safe center;
+  gap: 16px;
+  padding: 0 16px;
+  overflow: auto;
+  color: var(--zl-t2);
+  font-size: 16px;
+  line-height: 24px;
+  text-align: center;
+}
+.chat-retry button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--zl-t1);
+  background: var(--surface0);
+  box-shadow: var(--zl-rim);
+  font: inherit;
+  font-weight: 530;
+  font-size: 14px;
+  cursor: pointer;
+}
+.chat-retry button:hover { background: var(--surface1); }
+.mconv .chat-retry { padding-top: calc(var(--shell-top) + 72px); }
+.mconv .chat-retry button { min-height: 44px; font-size: 15px; }

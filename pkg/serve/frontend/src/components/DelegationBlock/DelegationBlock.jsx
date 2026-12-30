@@ -1,3 +1,4 @@
+import { ChatBoundary } from "../ChatBoundary/ChatBoundary.jsx";
 import { useState, useEffect, useRef } from "preact/hooks";
 import { GitFork, Check, X, ChevronDown, ChevronRight } from "lucide-preact";
 import "./DelegationBlock.css";
@@ -190,7 +191,7 @@ function OutcomeAgentRow({ agent, onOpenAgent, onPromoteAgent }) {
 // { total, done, failed }; `settled` is true once no agent is running.
 // `onOpenAgent(id)` opens the subagent's detail view on row click;
 // `onPromoteAgent(id)` sends a running sync agent to the background.
-export function DelegationBlock({ agents = [], summary, settled, onOpenAgent, onPromoteAgent, variant = "outcome" }) {
+export function DelegationBlock({ sessionId, agents = [], summary, settled, onOpenAgent, onPromoteAgent, variant = "outcome" }) {
   const total = summary?.total ?? agents.length;
   const showHeader = total > 1;
   // Settled blocks start collapsed to the header line (spec §1.3.4); live
@@ -229,15 +230,12 @@ export function DelegationBlock({ agents = [], summary, settled, onOpenAgent, on
       )}
 
       {!collapsed &&
-        agents.map((a) =>
-          variant === "outcome" ? (
-            <OutcomeAgentRow key={a.id ?? a.name} agent={a} onOpenAgent={onOpenAgent} onPromoteAgent={onPromoteAgent} />
-          ) : a.state === "running" ? (
-            <RunningAgentRow key={a.id ?? a.name} agent={a} onOpenAgent={onOpenAgent} />
-          ) : (
-            <DoneAgentRow key={a.id ?? a.name} agent={a} onOpenAgent={onOpenAgent} />
-          )
-        )}
+        agents.map((a) => {
+          const Row = variant === "outcome" ? OutcomeAgentRow : a.state === "running" ? RunningAgentRow : DoneAgentRow;
+          return <ChatBoundary key={a.id ?? a.name} sessionId={sessionId} kind="subagent">
+            <Row agent={a} onOpenAgent={onOpenAgent} onPromoteAgent={onPromoteAgent} />
+          </ChatBoundary>;
+        })}
 
       {!collapsed && !settled && <div class="dlg-life" aria-hidden="true" />}
     </div>

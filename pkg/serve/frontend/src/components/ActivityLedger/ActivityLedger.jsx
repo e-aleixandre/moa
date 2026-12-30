@@ -1,3 +1,4 @@
+import { ChatBoundary, MissingRow } from "../ChatBoundary/ChatBoundary.jsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { formatElapsed } from "../../data/util/activity.js";
 import { useElapsed } from "../../data/util/use-elapsed.js";
@@ -202,7 +203,8 @@ function useNote(row) {
   return { note: rest, line };
 }
 
-function DoneRow({ row, arrive }) {
+function DoneRow({ row, arrive, detailFor }) {
+  if (detailFor) row = detailFor(row);
   const [open, setOpen] = useState(false);
   const { mounted, leaving } = usePresence(open, MOTION.exitFast);
   const { text, detail: argDetail } = argParts(row.arg);
@@ -458,6 +460,8 @@ const FOLD_THRESHOLD = 3;
 export function ActivityLedger({
   rows = [],
   children,
+  sessionId,
+  detailFor,
   visibleDone = 2,
   dense,
   folded: foldedInit,
@@ -515,7 +519,11 @@ export function ActivityLedger({
       )}
       {visible.map((row, i) => {
         const Row = row.live ? LiveRow : DoneRow;
-        return <Row key={rowKey(row, i)} row={row} arrive={slotOf(row.id)} />;
+        const key = rowKey(row, i);
+        if (row.failed) return <MissingRow key={key} />;
+        return <ChatBoundary key={key} sessionId={sessionId} kind={row.tool}>
+          <Row row={row} detailFor={detailFor} arrive={slotOf(row.id)} />
+        </ChatBoundary>;
       })}
     </div>
   );

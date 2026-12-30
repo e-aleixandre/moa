@@ -17,7 +17,7 @@ import {
   streamingHtml,
 } from './markdown.js';
 import { HARD_CASES, chunkPrefixes, generateMarkdown, rng } from './markdown-stream-corpus.js';
-import { docChildren } from '../../layout/Stream/ConversationStream.jsx';
+import { AssistantProse } from '../../layout/Stream/ConversationStream.jsx';
 
 const CARET = '<span class="zl-caret"></span>';
 const full = (text) => (text ? parseMarkdown(text + CARET) : CARET);
@@ -155,8 +155,7 @@ test('a frame late in a long answer re-renders only the active block', () => {
 // final Book delta section. The wrapper must be there while it streams, not
 // appear at the end.
 const proseFrame = (text) => {
-  const blocks = [{ type: 'prose', id: 'p1', text: 'Earlier prose.' }, { type: 'ledger', id: 'l1', rows: [] }, { type: 'prose', id: 'p2', text, caret: true }];
-  const props = docChildren(blocks, () => {}, true, 's1', () => {}).at(-1).props;
+  const props = AssistantProse({ block: { text, caret: true }, closing: true }).props;
   return props.stream ? streamingHtml(props.stream) : props.html;
 };
 

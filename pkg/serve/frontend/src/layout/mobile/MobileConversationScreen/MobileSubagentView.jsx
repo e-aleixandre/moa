@@ -139,7 +139,7 @@ function MobileSubagentLive({ view, session, jobId, onBack, onStop, confirmCance
     <>
       <MobileStream
         session={{ id: `${session.id}:${jobId}`, messages: [] }}
-        blocks={view.blocks}
+        record={view}
         waypointAccent={view.accent}
         tail={<SubagentQueue session={session} jobId={jobId} />}
       />

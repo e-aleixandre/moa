@@ -27,8 +27,7 @@ import { useOwnerStatusItem } from "../../components/Owners/OwnerChipEntry.jsx";
 import { useSessionTasksStatus } from "../../components/Tasks/useSessionTasksStatus.js";
 import { useStore } from "../../hooks/useStore.js";
 import { usePresence } from "../../hooks/usePresence.js";
-import { projectStream, selectLiveTrayAgents } from "../../data/stream-model.js";
-import { streamSession } from "../../data/history-window.js";
+import { selectLiveTrayAgents } from "../../data/stream-model.js";
 import { rosterSessions } from "../../data/roster.js";
 import { openPersistedSubagent, openBashJob, configureSession, setSessionFast, daybreakSelectorProps, stopRun } from "../../data/session-actions.js";
 import { matchSelectedModel } from "../../data/selectors.js";
@@ -338,9 +337,6 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
     );
   }
 
-  // While the reader is in the past, the stream draws the window, not the live tail.
-  const streamView = streamSession(session);
-  const blocks = projectStream(streamView);
   const dotState = sessionDisplayDotState(session);
   const thinking = session.thinking === "none" ? "off" : (session.thinking || "off");
   // An asynchronous question does not block: the live bar holds it.
@@ -507,8 +503,7 @@ export function ConnectedPane({ node, tileIndex, onSecret }) {
       )}
     >
       <Stream
-        session={streamView}
-        blocks={blocks}
+        session={session}
       />
     </Pane>
   );

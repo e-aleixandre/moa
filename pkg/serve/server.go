@@ -147,6 +147,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/daybreak", handleSessionDaybreak(manager))
 	mux.HandleFunc("PATCH /api/sessions/{id}/daybreak", handleSessionDaybreak(manager))
 	mux.HandleFunc("GET /api/version", handleVersion(manager, static.buildID))
+	mux.HandleFunc("POST /api/chat-error", handleChatError)
 	mux.HandleFunc("GET /api/fs/complete", handleFSComplete())
 	mux.HandleFunc("GET /api/attention", handleAttention(manager))
 	mux.HandleFunc("GET /api/for-you", withGzip(handleForYou(manager)))

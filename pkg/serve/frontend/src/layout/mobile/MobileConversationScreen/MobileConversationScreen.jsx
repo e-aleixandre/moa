@@ -4,8 +4,7 @@ import { RememberedSheet } from "../../../components/RememberedSecrets/Remembere
 import { updateSession, store } from "../../../data/store.js";
 import { ownersSlice } from "../../../data/owners.js";
 import { useStore } from "../../../hooks/useStore.js";
-import { projectStream, selectLiveTrayAgents } from "../../../data/stream-model.js";
-import { streamSession } from "../../../data/history-window.js";
+import { selectLiveTrayAgents } from "../../../data/stream-model.js";
 import { rosterSessions } from "../../../data/roster.js";
 import { focusedSessionId } from "../../../data/selectors.js";
 import { openSession, setActiveSession, leavePlaces } from "../../../data/tile-actions.js";
@@ -209,16 +208,12 @@ function MobileConversationBody({ forceMobile = false }) {
       />
     );
   } else {
-    // While the reader is in the past, the stream draws the window, not the live tail.
-    const streamView = streamSession(session);
-    const blocks = projectStream(streamView);
     const blocking = session.untrustedMcp || session.pendingPerm;
     const conversation = (
       <>
         <MobileStream
           key={session.id}
-          session={streamView}
-          blocks={blocks}
+          session={session}
           // Rewind lives on the waypoints themselves now, not behind a door in
           // the status line: the mark is ON the message you want to go back to,
           // so "rewind to where" is answered by the tap. The full timeline

@@ -479,6 +479,16 @@ On desktop, you can split panes horizontally or vertically, switch focus by keyb
   open in an in-app viewer instead of handing you to the system share sheet;
   PDFs are drawn page by page.
 
+### Chat error reports
+
+If a step or conversation cannot be displayed, the web app sends a diagnostic
+to the same Serve instance. It logs the frontend build ID, the parent session
+ID, an error class, a known row or tool kind, and up to five `app.js` line and
+column pairs. Unrecognized tools are reported as `mcp` or `unknown`. No error
+message, raw stack, URL, chat text, tool arguments or results are included.
+The page tries each combination of build, class, kind and positions once,
+up to 20 reports in total. A failed report is not retried.
+
 ### Replies and reactions
 
 Swipe right on a message to quote it in your reply. Long-press it on a phone
@@ -1634,6 +1644,7 @@ Beyond the per-session WebSocket, Serve exposes a few global read/write endpoint
 | Endpoint | Purpose |
 |----------|---------|
 | `GET /api/version` | Current version, update state, and served frontend build id |
+| `POST /api/chat-error` | [Chat error report](#chat-error-reports) with the normal auth and `X-Moa-Request` header. JSON only (1 KiB): `build_id` (12 lowercase hex digits), `session_id` (24 lowercase hex digits), `name`, `kind`, `trace` (0–5 `[line,column]` pairs of positive integers up to 9,999,999). `204` on success, `400` for invalid reports |
 | `GET /api/capabilities` | Server/session capabilities (providers, features) |
 | `GET /api/usage` | Usage/cost readout |
 | `GET /api/providers` · `GET /api/providers/status` · `POST /api/providers/{provider}/…` | The [provider sign-ins](#provider-sign-ins): state of each provider (the full list only for the owner or a paired device), and the sign-in and API-key actions |

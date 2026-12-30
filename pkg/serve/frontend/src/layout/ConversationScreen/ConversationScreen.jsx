@@ -23,8 +23,7 @@ import { SessionForYouSheet, useSessionForYou } from "../../components/ForYou/Se
 import { sessionForYouSheetFor, setSessionForYouSheet } from "../../data/for-you-session.js";
 import { useStore } from "../../hooks/useStore.js";
 import { usePresence } from "../../hooks/usePresence.js";
-import { projectStream, selectLiveTrayAgents } from "../../data/stream-model.js";
-import { streamSession } from "../../data/history-window.js";
+import { selectLiveTrayAgents } from "../../data/stream-model.js";
 import { rosterSessions } from "../../data/roster.js";
 import { focusedSession, focusedSessionId, matchSelectedModel } from "../../data/selectors.js";
 import { catalogThinkingPosition, ensureModelCatalog, modelCatalog } from "../../data/model-catalog.js";
@@ -198,9 +197,6 @@ export function ConversationScreen() {
       </div>
     );
   } else {
-    // While the reader is in the past, the stream draws the window, not the live tail.
-    const streamView = streamSession(session);
-    const blocks = projectStream(streamView);
     const specs = catalog.sessionEntries || catalog.entries || [];
     const selectedModel = matchSelectedModel(specs, session.model, session.provider);
     const thinking = session.thinking === "none" ? "off" : (session.thinking || "off");
@@ -317,8 +313,7 @@ export function ConversationScreen() {
         ) : (
           <>
             <Stream
-              session={streamView}
-              blocks={blocks}
+              session={session}
               rewind={{
                 to: (msgId, options) => rewindToMessage(session.id, msgId, options),
                 openTimeline: () => setRewindOpen(true),

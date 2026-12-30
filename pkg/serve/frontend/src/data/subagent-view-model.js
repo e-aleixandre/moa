@@ -172,6 +172,7 @@ export function subagentView(session, jobId) {
   const terminal = TERMINAL_STATUSES.has(status);
   const outcome = terminal ? terminalOutcome(status) : null;
 
+  let blocks;
   const view = {
     jobId,
     name: codenameOf(sub),
@@ -198,14 +199,18 @@ export function subagentView(session, jobId) {
     terminal,
     outcome,
     siblings,
-    blocks: projectStream({
-      messages: sub.messages,
-      streamingText: sub.streamingText,
-      thinkingText: sub.thinkingText,
-      // The parent holds every pending request, its subagents' included.
-      pendingSecrets: session.pendingSecrets,
-      secretRequester: `subagent · ${jobId}`,
-    }),
+    // Read only inside the transcript boundary, not while building the header.
+    get blocks() {
+      return blocks ??= projectStream({
+        id: session.id,
+        messages: sub.messages,
+        streamingText: sub.streamingText,
+        thinkingText: sub.thinkingText,
+        // The parent holds every pending request, its subagents' included.
+        pendingSecrets: session.pendingSecrets,
+        secretRequester: `subagent · ${jobId}`,
+      });
+    },
     usage: sub.usage || null,
     // How full the CHILD's own window is (0-100), or -1 when its model has no
     // known window. The parent's reading is never substituted: a status line

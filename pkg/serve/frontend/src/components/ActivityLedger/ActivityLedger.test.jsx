@@ -48,6 +48,7 @@ function textContent(node) {
 function expandComponents(node, depth = 0) {
   if (node == null || typeof node !== "object" || depth > 8) return node;
   if (Array.isArray(node)) return node.map((child) => expandComponents(child, depth));
+  if (node.type?.prototype?.componentDidCatch) return expandComponents(node.props.children, depth);
   if (typeof node.type === "function") return expandComponents(node.type(node.props), depth + 1);
   return { ...node, props: { ...node.props, children: expandComponents(node.props?.children, depth) } };
 }
