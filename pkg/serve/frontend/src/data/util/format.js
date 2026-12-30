@@ -106,8 +106,9 @@ export function toolPath(name, args) {
   return '';
 }
 
-/** The ledger's word for the two password tools. They carry no value, only
- *  that one was used, so the row says so instead of the raw tool name. */
+/** The ledger's word for the tools whose raw name says nothing to the reader:
+ *  the two password tools (which carry no value, only that one was used) and
+ *  what an agent CLI ran. */
 export function secretToolLabel(name) {
   const n = (name || '').toLowerCase();
   if (n === 'run_with_secret') return 'Password used';

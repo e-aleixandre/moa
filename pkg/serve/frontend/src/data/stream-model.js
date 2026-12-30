@@ -1505,11 +1505,17 @@ function toLedgerRow(msg, taskTitles = null, session = null) {
     const args = typeof msg.args === 'string' ? tryParse(msg.args) : msg.args;
     if (args && typeof args.command === 'string' && args.command) row.command = args.command;
   }
-  const secretLabel = secretToolLabel(name);
-  if (secretLabel) {
-    row.toolLabel = secretStateLabel(name.toLowerCase(), msg, session);
-    const origin = secretToolOrigin(msg.result);
-    if (origin) row.arg = { text: origin };
+  const label = secretToolLabel(name);
+  if (label) {
+    row.toolLabel = label;
+    // Agent CLIs (Gemini, ACP) have a label too, but only a password row has
+    // states to tell.
+    const tool = name.toLowerCase();
+    if (SECRET_LABELS[tool]) {
+      row.toolLabel = secretStateLabel(tool, msg, session);
+      const origin = secretToolOrigin(msg.result);
+      if (origin) row.arg = { text: origin };
+    }
   }
   // A book write/append is an edit of a file that happens to live in the book,
   // so its detail is fused like an edit's (content panel, insertion diff)
