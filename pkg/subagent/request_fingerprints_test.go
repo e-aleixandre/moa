@@ -45,7 +45,7 @@ func newTestTracker(snaps *[]snapshot) *childRequestFingerprints {
 	}}
 }
 
-func TestChildFingerprintsEvaluateEagerlyAndEmitLastOnlyAtFinish(t *testing.T) {
+func TestChildFingerprintsEvaluateFirstNowAndLastOnlyAtFinish(t *testing.T) {
 	var snaps []snapshot
 	var reqs fakeRequests
 	tr := newTestTracker(&snaps)
@@ -55,11 +55,11 @@ func TestChildFingerprintsEvaluateEagerlyAndEmitLastOnlyAtFinish(t *testing.T) {
 			t.Fatalf("initial snapshot = %+v", snaps)
 		}
 	}
-	if fmt.Sprint(reqs.evals) != "[1 1 1]" || len(snaps) != 1 {
+	if fmt.Sprint(reqs.evals) != "[1 0 0]" || len(snaps) != 1 {
 		t.Fatalf("while running: evals=%v snapshots=%d", reqs.evals, len(snaps))
 	}
 	tr.finish()
-	if fmt.Sprint(reqs.evals) != "[1 1 1]" || len(snaps) != 2 {
+	if fmt.Sprint(reqs.evals) != "[1 0 1]" || len(snaps) != 2 {
 		t.Fatalf("after finish: evals=%v snapshots=%d", reqs.evals, len(snaps))
 	}
 	end := snaps[1]
@@ -67,7 +67,7 @@ func TestChildFingerprintsEvaluateEagerlyAndEmitLastOnlyAtFinish(t *testing.T) {
 		t.Fatalf("final snapshot = %+v", end)
 	}
 	if tr.last != nil {
-		t.Fatal("finish kept the last fingerprint")
+		t.Fatal("finish kept the last thunk")
 	}
 }
 
@@ -242,8 +242,8 @@ func TestChildFingerprintsFinalSnapshotPrecedesChildEnd(t *testing.T) {
 		want   string
 		wantEv string
 	}{
-		{name: "sync success", hs: multi, params: map[string]any{"task": "t"}, want: "fp:1:last=false fp:3:last=true end", wantEv: "[1 1 1]"},
-		{name: "async success", hs: multi, params: map[string]any{"task": "t", "async": true}, want: "fp:1:last=false fp:3:last=true end", wantEv: "[1 1 1]"},
+		{name: "sync success", hs: multi, params: map[string]any{"task": "t"}, want: "fp:1:last=false fp:3:last=true end", wantEv: "[1 0 1]"},
+		{name: "async success", hs: multi, params: map[string]any{"task": "t", "async": true}, want: "fp:1:last=false fp:3:last=true end", wantEv: "[1 0 1]"},
 		{name: "single request", hs: func() []func(context.Context, core.Request) (<-chan core.AssistantEvent, error) {
 			return []func(context.Context, core.Request) (<-chan core.AssistantEvent, error){textResponse("done")}
 		}, params: map[string]any{"task": "t"}, want: "fp:1:last=false fp:1:last=true end", wantEv: "[1]"},
