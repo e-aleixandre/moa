@@ -616,7 +616,8 @@ func (r *Repo) touchTemplate(ctx context.Context, tx *sql.Tx, tmpl Record, o Occ
 		tmpl.CompletionNote = o.Note
 	case once && o.State != OccDone && o.State != OccSkipped && tmpl.Status == StatusDone:
 		r.applyStatus(&tmpl, StatusPending)
-	case once && (o.State == OccLate || o.State == OccReady || o.State == OccAssigned):
+	}
+	if once && (o.State == OccLate || o.State == OccReady || o.State == OccAssigned) {
 		// Rerouting, admission, or a restart's late gate can put an
 		// archived run back in play. It must be visible again.
 		tmpl.ArchivedAt = 0
@@ -1741,7 +1742,7 @@ func (r *Repo) ScheduledInProject(ctx context.Context, projectKey string) ([]Rec
 	if projectKey == "" {
 		return nil, nil
 	}
-	r.archiveDue(ctx, nil)
+	r.archiveDue(ctx)
 	rd, err := r.reader()
 	if err != nil || rd == nil {
 		return nil, err
@@ -1758,7 +1759,7 @@ func (r *Repo) ScheduledFor(ctx context.Context, sessionID string, ownerIDs []st
 	if sessionID == "" {
 		return nil, nil
 	}
-	r.archiveDue(ctx, nil)
+	r.archiveDue(ctx)
 	rd, err := r.reader()
 	if err != nil || rd == nil {
 		return nil, err

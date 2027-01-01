@@ -219,7 +219,8 @@ func (w *remoteWatches) scanNews(ctx context.Context, m *Manager) {
 }
 
 func (w *remoteWatches) scanTasks(ctx context.Context, m *Manager) {
-	res, err := m.tasks.List(ctx, tasks.Filter{IncludeAgents: true, RunningSessions: m.runningTaskSessions()})
+	m.tasks.ArchiveStaleOnce(ctx, m.runningTaskSessions())
+	res, err := m.tasks.List(ctx, tasks.Filter{IncludeAgents: true})
 	if err != nil {
 		slog.Warn("remote mcp: reading tasks for watches failed", "error", err)
 		return

@@ -18,6 +18,7 @@ const staleChecklistAge = 30 * 24 * time.Hour
 // left out. This filter is read-only; include_archived and the task's own
 // reads still return it.
 func (m *Manager) listTasks(ctx context.Context, f tasks.Filter) (tasks.ListResult, error) {
+	m.tasks.ArchiveStaleOnce(ctx, m.runningTaskSessions())
 	res, err := m.tasks.List(ctx, f)
 	if err != nil || !f.IncludeAgents || f.IncludeArchived {
 		return res, err

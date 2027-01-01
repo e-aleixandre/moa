@@ -162,7 +162,6 @@ func handleListTasks(m *Manager) http.HandlerFunc {
 			ProjectKey:      r.URL.Query().Get("project"),
 			IncludeAgents:   boolQuery(r, "include_agents"),
 			IncludeArchived: boolQuery(r, "include_archived"),
-			RunningSessions: m.runningTaskSessions(),
 		}
 		if includeOwners && !f.IncludeAgents {
 			f.AgentSessions = m.ownerSessionIDs()

@@ -1530,8 +1530,9 @@ pointer or the keyboard focus on the desktop. A one-off task that was not
 sent stays on top; one that was sent and never finished asks for nothing
 and goes to the end of the full list, under **Never finished**. Either one
 is archived after seven days from its scheduled date or latest attempt,
-whichever is later, unless there is still a run in progress or a decision
-waiting for you. The run history remains available by task ID. An owner's
+whichever is later. A run still marked **Waiting to start**, a run in
+progress or a decision waiting for you does not age out. The run history
+remains available by task ID. An owner's
 Tasks also shows the schedules filed under its project, including ones its
 sessions created; an agent's pause/resume/delete authority is still limited
 to schedules it created itself, never another session's or yours. Subagents

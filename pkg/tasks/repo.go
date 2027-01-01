@@ -1157,38 +1157,49 @@ func (r *Repo) Revision(ctx context.Context) (int64, error) {
 	return rev, err
 }
 
-// archiveDue runs on read, but only writes when there is something to archive.
-// A list also archives stale one-offs: unlike other readers, serve's owner
-// listing has the session state needed to keep runs that are still working.
-func (r *Repo) archiveDue(ctx context.Context, list *Filter) {
+// archiveDue archives completed tasks on read without needing session state.
+func (r *Repo) archiveDue(ctx context.Context) {
+	now := r.now()
+	r.archiveMatching(ctx, now.UnixMilli(), `status = 'done' AND completed_at <= ?`, now.Add(-archiveAfter).UnixMilli())
+}
+
+// ArchiveStaleOnce archives old one-offs that did not run or have no work
+// left in flight. Unlike archiveDue, it must be called with a snapshot of the
+// running sessions so an unfinished run does not disappear while it works.
+func (r *Repo) ArchiveStaleOnce(ctx context.Context, running []string) {
+	now := r.now()
+	cutoff := now.Add(-archiveAfter).UnixMilli()
+	args := []any{cutoff, cutoff}
+	// Like attachRunStats, a failed notice without admission is withdrawn,
+	// not waiting to start. Pending, held and in-transit notices still count
+	// as waiting until they are admitted or withdrawn.
+	assigned := `o.state = 'assigned' AND (o.admitted_at IS NOT NULL OR n.state = 'failed')`
+	if len(running) > 0 {
+		assigned += ` AND o.resolved_session_id NOT IN (` + placeholders(len(running)) + `)`
+		for _, id := range running {
+			args = append(args, id)
+		}
+	}
+	// Use insertion order, not the due date: a new date can be earlier than
+	// a slot consumed by Run now. Allow a full window after delivery/failure
+	// even if the run was already late.
+	r.archiveMatching(ctx, now.UnixMilli(), `status <> 'done' AND id IN (
+		SELECT s.task_id FROM task_schedules s JOIN task_occurrences o ON o.id = (
+			SELECT MAX(id) FROM task_occurrences WHERE schedule_task_id = s.task_id)
+		LEFT JOIN task_notifications n ON n.id = o.notice_id
+		WHERE json_extract(s.when_json, '$.kind') = 'once' AND s.next_due_at IS NULL
+		  AND o.due_at <= ? AND o.updated_at <= ?
+		  AND (o.state = 'failed' OR (`+assigned+`))
+		  AND NOT EXISTS (SELECT 1 FROM task_occurrences l WHERE l.schedule_task_id = s.task_id AND l.state = 'late')
+	)`, args...)
+}
+
+// archiveMatching is best effort and only takes the writer when a read finds
+// something to archive. The update rechecks eligibility in its transaction.
+func (r *Repo) archiveMatching(ctx context.Context, now int64, eligible string, args ...any) {
 	rd, err := r.reader()
 	if err != nil || rd == nil {
 		return
-	}
-	now := r.now()
-	cutoff := now.Add(-archiveAfter).UnixMilli()
-	eligible := `status = 'done' AND completed_at <= ?`
-	args := []any{cutoff}
-	if list != nil {
-		// Use the last run by insertion order, not its due date: a new date
-		// can be earlier than a slot already consumed by Run now. Allow a
-		// full window after delivery/failure even if the run was already late.
-		assigned := `o.state = 'assigned'`
-		if ids := list.RunningSessions; len(ids) > 0 {
-			assigned += ` AND o.resolved_session_id NOT IN (` + placeholders(len(ids)) + `)`
-		}
-		eligible += ` OR (status <> 'done' AND id IN (
-			SELECT s.task_id FROM task_schedules s JOIN task_occurrences o ON o.id = (
-				SELECT MAX(id) FROM task_occurrences WHERE schedule_task_id = s.task_id)
-			WHERE json_extract(s.when_json, '$.kind') = 'once' AND s.next_due_at IS NULL
-			  AND o.due_at <= ? AND o.updated_at <= ?
-			  AND (o.state = 'failed' OR (` + assigned + `))
-			  AND NOT EXISTS (SELECT 1 FROM task_occurrences l WHERE l.schedule_task_id = s.task_id AND l.state = 'late')
-		))`
-		args = append(args, cutoff, cutoff)
-		for _, id := range list.RunningSessions {
-			args = append(args, id)
-		}
 	}
 	where := `archived_at IS NULL AND (` + eligible + `)`
 	var due bool
@@ -1197,7 +1208,7 @@ func (r *Repo) archiveDue(ctx context.Context, list *Filter) {
 	}
 	_ = r.write(ctx, func(tx *sql.Tx) (bool, error) {
 		res, err := tx.ExecContext(ctx, `UPDATE tasks SET archived_at = ?, updated_at = ?, revision = revision + 1 WHERE `+where,
-			append([]any{now.UnixMilli(), now.UnixMilli()}, args...)...)
+			append([]any{now, now}, args...)...)
 		if err != nil {
 			return false, err
 		}

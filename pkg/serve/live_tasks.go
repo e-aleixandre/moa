@@ -234,7 +234,7 @@ func (m *Manager) sessionWorking(id string) bool {
 	return SessionState(state) == StateRunning || sess.runtime.BackgroundWork() > 0
 }
 
-// runningTaskSessions tells archiveDue which destinations may still be
+// runningTaskSessions tells ArchiveStaleOnce which destinations may still be
 // working on one-off runs. Take the snapshot outside the SQLite writer.
 func (m *Manager) runningTaskSessions() []string {
 	var ids []string
