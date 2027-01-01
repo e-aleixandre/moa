@@ -234,6 +234,19 @@ func (m *Manager) sessionWorking(id string) bool {
 	return SessionState(state) == StateRunning || sess.runtime.BackgroundWork() > 0
 }
 
+// runningTaskSessions tells archiveDue which destinations may still be
+// working on one-off runs. Take the snapshot outside the SQLite writer.
+func (m *Manager) runningTaskSessions() []string {
+	var ids []string
+	for _, s := range m.liveSessionsExcept("") {
+		state := s.runtime.State.CurrentAtomic()
+		if state == bus.StateRunning || state == bus.StatePermission || s.runtime.Context().Agent.IsRunning() || s.runtime.BackgroundWork() > 0 {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
+}
+
 // withRunState adds to a child's report what decides its "now:" line beyond
 // the outcome itself: the next scheduled run.
 func (m *Manager) withRunState(rep *owner.Report) {

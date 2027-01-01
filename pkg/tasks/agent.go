@@ -235,7 +235,7 @@ func (r *Repo) agentList(ctx context.Context, a Actor, withArchived bool) (Agent
 	if a.SessionID == "" {
 		return view, nil
 	}
-	r.archiveDue(ctx)
+	r.archiveDue(ctx, nil)
 	rd, err := r.reader()
 	if err != nil || rd == nil {
 		return view, err
@@ -268,7 +268,7 @@ func (r *Repo) agentList(ctx context.Context, a Actor, withArchived bool) (Agent
 			return view, err
 		}
 	}
-	if view.Scheduled, err = load(`place = 'you' AND archived_at IS NULL
+	if view.Scheduled, err = load(`place = 'you' AND `+live+`
 		AND id IN (SELECT task_id FROM task_schedules WHERE created_by_session_id = ?)`, a.SessionID); err != nil {
 		return view, err
 	}
@@ -339,7 +339,7 @@ func (r *Repo) AgentWithdraw(ctx context.Context, a Actor, by string, id int64, 
 
 // AgentGet returns one task the agent can read.
 func (r *Repo) AgentGet(ctx context.Context, a Actor, id int64) (AgentTask, error) {
-	r.archiveDue(ctx)
+	r.archiveDue(ctx, nil)
 	rd, err := r.reader()
 	if err != nil {
 		return AgentTask{}, err
@@ -598,7 +598,7 @@ func (r *Repo) flat(ctx context.Context, where, sessionID string) ([]Task, error
 	if sessionID == "" {
 		return nil, nil
 	}
-	r.archiveDue(ctx)
+	r.archiveDue(ctx, nil)
 	rd, err := r.reader()
 	if err != nil || rd == nil {
 		return nil, err

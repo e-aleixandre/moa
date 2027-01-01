@@ -1157,24 +1157,47 @@ func (r *Repo) Revision(ctx context.Context) (int64, error) {
 	return rev, err
 }
 
-// archiveDue archives done tasks whose seven days since completion have
-// passed. It runs on read, in an idempotent transaction, and only writes when
-// there is something to archive. Failure to archive never fails a read.
-func (r *Repo) archiveDue(ctx context.Context) {
+// archiveDue runs on read, but only writes when there is something to archive.
+// A list also archives stale one-offs: unlike other readers, serve's owner
+// listing has the session state needed to keep runs that are still working.
+func (r *Repo) archiveDue(ctx context.Context, list *Filter) {
 	rd, err := r.reader()
 	if err != nil || rd == nil {
 		return
 	}
-	cutoff := r.now().Add(-archiveAfter).UnixMilli()
+	now := r.now()
+	cutoff := now.Add(-archiveAfter).UnixMilli()
+	eligible := `status = 'done' AND completed_at <= ?`
+	args := []any{cutoff}
+	if list != nil {
+		// Use the last run by insertion order, not its due date: a new date
+		// can be earlier than a slot already consumed by Run now. Allow a
+		// full window after delivery/failure even if the run was already late.
+		assigned := `o.state = 'assigned'`
+		if ids := list.RunningSessions; len(ids) > 0 {
+			assigned += ` AND o.resolved_session_id NOT IN (` + placeholders(len(ids)) + `)`
+		}
+		eligible += ` OR (status <> 'done' AND id IN (
+			SELECT s.task_id FROM task_schedules s JOIN task_occurrences o ON o.id = (
+				SELECT MAX(id) FROM task_occurrences WHERE schedule_task_id = s.task_id)
+			WHERE json_extract(s.when_json, '$.kind') = 'once' AND s.next_due_at IS NULL
+			  AND o.due_at <= ? AND o.updated_at <= ?
+			  AND (o.state = 'failed' OR (` + assigned + `))
+			  AND NOT EXISTS (SELECT 1 FROM task_occurrences l WHERE l.schedule_task_id = s.task_id AND l.state = 'late')
+		))`
+		args = append(args, cutoff, cutoff)
+		for _, id := range list.RunningSessions {
+			args = append(args, id)
+		}
+	}
+	where := `archived_at IS NULL AND (` + eligible + `)`
 	var due bool
-	if err := rd.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks
-		WHERE status = 'done' AND archived_at IS NULL AND completed_at IS NOT NULL AND completed_at <= ?)`, cutoff).Scan(&due); err != nil || !due {
+	if err := rd.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE `+where+`)`, args...).Scan(&due); err != nil || !due {
 		return
 	}
-	now := r.now().UnixMilli()
 	_ = r.write(ctx, func(tx *sql.Tx) (bool, error) {
-		res, err := tx.ExecContext(ctx, `UPDATE tasks SET archived_at = ?, updated_at = ?, revision = revision + 1
-			WHERE status = 'done' AND archived_at IS NULL AND completed_at IS NOT NULL AND completed_at <= ?`, now, now, cutoff)
+		res, err := tx.ExecContext(ctx, `UPDATE tasks SET archived_at = ?, updated_at = ?, revision = revision + 1 WHERE `+where,
+			append([]any{now.UnixMilli(), now.UnixMilli()}, args...)...)
 		if err != nil {
 			return false, err
 		}

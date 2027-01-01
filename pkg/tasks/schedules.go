@@ -616,6 +616,10 @@ func (r *Repo) touchTemplate(ctx context.Context, tx *sql.Tx, tmpl Record, o Occ
 		tmpl.CompletionNote = o.Note
 	case once && o.State != OccDone && o.State != OccSkipped && tmpl.Status == StatusDone:
 		r.applyStatus(&tmpl, StatusPending)
+	case once && (o.State == OccLate || o.State == OccReady || o.State == OccAssigned):
+		// Rerouting, admission, or a restart's late gate can put an
+		// archived run back in play. It must be visible again.
+		tmpl.ArchivedAt = 0
 	}
 	return r.saveTask(ctx, tx, tmpl, tmpl.Revision)
 }
@@ -859,7 +863,7 @@ func (r *Repo) cursorAfterEdit(ctx context.Context, q querier, taskID int64, def
 
 // editSchedule applies an owner's new definition to a template, from its
 // next unconsumed slot on: occurrences already taken keep their snapshot.
-func (r *Repo) editSchedule(ctx context.Context, tx *sql.Tx, cur Record, def ScheduleDef) error {
+func (r *Repo) editSchedule(ctx context.Context, tx *sql.Tx, cur *Record, def ScheduleDef) error {
 	s, ok, err := getSchedule(ctx, tx, cur.ID)
 	if err != nil {
 		return err
@@ -895,6 +899,8 @@ func (r *Repo) editSchedule(ctx context.Context, tx *sql.Tx, cur Record, def Sch
 				return invalid("that time already ran")
 			}
 			s.NextDueAt = def.When.At
+			// A new date revives an archived one-off. consume ignores archives.
+			cur.ArchivedAt = 0
 		} else {
 			if s.NextDueAt, err = r.cursorAfterEdit(ctx, tx, cur.ID, def); err != nil {
 				return err
@@ -1735,7 +1741,7 @@ func (r *Repo) ScheduledInProject(ctx context.Context, projectKey string) ([]Rec
 	if projectKey == "" {
 		return nil, nil
 	}
-	r.archiveDue(ctx)
+	r.archiveDue(ctx, nil)
 	rd, err := r.reader()
 	if err != nil || rd == nil {
 		return nil, err
@@ -1752,7 +1758,7 @@ func (r *Repo) ScheduledFor(ctx context.Context, sessionID string, ownerIDs []st
 	if sessionID == "" {
 		return nil, nil
 	}
-	r.archiveDue(ctx)
+	r.archiveDue(ctx, nil)
 	rd, err := r.reader()
 	if err != nil || rd == nil {
 		return nil, err

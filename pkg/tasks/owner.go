@@ -233,7 +233,7 @@ func (r *Repo) Update(ctx context.Context, id, revision int64, p Patch) (Record,
 			return false, err
 		}
 		if p.Schedule != nil {
-			if err := r.editSchedule(ctx, tx, cur, *p.Schedule); err != nil {
+			if err := r.editSchedule(ctx, tx, &cur, *p.Schedule); err != nil {
 				return false, err
 			}
 		}
@@ -441,7 +441,7 @@ func (r *Repo) deleteAs(ctx context.Context, guard func(*Record) error, id, revi
 // Get returns one task with its relations, archived or not. The owner's view:
 // agents go through Actor methods.
 func (r *Repo) Get(ctx context.Context, id int64) (Record, error) {
-	r.archiveDue(ctx)
+	r.archiveDue(ctx, nil)
 	rd, err := r.reader()
 	if err != nil {
 		return Record{}, err
@@ -462,6 +462,9 @@ type Filter struct {
 	// AgentSessions are checklists returned even without IncludeAgents: the
 	// owners' conversations, which Tasks shows by default.
 	AgentSessions []string
+	// RunningSessions is a snapshot from the session manager. An unfinished
+	// one-off sent to any of these sessions is not eligible for archiving.
+	RunningSessions []string
 }
 
 // Counts summarizes a listing. OpenRequests is the number the sidebar shows:
@@ -488,7 +491,7 @@ type ListResult struct {
 // List returns the owner's view. Archived tasks are left out unless asked
 // for, and never counted.
 func (r *Repo) List(ctx context.Context, f Filter) (ListResult, error) {
-	r.archiveDue(ctx)
+	r.archiveDue(ctx, &f)
 	res := ListResult{Tasks: []Record{}}
 	rd, err := r.reader()
 	if err != nil || rd == nil {

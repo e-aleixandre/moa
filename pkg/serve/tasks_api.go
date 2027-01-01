@@ -162,12 +162,13 @@ func handleListTasks(m *Manager) http.HandlerFunc {
 			ProjectKey:      r.URL.Query().Get("project"),
 			IncludeAgents:   boolQuery(r, "include_agents"),
 			IncludeArchived: boolQuery(r, "include_archived"),
+			RunningSessions: m.runningTaskSessions(),
 		}
 		if includeOwners && !f.IncludeAgents {
 			f.AgentSessions = m.ownerSessionIDs()
 		}
 		if f.ProjectKey != "" {
-			res, err := m.tasks.List(r.Context(), f)
+			res, err := m.listTasks(r.Context(), f)
 			if err != nil {
 				writeTaskError(w, err)
 				return
@@ -181,7 +182,7 @@ func handleListTasks(m *Manager) http.HandlerFunc {
 		var res tasks.ListResult
 		_, syncRev, upserted, deleted, isDelta, err := tracker.observe(r.Context(), since, func() ([]tasks.Record, error) {
 			var listErr error
-			res, listErr = m.tasks.List(r.Context(), f)
+			res, listErr = m.listTasks(r.Context(), f)
 			return res.Tasks, listErr
 		})
 		if err != nil {

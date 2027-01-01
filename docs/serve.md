@@ -1423,9 +1423,12 @@ then your notes), each owner's checklist under its face and name, one
 backlog ideas. An owner's task it gave to a session says who is on it:
 **Working · ‹session›**, **Stopped 3d · ‹session›**, or **Not started ·
 ‹session›**. Other sessions' checklists stay out of sight until you turn on
-**Agents' tasks**; **All
-projects** narrows the view to a project when you pick one. Opening tasks from
-a session's status line shows just that session's list: clear its name chip
+**Agents' tasks**. An open task from a closed non-owner session is left out
+of this view if both the task and the session last saw activity more
+than 30 days ago. It remains in the database, reachable by its ID or in the
+list with `include_archived=1`. **All projects** narrows the view to a
+project when you pick one. Opening tasks from a session's status line shows
+just that session's list: clear its name chip
 to show every task again. A request that arrived since your last visit carries
 a dot. **Done since you last looked** stays visible above the older **Done**
 fold; each list keeps its own last-visit mark.
@@ -1524,9 +1527,11 @@ timezone.
 Use **Pause / Resume** on a recurring row or **Delete** (with confirmation)
 to remove its schedule: behind **⋯** on the phone, on the row under the
 pointer or the keyboard focus on the desktop. A one-off task that was not
-sent stays on top until you delete it or send it to another session; one that
-was sent and never finished asks for nothing and stays at the end of the full
-list, under **Never finished**, until you delete it. An owner's
+sent stays on top; one that was sent and never finished asks for nothing
+and goes to the end of the full list, under **Never finished**. Either one
+is archived after seven days from its scheduled date or latest attempt,
+whichever is later, unless there is still a run in progress or a decision
+waiting for you. The run history remains available by task ID. An owner's
 Tasks also shows the schedules filed under its project, including ones its
 sessions created; an agent's pause/resume/delete authority is still limited
 to schedules it created itself, never another session's or yours. Subagents
