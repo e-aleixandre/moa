@@ -85,9 +85,10 @@ func TestArchiveStaleOnceKeepsUpcomingAndUnsettledSchedules(t *testing.T) {
 			r, c := schedRepo(t, "2026-12-01T08:00:00Z")
 			when := c.Now().Add(time.Hour)
 			def := onceDef(when, LateAsk)
-			if state == "recurring failure" || state == "paused recurring" {
+			switch state {
+			case "recurring failure", "paused recurring":
 				def = dailyDef(9, 0, "UTC", LateAsk)
-			} else if state == "future" {
+			case "future":
 				def.When.At = when.Add(60 * 24 * time.Hour).UnixMilli()
 			}
 			tmpl := mkSchedule(t, r, state, def)
