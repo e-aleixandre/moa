@@ -1,6 +1,8 @@
 package tasks
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -106,6 +108,106 @@ func TestTitlesLookup(t *testing.T) {
 	}
 	if len(empty) != 0 {
 		t.Fatalf("empty titles = %+v", empty)
+	}
+}
+
+// B4: SummaryWithStaleCutoff must read Counts and StaleAgentChecklists from
+// the same SQLite read snapshot so concurrent writes/deletes between the two
+// queries never produce an inconsistent agent count.
+func TestSummaryStaleSnapshotConsistency(t *testing.T) {
+	r := newRepo(t)
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	old := now.Add(-60 * 24 * time.Hour)
+	cutoffMs := now.Add(-30 * 24 * time.Hour).UnixMilli()
+
+	r.SetClock(func() time.Time { return old })
+	stale1, err := r.Create(bg, CreateInput{
+		Title: "Stale 1", Place: PlaceAgent, ProjectKey: "proj-a", AssigneeSessionID: "sess-closed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale2, err := r.Create(bg, CreateInput{
+		Title: "Stale 2", Place: PlaceAgent, ProjectKey: "proj-a", AssigneeSessionID: "sess-closed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetClock(func() time.Time { return now })
+	if _, err := r.Create(bg, CreateInput{
+		Title: "Fresh 1", Place: PlaceAgent, ProjectKey: "proj-a", AssigneeSessionID: "sess-live",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	revBefore, err := r.Revision(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject concurrent deletes and a stale insert between the Counts query and
+	// the StaleAgentChecklists query inside SummaryWithStaleCutoff.
+	hookRan := false
+	r.hookSummaryBeforeStale = func() {
+		hookRan = true
+		if err := r.Delete(bg, stale1.ID, stale1.Revision, ""); err != nil {
+			t.Errorf("concurrent delete stale1: %v", err)
+		}
+		if err := r.Delete(bg, stale2.ID, stale2.Revision, ""); err != nil {
+			t.Errorf("concurrent delete stale2: %v", err)
+		}
+		r.SetClock(func() time.Time { return old })
+		defer r.SetClock(func() time.Time { return now })
+		if _, err := r.Create(bg, CreateInput{
+			Title: "Stale concurrent", Place: PlaceAgent, ProjectKey: "proj-a", AssigneeSessionID: "sess-other",
+		}); err != nil {
+			t.Errorf("concurrent create stale3: %v", err)
+		}
+	}
+	defer func() { r.hookSummaryBeforeStale = nil }()
+
+	res, err := r.SummaryWithStaleCutoff(bg, Filter{IncludeAgents: true, ProjectKey: "proj-a"}, cutoffMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hookRan {
+		t.Fatal("expected hookSummaryBeforeStale to run")
+	}
+	// Snapshot at revBefore must still see all 3 agent tasks and both stale
+	// checklists for sess-closed, and must NOT see sess-other.
+	if res.Revision != revBefore {
+		t.Fatalf("revision = %d, want %d", res.Revision, revBefore)
+	}
+	if res.Counts.Agents != 3 {
+		t.Fatalf("counts.agents = %d, want 3", res.Counts.Agents)
+	}
+	if len(res.StaleAgentChecklists) != 1 || res.StaleAgentChecklists["sess-closed"] != 2 {
+		t.Fatalf("StaleAgentChecklists = %+v, want map[sess-closed:2]", res.StaleAgentChecklists)
+	}
+
+	// Internal stale breakdown must not leak into JSON responses.
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "StaleAgentChecklists") || strings.Contains(string(raw), "sess-closed") {
+		t.Fatalf("StaleAgentChecklists leaked into JSON: %s", raw)
+	}
+
+	// A subsequent read sees the committed concurrent writes consistently.
+	r.hookSummaryBeforeStale = nil
+	res2, err := r.SummaryWithStaleCutoff(bg, Filter{IncludeAgents: true, ProjectKey: "proj-a"}, cutoffMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Revision <= revBefore {
+		t.Fatalf("revision2 = %d, want > %d", res2.Revision, revBefore)
+	}
+	if res2.Counts.Agents != 2 {
+		t.Fatalf("counts2.agents = %d, want 2", res2.Counts.Agents)
+	}
+	if len(res2.StaleAgentChecklists) != 1 || res2.StaleAgentChecklists["sess-other"] != 1 {
+		t.Fatalf("StaleAgentChecklists2 = %+v, want map[sess-other:1]", res2.StaleAgentChecklists)
 	}
 }
 

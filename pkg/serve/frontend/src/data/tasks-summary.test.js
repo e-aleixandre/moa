@@ -176,19 +176,26 @@ describe('tasks summary cold start and on-demand titles', () => {
     expect(tasksSlice(store.get()).recurringWatch).toEqual([]);
   });
 
-  // B2: an older full response arriving after a newer summary + WS greeting must not regress counts/revision and must refresh.
-  test('B2: stale full response does not overwrite newer summary counts/revision and schedules a refresh', async () => {
+  // B2: an older full response arriving after a newer summary must be discarded
+  // even when loaded is false, keeping summary + watch intact while refreshing.
+  test('B2: stale cold-start full response is discarded (keeps summary, watch, loaded=false) and schedules refresh', async () => {
     resetTasks();
     let resolveFirstFull;
     let fullCount = 0;
-    const calls = [];
+    const watchRec = {
+      id: 55, title: 'Daily check', place: 'you', status: 'pending', revision: 2,
+      when: { kind: 'repeat', rule: { freq: 'daily', h: 9, mi: 0 } },
+      tz: 'UTC', next: Date.now() + 3600000, schedule_state: 'scheduled',
+      created_by_session_id: 'sess-agent',
+      run_stats: { ran: 3, first_at: Date.now() - 86400000 },
+    };
     globalThis.fetch = (url) => {
       const u = String(url);
-      calls.push(u);
       if (u.includes('summary=1')) {
         return Promise.resolve(jsonResponse({
           counts: { open_requests: 5, late_occurrences: 0, attention: 5, you: 5, backlog: 0, agents: 0 },
           revision: 2,
+          recurring_watch: [watchRec],
         }));
       }
       fullCount++;
@@ -216,20 +223,75 @@ describe('tasks summary cold start and on-demand titles', () => {
     await loadTasksSummary();
     expect(tasksSlice(store.get()).revision).toBe(2);
     expect(tasksSlice(store.get()).counts.attention).toBe(5);
+    expect(tasksSlice(store.get()).recurringWatch).toEqual([watchRec]);
+    expect(tasksSlice(store.get()).loaded).toBe(false);
 
-    // Late rev-1 full arrives after rev-2 summary.
+    // Late rev-1 full arrives after rev-2 summary: must be discarded completely.
     resolveFirstFull();
     await firstFullPromise;
 
-    // Must NOT drop counts/revision from 2 back to 1.
-    expect(tasksSlice(store.get()).revision).toBe(2);
-    expect(tasksSlice(store.get()).counts.attention).toBe(5);
+    // Intermediate state while scheduled refresh is pending:
+    // loaded stays false, list stays empty, summary counts/revision/watch intact.
+    const mid = tasksSlice(store.get());
+    expect(mid.loaded).toBe(false);
+    expect(mid.list).toEqual([]);
+    expect(mid.revision).toBe(2);
+    expect(mid.counts.attention).toBe(5);
+    expect(mid.recurringWatch).toEqual([watchRec]);
 
     // Scheduled refresh catches up to rev 2 full list.
     await new Promise((r) => setTimeout(r, 180));
     expect(fullCount).toBe(2);
+    expect(tasksSlice(store.get()).loaded).toBe(true);
     expect(tasksSlice(store.get()).list.length).toBe(2);
     expect(tasksSlice(store.get()).revision).toBe(2);
+  });
+
+  test('B2: when scheduled refresh after discarded stale cold-start full fails with 500, error stays visible (loaded=false)', async () => {
+    resetTasks();
+    let resolveFirstFull;
+    let fullCount = 0;
+    globalThis.fetch = (url) => {
+      const u = String(url);
+      if (u.includes('summary=1')) {
+        return Promise.resolve(jsonResponse({
+          counts: { open_requests: 3, late_occurrences: 0, attention: 3, you: 3, backlog: 0, agents: 0 },
+          revision: 2,
+        }));
+      }
+      fullCount++;
+      if (fullCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirstFull = () => resolve(jsonResponse({
+            tasks: [{ id: 1, title: 'Old rev 1', place: 'you', status: 'pending', revision: 1 }],
+            counts: { open_requests: 1, late_occurrences: 0, attention: 1, you: 1, backlog: 0, agents: 0 },
+            revision: 1,
+          }));
+        });
+      }
+      return Promise.resolve({
+        ok: false,
+        status: 500,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ error: 'server down' }),
+        json: async () => ({ error: 'server down' }),
+      });
+    };
+
+    const { loadTasks, loadTasksSummary, tasksSlice } = await import(`./tasks.js?b2-500=${Date.now()}`);
+    const firstFullPromise = loadTasks();
+    await loadTasksSummary();
+    resolveFirstFull();
+    await firstFullPromise;
+
+    expect(tasksSlice(store.get()).loaded).toBe(false);
+    await new Promise((r) => setTimeout(r, 180));
+
+    const after = tasksSlice(store.get());
+    expect(fullCount).toBe(2);
+    expect(after.loaded).toBe(false);
+    expect(after.list).toEqual([]);
+    expect(after.error).toBeTruthy();
   });
 
   // B3: after first full load fails (HTTP 500), subsequent refreshes must retry full load, never fall back to summary.
@@ -362,6 +424,95 @@ describe('tasks summary cold start and on-demand titles', () => {
 
     expect(calls).toEqual(['/api/tasks?include_owners=1', '/api/tasks/titles?ids=999']);
     expect(tasksSlice(store.get()).titles['999']).toBe('Archived task');
+  });
+
+  // B6d: full lists and deltas keep cached titles in sync, advance title seq,
+  // and drop deleted IDs so toggling Agents' tasks never reverts to a stale title.
+  test('B6d: delta rename updates cached title so disabling Agents tasks never reverts to old title', async () => {
+    resetTasks();
+    let agentsFetchCount = 0;
+    let resolveLateTitle = null;
+    let titleCallCount = 0;
+    globalThis.fetch = (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/api/tasks/titles')) {
+        titleCallCount++;
+        if (titleCallCount === 1) {
+          return Promise.resolve(jsonResponse({ titles: { '42': 'old', '43': 'to-delete' } }));
+        }
+        return new Promise((resolve) => {
+          resolveLateTitle = () => resolve(jsonResponse({ titles: { '42': 'old', '43': 'to-delete' } }));
+        });
+      }
+      if (u === '/api/tasks?include_agents=1') {
+        agentsFetchCount++;
+        if (agentsFetchCount === 1) {
+          return Promise.resolve(jsonResponse({
+            tasks: [
+              { id: 42, title: 'old', place: 'agent', status: 'pending', revision: 1 },
+              { id: 43, title: 'to-delete', place: 'agent', status: 'pending', revision: 1 },
+            ],
+            counts: { open_requests: 0, late_occurrences: 0, attention: 0, you: 0, backlog: 0, agents: 2 },
+            revision: 10,
+          }, { 'X-Moa-Tasks-Rev': 'inst:10' }));
+        }
+        // Delta response renames #42 -> 'updated' and deletes #43.
+        expect(opts?.headers?.['X-Moa-Tasks-Since']).toBe('inst:10');
+        return Promise.resolve(jsonResponse({
+          delta: true,
+          sync_rev: 'inst:11',
+          upserted: [{ id: 42, title: 'updated', place: 'agent', status: 'pending', revision: 2 }],
+          deleted: [43],
+          counts: { open_requests: 0, late_occurrences: 0, attention: 0, you: 0, backlog: 0, agents: 1 },
+          revision: 11,
+        }, { 'X-Moa-Tasks-Rev': 'inst:11' }));
+      }
+      // Disabling Agents' tasks returns owners-only full list at same revision (11) without #42.
+      return Promise.resolve(jsonResponse({
+        tasks: [],
+        counts: { open_requests: 0, late_occurrences: 0, attention: 0, you: 0, backlog: 0, agents: 0 },
+        revision: 11,
+      }, { 'X-Moa-Tasks-Rev': 'inst:11' }));
+    };
+
+    const { requestTaskTitle, setTasksAgents, loadTasks, loadTasksSummary, tasksSlice } = await import(`./tasks.js?b6d-sync=${Date.now()}`);
+    // 1. Cold-start title fetch populates 'old' and 'to-delete'.
+    requestTaskTitle(42);
+    requestTaskTitle(43);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(tasksSlice(store.get()).titles).toEqual({ '42': 'old', '43': 'to-delete' });
+
+    // Start a second /api/tasks/titles fetch (via summary rev bump) that stays in flight.
+    globalThis.fetch = ((orig) => (url, opts) => {
+      if (String(url).includes('summary=1')) {
+        return Promise.resolve(jsonResponse({ counts: TASKS_INITIAL.counts, revision: 9 }));
+      }
+      return orig(url, opts);
+    })(globalThis.fetch);
+    await loadTasksSummary();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(titleCallCount).toBe(2);
+
+    // 2. Enable Agents' tasks -> full list at rev 10.
+    await setTasksAgents(true);
+    expect(tasksSlice(store.get()).list.find((t) => t.id === 42)?.title).toBe('old');
+
+    // 3. Delta arrives renaming #42 -> 'updated' and deleting #43.
+    await loadTasks();
+    expect(tasksSlice(store.get()).list.find((t) => t.id === 42)?.title).toBe('updated');
+    expect(tasksSlice(store.get()).titles['42']).toBe('updated');
+    expect(tasksSlice(store.get()).titles['43']).toBeUndefined();
+
+    // Late in-flight /api/tasks/titles response arrives — must NOT revert #42 or resurrect #43.
+    resolveLateTitle();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(tasksSlice(store.get()).titles['42']).toBe('updated');
+    expect(tasksSlice(store.get()).titles['43']).toBeUndefined();
+
+    // 4. Disable Agents' tasks -> #42 leaves list, cached title must stay 'updated'.
+    await setTasksAgents(false);
+    expect(tasksSlice(store.get()).list).toEqual([]);
+    expect(tasksSlice(store.get()).titles['42']).toBe('updated');
   });
 
   // Regression 7: ?view=tasks must share the in-flight full load between ensureTasksLoaded and startTasksSync.

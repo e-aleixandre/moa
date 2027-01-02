@@ -49,28 +49,27 @@ func (m *Manager) listTasks(ctx context.Context, f tasks.Filter) (tasks.ListResu
 // summaryTasks is the lightweight counterpart of listTasks: it runs the same
 // stale-schedule archival and applies the same inactive-checklist visibility
 // rule to Counts.Agents when include_agents=1 without include_archived=1.
+// Both Counts and the stale candidates come from the same SQLite read snapshot.
 func (m *Manager) summaryTasks(ctx context.Context, f tasks.Filter) (tasks.SummaryResult, error) {
 	m.tasks.ArchiveStaleOnce(ctx, m.runningTaskSessions())
-	res, err := m.tasks.Summary(ctx, f)
-	if err != nil || !f.IncludeAgents || f.IncludeArchived || res.Counts.Agents == 0 {
-		return res, err
+	var cutoff time.Time
+	var cutoffMs int64
+	if f.IncludeAgents && !f.IncludeArchived {
+		cutoff = m.clock.Now().Add(-staleChecklistAge)
+		cutoffMs = cutoff.UnixMilli()
 	}
-	cutoff := m.clock.Now().Add(-staleChecklistAge)
-	bySession, err := m.tasks.StaleAgentChecklistCounts(ctx, f.ProjectKey, cutoff.UnixMilli())
-	if err != nil || len(bySession) == 0 {
+	res, err := m.tasks.SummaryWithStaleCutoff(ctx, f, cutoffMs)
+	if err != nil || len(res.StaleAgentChecklists) == 0 {
 		return res, err
 	}
 	keep, known, savedErr, ok := m.staleChecklistKeepSet(cutoff)
 	if !ok {
 		return res, nil
 	}
-	for id, n := range bySession {
+	for id, n := range res.StaleAgentChecklists {
 		if !keep[id] && (savedErr == nil || known[id]) {
 			res.Counts.Agents -= n
 		}
-	}
-	if res.Counts.Agents < 0 {
-		res.Counts.Agents = 0
 	}
 	return res, nil
 }

@@ -573,16 +573,28 @@ func (r *Repo) List(ctx context.Context, f Filter) (ListResult, error) {
 // SummaryResult is the lightweight count + revision snapshot used at cold
 // start before the full task list is opened. RecurringWatch carries the small
 // set of unreviewed agent-created recurring templates that For you surfaces
-// under "Running on its own".
+// under "Running on its own". StaleAgentChecklists is populated only when
+// SummaryWithStaleCutoff is called with a positive cutoff for IncludeAgents
+// without IncludeArchived, from the same SQLite read transaction as Counts.
 type SummaryResult struct {
-	Counts         Counts   `json:"counts"`
-	Revision       int64    `json:"revision"`
-	RecurringWatch []Record `json:"recurring_watch,omitempty"`
+	Counts               Counts         `json:"counts"`
+	Revision             int64          `json:"revision"`
+	RecurringWatch       []Record       `json:"recurring_watch,omitempty"`
+	StaleAgentChecklists map[string]int `json:"-"`
 }
 
 // Summary returns Counts, Revision, and RecurringWatch matching List(ctx, f)
 // without loading ordinary task bodies, subtasks, comments, or notice histories.
 func (r *Repo) Summary(ctx context.Context, f Filter) (SummaryResult, error) {
+	return r.SummaryWithStaleCutoff(ctx, f, 0)
+}
+
+// SummaryWithStaleCutoff is like Summary, and when f.IncludeAgents && !f.IncludeArchived
+// && staleCutoffMs > 0 it also queries open, non-archived, non-template agent
+// checklist counts untouched since staleCutoffMs inside the same read-only
+// SQLite transaction so callers can discount closed sessions from the exact
+// same snapshot as Counts and Revision.
+func (r *Repo) SummaryWithStaleCutoff(ctx context.Context, f Filter, staleCutoffMs int64) (SummaryResult, error) {
 	r.archiveDue(ctx)
 	var res SummaryResult
 	rd, err := r.reader()
@@ -679,49 +691,52 @@ func (r *Repo) Summary(ctx context.Context, f Filter) (SummaryResult, error) {
 		}
 		res.RecurringWatch = recs
 	}
-	return res, nil
-}
 
-// StaleAgentChecklistCounts returns the count of open, non-archived,
-// non-template agent checklist tasks untouched since cutoffMs, grouped by
-// assignee_session_id.
-func (r *Repo) StaleAgentChecklistCounts(ctx context.Context, projectKey string, cutoffMs int64) (map[string]int, error) {
-	rd, err := r.reader()
-	if err != nil || rd == nil {
-		return nil, err
-	}
-	where := []string{
-		"t.archived_at IS NULL",
-		"t.status <> 'done'",
-		"t.place = 'agent'",
-		"s.task_id IS NULL",
-		"COALESCE(t.assignee_session_id, '') <> ''",
-		"t.updated_at < ?",
-	}
-	args := []any{cutoffMs}
-	if projectKey != "" {
-		where = append(where, "t.project_key = ?")
-		args = append(args, projectKey)
-	}
-	rows, err := rd.QueryContext(ctx, `SELECT t.assignee_session_id, COUNT(*)
-		FROM tasks t
-		LEFT JOIN task_schedules s ON s.task_id = t.id
-		WHERE `+strings.Join(where, " AND ")+`
-		GROUP BY t.assignee_session_id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := map[string]int{}
-	for rows.Next() {
-		var sid string
-		var n int
-		if err := rows.Scan(&sid, &n); err != nil {
-			return nil, err
+	if f.IncludeAgents && !f.IncludeArchived && staleCutoffMs > 0 && res.Counts.Agents > 0 {
+		if r.hookSummaryBeforeStale != nil {
+			r.hookSummaryBeforeStale()
 		}
-		out[sid] = n
+		staleWhere := []string{
+			"t.archived_at IS NULL",
+			"t.status <> 'done'",
+			"t.place = 'agent'",
+			"s.task_id IS NULL",
+			"COALESCE(t.assignee_session_id, '') <> ''",
+			"t.updated_at < ?",
+		}
+		staleArgs := []any{staleCutoffMs}
+		if f.ProjectKey != "" {
+			staleWhere = append(staleWhere, "t.project_key = ?")
+			staleArgs = append(staleArgs, f.ProjectKey)
+		}
+		srows, err := tx.QueryContext(ctx, `SELECT t.assignee_session_id, COUNT(*)
+			FROM tasks t
+			LEFT JOIN task_schedules s ON s.task_id = t.id
+			WHERE `+strings.Join(staleWhere, " AND ")+`
+			GROUP BY t.assignee_session_id`, staleArgs...)
+		if err != nil {
+			return res, err
+		}
+		staleCounts := map[string]int{}
+		for srows.Next() {
+			var sid string
+			var n int
+			if err := srows.Scan(&sid, &n); err != nil {
+				_ = srows.Close()
+				return res, err
+			}
+			staleCounts[sid] = n
+		}
+		if err := srows.Err(); err != nil {
+			_ = srows.Close()
+			return res, err
+		}
+		_ = srows.Close()
+		if len(staleCounts) > 0 {
+			res.StaleAgentChecklists = staleCounts
+		}
 	}
-	return out, rows.Err()
+	return res, nil
 }
 
 // Titles returns the current titles for the given task IDs (including archived

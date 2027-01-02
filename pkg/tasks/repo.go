@@ -182,6 +182,9 @@ type Repo struct {
 	// hookBeforeQuestionClose, when set by a test, holds a close inside its
 	// transaction, after the question was read as open and before it is closed.
 	hookBeforeQuestionClose func()
+	// hookSummaryBeforeStale, when set by a test, runs inside Summary's read
+	// transaction after counts are queried and before stale checklists are read.
+	hookSummaryBeforeStale func()
 	// hookBeforeCallClaim, when set by a test, runs before a call claim's
 	// transaction: the scan has read the question as due, the claim has not
 	// written yet.

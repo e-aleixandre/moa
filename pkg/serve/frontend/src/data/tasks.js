@@ -55,14 +55,13 @@ export function loadTasks() {
       if (seq !== listSeq) return;
       const respRev = res?.revision ?? 0;
       const curNow = tasksSlice(store.get());
-      const staleVsCur = respRev < curNow.revision;
-      if (curNow.loaded && staleVsCur) {
+      if (respRev < curNow.revision) {
         lastTasksSyncRev = '';
         scheduleStaleRefresh(curNow.revision);
         return;
       }
       const isDelta = res?.delta === true && Array.isArray(res.upserted) && Array.isArray(res.deleted);
-      lastTasksSyncRev = staleVsCur ? '' : (responseRev || (isDelta ? (res.sync_rev || '') : ''));
+      lastTasksSyncRev = responseRev || (isDelta ? (res.sync_rev || '') : '');
       lastTasksFilterKey = filterKey;
       const revChanged = respRev !== curNow.revision;
       if (isDelta) {
@@ -84,35 +83,30 @@ export function loadTasks() {
             for (const added of upsertedMap.values()) nextList.push(added);
             nextList.sort((a, b) => (a.id || 0) - (b.id || 0));
           }
-          const keepNewerMeta = respRev < cur.revision;
           return {
             list: nextList,
-            counts: keepNewerMeta ? cur.counts : (res?.counts || TASKS_INITIAL.counts),
-            revision: keepNewerMeta ? cur.revision : (res?.revision ?? cur.revision),
+            counts: res?.counts || TASKS_INITIAL.counts,
+            revision: res?.revision ?? cur.revision,
+            titles: syncTitles(cur.titles, res.upserted, res.deleted),
             loaded: true,
             summaryLoaded: true,
             error: null,
           };
         });
       } else {
-        patch((cur) => {
-          const keepNewerMeta = respRev < cur.revision;
-          return {
-            list: Array.isArray(res?.tasks) ? res.tasks : [],
-            counts: keepNewerMeta ? cur.counts : (res?.counts || TASKS_INITIAL.counts),
-            revision: keepNewerMeta ? cur.revision : respRev,
-            loaded: true,
-            summaryLoaded: true,
-            error: null,
-          };
-        });
+        const nextTasks = Array.isArray(res?.tasks) ? res.tasks : [];
+        patch((cur) => ({
+          list: nextTasks,
+          counts: res?.counts || TASKS_INITIAL.counts,
+          revision: respRev,
+          titles: syncTitles(cur.titles, nextTasks, null),
+          loaded: true,
+          summaryLoaded: true,
+          error: null,
+        }));
       }
-      if (staleVsCur) {
-        scheduleStaleRefresh(curNow.revision);
-      } else {
-        if (respRev >= staleRefreshForRev) staleRefreshForRev = 0;
-        if (revChanged) refreshTaskTitles();
-      }
+      if (respRev >= staleRefreshForRev) staleRefreshForRev = 0;
+      if (revChanged) refreshTaskTitles();
     })
     .catch((error) => {
       if (seq !== listSeq) return;
@@ -146,18 +140,24 @@ export function loadTasksSummary() {
       // Older servers ignore summary=1 and return the full task list; accept it
       // cleanly so rollbacks keep working without a second round-trip.
       if (Array.isArray(res?.tasks)) {
-        const staleVsCur = respRev < cur.revision;
-        lastTasksSyncRev = staleVsCur ? '' : responseRev;
+        if (respRev < cur.revision) {
+          lastTasksSyncRev = '';
+          scheduleStaleRefresh(cur.revision);
+          return;
+        }
+        lastTasksSyncRev = responseRev;
         lastTasksFilterKey = filterKey;
-        patch({
+        patch((t) => ({
           list: res.tasks,
-          counts: staleVsCur ? cur.counts : (res?.counts || TASKS_INITIAL.counts),
-          revision: staleVsCur ? cur.revision : respRev,
+          counts: res?.counts || TASKS_INITIAL.counts,
+          revision: respRev,
+          titles: syncTitles(t.titles, res.tasks, null),
           loaded: true,
           summaryLoaded: true,
           error: null,
-        });
-        if (staleVsCur) scheduleStaleRefresh(cur.revision);
+        }));
+        if (respRev >= staleRefreshForRev) staleRefreshForRev = 0;
+        if (respRev !== cur.revision) refreshTaskTitles();
         return;
       }
       if (respRev < cur.revision) {
@@ -273,6 +273,44 @@ export function requestTaskTitle(id) {
     if (batch.length === 0) return;
     fetchTaskTitles(batch);
   });
+}
+
+function syncTitles(curTitles, records, deletedIds) {
+  let next = curTitles;
+  let cloned = false;
+  const ensureClone = () => {
+    if (!cloned) {
+      next = { ...(curTitles || {}) };
+      cloned = true;
+    }
+  };
+  if (Array.isArray(records)) {
+    for (const rec of records) {
+      if (!rec?.id) continue;
+      const numId = Number(rec.id);
+      const tracked = (curTitles && (rec.id in curTitles)) || liveTitles.has(numId);
+      if (!tracked) continue;
+      titleReqSeq.set(numId, ++nextTitleSeq);
+      if (typeof rec.title === 'string' && next?.[rec.id] !== rec.title) {
+        ensureClone();
+        next[rec.id] = rec.title;
+      }
+    }
+  }
+  if (Array.isArray(deletedIds)) {
+    for (const id of deletedIds) {
+      const numId = Number(id);
+      const tracked = (curTitles && (id in curTitles)) || liveTitles.has(numId);
+      if (!tracked) continue;
+      titleReqSeq.set(numId, ++nextTitleSeq);
+      liveTitles.delete(numId);
+      if (next && (id in next)) {
+        ensureClone();
+        delete next[id];
+      }
+    }
+  }
+  return next;
 }
 
 function refreshTaskTitles() {
