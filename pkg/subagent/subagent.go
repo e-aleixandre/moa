@@ -1765,17 +1765,17 @@ func resolveModel(defaultModel core.Model, defaultDaybreak bool, params map[stri
 // An OpenAI model the known catalog rules out runs standard as asked, and the
 // returned note says so to the agent that launched it.
 func childDaybreak(cfg Config, model core.Model, explicit bool) (bool, string) {
-	var availability core.DaybreakAvailability
-	if cfg.DaybreakCatalog != nil {
-		availability = cfg.DaybreakCatalog()
-	}
-	return childDaybreakFrom(cfg, availability, model, explicit)
+	return childDaybreakFrom(cfg, cfg.DaybreakCatalog, model, explicit)
 }
 
-func childDaybreakFrom(cfg Config, availability core.DaybreakAvailability, model core.Model, explicit bool) (bool, string) {
+func childDaybreakFrom(cfg Config, catalog func() core.DaybreakAvailability, model core.Model, explicit bool) (bool, string) {
 	want := explicit || (cfg.CurrentDaybreak != nil && cfg.CurrentDaybreak())
 	if !want || model.Provider != "openai" {
 		return false, ""
+	}
+	var availability core.DaybreakAvailability
+	if catalog != nil {
+		availability = catalog()
 	}
 	if availability.Rejects(model) {
 		name := model.Name
@@ -1884,10 +1884,16 @@ type modelCandidate struct {
 //  3. the parent model itself
 func implicitNewModelCandidates(cfg Config, allowedModels []string) []modelCandidate {
 	parent := currentModel(cfg)
-	var availability core.DaybreakAvailability
-	hasCatalog := cfg.DaybreakCatalog != nil
-	if hasCatalog {
-		availability = cfg.DaybreakCatalog()
+	var (
+		availability  core.DaybreakAvailability
+		catalogLoaded bool
+	)
+	getCatalog := func() core.DaybreakAvailability {
+		if !catalogLoaded && cfg.DaybreakCatalog != nil {
+			availability = cfg.DaybreakCatalog()
+			catalogLoaded = true
+		}
+		return availability
 	}
 	var out []modelCandidate
 	add := func(m core.Model, daybreak bool, note string) {
@@ -1900,8 +1906,8 @@ func implicitNewModelCandidates(cfg Config, allowedModels []string) []modelCandi
 	}
 	if spec := currentDefaultSubagentModel(cfg); spec != "" {
 		if m, explicitDaybreak, ok := core.ResolveModelDaybreak(spec); ok && !core.IsAgentProvider(m.Provider) {
-			effectiveDaybreak, note := childDaybreakFrom(cfg, availability, m, explicitDaybreak)
-			if effectiveDaybreak && hasCatalog && !availability.Sendable(m) {
+			effectiveDaybreak, note := childDaybreakFrom(cfg, getCatalog, m, explicitDaybreak)
+			if effectiveDaybreak && cfg.DaybreakCatalog != nil && !getCatalog().Sendable(m) {
 				effectiveDaybreak = false
 			}
 			if core.IsModelAllowedFor(m, effectiveDaybreak, allowedModels) &&
@@ -1911,10 +1917,10 @@ func implicitNewModelCandidates(cfg Config, allowedModels []string) []modelCandi
 		}
 	}
 	if stepped, ok := core.SubagentStepDown(parent); ok && core.IsModelAllowedFor(stepped, false, allowedModels) {
-		db, note := childDaybreakFrom(cfg, availability, stepped, false)
+		db, note := childDaybreakFrom(cfg, getCatalog, stepped, false)
 		add(stepped, db, note)
 	}
-	db, note := childDaybreakFrom(cfg, availability, parent, false)
+	db, note := childDaybreakFrom(cfg, getCatalog, parent, false)
 	add(parent, db, note)
 	return out
 }
