@@ -48,6 +48,9 @@ type SessionConfig struct {
 	Model           core.Model                              // Resolved LLM model.
 	Provider        core.Provider                           // LLM provider for the primary model.
 	ProviderFactory func(core.Model) (core.Provider, error) // Creates providers for subagents, plan review, etc.
+	// ProviderCredentialAvailable optionally reports whether a provider has
+	// usable credentials ready (e.g. for cross-provider subagent defaults).
+	ProviderCredentialAvailable func(provider string) bool
 
 	// PlanSearchers lists the connected plan sign-ins web_search may search
 	// through, each bound to its sign-in only (see tool.PlanSearcher). nil =
@@ -837,8 +840,9 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 			}
 			return nil
 		},
-		ProviderFactory:     cfg.ProviderFactory,
-		CompactSummarizer:   cfg.CompactSummarizer,
+		ProviderFactory:             cfg.ProviderFactory,
+		ProviderCredentialAvailable: cfg.ProviderCredentialAvailable,
+		CompactSummarizer:           cfg.CompactSummarizer,
 		AgentsMD:            agentsMD,
 		ParentTools:         toolReg,
 		AppCtx:              cfg.Ctx,

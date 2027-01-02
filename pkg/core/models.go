@@ -846,9 +846,8 @@ func AllowedModelAliases(allowedIDs []string) []string {
 
 // SubagentStepDown returns the mid-tier sibling model a new subagent should
 // use when launched from a flagship parent without an explicit model.
-// Built-in flagship models declare StepDownModel in knownModels; runtime-
-// discovered models (such as Antigravity's agy.* catalog) derive their
-// same-provider sibling when present in the registry.
+// Only built-in flagship models that declare StepDownModel in knownModels step
+// down; unknown, custom, and ACP/agent models are left unchanged.
 func SubagentStepDown(parent Model) (Model, bool) {
 	id := strings.ToLower(strings.TrimSpace(parent.ID))
 	if id == "" {
@@ -856,35 +855,15 @@ func SubagentStepDown(parent Model) (Model, bool) {
 	}
 	target := strings.TrimSpace(parent.StepDownModel)
 	if target == "" {
-		if reg, ok := registeredModel(id); ok && (parent.Provider == "" || reg.Provider == parent.Provider) {
+		if reg, ok := knownModels[id]; ok && (parent.Provider == "" || reg.Provider == parent.Provider) {
 			target = strings.TrimSpace(reg.StepDownModel)
 		}
 	}
-	if target != "" {
-		return resolveSameProvider(parent.Provider, target)
+	if target == "" {
+		return Model{}, false
 	}
-	switch {
-	case strings.Contains(id, "claude-opus-"):
-		return resolveSameProvider(parent.Provider, strings.Replace(id, "claude-opus-", "claude-sonnet-", 1))
-	case strings.Contains(id, "carbon"):
-		if m, ok := resolveSameProvider(parent.Provider, strings.Replace(id, "carbon", "neon", 1)); ok {
-			return m, true
-		}
-		if parent.Provider == "" || parent.Provider == "antigravity" {
-			return resolveSameProvider(parent.Provider, "neon")
-		}
-	}
-	return Model{}, false
-}
-
-func resolveSameProvider(provider, spec string) (Model, bool) {
-	if provider != "" {
-		if m, ok := ResolveModel(provider + "/" + spec); ok && m.Provider == provider {
-			return m, true
-		}
-	}
-	if m, ok := ResolveModel(spec); ok && (provider == "" || m.Provider == provider) {
-		return m, true
+	if stepped, ok := registeredModel(strings.ToLower(target)); ok && (parent.Provider == "" || stepped.Provider == parent.Provider) {
+		return stepped, true
 	}
 	return Model{}, false
 }

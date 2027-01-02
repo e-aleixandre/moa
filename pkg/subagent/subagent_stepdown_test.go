@@ -75,7 +75,7 @@ func TestSubagentStepDown_FlagshipModels(t *testing.T) {
 	}
 }
 
-func TestSubagentStepDown_GeminiAndAntigravity(t *testing.T) {
+func TestSubagentStepDown_NoStringHeuristicsForCustomOrACP(t *testing.T) {
 	core.RegisterProviderModels("antigravity", []core.Model{
 		{ID: "agy.gemini-4-carbon", Provider: "antigravity", Pricing: &core.Pricing{}},
 		{ID: "agy.gemini-4-neon", Provider: "antigravity", Pricing: &core.Pricing{}},
@@ -84,34 +84,23 @@ func TestSubagentStepDown_GeminiAndAntigravity(t *testing.T) {
 	}, nil)
 	t.Cleanup(func() { core.RegisterProviderModels("antigravity", nil, nil) })
 
-	for _, tc := range []struct {
-		parent core.Model
-		wantID string
-	}{
-		{core.Model{ID: "agy.gemini-4-carbon", Provider: "antigravity"}, "agy.gemini-4-neon"},
-		{core.Model{ID: "agy.claude-opus-5-6", Provider: "antigravity"}, "agy.claude-sonnet-5-6"},
+	for _, parent := range []core.Model{
+		{ID: "agy.gemini-4-carbon", Provider: "antigravity"},
+		{ID: "agy.claude-opus-5-6", Provider: "antigravity"},
+		{ID: "claude-opus-5-6", Provider: "opencode"},
+		{ID: "claude-opus-5-6", Provider: "custom-proxy"},
+		{ID: "gemini-4-carbon", Provider: "google"},
 	} {
-		got, ok := core.SubagentStepDown(tc.parent)
-		if !ok || got.ID != tc.wantID || got.Provider != "antigravity" {
-			t.Fatalf("core.SubagentStepDown(%s) = %+v, %v; want antigravity/%s", tc.parent.ID, got, ok, tc.wantID)
-		}
-		def, _ := defaultModel(Config{DefaultModel: tc.parent}, ResumedTranscript{}, false, nil)
-		if def.ID != tc.wantID {
-			t.Fatalf("defaultModel(%s) = %s, want %s", tc.parent.ID, def.ID, tc.wantID)
+		if got, ok := core.SubagentStepDown(parent); ok {
+			t.Fatalf("core.SubagentStepDown(%s/%s) = %+v, true; want false", parent.Provider, parent.ID, got)
 		}
 	}
 
-	// Non-ACP provider with carbon/neon executes end-to-end.
-	core.RegisterProviderModels("google", []core.Model{
-		{ID: "gemini-4-carbon", Provider: "google"},
-		{ID: "gemini-4-neon", Provider: "google"},
-	}, nil)
-	t.Cleanup(func() { core.RegisterProviderModels("google", nil, nil) })
-
+	// Custom-provider model with a flagship-looking ID inherits itself unchanged.
 	var gotModel core.Model
 	provider := newMockProvider(textResponse("done"))
 	sub, _, _ := newSubagentTools(t, Config{
-		DefaultModel: core.Model{ID: "gemini-4-carbon", Provider: "google"},
+		DefaultModel: core.Model{ID: "claude-opus-5-6", Provider: "custom-proxy"},
 		ProviderFactory: func(m core.Model) (core.Provider, error) {
 			gotModel = m
 			return provider, nil
@@ -124,8 +113,8 @@ func TestSubagentStepDown_GeminiAndAntigravity(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("unexpected error: %s", textOf(res))
 	}
-	if gotModel.ID != "gemini-4-neon" || gotModel.Provider != "google" {
-		t.Fatalf("child model = %s/%s, want google/gemini-4-neon", gotModel.Provider, gotModel.ID)
+	if gotModel.ID != "claude-opus-5-6" || gotModel.Provider != "custom-proxy" {
+		t.Fatalf("child model = %s/%s, want custom-proxy/claude-opus-5-6", gotModel.Provider, gotModel.ID)
 	}
 }
 
@@ -268,6 +257,96 @@ func TestSubagentDefaultModel_ConfigAndFallbacks(t *testing.T) {
 		}
 	})
 
+	t.Run("falls back to step-down when default model provider has no credentials even if ProviderFactory succeeds", func(t *testing.T) {
+		var factoryModels []core.Model
+		provider := newMockProvider(textResponse("done"))
+		sub, _, _ := newSubagentTools(t, Config{
+			DefaultModel:         core.Model{ID: "claude-opus-5-6", Provider: "anthropic"},
+			DefaultSubagentModel: "gpt-6.2-sol",
+			ProviderCredentialAvailable: func(p string) bool {
+				return p == "anthropic"
+			},
+			// Mirrors real buildProvider: constructs an openai provider lazily
+			// without failing upfront for missing credentials.
+			ProviderFactory: func(m core.Model) (core.Provider, error) {
+				factoryModels = append(factoryModels, m)
+				if m.Provider == "openai" {
+					return newMockProvider(func(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
+						return nil, errors.New("no openai credentials")
+					}), nil
+				}
+				return provider, nil
+			},
+		})
+
+		res, err := sub.Execute(context.Background(), map[string]any{"task": "check"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsError {
+			t.Fatalf("unexpected error: %s", textOf(res))
+		}
+		if len(factoryModels) != 1 || factoryModels[0].ID != "claude-sonnet-5-6" {
+			t.Fatalf("ProviderFactory calls = %+v, want single call for claude-sonnet-5-6", factoryModels)
+		}
+	})
+
+	t.Run("daybreak default under daybreak-only allowlist skips when transport cannot apply daybreak", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			catalog     core.DaybreakAvailability
+			wantModel   string
+			wantProgram string
+		}{
+			{
+				name:        "api-key transport without oauth falls back to parent",
+				catalog:     core.DaybreakAvailability{Transport: false, Known: false},
+				wantModel:   "claude-opus-5-6",
+				wantProgram: "",
+			},
+			{
+				name:        "catalog rejects model falls back to parent",
+				catalog:     core.DaybreakAvailability{Transport: true, Known: true, Models: map[string]bool{"gpt-6-sol": false}},
+				wantModel:   "claude-opus-5-6",
+				wantProgram: "",
+			},
+			{
+				name:        "oauth transport supporting daybreak uses gpt-6-sol with daybreak",
+				catalog:     core.DaybreakAvailability{Transport: true, Known: true, Models: map[string]bool{"gpt-6-sol": true}},
+				wantModel:   "gpt-6-sol",
+				wantProgram: core.DaybreakAccessProgram,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var gotReq core.Request
+				sub, _, _ := newSubagentTools(t, Config{
+					DefaultModel:         core.Model{ID: "claude-opus-5-6", Provider: "anthropic"},
+					DefaultSubagentModel: "daybreak",
+					AllowedModels:        []string{"daybreak"},
+					DaybreakCatalog:      func() core.DaybreakAvailability { return tc.catalog },
+					ProviderFactory: func(m core.Model) (core.Provider, error) {
+						return newMockProvider(func(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
+							gotReq = req
+							return textResponse("done")(ctx, req)
+						}), nil
+					},
+				})
+
+				res, err := sub.Execute(context.Background(), map[string]any{"task": "check"}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.IsError {
+					t.Fatalf("unexpected error: %s", textOf(res))
+				}
+				if gotReq.Model.ID != tc.wantModel || gotReq.Options.AccessProgram != tc.wantProgram {
+					t.Fatalf("request = (%s, program=%q), want (%s, program=%q)",
+						gotReq.Model.ID, gotReq.Options.AccessProgram, tc.wantModel, tc.wantProgram)
+				}
+			})
+		}
+	})
+
 	t.Run("falls back to parent when step-down is disallowed or unavailable", func(t *testing.T) {
 		var gotModel core.Model
 		provider := newMockProvider(textResponse("done"))
@@ -357,13 +436,19 @@ func TestSubagentStepDown_MidAndFastModelsUnchanged(t *testing.T) {
 
 func TestSubagentStepDown_ThinkingCompatibility(t *testing.T) {
 	// Parent on Muse with "minimal" thinking and default subagent model gpt-6.2-sol
-	// (which rejects "minimal") must fall back cleanly instead of failing.
-	provider := newMockProvider(textResponse("done"))
+	// (which rejects "minimal") must step down to the lowest supported level ("low"
+	// effective effort on Sol) rather than raising effort to "medium"/"high".
+	var gotReq core.Request
 	sub, _, _ := newSubagentTools(t, Config{
 		DefaultModel:         core.Model{ID: "muse-spark-1.3", Provider: "meta"},
 		CurrentThinkingLevel: func() string { return "minimal" },
 		DefaultSubagentModel: "gpt-6.2-sol",
-		ProviderFactory:      func(m core.Model) (core.Provider, error) { return provider, nil },
+		ProviderFactory: func(m core.Model) (core.Provider, error) {
+			return newMockProvider(func(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
+				gotReq = req
+				return textResponse("done")(ctx, req)
+			}), nil
+		},
 	})
 
 	res, err := sub.Execute(context.Background(), map[string]any{"task": "check"}, nil)
@@ -372,6 +457,12 @@ func TestSubagentStepDown_ThinkingCompatibility(t *testing.T) {
 	}
 	if res.IsError {
 		t.Fatalf("incompatible parent thinking broke subagent launch: %s", textOf(res))
+	}
+	if gotReq.Model.ID != "gpt-6.2-sol" {
+		t.Fatalf("child request model = %q, want gpt-6.2-sol", gotReq.Model.ID)
+	}
+	if gotReq.Options.ThinkingLevel != "low" {
+		t.Fatalf("child request thinking = %q, want low", gotReq.Options.ThinkingLevel)
 	}
 }
 

@@ -237,6 +237,9 @@ func main() {
 			}
 			return build.Provider, nil
 		},
+		ProviderCredentialAvailable: func(provider string) bool {
+			return completionAvailable(authStore, provider)
+		},
 		PlanSearchers:       newPlanSearchers(authStore, nil),
 		MoaCfg:              &moaCfg,
 		MCPDisableSources:   &mcpDisableSources,

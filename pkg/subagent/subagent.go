@@ -113,7 +113,12 @@ type Config struct {
 	CurrentThinkingLevel   func() string
 	CurrentPermissionCheck func() func(ctx context.Context, name string, args map[string]any) *core.ToolCallDecision
 	Extensions             []extension.Extension // Extensions inherited by child agents (e.g. declarative .moa/hooks.json).
-	ProviderFactory        func(core.Model) (core.Provider, error)
+	ProviderFactory func(core.Model) (core.Provider, error)
+	// ProviderCredentialAvailable optionally reports whether a provider has
+	// usable credentials ready. Used to skip a cross-provider
+	// subagent_default_model cleanly when ProviderFactory constructs providers
+	// lazily without validating credentials upfront. nil = assume available.
+	ProviderCredentialAvailable func(provider string) bool
 	// CompactSummarizer optionally routes compaction summaries to the globally
 	// configured model instead of the child's own. nil = the child's model.
 	CompactSummarizer func(sessionModel core.Model) (core.Provider, core.Model, string)
@@ -1874,8 +1879,15 @@ func implicitNewModelCandidates(cfg Config, allowedModels []string) []modelCandi
 		out = append(out, modelCandidate{model: m, daybreak: daybreak})
 	}
 	if spec := currentDefaultSubagentModel(cfg); spec != "" {
-		if m, daybreak, ok := core.ResolveModelDaybreak(spec); ok && !core.IsAgentProvider(m.Provider) && core.IsModelAllowedFor(m, daybreak, allowedModels) {
-			add(m, daybreak)
+		if m, daybreak, ok := core.ResolveModelDaybreak(spec); ok && !core.IsAgentProvider(m.Provider) {
+			effectiveDaybreak := daybreak
+			if effectiveDaybreak && cfg.DaybreakCatalog != nil && !cfg.DaybreakCatalog().Sendable(m) {
+				effectiveDaybreak = false
+			}
+			if core.IsModelAllowedFor(m, effectiveDaybreak, allowedModels) &&
+				(cfg.ProviderCredentialAvailable == nil || m.Provider == parent.Provider || cfg.ProviderCredentialAvailable(m.Provider)) {
+				add(m, effectiveDaybreak)
+			}
 		}
 	}
 	if stepped, ok := core.SubagentStepDown(parent); ok && core.IsModelAllowedFor(stepped, false, allowedModels) {
@@ -1950,10 +1962,7 @@ func defaultModel(cfg Config, resumed ResumedTranscript, isResume bool, allowedM
 // that produced it, so it goes back to a selector position before the caller
 // maps it onto the child's model.
 func defaultThinking(cfg Config, resumed ResumedTranscript, model core.Model) string {
-	parent := core.ThinkingPosition(currentModel(cfg), currentThinkingLevel(cfg))
-	if _, err := core.EffectiveThinkingLevel(model, parent); err != nil {
-		parent = "medium"
-	}
+	parent := fallbackThinkingPosition(model, core.ThinkingPosition(currentModel(cfg), currentThinkingLevel(cfg)))
 	level := strings.TrimSpace(resumed.Thinking)
 	if level == "" {
 		return parent
@@ -1967,6 +1976,38 @@ func defaultThinking(cfg Config, resumed ResumedTranscript, model core.Model) st
 		return parent
 	}
 	return level
+}
+
+// fallbackThinkingPosition returns level if model accepts it, or steps
+// downward to the nearest supported lower position (falling back to the lowest
+// supported position if none below is valid) so inheriting a parent's thinking
+// level onto another model never silently raises effort.
+func fallbackThinkingPosition(model core.Model, level string) string {
+	if _, err := core.EffectiveThinkingLevel(model, level); err == nil {
+		return level
+	}
+	ordered := []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+	norm := strings.ToLower(strings.TrimSpace(level))
+	idx := -1
+	for i, l := range ordered {
+		if l == norm {
+			idx = i
+			break
+		}
+	}
+	if idx > 0 {
+		for i := idx - 1; i >= 0; i-- {
+			if _, err := core.EffectiveThinkingLevel(model, ordered[i]); err == nil {
+				return ordered[i]
+			}
+		}
+	}
+	for _, cand := range ordered {
+		if _, err := core.EffectiveThinkingLevel(model, cand); err == nil {
+			return cand
+		}
+	}
+	return "low"
 }
 
 // resolveResume loads a prior subagent's transcript when the "resume" arg is

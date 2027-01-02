@@ -25,7 +25,8 @@ func TestSubagentStepDown(t *testing.T) {
 		}
 	}
 
-	// Runtime-discovered Antigravity models step down within the same provider.
+	// Unknown, custom-provider, and ACP/agent models never step down via
+	// substring heuristics — only built-in knownModels with StepDownModel do.
 	RegisterProviderModels("antigravity", []Model{
 		{ID: "agy.gemini-4-carbon", Provider: "antigravity", Pricing: &Pricing{}},
 		{ID: "agy.gemini-4-neon", Provider: "antigravity", Pricing: &Pricing{}},
@@ -34,17 +35,16 @@ func TestSubagentStepDown(t *testing.T) {
 	}, nil)
 	t.Cleanup(func() { RegisterProviderModels("antigravity", nil, nil) })
 
-	for _, tc := range []struct {
-		parent Model
-		wantID string
-	}{
-		{Model{ID: "agy.gemini-4-carbon", Provider: "antigravity"}, "agy.gemini-4-neon"},
-		{Model{ID: "agy.claude-opus-5-6", Provider: "antigravity"}, "agy.claude-sonnet-5-6"},
+	for _, parent := range []Model{
+		{ID: "agy.gemini-4-carbon", Provider: "antigravity"},
+		{ID: "agy.claude-opus-5-6", Provider: "antigravity"},
+		{ID: "claude-opus-5-6", Provider: "opencode"},
+		{ID: "claude-opus-5-6", Provider: "custom-proxy"},
+		{ID: "gemini-4-carbon", Provider: "google"},
 	} {
-		got, ok := SubagentStepDown(tc.parent)
-		if !ok || got.ID != tc.wantID || got.Provider != "antigravity" {
-			t.Errorf("SubagentStepDown(%s) = (%s/%s, %v); want (antigravity/%s, true)",
-				tc.parent.ID, got.Provider, got.ID, ok, tc.wantID)
+		if got, ok := SubagentStepDown(parent); ok {
+			t.Errorf("SubagentStepDown(%s/%s) = (%s/%s, true); want no step-down",
+				parent.Provider, parent.ID, got.Provider, got.ID)
 		}
 	}
 }
