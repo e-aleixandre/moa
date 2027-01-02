@@ -134,12 +134,7 @@ func quotaParts(s *usage.Snapshot, withReset func(usage.Quota) bool) []string {
 func (m *Manager) quotasLine() string {
 	if m.usagePoller != nil {
 		if p := m.usagePoller.OnDemand["antigravity"]; p != nil {
-			timeout := quotasRefreshTimeout
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), timeout)
-				defer cancel()
-				_, _ = p.Get(ctx)
-			}()
+			p.TriggerRefresh()
 		}
 	}
 	var items []string

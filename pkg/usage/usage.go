@@ -204,6 +204,38 @@ func (p *Poller) getWithin(ctx context.Context, maxAge time.Duration) (*Snapshot
 	}
 	p.mu.Unlock()
 
+	return p.fetchAndStore(ctx)
+}
+
+// TriggerRefresh starts at most one background refresh when the cached reading
+// is older than minInterval and no fetch is already in flight. Otherwise it
+// returns immediately without spawning a goroutine.
+func (p *Poller) TriggerRefresh() {
+	p.mu.Lock()
+	_, _, fresh := p.cachedWithinLocked(p.minInterval)
+	p.mu.Unlock()
+	if fresh {
+		return
+	}
+	if !p.fetchMu.TryLock() {
+		return
+	}
+	p.mu.Lock()
+	_, _, fresh = p.cachedWithinLocked(p.minInterval)
+	p.mu.Unlock()
+	if fresh {
+		p.fetchMu.Unlock()
+		return
+	}
+	go func() {
+		defer p.fetchMu.Unlock()
+		_, _ = p.fetchAndStore(context.Background())
+	}()
+}
+
+// fetchAndStore performs a network fetch and updates the cache.
+// Caller must hold p.fetchMu.
+func (p *Poller) fetchAndStore(ctx context.Context) (*Snapshot, error) {
 	snap, err := p.doFetch(ctx)
 
 	p.mu.Lock()

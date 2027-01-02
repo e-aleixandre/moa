@@ -357,13 +357,15 @@ func TestOwnerQuotasRefreshesAntigravityOnDemand(t *testing.T) {
 		p := usage.NewProviderPollerWithInterval(
 			func(context.Context) (string, bool, error) { return "", true, nil },
 			func(context.Context, *http.Client, string) (*usage.Snapshot, error) {
-				if calls.Add(1) == 1 {
+				switch calls.Add(1) {
+				case 1:
 					return quotaSnap("antigravity", time.Now(),
 						usage.Quota{ID: "five_hour", PeriodKind: "five_hour", Utilization: f64(100)}), nil
+				case 2:
+					close(started)
+					<-allow
+					defer close(done)
 				}
-				close(started)
-				<-allow
-				defer close(done)
 				return quotaSnap("antigravity", time.Now(),
 					usage.Quota{ID: "five_hour", PeriodKind: "five_hour", Utilization: f64(15)}), nil
 			}, 20*time.Millisecond)
@@ -390,15 +392,17 @@ func TestOwnerQuotasRefreshesAntigravityOnDemand(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("background refresh did not finish")
 		}
-		// Give Poller.getWithin a moment to store p.latest after doFetch returns.
+		// Wait for Poller.fetchAndStore to publish p.latest without retriggering quotasLine.
 		deadline := time.Now().Add(time.Second)
 		for time.Now().Before(deadline) {
-			if line := mgr.quotasLine(); line == "Quotas: antigravity 5h 15%" {
-				return
+			if snap, _ := p.Peek(); snap != nil && len(snap.Quotas) > 0 && snap.Quotas[0].Utilization != nil && *snap.Quotas[0].Utilization == 15 {
+				break
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		t.Fatalf("subsequent quotasLine = %q, want refreshed 15%%", mgr.quotasLine())
+		if line := mgr.quotasLine(); line != "Quotas: antigravity 5h 15%" {
+			t.Fatalf("subsequent quotasLine = %q, want refreshed 15%%", line)
+		}
 	})
 
 	t.Run("refresh timeout returns at deadline with last reading", func(t *testing.T) {
