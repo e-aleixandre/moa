@@ -391,7 +391,15 @@ func (s *Store) rotate(ctx context.Context, provider string, cur Credential) (Cr
 	if cur.Refresh == "" {
 		return Credential{}, withGeneration(core.NewProviderCredentialError(provider, core.CredentialSourceStore, "refresh", core.CredentialReconnect), cur.Generation)
 	}
-	refreshed, err := s.refresh(ctx, provider, cur.Refresh)
+	var (
+		refreshed *OAuthCredentials
+		err       error
+	)
+	if provider == "xai" && cur.IsXAIUnified() && s.refreshXAIUnified != nil {
+		refreshed, err = s.refreshXAIUnified(ctx, cur)
+	} else {
+		refreshed, err = s.refresh(ctx, provider, cur.Refresh)
+	}
 	if err != nil {
 		return Credential{}, withGeneration(classifyRefreshError(provider, err), cur.Generation)
 	}

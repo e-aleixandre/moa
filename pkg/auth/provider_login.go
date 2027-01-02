@@ -213,7 +213,37 @@ func (m *ProviderLoginManager) BeginTarget(ctx context.Context, provider, browse
 	m.replaceLocked(att)
 	m.mu.Unlock()
 
-	device, err := StartXAIDeviceFlow(ctx, m.endpoints.client, m.endpoints.xai)
+	// Legacy auth.x.ai test seam: when a test explicitly configures a legacy
+	// OIDC discovery URL, keep exercising the legacy RFC 8628 flow.
+	if m.endpoints.xai.DiscoveryURL != "" {
+		device, err := StartXAIDeviceFlow(ctx, m.endpoints.client, m.endpoints.xai)
+
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.attempts[provider] != att || att.state != attemptWaiting {
+			cancel()
+			return LoginAttemptView{}, loginError(provider, LoginSuperseded)
+		}
+		if err != nil {
+			delete(m.attempts, provider)
+			cancel()
+			return LoginAttemptView{}, classifyLoginError(provider, err)
+		}
+		// The attempt ends at the provider's deadline (counted from issuance) or
+		// 15 minutes after Begin, whichever comes first.
+		if deadline := device.issuedAt.Add(device.ExpiresIn); deadline.Before(att.expires) {
+			att.expires = deadline
+		} else {
+			device.ExpiresIn = att.expires.Sub(device.issuedAt)
+		}
+		m.wg.Add(1)
+		go m.pollXAI(pollCtx, att, device)
+		view.Flow, view.ExpiresAt, view.State = "device", att.expires, attemptWaiting
+		view.UserCode, view.VerificationURI, view.VerificationURIComplete = device.UserCode, device.VerificationURI, device.VerificationURIComplete
+		return view, nil
+	}
+
+	intent, err := StartXAIUnifiedFlow(ctx, m.endpoints.client, m.endpoints.xaiUnified)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -226,17 +256,15 @@ func (m *ProviderLoginManager) BeginTarget(ctx context.Context, provider, browse
 		cancel()
 		return LoginAttemptView{}, classifyLoginError(provider, err)
 	}
-	// The attempt ends at the provider's deadline (counted from issuance) or
-	// 15 minutes after Begin, whichever comes first.
-	if deadline := device.issuedAt.Add(device.ExpiresIn); deadline.Before(att.expires) {
+	if deadline := intent.issuedAt.Add(intent.ExpiresIn); deadline.Before(att.expires) {
 		att.expires = deadline
 	} else {
-		device.ExpiresIn = att.expires.Sub(device.issuedAt)
+		intent.ExpiresIn = att.expires.Sub(intent.issuedAt)
 	}
 	m.wg.Add(1)
-	go m.pollXAI(pollCtx, att, device)
+	go m.pollXAIUnified(pollCtx, att, intent)
 	view.Flow, view.ExpiresAt, view.State = "device", att.expires, attemptWaiting
-	view.UserCode, view.VerificationURI, view.VerificationURIComplete = device.UserCode, device.VerificationURI, device.VerificationURIComplete
+	view.UserCode, view.VerificationURI, view.VerificationURIComplete = intent.ShortCode, intent.LoginURL, intent.LoginURL
 	return view, nil
 }
 
@@ -380,6 +408,34 @@ func (m *ProviderLoginManager) saveAPIKey(provider, expectedGeneration string, e
 	// With a plan sign-in the key goes beside it; otherwise it is the primary
 	// credential, as before. Either way it replaces the provider's only key.
 	return m.store.commitKey(provider, "api_key", &expectedGeneration, expectedKey, true, Credential{Type: "api_key", Key: key})
+}
+
+func (m *ProviderLoginManager) pollXAIUnified(ctx context.Context, att *loginAttempt, intent *XAIUnifiedIntent) {
+	defer m.wg.Done()
+	creds, err := CompleteXAIUnifiedFlow(ctx, m.endpoints.client, m.endpoints.xaiUnified, intent)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attempts["xai"] != att || att.state != attemptWaiting {
+		return // canceled, replaced or closed: a late result is dropped
+	}
+	switch {
+	case err == nil:
+		_ = m.commitLocked(att, Credential{
+			Type:    "oauth",
+			Access:  creds.Access,
+			Refresh: creds.Refresh,
+			Expires: creds.Expires,
+			Backend: creds.Backend,
+			DPoPKey: creds.DPoPKey,
+			TeamID:  creds.TeamID,
+		})
+	case errors.Is(err, errXAIDenied):
+		m.settleLocked(att, attemptDenied, "")
+	case errors.Is(err, errXAIExpired):
+		m.settleLocked(att, attemptExpired, "")
+	default:
+		m.settleLocked(att, attemptFailed, errorClass(classifyLoginError("xai", err)))
+	}
 }
 
 func (m *ProviderLoginManager) pollXAI(ctx context.Context, att *loginAttempt, device *XAIDeviceCode) {

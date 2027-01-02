@@ -35,6 +35,7 @@ var providerTestOrigins = map[string]bool{
 	"auth.openai.com":       true,
 	"console.anthropic.com": true,
 	"auth.x.ai":             true,
+	"api2.cursor.sh":        true,
 }
 
 type providerUpstream struct {
@@ -94,6 +95,14 @@ func (u *providerUpstream) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeProviderTestJSON(w, http.StatusBadRequest, `{"error":"authorization_pending"}`)
+	case "api2.cursor.sh/auth/login_intent":
+		writeProviderTestJSON(w, http.StatusOK, `{"shortCode":"WXYZ-1234"}`)
+	case "api2.cursor.sh/auth/poll":
+		if approve {
+			writeProviderTestJSON(w, http.StatusOK, `{"accessToken":"ACCESS-SENTINEL-XAI","refreshToken":"session_rt_REFRESH-SENTINEL-XAI","tokenType":"DPoP"}`)
+			return
+		}
+		writeProviderTestJSON(w, http.StatusNotFound, `{}`)
 	default:
 		writeProviderTestJSON(w, http.StatusNotFound, `{}`)
 	}
@@ -750,7 +759,7 @@ func TestProviders_ResponsesCarryNoSecret(t *testing.T) {
 		t.Fatalf("xai begin = %d: %s", begin.Code, begin.Body.String())
 	}
 	a := decodeProviderJSON[testAttempt](t, begin)
-	if a.UserCode != "WXYZ-1234" || a.VerificationURI != "https://accounts.x.ai/device" || a.State != "waiting" {
+	if a.UserCode != "WXYZ-1234" || !strings.HasPrefix(a.VerificationURI, "https://cursor.com/loginDeepControl?") || a.State != "waiting" {
 		t.Errorf("xai begin view = %+v", a)
 	}
 	cookie := browserCookie(t, begin)

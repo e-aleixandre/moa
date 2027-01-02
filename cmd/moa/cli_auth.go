@@ -91,20 +91,28 @@ func handleMetaLogin(ctx context.Context, authStore *auth.Store) {
 
 func handleXAILogin(ctx context.Context, authStore *auth.Store) {
 	gen := loginGeneration(authStore, "xai")
-	fmt.Println("Logging in to xAI (SuperGrok/X subscription)...")
-	creds, err := auth.LoginXAI(ctx, func(url string) {
+	fmt.Println("Logging in to xAI (Grok Build / SuperGrok subscription)...")
+	creds, err := auth.LoginXAIUnified(ctx, func(url string) {
 		if url != "" {
 			fmt.Printf("\nOpening browser for xAI authentication...\n%s\n\n", url)
 			auth.OpenBrowser(url)
 		}
-	}, func(device *auth.XAIDeviceCode) {
-		fmt.Printf("Visit: %s\nCode: %s\n", device.VerificationURI, device.UserCode)
+	}, func(intent *auth.XAIUnifiedIntent) {
+		fmt.Printf("Visit: %s\nCode: %s\n", intent.LoginURL, intent.ShortCode)
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Login failed: %v\n", err)
 		os.Exit(1)
 	}
-	saveLogin(authStore, "xai", gen, auth.Credential{Type: "oauth", Access: creds.Access, Refresh: creds.Refresh, Expires: creds.Expires})
+	saveLogin(authStore, "xai", gen, auth.Credential{
+		Type:    "oauth",
+		Access:  creds.Access,
+		Refresh: creds.Refresh,
+		Expires: creds.Expires,
+		Backend: creds.Backend,
+		DPoPKey: creds.DPoPKey,
+		TeamID:  creds.TeamID,
+	})
 	fmt.Println("✓ xAI OAuth login successful!")
 }
 
