@@ -176,6 +176,10 @@ func (m *Manager) ownerQuotas(ctx context.Context) core.Result {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); m.usagePoller.GetAll(rctx) }()
+	if p := m.usagePoller.OnDemand["antigravity"]; p != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = p.Get(rctx) }()
+	}
 	if m.quotaAccounts != nil && m.usagePoller.Accounts != nil {
 		for _, a := range m.quotaAccounts() {
 			if a.State == auth.AccountReconnect || a.Generation == "" {

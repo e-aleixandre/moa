@@ -2,9 +2,11 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -256,4 +258,133 @@ func TestOwnerQuotasReturnsAtTheDeadlineWhenAPollerIsStuck(t *testing.T) {
 	if got := toolText(res); !strings.Contains(got, "- openai") || !strings.Contains(got, "wk") && !strings.Contains(got, "week 20%") {
 		t.Fatalf("cached data missing:\n%s", got)
 	}
+}
+
+func TestOwnerQuotasRefreshesAntigravityOnDemand(t *testing.T) {
+	t.Run("stale reading refreshes and updates quotasLine", func(t *testing.T) {
+		var calls atomic.Int32
+		p := usage.NewProviderPollerWithInterval(
+			func(context.Context) (string, bool, error) { return "", true, nil },
+			func(context.Context, *http.Client, string) (*usage.Snapshot, error) {
+				n := calls.Add(1)
+				pct := 100.0
+				if n >= 2 {
+					pct = 25.0
+				}
+				return quotaSnap("antigravity", time.Now(),
+					usage.Quota{ID: "five_hour", PeriodKind: "five_hour", Utilization: f64(pct)}), nil
+			}, 20*time.Millisecond)
+		// Seed initial reading and let it expire past minInterval.
+		if _, err := p.Get(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(30 * time.Millisecond)
+
+		mgr := &Manager{usagePoller: &usage.MultiPoller{
+			OnDemand: map[string]*usage.Poller{"antigravity": p},
+		}}
+		got := toolText(mgr.ownerQuotas(context.Background()))
+		if calls.Load() != 2 {
+			t.Fatalf("fetch calls = %d, want 2", calls.Load())
+		}
+		if !strings.Contains(got, "- antigravity") || !strings.Contains(got, "5h 25%") {
+			t.Fatalf("expected fresh antigravity reading:\n%s", got)
+		}
+		if line := mgr.quotasLine(); line != "Quotas: antigravity 5h 25%" {
+			t.Fatalf("quotasLine = %q, want fresh reading", line)
+		}
+	})
+
+	t.Run("fresh reading uses cache without refetching", func(t *testing.T) {
+		var calls atomic.Int32
+		p := usage.NewProviderPollerWithInterval(
+			func(context.Context) (string, bool, error) { return "", true, nil },
+			func(context.Context, *http.Client, string) (*usage.Snapshot, error) {
+				calls.Add(1)
+				return quotaSnap("antigravity", time.Now(),
+					usage.Quota{ID: "five_hour", PeriodKind: "five_hour", Utilization: f64(40)}), nil
+			}, time.Hour)
+		if _, err := p.Get(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		mgr := &Manager{usagePoller: &usage.MultiPoller{
+			OnDemand: map[string]*usage.Poller{"antigravity": p},
+		}}
+		got := toolText(mgr.ownerQuotas(context.Background()))
+		if calls.Load() != 1 {
+			t.Fatalf("fetch calls = %d, want 1 (cached)", calls.Load())
+		}
+		if !strings.Contains(got, "5h 40%") {
+			t.Fatalf("expected cached antigravity reading:\n%s", got)
+		}
+	})
+
+	t.Run("refresh failure preserves last reading without failing", func(t *testing.T) {
+		var calls atomic.Int32
+		p := usage.NewProviderPollerWithInterval(
+			func(context.Context) (string, bool, error) { return "", true, nil },
+			func(context.Context, *http.Client, string) (*usage.Snapshot, error) {
+				if calls.Add(1) == 1 {
+					return quotaSnap("antigravity", time.Now(),
+						usage.Quota{ID: "five_hour", PeriodKind: "five_hour", Utilization: f64(60)}), nil
+				}
+				return nil, errors.New("agy failed")
+			}, 20*time.Millisecond)
+		if _, err := p.Get(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(30 * time.Millisecond)
+
+		mgr := &Manager{usagePoller: &usage.MultiPoller{
+			OnDemand: map[string]*usage.Poller{"antigravity": p},
+		}}
+		res := mgr.ownerQuotas(context.Background())
+		if res.IsError {
+			t.Fatalf("ownerQuotas returned error: %s", toolText(res))
+		}
+		got := toolText(res)
+		if !strings.Contains(got, "5h 60%") || !strings.Contains(got, "stale") {
+			t.Fatalf("expected stale cached reading:\n%s", got)
+		}
+	})
+
+	t.Run("refresh timeout returns at deadline with last reading", func(t *testing.T) {
+		old := quotasRefreshTimeout
+		quotasRefreshTimeout = 80 * time.Millisecond
+		t.Cleanup(func() { quotasRefreshTimeout = old })
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+
+		var calls atomic.Int32
+		p := usage.NewProviderPollerWithInterval(
+			func(context.Context) (string, bool, error) { return "", true, nil },
+			func(context.Context, *http.Client, string) (*usage.Snapshot, error) {
+				if calls.Add(1) == 1 {
+					return quotaSnap("antigravity", time.Now(),
+						usage.Quota{ID: "five_hour", PeriodKind: "five_hour", Utilization: f64(55)}), nil
+				}
+				<-release
+				return nil, nil
+			}, 20*time.Millisecond)
+		if _, err := p.Get(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(30 * time.Millisecond)
+
+		mgr := &Manager{usagePoller: &usage.MultiPoller{
+			OnDemand: map[string]*usage.Poller{"antigravity": p},
+		}}
+		start := time.Now()
+		res := mgr.ownerQuotas(context.Background())
+		if d := time.Since(start); d > time.Second {
+			t.Fatalf("ownerQuotas took %v with stuck antigravity poller", d)
+		}
+		if res.IsError {
+			t.Fatalf("ownerQuotas returned error: %s", toolText(res))
+		}
+		if got := toolText(res); !strings.Contains(got, "5h 55%") {
+			t.Fatalf("expected cached antigravity reading:\n%s", got)
+		}
+	})
 }
