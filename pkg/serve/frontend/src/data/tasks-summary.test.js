@@ -542,4 +542,77 @@ describe('tasks summary cold start and on-demand titles', () => {
 
     expect(calls).toEqual(['/api/tasks?include_owners=1']);
   });
+
+  test('delta deletedIds clears requestedTitles so archived tasks re-fetch and deleted tasks do not loop', async () => {
+    resetTasks();
+    const titleCalls = [];
+    let fullFetchCount = 0;
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/api/tasks/titles')) {
+        titleCalls.push(u);
+        if (titleCalls.length === 1) {
+          return jsonResponse({ titles: { '60': 'Will be archived', '61': 'Will be deleted' } });
+        }
+        // After delta deletedIds: #60 is archived (still resolved by /api/tasks/titles),
+        // #61 is deleted (returns empty).
+        const ids = u.split('ids=')[1].split(',');
+        const titles = {};
+        if (ids.includes('60')) titles['60'] = 'Archived title';
+        return jsonResponse({ titles });
+      }
+      fullFetchCount++;
+      if (fullFetchCount === 1) {
+        return jsonResponse({
+          tasks: [
+            { id: 60, title: 'Will be archived', place: 'you', status: 'pending', revision: 1 },
+            { id: 61, title: 'Will be deleted', place: 'you', status: 'pending', revision: 1 },
+          ],
+          counts: { open_requests: 0, late_occurrences: 0, attention: 0, you: 2, backlog: 0, agents: 0 },
+          revision: 20,
+        }, { 'X-Moa-Tasks-Rev': 'inst:20' });
+      }
+      expect(opts?.headers?.['X-Moa-Tasks-Since']).toBe('inst:20');
+      return jsonResponse({
+        delta: true,
+        sync_rev: 'inst:21',
+        upserted: [],
+        deleted: [60, 61],
+        counts: { open_requests: 0, late_occurrences: 0, attention: 0, you: 0, backlog: 0, agents: 0 },
+        revision: 21,
+      }, { 'X-Moa-Tasks-Rev': 'inst:21' });
+    };
+
+    const { requestTaskTitle, loadTasks, tasksSlice } = await import(`./tasks.js?deleted-re-fetch=${Date.now()}`);
+    // 1. Populate titles cache before full load.
+    requestTaskTitle(60);
+    requestTaskTitle(61);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(titleCalls).toEqual(['/api/tasks/titles?ids=60,61']);
+    expect(tasksSlice(store.get()).titles).toEqual({ '60': 'Will be archived', '61': 'Will be deleted' });
+
+    // 2. Full load then delta with deleted: [60, 61].
+    await loadTasks();
+    await loadTasks();
+    expect(tasksSlice(store.get()).titles['60']).toBeUndefined();
+    expect(tasksSlice(store.get()).titles['61']).toBeUndefined();
+
+    // 3. Re-request both IDs:
+    // (a) #60 (archived) re-fetches /api/tasks/titles and recovers its title.
+    // (b) #61 (deleted) fetches /api/tasks/titles, receives empty, and stays absent.
+    requestTaskTitle(60);
+    requestTaskTitle(61);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(titleCalls).toEqual([
+      '/api/tasks/titles?ids=60,61',
+      '/api/tasks/titles?ids=60,61',
+    ]);
+    expect(tasksSlice(store.get()).titles['60']).toBe('Archived title');
+    expect(tasksSlice(store.get()).titles['61']).toBeUndefined();
+
+    // 4. Calling requestTaskTitle(61) again must NOT loop / re-fetch.
+    requestTaskTitle(61);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(titleCalls.length).toBe(2);
+  });
 });

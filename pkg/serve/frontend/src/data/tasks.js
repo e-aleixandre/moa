@@ -304,6 +304,7 @@ function syncTitles(curTitles, records, deletedIds) {
       if (!tracked) continue;
       titleReqSeq.set(numId, ++nextTitleSeq);
       liveTitles.delete(numId);
+      requestedTitles.delete(numId);
       if (next && (id in next)) {
         ensureClone();
         delete next[id];
