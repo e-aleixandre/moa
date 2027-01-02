@@ -50,6 +50,7 @@ export const OWNERS_INITIAL = Object.freeze({
 // the database is the authority and every invalidation re-reads it.
 export const TASKS_INITIAL = Object.freeze({
   list: [],
+  recurringWatch: [],
   counts: Object.freeze({ open_requests: 0, you: 0, backlog: 0, agents: 0 }),
   revision: 0,
   loaded: false,

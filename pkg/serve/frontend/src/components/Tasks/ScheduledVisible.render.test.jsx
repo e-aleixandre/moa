@@ -157,6 +157,18 @@ test("For you asks about a recurring task an agent set once it ran 3 times, unti
   expect(text()).not.toContain("Running on its own");
 });
 
+test("B1: RecurringWatch renders from summary recurringWatch on cold start before full list loads", () => {
+  setState({ owners: { list: [] }, tasks: { list: [], recurringWatch: [daily()], loaded: false, summaryLoaded: true, details: {} } });
+  render(h(RecurringWatch, {}), root);
+  expect(text()).toContain("Running on its own");
+  expect(text()).toContain("Count new delivery notes");
+  expect(text()).toContain("Keep running");
+  // Once full list loads, RecurringWatch reads from tasks.list.
+  setState({ tasks: { list: [], recurringWatch: [daily()], loaded: true, summaryLoaded: true, details: {} } });
+  render(h(RecurringWatch, {}), root);
+  expect(text()).not.toContain("Running on its own");
+});
+
 test("For you folds Running on its own once more than two ask, and says what to do when opened", async () => {
   setState({ owners: { list: [] }, tasks: { list: [daily(), daily({ id: 42, title: "Second" }), daily({ id: 43, title: "Third" })], details: {} } });
   render(h(RecurringWatch, {}), root);

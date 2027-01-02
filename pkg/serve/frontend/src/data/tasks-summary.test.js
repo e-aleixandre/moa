@@ -133,4 +133,262 @@ describe('tasks summary cold start and on-demand titles', () => {
     expect(tasksSlice(store.get()).counts.attention).toBe(2);
     expect(tasksSlice(store.get()).loaded).toBe(false);
   });
+
+  // B1: summary populates recurringWatch and Keep/Pause/Delete update it.
+  test('B1: loadTasksSummary populates recurringWatch and keep/pause/delete update it in summary mode', async () => {
+    resetTasks();
+    const watchRec = {
+      id: 55, title: 'Daily check', place: 'you', status: 'pending', revision: 1,
+      when: { kind: 'repeat', rule: { freq: 'daily', h: 9, mi: 0 } },
+      tz: 'UTC', next: Date.now() + 3600000, schedule_state: 'scheduled',
+      created_by_session_id: 'sess-agent',
+      run_stats: { ran: 3, first_at: Date.now() - 86400000 },
+    };
+    let kept = false;
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes('summary=1')) {
+        return jsonResponse({
+          counts: TASKS_INITIAL.counts,
+          revision: kept ? 2 : 1,
+          recurring_watch: kept ? [] : [watchRec],
+        });
+      }
+      if (u === '/api/tasks/55/keep' && opts?.method === 'POST') {
+        kept = true;
+        return jsonResponse({ ...watchRec, revision: 2, kept_at: Date.now() });
+      }
+      if (u === '/api/tasks/55') {
+        return jsonResponse({ ...watchRec, revision: 2, kept_at: Date.now() });
+      }
+      return jsonResponse({});
+    };
+
+    const { loadTasksSummary, keepSchedule, tasksSlice } = await import(`./tasks.js?b1-watch=${Date.now()}`);
+    await loadTasksSummary();
+    expect(tasksSlice(store.get()).recurringWatch.length).toBe(1);
+    expect(tasksSlice(store.get()).recurringWatch[0].id).toBe(55);
+
+    await keepSchedule(watchRec);
+    // Immediately reflected in recurringWatch via storeTask even before refresh.
+    expect(tasksSlice(store.get()).recurringWatch[0].kept_at).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 160));
+    expect(tasksSlice(store.get()).recurringWatch).toEqual([]);
+  });
+
+  // B2: an older full response arriving after a newer summary + WS greeting must not regress counts/revision and must refresh.
+  test('B2: stale full response does not overwrite newer summary counts/revision and schedules a refresh', async () => {
+    resetTasks();
+    let resolveFirstFull;
+    let fullCount = 0;
+    const calls = [];
+    globalThis.fetch = (url) => {
+      const u = String(url);
+      calls.push(u);
+      if (u.includes('summary=1')) {
+        return Promise.resolve(jsonResponse({
+          counts: { open_requests: 5, late_occurrences: 0, attention: 5, you: 5, backlog: 0, agents: 0 },
+          revision: 2,
+        }));
+      }
+      fullCount++;
+      if (fullCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirstFull = () => resolve(jsonResponse({
+            tasks: [{ id: 1, title: 'Old rev 1', place: 'you', status: 'pending', revision: 1 }],
+            counts: { open_requests: 1, late_occurrences: 0, attention: 1, you: 1, backlog: 0, agents: 0 },
+            revision: 1,
+          }));
+        });
+      }
+      return Promise.resolve(jsonResponse({
+        tasks: [
+          { id: 1, title: 'Old rev 1', place: 'you', status: 'pending', revision: 1 },
+          { id: 2, title: 'New rev 2', place: 'you', status: 'pending', revision: 2 },
+        ],
+        counts: { open_requests: 5, late_occurrences: 0, attention: 5, you: 5, backlog: 0, agents: 0 },
+        revision: 2,
+      }));
+    };
+
+    const { loadTasks, loadTasksSummary, tasksSlice } = await import(`./tasks.js?b2-race=${Date.now()}`);
+    const firstFullPromise = loadTasks();
+    await loadTasksSummary();
+    expect(tasksSlice(store.get()).revision).toBe(2);
+    expect(tasksSlice(store.get()).counts.attention).toBe(5);
+
+    // Late rev-1 full arrives after rev-2 summary.
+    resolveFirstFull();
+    await firstFullPromise;
+
+    // Must NOT drop counts/revision from 2 back to 1.
+    expect(tasksSlice(store.get()).revision).toBe(2);
+    expect(tasksSlice(store.get()).counts.attention).toBe(5);
+
+    // Scheduled refresh catches up to rev 2 full list.
+    await new Promise((r) => setTimeout(r, 180));
+    expect(fullCount).toBe(2);
+    expect(tasksSlice(store.get()).list.length).toBe(2);
+    expect(tasksSlice(store.get()).revision).toBe(2);
+  });
+
+  // B3: after first full load fails (HTTP 500), subsequent refreshes must retry full load, never fall back to summary.
+  test('B3: failed initial full load keeps requesting full on refreshTasks, never falls back to summary', async () => {
+    resetTasks();
+    let attempt = 0;
+    const calls = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      calls.push(u);
+      attempt++;
+      if (attempt === 1) {
+        return {
+          ok: false,
+          status: 500,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({ error: 'boom' }),
+          json: async () => ({ error: 'boom' }),
+        };
+      }
+      return jsonResponse({
+        tasks: [{ id: 10, title: 'Recovered', place: 'you', status: 'pending', revision: 3 }],
+        counts: { open_requests: 1, late_occurrences: 0, attention: 1, you: 1, backlog: 0, agents: 0 },
+        revision: 3,
+      });
+    };
+
+    const { ensureTasksLoaded, refreshTasks, tasksSlice } = await import(`./tasks.js?b3-retry=${Date.now()}`);
+    await ensureTasksLoaded();
+    expect(tasksSlice(store.get()).loaded).toBe(false);
+    expect(tasksSlice(store.get()).error).toBeTruthy();
+
+    refreshTasks();
+    await new Promise((r) => setTimeout(r, 180));
+
+    expect(calls).toEqual(['/api/tasks?include_owners=1', '/api/tasks?include_owners=1']);
+    expect(tasksSlice(store.get()).loaded).toBe(true);
+    expect(tasksSlice(store.get()).error).toBeNull();
+    expect(tasksSlice(store.get()).list[0].title).toBe('Recovered');
+  });
+
+  // B6a/b/c: title response ordering, deletion cleanup, >200 chunking, and resolution after full list is loaded.
+  test('B6a: out-of-order title responses do not overwrite newer titles and deleted IDs are cleared', async () => {
+    resetTasks();
+    let resolveFirst;
+    let callNum = 0;
+    globalThis.fetch = (url) => {
+      const u = String(url);
+      if (u.includes('summary=1')) {
+        return Promise.resolve(jsonResponse({ counts: TASKS_INITIAL.counts, revision: callNum + 10 }));
+      }
+      if (u.startsWith('/api/tasks/titles')) {
+        callNum++;
+        if (callNum === 1) {
+          return new Promise((resolve) => {
+            resolveFirst = () => resolve(jsonResponse({ titles: { '7': 'Stale title', '8': 'Also stale' } }));
+          });
+        }
+        // Second response arrives first: #7 renamed, #8 deleted (missing from map).
+        return Promise.resolve(jsonResponse({ titles: { '7': 'Fresh title' } }));
+      }
+      return Promise.resolve(jsonResponse({}));
+    };
+
+    const { requestTaskTitle, loadTasksSummary, tasksSlice } = await import(`./tasks.js?b6a-order=${Date.now()}`);
+    requestTaskTitle(7);
+    requestTaskTitle(8);
+    await new Promise((r) => setTimeout(r, 20)); // first titles request now in flight
+
+    // Revision bump triggers refreshTaskTitles (call #2) which resolves immediately.
+    await loadTasksSummary();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(tasksSlice(store.get()).titles).toEqual({ '7': 'Fresh title' });
+
+    // Now the older call #1 resolves late — must NOT overwrite #7 or resurrect #8.
+    resolveFirst();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(tasksSlice(store.get()).titles).toEqual({ '7': 'Fresh title' });
+  });
+
+  test('B6b: client chunks title requests into batches of <= 200 IDs', async () => {
+    resetTasks();
+    const batches = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith('/api/tasks/titles?ids=')) {
+        const ids = u.split('ids=')[1].split(',');
+        batches.push(ids.length);
+        const titles = {};
+        for (const id of ids) titles[id] = `Task ${id}`;
+        return jsonResponse({ titles });
+      }
+      return jsonResponse({});
+    };
+
+    const { requestTaskTitle, tasksSlice } = await import(`./tasks.js?b6b-chunk=${Date.now()}`);
+    for (let i = 1; i <= 250; i++) requestTaskTitle(i);
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(batches).toEqual([200, 50]);
+    expect(tasksSlice(store.get()).titles['1']).toBe('Task 1');
+    expect(tasksSlice(store.get()).titles['250']).toBe('Task 250');
+  });
+
+  test('B6c: requestTaskTitle still resolves archived/unlisted IDs after full list is loaded', async () => {
+    resetTasks();
+    const calls = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      calls.push(u);
+      if (u.startsWith('/api/tasks/titles')) {
+        return jsonResponse({ titles: { '999': 'Archived task' } });
+      }
+      return jsonResponse({
+        tasks: [{ id: 1, title: 'Active task', place: 'you', status: 'pending', revision: 1 }],
+        counts: TASKS_INITIAL.counts,
+        revision: 5,
+      });
+    };
+
+    const { loadTasks, requestTaskTitle, tasksSlice } = await import(`./tasks.js?b6c-postload=${Date.now()}`);
+    await loadTasks();
+    expect(tasksSlice(store.get()).loaded).toBe(true);
+
+    // #1 is in tasks.list -> should NOT call /api/tasks/titles.
+    requestTaskTitle(1);
+    // #999 is archived / not in tasks.list -> MUST call /api/tasks/titles.
+    requestTaskTitle(999);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(calls).toEqual(['/api/tasks?include_owners=1', '/api/tasks/titles?ids=999']);
+    expect(tasksSlice(store.get()).titles['999']).toBe('Archived task');
+  });
+
+  // Regression 7: ?view=tasks must share the in-flight full load between ensureTasksLoaded and startTasksSync.
+  test('Regression 7: ensureTasksLoaded + startTasksSync({ full: true }) only fires 1 full GET', async () => {
+    resetTasks();
+    const calls = [];
+    globalThis.location = { protocol: 'http:', host: 'localhost:8090' };
+    globalThis.WebSocket = class FakeWS {
+      constructor() { this.readyState = 1; }
+      close() {}
+    };
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      await new Promise((r) => setTimeout(r, 20));
+      return jsonResponse({
+        tasks: [{ id: 1, title: 'One', place: 'you', status: 'pending', revision: 1 }],
+        counts: TASKS_INITIAL.counts,
+        revision: 1,
+      });
+    };
+
+    const { ensureTasksLoaded, startTasksSync } = await import(`./tasks.js?reg7-single=${Date.now()}`);
+    // Simulate Preact child effect (TasksScreen) running before parent effect (App).
+    const p1 = ensureTasksLoaded();
+    startTasksSync(() => {}, { full: true });
+    await p1;
+
+    expect(calls).toEqual(['/api/tasks?include_owners=1']);
+  });
 });

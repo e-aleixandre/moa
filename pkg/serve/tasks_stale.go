@@ -32,24 +32,71 @@ func (m *Manager) listTasks(ctx context.Context, f tasks.Filter) (tasks.ListResu
 		return res, nil
 	}
 
+	keep, known, savedErr, ok := m.staleChecklistKeepSet(cutoff)
+	if !ok {
+		return res, nil
+	}
+
+	before := len(res.Tasks)
+	res.Tasks = slices.DeleteFunc(res.Tasks, func(r tasks.Record) bool {
+		id := r.AssigneeSessionID
+		return stale(r) && !keep[id] && (savedErr == nil || known[id])
+	})
+	res.Counts.Agents -= before - len(res.Tasks)
+	return res, nil
+}
+
+// summaryTasks is the lightweight counterpart of listTasks: it runs the same
+// stale-schedule archival and applies the same inactive-checklist visibility
+// rule to Counts.Agents when include_agents=1 without include_archived=1.
+func (m *Manager) summaryTasks(ctx context.Context, f tasks.Filter) (tasks.SummaryResult, error) {
+	m.tasks.ArchiveStaleOnce(ctx, m.runningTaskSessions())
+	res, err := m.tasks.Summary(ctx, f)
+	if err != nil || !f.IncludeAgents || f.IncludeArchived || res.Counts.Agents == 0 {
+		return res, err
+	}
+	cutoff := m.clock.Now().Add(-staleChecklistAge)
+	bySession, err := m.tasks.StaleAgentChecklistCounts(ctx, f.ProjectKey, cutoff.UnixMilli())
+	if err != nil || len(bySession) == 0 {
+		return res, err
+	}
+	keep, known, savedErr, ok := m.staleChecklistKeepSet(cutoff)
+	if !ok {
+		return res, nil
+	}
+	for id, n := range bySession {
+		if !keep[id] && (savedErr == nil || known[id]) {
+			res.Counts.Agents -= n
+		}
+	}
+	if res.Counts.Agents < 0 {
+		res.Counts.Agents = 0
+	}
+	return res, nil
+}
+
+// staleChecklistKeepSet builds the set of session IDs whose old checklists must
+// remain visible (owners, recent saved sessions, unreadable sessions, and live
+// or resuming sessions). Returns ok=false if owners could not be listed.
+func (m *Manager) staleChecklistKeepSet(cutoff time.Time) (keep, known map[string]bool, savedErr error, ok bool) {
 	// Without the owners, their checklists cannot be told apart: show all.
 	store, err := m.ownerStore()
 	if err != nil {
 		slog.Warn("tasks: stale checklists not filtered", "error", err)
-		return res, nil
+		return nil, nil, nil, false
 	}
 	owners, err := store.List()
 	if err != nil {
 		slog.Warn("tasks: stale checklists not filtered", "error", err)
-		return res, nil
+		return nil, nil, nil, false
 	}
-	keep := map[string]bool{}
+	keep = map[string]bool{}
 	for _, own := range owners {
 		keep[own.SessionID] = true
 	}
 	// A partial roster cannot say that a session it lacks is gone.
 	saved, savedErr := m.loadSavedSessions()
-	known := map[string]bool{}
+	known = map[string]bool{}
 	for _, sum := range saved {
 		known[sum.ID] = true
 		if !sum.Updated.Before(cutoff) {
@@ -69,12 +116,5 @@ func (m *Manager) listTasks(ctx context.Context, f tasks.Filter) (tasks.ListResu
 		keep[id] = true
 	}
 	m.mu.RUnlock()
-
-	before := len(res.Tasks)
-	res.Tasks = slices.DeleteFunc(res.Tasks, func(r tasks.Record) bool {
-		id := r.AssigneeSessionID
-		return stale(r) && !keep[id] && (savedErr == nil || known[id])
-	})
-	res.Counts.Agents -= before - len(res.Tasks)
-	return res, nil
+	return keep, known, savedErr, true
 }

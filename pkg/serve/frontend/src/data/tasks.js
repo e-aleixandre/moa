@@ -27,10 +27,20 @@ function patch(next) {
 let listSeq = 0;
 let summarySeq = 0;
 let fullLoadInFlight = null;
+let fullWanted = false;
+let staleRefreshForRev = 0;
 let lastTasksSyncRev = '';
 let lastTasksFilterKey = '';
 
+function scheduleStaleRefresh(targetRev) {
+  if (targetRev > 0 && staleRefreshForRev !== targetRev) {
+    staleRefreshForRev = targetRev;
+    refreshTasks();
+  }
+}
+
 export function loadTasks() {
+  fullWanted = true;
   const seq = ++listSeq;
   const currentSlice = tasksSlice(store.get());
   const agents = currentSlice.agents;
@@ -43,9 +53,18 @@ export function loadTasks() {
   })
     .then((res) => {
       if (seq !== listSeq) return;
+      const respRev = res?.revision ?? 0;
+      const curNow = tasksSlice(store.get());
+      const staleVsCur = respRev < curNow.revision;
+      if (curNow.loaded && staleVsCur) {
+        lastTasksSyncRev = '';
+        scheduleStaleRefresh(curNow.revision);
+        return;
+      }
       const isDelta = res?.delta === true && Array.isArray(res.upserted) && Array.isArray(res.deleted);
-      lastTasksSyncRev = responseRev || (isDelta ? (res.sync_rev || '') : '');
+      lastTasksSyncRev = staleVsCur ? '' : (responseRev || (isDelta ? (res.sync_rev || '') : ''));
       lastTasksFilterKey = filterKey;
+      const revChanged = respRev !== curNow.revision;
       if (isDelta) {
         patch((cur) => {
           let nextList = cur.list;
@@ -65,25 +84,35 @@ export function loadTasks() {
             for (const added of upsertedMap.values()) nextList.push(added);
             nextList.sort((a, b) => (a.id || 0) - (b.id || 0));
           }
+          const keepNewerMeta = respRev < cur.revision;
           return {
             list: nextList,
-            counts: res?.counts || TASKS_INITIAL.counts,
-            revision: res?.revision ?? cur.revision,
+            counts: keepNewerMeta ? cur.counts : (res?.counts || TASKS_INITIAL.counts),
+            revision: keepNewerMeta ? cur.revision : (res?.revision ?? cur.revision),
             loaded: true,
             summaryLoaded: true,
             error: null,
           };
         });
-        return;
+      } else {
+        patch((cur) => {
+          const keepNewerMeta = respRev < cur.revision;
+          return {
+            list: Array.isArray(res?.tasks) ? res.tasks : [],
+            counts: keepNewerMeta ? cur.counts : (res?.counts || TASKS_INITIAL.counts),
+            revision: keepNewerMeta ? cur.revision : respRev,
+            loaded: true,
+            summaryLoaded: true,
+            error: null,
+          };
+        });
       }
-      patch({
-        list: Array.isArray(res?.tasks) ? res.tasks : [],
-        counts: res?.counts || TASKS_INITIAL.counts,
-        revision: res?.revision || 0,
-        loaded: true,
-        summaryLoaded: true,
-        error: null,
-      });
+      if (staleVsCur) {
+        scheduleStaleRefresh(curNow.revision);
+      } else {
+        if (respRev >= staleRefreshForRev) staleRefreshForRev = 0;
+        if (revChanged) refreshTaskTitles();
+      }
     })
     .catch((error) => {
       if (seq !== listSeq) return;
@@ -107,36 +136,50 @@ export function loadTasksSummary() {
   })
     .then((res) => {
       if (seq !== summarySeq) return;
+      const respRev = res?.revision || 0;
       const cur = tasksSlice(store.get());
       // A full load won the race while this summary was in flight.
-      if (cur.loaded) return;
+      if (cur.loaded) {
+        if (respRev > cur.revision) refreshTasks();
+        return;
+      }
       // Older servers ignore summary=1 and return the full task list; accept it
       // cleanly so rollbacks keep working without a second round-trip.
       if (Array.isArray(res?.tasks)) {
-        lastTasksSyncRev = responseRev;
+        const staleVsCur = respRev < cur.revision;
+        lastTasksSyncRev = staleVsCur ? '' : responseRev;
         lastTasksFilterKey = filterKey;
         patch({
           list: res.tasks,
-          counts: res?.counts || TASKS_INITIAL.counts,
-          revision: res?.revision || 0,
+          counts: staleVsCur ? cur.counts : (res?.counts || TASKS_INITIAL.counts),
+          revision: staleVsCur ? cur.revision : respRev,
           loaded: true,
           summaryLoaded: true,
           error: null,
         });
+        if (staleVsCur) scheduleStaleRefresh(cur.revision);
         return;
       }
-      const revChanged = (res?.revision || 0) !== cur.revision;
+      if (respRev < cur.revision) {
+        scheduleStaleRefresh(cur.revision);
+        return;
+      }
+      if (respRev >= staleRefreshForRev) staleRefreshForRev = 0;
+      const revChanged = respRev !== cur.revision;
+      const watch = Array.isArray(res?.recurring_watch) ? res.recurring_watch : [];
       patch({
         counts: res?.counts || TASKS_INITIAL.counts,
-        revision: res?.revision || 0,
+        revision: respRev,
+        recurringWatch: watch,
         summaryLoaded: true,
-        error: null,
+        // Never clear a pending full-load error with a summary response.
+        error: fullWanted ? cur.error : null,
       });
       if (revChanged) refreshTaskTitles();
     })
     .catch((error) => {
       if (seq !== summarySeq) return;
-      if (tasksSlice(store.get()).loaded) return;
+      if (tasksSlice(store.get()).loaded || fullWanted) return;
       patch({ error: String(error?.message || error) });
     });
 }
@@ -144,19 +187,32 @@ export function loadTasksSummary() {
 // ensureTasksLoaded upgrades from the cold-start summary to the full task list
 // once a view that needs the list (Tasks screen, task detail) mounts.
 export function ensureTasksLoaded() {
+  fullWanted = true;
   if (tasksSlice(store.get()).loaded) return Promise.resolve();
   if (fullLoadInFlight) return fullLoadInFlight;
   return loadTasks();
 }
 
-// ── On-demand titles for chat rows before the full list is loaded ─────────
+// ── On-demand titles for chat rows (cold start & archived/filtered tasks) ─
 
+const MAX_TITLE_IDS = 200;
 const requestedTitles = new Set();
+const liveTitles = new Set();
 const pendingTitleIds = new Set();
+const titleReqSeq = new Map();
+let nextTitleSeq = 0;
 let titleFlushQueued = false;
 
-function fetchTaskTitles(ids) {
+function hasTitleInStore(slice, id) {
+  if (slice.details?.[id]?.title || slice.titles?.[id]) return true;
+  if (slice.list?.length && slice.list.some((t) => t.id === id && t.title)) return true;
+  return false;
+}
+
+function fetchTaskTitlesChunk(ids) {
   if (!ids.length) return Promise.resolve();
+  const seq = ++nextTitleSeq;
+  for (const id of ids) titleReqSeq.set(id, seq);
   return api('GET', `/api/tasks/titles?ids=${ids.join(',')}`)
     .then((res) => {
       const map = res?.titles;
@@ -164,10 +220,21 @@ function fetchTaskTitles(ids) {
       patch((t) => {
         const next = { ...(t.titles || {}) };
         let changed = false;
-        for (const [k, v] of Object.entries(map)) {
-          if (typeof v === 'string' && next[k] !== v) {
-            next[k] = v;
-            changed = true;
+        for (const id of ids) {
+          if (titleReqSeq.get(id) !== seq) continue;
+          const val = map[String(id)];
+          if (typeof val === 'string') {
+            liveTitles.add(id);
+            if (next[id] !== val) {
+              next[id] = val;
+              changed = true;
+            }
+          } else {
+            liveTitles.delete(id);
+            if (id in next) {
+              delete next[id];
+              changed = true;
+            }
           }
         }
         return changed ? { titles: next } : {};
@@ -176,29 +243,48 @@ function fetchTaskTitles(ids) {
     .catch(() => { /* best effort: chat rows fall back to #id */ });
 }
 
+function fetchTaskTitles(ids) {
+  const uniq = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!uniq.length) return Promise.resolve();
+  const chunks = [];
+  for (let i = 0; i < uniq.length; i += MAX_TITLE_IDS) {
+    chunks.push(uniq.slice(i, i + MAX_TITLE_IDS));
+  }
+  return Promise.all(chunks.map(fetchTaskTitlesChunk));
+}
+
 export function requestTaskTitle(id) {
   const n = Number(id);
   if (!Number.isInteger(n) || n <= 0) return;
   const slice = tasksSlice(store.get());
-  if (slice.loaded || slice.details?.[n]?.title || slice.titles?.[n]) return;
+  if (hasTitleInStore(slice, n)) return;
   if (requestedTitles.has(n)) return;
   requestedTitles.add(n);
+  liveTitles.add(n);
   pendingTitleIds.add(n);
   if (titleFlushQueued) return;
   titleFlushQueued = true;
   queueMicrotask(() => {
     titleFlushQueued = false;
     if (pendingTitleIds.size === 0) return;
-    const batch = [...pendingTitleIds];
+    const cur = tasksSlice(store.get());
+    const batch = [...pendingTitleIds].filter((tid) => !hasTitleInStore(cur, tid));
     pendingTitleIds.clear();
-    if (tasksSlice(store.get()).loaded) return;
+    if (batch.length === 0) return;
     fetchTaskTitles(batch);
   });
 }
 
 function refreshTaskTitles() {
-  if (requestedTitles.size === 0 || tasksSlice(store.get()).loaded) return;
-  fetchTaskTitles([...requestedTitles]);
+  if (liveTitles.size === 0) return;
+  const slice = tasksSlice(store.get());
+  let ids = [...liveTitles];
+  if (slice.loaded && slice.list?.length) {
+    const inList = new Set(slice.list.map((t) => t.id));
+    ids = ids.filter((id) => !inList.has(id));
+  }
+  if (ids.length === 0) return;
+  fetchTaskTitles(ids);
 }
 
 export function setTasksAgents(on) {
@@ -269,14 +355,18 @@ function storeTask(rec) {
   patch((t) => {
     const curDetail = t.details[rec.id];
     const curRow = t.list.find((x) => x.id === rec.id);
-    const knownRev = Math.max(curDetail?.revision || 0, curRow?.revision || 0);
+    const curWatch = (t.recurringWatch || []).find((x) => x.id === rec.id);
+    const knownRev = Math.max(curDetail?.revision || 0, curRow?.revision || 0, curWatch?.revision || 0);
     if (rec.revision != null && rec.revision < knownRev) return {};
-    const titles = rec.title && t.titles?.[rec.id] !== undefined
-      ? { ...t.titles, [rec.id]: rec.title }
-      : t.titles;
+    let titles = t.titles;
+    if (rec.title && t.titles?.[rec.id] !== undefined) {
+      titleReqSeq.set(Number(rec.id), ++nextTitleSeq);
+      titles = { ...t.titles, [rec.id]: rec.title };
+    }
     return {
       details: { ...t.details, [rec.id]: rec },
       list: curRow ? t.list.map((x) => (x.id === rec.id ? { ...x, ...rec } : x)) : t.list,
+      recurringWatch: curWatch ? t.recurringWatch.map((x) => (x.id === rec.id ? { ...x, ...rec } : x)) : t.recurringWatch,
       titles,
     };
   });
@@ -326,7 +416,7 @@ export function refreshTasks() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     const slice = tasksSlice(store.get());
-    if (slice.loaded || fullLoadInFlight) {
+    if (fullWanted || slice.loaded || fullLoadInFlight) {
       loadTasks();
     } else {
       loadTasksSummary();
@@ -432,7 +522,8 @@ export function startTasksSync(invalidateRoster, { full = false } = {}) {
   started = true;
   onRosterChange = invalidateRoster;
   patch({ newSince: readSeen() });
-  firstRead = full ? loadTasks() : loadTasksSummary();
+  if (full) fullWanted = true;
+  firstRead = fullLoadInFlight || ((full || fullWanted) ? loadTasks() : loadTasksSummary());
   connect({ skipGreetingRoster: false, bootstrap: true });
 }
 
@@ -472,6 +563,9 @@ export function patchTask(id, body) {
 
 export function deleteTaskAt(path, id) {
   return api('DELETE', path).then(() => {
+    const numId = Number(id);
+    titleReqSeq.set(numId, ++nextTitleSeq);
+    liveTitles.delete(numId);
     patch((t) => {
       const details = { ...t.details };
       delete details[id];
@@ -480,7 +574,12 @@ export function deleteTaskAt(path, id) {
         titles = { ...titles };
         delete titles[id];
       }
-      return { details, titles, list: t.list.filter((x) => x.id !== id) };
+      return {
+        details,
+        titles,
+        list: t.list.filter((x) => x.id !== id),
+        recurringWatch: (t.recurringWatch || []).filter((x) => x.id !== id),
+      };
     });
     refreshTasks();
   });

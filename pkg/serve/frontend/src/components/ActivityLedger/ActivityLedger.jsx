@@ -147,10 +147,9 @@ function LedgerSubject({ arg, tail }) {
     if (ref.kind === "session") return state.sessions?.[ref.id]?.title || "";
     return taskTitle(state.tasks, ref.id);
   });
-  const tasksLoaded = useStore((state) => !!state.tasks?.loaded);
   useEffect(() => {
-    if (ref?.kind === "task" && !known && !tasksLoaded) requestTaskTitle(ref.id);
-  }, [ref?.kind, ref?.id, known, tasksLoaded]);
+    if (ref?.kind === "task" && !known) requestTaskTitle(ref.id);
+  }, [ref?.kind, ref?.id, known]);
   const name = known.trim() || arg.text;
   return (
     <span class={`zl-lg-arg${arg.prose ? " is-prose" : " zl-data"}${tail ? " is-tail" : ""}`} title={name || undefined}>
@@ -207,10 +206,9 @@ function StatusMark({ status, live }) {
 function useNote(row) {
   const by = row.ackBy;
   const title = useStore((state) => (by ? taskTitle(state.tasks, by.id).trim() : ""));
-  const tasksLoaded = useStore((state) => !!state.tasks?.loaded);
   useEffect(() => {
-    if (by?.id && !title && !tasksLoaded) requestTaskTitle(by.id);
-  }, [by?.id, title, tasksLoaded]);
+    if (by?.id && !title) requestTaskTitle(by.id);
+  }, [by?.id, title]);
   if (!title) return { note: row.note || "", line: row.noteLine || "" };
   const { rest, line } = ackOf(by.name, by.args, by.result, [title]);
   return { note: rest, line };

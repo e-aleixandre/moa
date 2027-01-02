@@ -53,7 +53,12 @@ export function MobileTasksView({ onBack }) {
   const only = slice.session;
   useEffect(() => (only ? watchSessionTasks(only) : undefined), [only]);
   const onlyData = only ? slice.bySession[only] : null;
-  useEffect(() => { markListSeen(only || ""); return () => endListVisit(only || ""); }, [only]);
+  const listReady = only ? !!onlyData?.loaded : slice.loaded;
+  useEffect(() => {
+    if (!listReady) return;
+    markListSeen(only || "");
+    return () => endListVisit(only || "");
+  }, [only, listReady]);
   const since = slice.visits[only || ""] ?? listMark(slice.marks, only || "");
   const groups = useMemo(
     () => (only ? sessionGroups(onlyData, only, since).map((g) => ({ ...g, add: false })) : groupTasks(slice.list, { agents: slice.agents, project, sessions, since, owners })),

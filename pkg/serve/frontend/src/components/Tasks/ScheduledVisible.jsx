@@ -232,7 +232,10 @@ export function ScheduledSection({ view, all, setAll, phone, onSelect, selected,
 // RecurringWatch — For you's "Running on its own": a recurring task an agent
 // set, that has run three times or more, asks once whether to keep it.
 export function RecurringWatch({ phone }) {
-  const list = useStore((st) => tasksSlice(st).list);
+  const list = useStore((st) => {
+    const t = tasksSlice(st);
+    return t.loaded || (t.list && t.list.length > 0) ? t.list : (t.recurringWatch || []);
+  });
   const ctx = useCtx();
   const [chosen, setChosen] = useState(watchChosen);
   const rows = watchList(list);

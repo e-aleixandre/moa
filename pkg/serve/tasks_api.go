@@ -167,7 +167,7 @@ func handleListTasks(m *Manager) http.HandlerFunc {
 			f.AgentSessions = m.ownerSessionIDs()
 		}
 		if boolQuery(r, "summary") {
-			res, err := m.tasks.Summary(r.Context(), f)
+			res, err := m.summaryTasks(r.Context(), f)
 			if err != nil {
 				writeTaskError(w, err)
 				return
@@ -225,11 +225,16 @@ func handleTaskTitles(m *Manager) http.HandlerFunc {
 		raw := strings.TrimSpace(r.URL.Query().Get("ids"))
 		var ids []int64
 		if raw != "" {
+			seen := make(map[int64]struct{})
 			for _, part := range strings.Split(raw, ",") {
 				id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
 				if err != nil || id <= 0 {
 					continue
 				}
+				if _, dup := seen[id]; dup {
+					continue
+				}
+				seen[id] = struct{}{}
 				ids = append(ids, id)
 				if len(ids) >= maxTaskTitleIDs {
 					break

@@ -571,15 +571,19 @@ func (r *Repo) List(ctx context.Context, f Filter) (ListResult, error) {
 }
 
 // SummaryResult is the lightweight count + revision snapshot used at cold
-// start before the full task list is opened.
+// start before the full task list is opened. RecurringWatch carries the small
+// set of unreviewed agent-created recurring templates that For you surfaces
+// under "Running on its own".
 type SummaryResult struct {
-	Counts   Counts `json:"counts"`
-	Revision int64  `json:"revision"`
+	Counts         Counts   `json:"counts"`
+	Revision       int64    `json:"revision"`
+	RecurringWatch []Record `json:"recurring_watch,omitempty"`
 }
 
-// Summary returns Counts and Revision matching List(ctx, f) without loading
-// task bodies, subtasks, comments, schedules, or notice histories.
+// Summary returns Counts, Revision, and RecurringWatch matching List(ctx, f)
+// without loading ordinary task bodies, subtasks, comments, or notice histories.
 func (r *Repo) Summary(ctx context.Context, f Filter) (SummaryResult, error) {
+	r.archiveDue(ctx)
 	var res SummaryResult
 	rd, err := r.reader()
 	if err != nil || rd == nil {
@@ -631,7 +635,93 @@ func (r *Repo) Summary(ctx context.Context, f Filter) (SummaryResult, error) {
 		return res, err
 	}
 	res.Counts.Attention = res.Counts.OpenRequests + res.Counts.LateOccurrences
+
+	// Populate RecurringWatch: unreviewed, enabled recurring templates created
+	// by a session that have run at least 3 times (matching frontend watchList).
+	watchWhere := append(append([]string(nil), where...),
+		"s.enabled = 1",
+		"COALESCE(s.created_by_session_id, '') <> ''",
+		"json_extract(s.when_json, '$.kind') = 'repeat'",
+		"r.kept_at IS NULL",
+		"(SELECT COUNT(*) FROM task_occurrences o WHERE o.schedule_task_id = tasks.id AND o.state IN ('assigned', 'done')) >= 3",
+	)
+	rows, err := tx.QueryContext(ctx, `SELECT tasks.id
+		FROM tasks
+		JOIN task_schedules s ON s.task_id = tasks.id
+		LEFT JOIN task_schedule_reviews r ON r.task_id = tasks.id
+		WHERE `+strings.Join(watchWhere, " AND ")+`
+		ORDER BY tasks.id`, args...)
+	if err != nil {
+		return res, err
+	}
+	var watchIDs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return res, err
+		}
+		watchIDs = append(watchIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return res, err
+	}
+	_ = rows.Close()
+	if len(watchIDs) > 0 {
+		idArgs := make([]any, len(watchIDs))
+		for i, id := range watchIDs {
+			idArgs[i] = id
+		}
+		recs, err := loadRecords(ctx, tx, "id IN ("+placeholders(len(watchIDs))+")", idArgs...)
+		if err != nil {
+			return res, err
+		}
+		res.RecurringWatch = recs
+	}
 	return res, nil
+}
+
+// StaleAgentChecklistCounts returns the count of open, non-archived,
+// non-template agent checklist tasks untouched since cutoffMs, grouped by
+// assignee_session_id.
+func (r *Repo) StaleAgentChecklistCounts(ctx context.Context, projectKey string, cutoffMs int64) (map[string]int, error) {
+	rd, err := r.reader()
+	if err != nil || rd == nil {
+		return nil, err
+	}
+	where := []string{
+		"t.archived_at IS NULL",
+		"t.status <> 'done'",
+		"t.place = 'agent'",
+		"s.task_id IS NULL",
+		"COALESCE(t.assignee_session_id, '') <> ''",
+		"t.updated_at < ?",
+	}
+	args := []any{cutoffMs}
+	if projectKey != "" {
+		where = append(where, "t.project_key = ?")
+		args = append(args, projectKey)
+	}
+	rows, err := rd.QueryContext(ctx, `SELECT t.assignee_session_id, COUNT(*)
+		FROM tasks t
+		LEFT JOIN task_schedules s ON s.task_id = t.id
+		WHERE `+strings.Join(where, " AND ")+`
+		GROUP BY t.assignee_session_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int{}
+	for rows.Next() {
+		var sid string
+		var n int
+		if err := rows.Scan(&sid, &n); err != nil {
+			return nil, err
+		}
+		out[sid] = n
+	}
+	return out, rows.Err()
 }
 
 // Titles returns the current titles for the given task IDs (including archived

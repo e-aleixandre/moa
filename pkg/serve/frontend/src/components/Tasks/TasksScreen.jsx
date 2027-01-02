@@ -37,11 +37,17 @@ export function TasksScreen() {
   // Narrowed to a session: its own tasks, read (and kept fresh) per session.
   const only = slice.session;
   // Each list keeps its own "last looked": opening a session's list leaves the
-  // global one as it was, and the other way round.
-  useEffect(() => { markListSeen(only || ""); return () => endListVisit(only || ""); }, [only]);
+  // global one as it was, and the other way round. Wait until the records are
+  // actually loaded before advancing the seen mark.
+  const onlyData = only ? slice.bySession[only] : null;
+  const listReady = only ? !!onlyData?.loaded : slice.loaded;
+  useEffect(() => {
+    if (!listReady) return;
+    markListSeen(only || "");
+    return () => endListVisit(only || "");
+  }, [only, listReady]);
   const since = slice.visits[only || ""] ?? listMark(slice.marks, only || "");
   useEffect(() => (only ? watchSessionTasks(only) : undefined), [only]);
-  const onlyData = only ? slice.bySession[only] : null;
 
   const groups = useMemo(
     () => (only ? sessionGroups(onlyData, only, since).map((g) => ({ ...g, add: false })) : groupTasks(slice.list, { agents: slice.agents, project, sessions, since, owners })),
