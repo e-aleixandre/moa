@@ -186,7 +186,11 @@ type Model struct {
 	// Empty for ordinary models, whose responses come back under the
 	// requested id.
 	AliasOf string `json:"alias_of,omitempty"`
-	Retired bool   `json:"-"` // Hidden from discovery; still resolves for history and pricing.
+	// StepDownModel names the mid-tier sibling model a new subagent steps down
+	// to when launched from this flagship model without an explicit model.
+	// Empty for models that do not step down.
+	StepDownModel string `json:"-"`
+	Retired       bool   `json:"-"` // Hidden from discovery; still resolves for history and pricing.
 }
 
 // DefaultMaxOutputTokens bounds a single model response when the caller has

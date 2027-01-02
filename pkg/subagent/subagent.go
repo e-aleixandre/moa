@@ -380,16 +380,15 @@ func modelParamDescription(allowedModels []string) string {
 		// used: under an allowlist they are rejected, and advertising them
 		// would invite a call that always fails.
 		desc += " Use unique model words or \"provider/model-id\"."
-		desc += " Pick the smallest model that fits the task (e.g. haiku/luna/terra for search and reading, sonnet/sol for scoped edits; opus/astra/fable only when truly needed)."
 	} else {
-		desc += " No other model is available. Pick the smallest available model that fits the task."
+		desc += " No other model is available."
 	}
-	desc += " When omitted on a new subagent, flagship models step down automatically to their mid-tier sibling (or subagent_default_model if configured); 'resume' keeps the resumed subagent's own model."
+	desc += " When omitted on a new subagent, uses the configured default or steps down a tier from flagship models (otherwise inherits the current model); 'resume' keeps the resumed subagent's own model."
 	encoded, err := json.Marshal(desc)
 	if err != nil {
 		// Marshalling a plain string cannot fail; fall back to the static
 		// description rather than emitting a schema that won't parse.
-		return `"Model to use. Pick the smallest model that fits the task. When omitted on a new subagent, flagship models step down automatically to their mid-tier sibling (or subagent_default_model if configured); 'resume' keeps the resumed subagent's own model."`
+		return `"Model to use. When omitted on a new subagent, uses the configured default or steps down a tier from flagship models (otherwise inherits the current model); 'resume' keeps the resumed subagent's own model."`
 	}
 	return string(encoded)
 }
@@ -1856,64 +1855,12 @@ type modelCandidate struct {
 	daybreak bool
 }
 
-// stepDownModel maps a flagship parent model one tier down within the same
-// provider so new subagents that omit "model" do not silently inherit flagship
-// pricing. Returns ok=false for mid/fast models or when the stepped-down target
-// is not registered in the catalog.
-func stepDownModel(parent core.Model) (core.Model, bool) {
-	id := strings.ToLower(strings.TrimSpace(parent.ID))
-	if id == "" {
-		return core.Model{}, false
-	}
-	switch {
-	case strings.Contains(id, "claude-opus-"):
-		sibling := strings.Replace(id, "claude-opus-", "claude-sonnet-", 1)
-		if m, ok := resolveSameProvider(parent.Provider, sibling); ok {
-			return m, true
-		}
-		if parent.Provider == "" || parent.Provider == "anthropic" {
-			return resolveSameProvider(parent.Provider, "sonnet")
-		}
-	case strings.Contains(id, "claude-fable-"):
-		if parent.Provider == "" || parent.Provider == "anthropic" {
-			return resolveSameProvider(parent.Provider, "sonnet")
-		}
-	case strings.Contains(id, "astra"):
-		if m, ok := resolveSameProvider(parent.Provider, "sol"); ok {
-			return m, true
-		}
-		sibling := strings.Replace(id, "astra", "sol", 1)
-		return resolveSameProvider(parent.Provider, sibling)
-	case strings.Contains(id, "carbon"):
-		sibling := strings.Replace(id, "carbon", "neon", 1)
-		if m, ok := resolveSameProvider(parent.Provider, sibling); ok {
-			return m, true
-		}
-		if parent.Provider == "" || parent.Provider == "antigravity" {
-			return resolveSameProvider(parent.Provider, "neon")
-		}
-	}
-	return core.Model{}, false
-}
-
-func resolveSameProvider(provider, spec string) (core.Model, bool) {
-	if provider != "" {
-		if m, ok := core.ResolveModel(provider + "/" + spec); ok && m.Provider == provider {
-			return m, true
-		}
-	}
-	if m, ok := core.ResolveModel(spec); ok && (provider == "" || m.Provider == provider) {
-		return m, true
-	}
-	return core.Model{}, false
-}
-
 // implicitNewModelCandidates returns the ordered fallback chain for a NEW
 // subagent whose call omitted "model":
 //  1. configured subagent_default_model (if it resolves in the catalog and
 //     passes allowedModels)
-//  2. flagship step-down of the parent model (if it resolves in the catalog
-//     and passes allowedModels)
+//  2. flagship step-down from the model catalog (core.SubagentStepDown, if it
+//     passes allowedModels)
 //  3. the parent model itself
 func implicitNewModelCandidates(cfg Config, allowedModels []string) []modelCandidate {
 	parent := currentModel(cfg)
@@ -1931,7 +1878,7 @@ func implicitNewModelCandidates(cfg Config, allowedModels []string) []modelCandi
 			add(m, daybreak)
 		}
 	}
-	if stepped, ok := stepDownModel(parent); ok && core.IsModelAllowedFor(stepped, false, allowedModels) {
+	if stepped, ok := core.SubagentStepDown(parent); ok && core.IsModelAllowedFor(stepped, false, allowedModels) {
 		add(stepped, false)
 	}
 	add(parent, false)

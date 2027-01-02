@@ -15,12 +15,14 @@ var knownModels = map[string]Model{
 	"claude-fable-5-2": {
 		ID: "claude-fable-5-2", Provider: "anthropic", API: "anthropic-messages",
 		Name: "Claude Fable 5.2", MaxInput: 1_000_000, MaxOutput: 128_000,
+		StepDownModel: "claude-sonnet-5-6",
 		// $8 / $40; cache reads are 2.5% of input ($0.20), writes 1.25x / 2x.
 		Pricing: &Pricing{Input: 8, Output: 40, CacheRead: 0.2, CacheWrite: 10, CacheWrite1h: 16},
 	},
 	"claude-fable-5-1": {
 		ID: "claude-fable-5-1", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Fable 5.1", MaxInput: 1_000_000, MaxOutput: 131072,
+		StepDownModel: "claude-sonnet-5-6",
 		// Same input/output as Fable 5; cache reads are a quarter of that
 		// model's ($0.25 vs $1). Writes stay 1.25x / 2x of input.
 		Pricing: &Pricing{Input: 10, Output: 50, CacheRead: 0.25, CacheWrite: 12.5, CacheWrite1h: 20},
@@ -28,6 +30,7 @@ var knownModels = map[string]Model{
 	"claude-fable-5": {
 		ID: "claude-fable-5", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Fable 5", MaxInput: 1_000_000, MaxOutput: 131072,
+		StepDownModel: "claude-sonnet-5-6",
 		// 90% prompt-cache discount on input applies (cache read ~= Input*0.1).
 		// Cache writes: 1.25x input for the 5m window, 2x for the 1h window.
 		Pricing: &Pricing{Input: 10, Output: 50, CacheRead: 1, CacheWrite: 12.5, CacheWrite1h: 20},
@@ -35,22 +38,26 @@ var knownModels = map[string]Model{
 	"claude-opus-5-6": {
 		ID: "claude-opus-5-6", Provider: "anthropic", API: "anthropic-messages",
 		Name: "Claude Opus 5.6", MaxInput: 1_000_000, MaxOutput: 128_000,
-		Pricing: &Pricing{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWrite1h: 8},
+		StepDownModel: "claude-sonnet-5-6",
+		Pricing:       &Pricing{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWrite1h: 8},
 	},
 	"claude-opus-5-5": {
 		ID: "claude-opus-5-5", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Opus 5.5", MaxInput: 1_000_000, MaxOutput: 128_000,
-		Pricing: &Pricing{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWrite1h: 8},
+		StepDownModel: "claude-sonnet-5-5",
+		Pricing:       &Pricing{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWrite1h: 8},
 	},
 	"claude-opus-5": {
 		ID: "claude-opus-5", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Opus 5", MaxInput: 1_000_000, MaxOutput: 131072,
-		Pricing: &Pricing{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25, CacheWrite1h: 10},
+		StepDownModel: "claude-sonnet-5",
+		Pricing:       &Pricing{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25, CacheWrite1h: 10},
 	},
 	"claude-opus-4-8": {
 		ID: "claude-opus-4-8", Provider: "anthropic", API: "anthropic-messages", Retired: true,
 		Name: "Claude Opus 4.8", MaxInput: 1_000_000, MaxOutput: 131072,
-		Pricing: &Pricing{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25, CacheWrite1h: 10},
+		StepDownModel: "claude-sonnet-5-6",
+		Pricing:       &Pricing{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25, CacheWrite1h: 10},
 	},
 	"claude-sonnet-5-6": {
 		ID: "claude-sonnet-5-6", Provider: "anthropic", API: "anthropic-messages",
@@ -106,6 +113,7 @@ var knownModels = map[string]Model{
 	"gpt-6.3-astra": {
 		ID: "gpt-6.3-astra", Provider: "openai", API: "openai-chat",
 		Name: "GPT-6.3 Astra", MaxInput: 1_050_000, MaxOutput: 128_000,
+		StepDownModel: "gpt-6.2-sol",
 		// Short-context (up to 272K input) pricing is $8/$40 input/output.
 		// OpenAI bills the whole request at 2x input and cache rates and 1.5x
 		// output above it, so the tier starts one token past 272K.
@@ -119,6 +127,7 @@ var knownModels = map[string]Model{
 	"gpt-6.2-astra": {
 		ID: "gpt-6.2-astra", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-6.2 Astra", MaxInput: 1_050_000, MaxOutput: 128_000,
+		StepDownModel: "gpt-6.2-sol",
 		// Short-context (up to 272K input) pricing is $8/$40 input/output.
 		// OpenAI bills the whole request at 2x input and cache rates and 1.5x
 		// output above it, so the tier starts one token past 272K.
@@ -145,6 +154,7 @@ var knownModels = map[string]Model{
 	"gpt-6-astra": {
 		ID: "gpt-6-astra", Provider: "openai", API: "openai-chat", Retired: true,
 		Name: "GPT-6 Astra", MaxInput: 1_050_000, MaxOutput: 128_000,
+		StepDownModel: "gpt-6.2-sol",
 		// Short-context (<=272K input) pricing shown here. Long-context
 		// (>272K input) prompts are billed at 2x input and 1.5x output.
 		Pricing: &Pricing{
@@ -832,6 +842,51 @@ func AllowedModelAliases(allowedIDs []string) []string {
 		aliases = append(aliases, daybreakSpec)
 	}
 	return aliases
+}
+
+// SubagentStepDown returns the mid-tier sibling model a new subagent should
+// use when launched from a flagship parent without an explicit model.
+// Built-in flagship models declare StepDownModel in knownModels; runtime-
+// discovered models (such as Antigravity's agy.* catalog) derive their
+// same-provider sibling when present in the registry.
+func SubagentStepDown(parent Model) (Model, bool) {
+	id := strings.ToLower(strings.TrimSpace(parent.ID))
+	if id == "" {
+		return Model{}, false
+	}
+	target := strings.TrimSpace(parent.StepDownModel)
+	if target == "" {
+		if reg, ok := registeredModel(id); ok && (parent.Provider == "" || reg.Provider == parent.Provider) {
+			target = strings.TrimSpace(reg.StepDownModel)
+		}
+	}
+	if target != "" {
+		return resolveSameProvider(parent.Provider, target)
+	}
+	switch {
+	case strings.Contains(id, "claude-opus-"):
+		return resolveSameProvider(parent.Provider, strings.Replace(id, "claude-opus-", "claude-sonnet-", 1))
+	case strings.Contains(id, "carbon"):
+		if m, ok := resolveSameProvider(parent.Provider, strings.Replace(id, "carbon", "neon", 1)); ok {
+			return m, true
+		}
+		if parent.Provider == "" || parent.Provider == "antigravity" {
+			return resolveSameProvider(parent.Provider, "neon")
+		}
+	}
+	return Model{}, false
+}
+
+func resolveSameProvider(provider, spec string) (Model, bool) {
+	if provider != "" {
+		if m, ok := ResolveModel(provider + "/" + spec); ok && m.Provider == provider {
+			return m, true
+		}
+	}
+	if m, ok := ResolveModel(spec); ok && (provider == "" || m.Provider == provider) {
+		return m, true
+	}
+	return Model{}, false
 }
 
 // IsModelAllowed reports whether model may be used under allowedIDs. An empty

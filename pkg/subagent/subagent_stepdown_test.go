@@ -91,9 +91,9 @@ func TestSubagentStepDown_GeminiAndAntigravity(t *testing.T) {
 		{core.Model{ID: "agy.gemini-4-carbon", Provider: "antigravity"}, "agy.gemini-4-neon"},
 		{core.Model{ID: "agy.claude-opus-5-6", Provider: "antigravity"}, "agy.claude-sonnet-5-6"},
 	} {
-		got, ok := stepDownModel(tc.parent)
+		got, ok := core.SubagentStepDown(tc.parent)
 		if !ok || got.ID != tc.wantID || got.Provider != "antigravity" {
-			t.Fatalf("stepDownModel(%s) = %+v, %v; want antigravity/%s", tc.parent.ID, got, ok, tc.wantID)
+			t.Fatalf("core.SubagentStepDown(%s) = %+v, %v; want antigravity/%s", tc.parent.ID, got, ok, tc.wantID)
 		}
 		def, _ := defaultModel(Config{DefaultModel: tc.parent}, ResumedTranscript{}, false, nil)
 		if def.ID != tc.wantID {
@@ -375,14 +375,26 @@ func TestSubagentStepDown_ThinkingCompatibility(t *testing.T) {
 	}
 }
 
-func TestModelParamDescription_MentionsStepDownAndSmallestModel(t *testing.T) {
+func TestModelParamDescription_GenericStepDownBehavior(t *testing.T) {
 	var desc string
 	if err := json.Unmarshal([]byte(modelParamDescription(nil)), &desc); err != nil {
 		t.Fatalf("invalid JSON from modelParamDescription: %v", err)
 	}
-	for _, want := range []string{"smallest model", "step down", "subagent_default_model", "resume"} {
+	for _, want := range []string{"configured default", "steps down a tier", "resume"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("modelParamDescription missing %q: %s", want, desc)
+		}
+	}
+	// After the dynamically generated alias list, the prose must stay
+	// model-agnostic (no hardcoded model names or routing rules).
+	idx := strings.Index(desc, "When omitted")
+	if idx < 0 {
+		t.Fatalf("missing behavior clause in description: %s", desc)
+	}
+	tail := strings.ToLower(desc[idx:])
+	for _, forbidden := range []string{"haiku", "sonnet", "opus", "fable", "astra", "sol", "terra", "luna", "carbon", "neon", "helium"} {
+		if strings.Contains(tail, forbidden) {
+			t.Errorf("modelParamDescription behavior clause hardcodes model name %q: %s", forbidden, tail)
 		}
 	}
 }
