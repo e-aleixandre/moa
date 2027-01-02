@@ -264,7 +264,7 @@ export function useBootstrap() {
     const bootInbox = bootParams.get("inbox") === "1";
     const includeIds = [...new Set([bootParams.get("session"), ...allSessionIds(store.get().tileTree)].filter(Boolean))];
     if (bootView === "foryou") loadForYou();
-    if (bootView === "tasks") startTasksSync(invalidateRoster);
+    if (bootView === "tasks") startTasksSync(invalidateRoster, { full: true });
     if (bootInbox) loadEvents();
     // Both lists before deciding between the empty state and a landing: a
     // live child only points at its owner once the owners have answered.

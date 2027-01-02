@@ -4,7 +4,7 @@ import { useStore } from "../../hooks/useStore.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
 import { addToast } from "../../data/notifications.js";
 import {
-  createTask, deleteTaskAt, deliverNotice, knownTasks, loadTask, loadTaskProjects, patchTask, selectSessionDirectory,
+  createTask, deleteTaskAt, deliverNotice, ensureTasksLoaded, knownTasks, loadTask, loadTaskProjects, patchTask, selectSessionDirectory,
   addDraftWait, peekDraft, resolveHandoff, stashDraft, takeDraft, tasksSlice, watchTask,
 } from "../../data/tasks.js";
 import {
@@ -109,6 +109,7 @@ export function TaskDetail({
   const ownersLoaded = ownersState.loaded;
   const rec = isNew ? null : (slice.details[taskId] || slice.list.find((t) => t.id === taskId) || null);
 
+  useEffect(() => { ensureTasksLoaded(); }, []);
   useEffect(() => (isNew ? undefined : watchTask(taskId)), [taskId, isNew]);
 
   // Back from the "Waits for" page (phone): the draft the editor left there

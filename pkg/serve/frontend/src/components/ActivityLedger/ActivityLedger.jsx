@@ -7,6 +7,7 @@ import { MOTION, prefersReducedMotion } from "../../hooks/motion.js";
 import { useArrivals } from "./arrivals.js";
 import { useTailWindow } from "./tail-dwell.js";
 import { ackOf } from "../../data/util/tool-phrase.js";
+import { requestTaskTitle } from "../../data/tasks.js";
 import { useStore } from "../../hooks/useStore.js";
 import { PatchFiles } from "../PatchFiles/PatchFiles.jsx";
 import "./ActivityLedger.css";
@@ -127,10 +128,14 @@ function Chevron({ open }) {
 // every store change, so the list is indexed once per version of it.
 const titlesByList = new WeakMap();
 function taskTitle(tasks, id) {
-  if (!tasks?.list) return "";
-  let titles = titlesByList.get(tasks.list);
-  if (!titles) titlesByList.set(tasks.list, titles = new Map(tasks.list.map((t) => [t.id, t.title])));
-  return titles.get(id) || tasks.details?.[id]?.title || "";
+  if (!tasks) return "";
+  if (tasks.list?.length) {
+    let titles = titlesByList.get(tasks.list);
+    if (!titles) titlesByList.set(tasks.list, titles = new Map(tasks.list.map((t) => [t.id, t.title])));
+    const fromList = titles.get(id);
+    if (fromList) return fromList;
+  }
+  return tasks.details?.[id]?.title || tasks.titles?.[id] || "";
 }
 
 // LedgerSubject — the thing a row is about, by its current title when the row
@@ -142,6 +147,10 @@ function LedgerSubject({ arg, tail }) {
     if (ref.kind === "session") return state.sessions?.[ref.id]?.title || "";
     return taskTitle(state.tasks, ref.id);
   });
+  const tasksLoaded = useStore((state) => !!state.tasks?.loaded);
+  useEffect(() => {
+    if (ref?.kind === "task" && !known && !tasksLoaded) requestTaskTitle(ref.id);
+  }, [ref?.kind, ref?.id, known, tasksLoaded]);
   const name = known.trim() || arg.text;
   return (
     <span class={`zl-lg-arg${arg.prose ? " is-prose" : " zl-data"}${tail ? " is-tail" : ""}`} title={name || undefined}>
@@ -198,6 +207,10 @@ function StatusMark({ status, live }) {
 function useNote(row) {
   const by = row.ackBy;
   const title = useStore((state) => (by ? taskTitle(state.tasks, by.id).trim() : ""));
+  const tasksLoaded = useStore((state) => !!state.tasks?.loaded);
+  useEffect(() => {
+    if (by?.id && !title && !tasksLoaded) requestTaskTitle(by.id);
+  }, [by?.id, title, tasksLoaded]);
   if (!title) return { note: row.note || "", line: row.noteLine || "" };
   const { rest, line } = ackOf(by.name, by.args, by.result, [title]);
   return { note: rest, line };

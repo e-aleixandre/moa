@@ -25,6 +25,8 @@ function patch(next) {
 // ── Reads ─────────────────────────────────────────────────────────────────
 
 let listSeq = 0;
+let summarySeq = 0;
+let fullLoadInFlight = null;
 let lastTasksSyncRev = '';
 let lastTasksFilterKey = '';
 
@@ -35,7 +37,7 @@ export function loadTasks() {
   const filterKey = agents ? 'agents' : 'owners';
   const sinceRev = currentSlice.loaded && lastTasksFilterKey === filterKey ? lastTasksSyncRev : '';
   let responseRev = '';
-  return api('GET', `/api/tasks?${agents ? 'include_agents=1' : 'include_owners=1'}`, null, {
+  const p = api('GET', `/api/tasks?${agents ? 'include_agents=1' : 'include_owners=1'}`, null, {
     ...(sinceRev ? { headers: { 'X-Moa-Tasks-Since': sinceRev }, cache: 'no-store' } : {}),
     onResponseHeaders: (h) => { responseRev = h?.get?.('X-Moa-Tasks-Rev') || ''; },
   })
@@ -68,6 +70,7 @@ export function loadTasks() {
             counts: res?.counts || TASKS_INITIAL.counts,
             revision: res?.revision ?? cur.revision,
             loaded: true,
+            summaryLoaded: true,
             error: null,
           };
         });
@@ -78,13 +81,124 @@ export function loadTasks() {
         counts: res?.counts || TASKS_INITIAL.counts,
         revision: res?.revision || 0,
         loaded: true,
+        summaryLoaded: true,
         error: null,
       });
     })
     .catch((error) => {
       if (seq !== listSeq) return;
       patch({ error: String(error?.message || error) });
+    })
+    .finally(() => {
+      if (fullLoadInFlight === p) fullLoadInFlight = null;
     });
+  fullLoadInFlight = p;
+  return p;
+}
+
+export function loadTasksSummary() {
+  const seq = ++summarySeq;
+  const currentSlice = tasksSlice(store.get());
+  const agents = currentSlice.agents;
+  const filterKey = agents ? 'agents' : 'owners';
+  let responseRev = '';
+  return api('GET', `/api/tasks?${agents ? 'include_agents=1' : 'include_owners=1'}&summary=1`, null, {
+    onResponseHeaders: (h) => { responseRev = h?.get?.('X-Moa-Tasks-Rev') || ''; },
+  })
+    .then((res) => {
+      if (seq !== summarySeq) return;
+      const cur = tasksSlice(store.get());
+      // A full load won the race while this summary was in flight.
+      if (cur.loaded) return;
+      // Older servers ignore summary=1 and return the full task list; accept it
+      // cleanly so rollbacks keep working without a second round-trip.
+      if (Array.isArray(res?.tasks)) {
+        lastTasksSyncRev = responseRev;
+        lastTasksFilterKey = filterKey;
+        patch({
+          list: res.tasks,
+          counts: res?.counts || TASKS_INITIAL.counts,
+          revision: res?.revision || 0,
+          loaded: true,
+          summaryLoaded: true,
+          error: null,
+        });
+        return;
+      }
+      const revChanged = (res?.revision || 0) !== cur.revision;
+      patch({
+        counts: res?.counts || TASKS_INITIAL.counts,
+        revision: res?.revision || 0,
+        summaryLoaded: true,
+        error: null,
+      });
+      if (revChanged) refreshTaskTitles();
+    })
+    .catch((error) => {
+      if (seq !== summarySeq) return;
+      if (tasksSlice(store.get()).loaded) return;
+      patch({ error: String(error?.message || error) });
+    });
+}
+
+// ensureTasksLoaded upgrades from the cold-start summary to the full task list
+// once a view that needs the list (Tasks screen, task detail) mounts.
+export function ensureTasksLoaded() {
+  if (tasksSlice(store.get()).loaded) return Promise.resolve();
+  if (fullLoadInFlight) return fullLoadInFlight;
+  return loadTasks();
+}
+
+// ── On-demand titles for chat rows before the full list is loaded ─────────
+
+const requestedTitles = new Set();
+const pendingTitleIds = new Set();
+let titleFlushQueued = false;
+
+function fetchTaskTitles(ids) {
+  if (!ids.length) return Promise.resolve();
+  return api('GET', `/api/tasks/titles?ids=${ids.join(',')}`)
+    .then((res) => {
+      const map = res?.titles;
+      if (!map || typeof map !== 'object') return;
+      patch((t) => {
+        const next = { ...(t.titles || {}) };
+        let changed = false;
+        for (const [k, v] of Object.entries(map)) {
+          if (typeof v === 'string' && next[k] !== v) {
+            next[k] = v;
+            changed = true;
+          }
+        }
+        return changed ? { titles: next } : {};
+      });
+    })
+    .catch(() => { /* best effort: chat rows fall back to #id */ });
+}
+
+export function requestTaskTitle(id) {
+  const n = Number(id);
+  if (!Number.isInteger(n) || n <= 0) return;
+  const slice = tasksSlice(store.get());
+  if (slice.loaded || slice.details?.[n]?.title || slice.titles?.[n]) return;
+  if (requestedTitles.has(n)) return;
+  requestedTitles.add(n);
+  pendingTitleIds.add(n);
+  if (titleFlushQueued) return;
+  titleFlushQueued = true;
+  queueMicrotask(() => {
+    titleFlushQueued = false;
+    if (pendingTitleIds.size === 0) return;
+    const batch = [...pendingTitleIds];
+    pendingTitleIds.clear();
+    if (tasksSlice(store.get()).loaded) return;
+    fetchTaskTitles(batch);
+  });
+}
+
+function refreshTaskTitles() {
+  if (requestedTitles.size === 0 || tasksSlice(store.get()).loaded) return;
+  fetchTaskTitles([...requestedTitles]);
 }
 
 export function setTasksAgents(on) {
@@ -157,9 +271,13 @@ function storeTask(rec) {
     const curRow = t.list.find((x) => x.id === rec.id);
     const knownRev = Math.max(curDetail?.revision || 0, curRow?.revision || 0);
     if (rec.revision != null && rec.revision < knownRev) return {};
+    const titles = rec.title && t.titles?.[rec.id] !== undefined
+      ? { ...t.titles, [rec.id]: rec.title }
+      : t.titles;
     return {
       details: { ...t.details, [rec.id]: rec },
       list: curRow ? t.list.map((x) => (x.id === rec.id ? { ...x, ...rec } : x)) : t.list,
+      titles,
     };
   });
 }
@@ -207,7 +325,12 @@ let refreshTimer = null;
 export function refreshTasks() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
-    loadTasks();
+    const slice = tasksSlice(store.get());
+    if (slice.loaded || fullLoadInFlight) {
+      loadTasks();
+    } else {
+      loadTasksSummary();
+    }
     for (const id of watchedSessions.keys()) loadSessionTasks(id);
     for (const id of watchedTasks.keys()) loadTask(id);
     for (const id of watchedThreads.keys()) loadThread(id);
@@ -264,7 +387,7 @@ function connect({ skipGreetingRoster = false, bootstrap = false } = {}) {
       skipNextGreetingRoster = false;
       Promise.resolve(firstRead).then(() => {
         const slice = tasksSlice(store.get());
-        if (!slice.loaded || slice.error || slice.revision !== evt.revision) {
+        if (!(slice.loaded || slice.summaryLoaded) || slice.error || slice.revision !== evt.revision) {
           refreshTasks();
           if (!skipRoster) onRosterChange?.();
           return;
@@ -302,13 +425,14 @@ function schedule() {
 
 // startTasksSync — once, at bootstrap. The server answers every connection
 // with the current revision, which is itself an invalidation: a reconnect
-// re-reads whenever the revision moved.
-export function startTasksSync(invalidateRoster) {
+// re-reads whenever the revision moved. Outside the Tasks view, only the tiny
+// summary (counts + revision) is fetched until the user opens Tasks.
+export function startTasksSync(invalidateRoster, { full = false } = {}) {
   if (started) return;
   started = true;
   onRosterChange = invalidateRoster;
   patch({ newSince: readSeen() });
-  firstRead = loadTasks();
+  firstRead = full ? loadTasks() : loadTasksSummary();
   connect({ skipGreetingRoster: false, bootstrap: true });
 }
 
@@ -351,7 +475,12 @@ export function deleteTaskAt(path, id) {
     patch((t) => {
       const details = { ...t.details };
       delete details[id];
-      return { details, list: t.list.filter((x) => x.id !== id) };
+      let titles = t.titles;
+      if (titles && id in titles) {
+        titles = { ...titles };
+        delete titles[id];
+      }
+      return { details, titles, list: t.list.filter((x) => x.id !== id) };
     });
     refreshTasks();
   });

@@ -334,26 +334,38 @@ func (r *Repo) SetNoticeState(ctx context.Context, id string, c NoticeChange) (b
 	return matched, err
 }
 
-// latestNoticeStates maps each task to the state of its newest notice. A
-// scheduled assignment withdrawn because its run finished, was removed or was
-// re-gated, or left to the owner as an uncertain delivery, is not a delivery
-// failure, and is reported as nothing.
-func latestNoticeStates(ctx context.Context, q querier) (map[int64]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT task_id, CASE WHEN state = 'failed' AND reason IN (?,?,?,?) THEN '' ELSE state END
-		FROM task_notifications WHERE rowid IN (SELECT MAX(rowid) FROM task_notifications GROUP BY task_id)`,
-		ReasonChildDone, ReasonChildRemoved, ReasonRegated, ReasonUncertain)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
+// latestNoticeStatesFor maps each requested task to the state of its newest
+// notice. A scheduled assignment withdrawn because its run finished, was
+// removed or was re-gated, or left to the owner as an uncertain delivery, is
+// not a delivery failure, and is reported as nothing.
+func latestNoticeStatesFor(ctx context.Context, q querier, ids []int64) (map[int64]string, error) {
 	out := map[int64]string{}
-	for rows.Next() {
-		var id int64
-		var state string
-		if err := rows.Scan(&id, &state); err != nil {
-			return nil, err
-		}
-		out[id] = state
+	if len(ids) == 0 {
+		return out, nil
 	}
-	return out, rows.Err()
+	err := inChunks(ids, func(chunk []int64) error {
+		args := make([]any, 0, 4+len(chunk))
+		args = append(args, ReasonChildDone, ReasonChildRemoved, ReasonRegated, ReasonUncertain)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := q.QueryContext(ctx, `SELECT task_id, CASE WHEN state = 'failed' AND reason IN (?,?,?,?) THEN '' ELSE state END
+			FROM task_notifications
+			WHERE rowid IN (SELECT MAX(rowid) FROM task_notifications WHERE task_id IN (`+placeholders(len(chunk))+`) GROUP BY task_id)`,
+			args...)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id int64
+			var state string
+			if err := rows.Scan(&id, &state); err != nil {
+				return err
+			}
+			out[id] = state
+		}
+		return rows.Err()
+	})
+	return out, err
 }

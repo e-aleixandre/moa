@@ -53,6 +53,7 @@ export const TASKS_INITIAL = Object.freeze({
   counts: Object.freeze({ open_requests: 0, you: 0, backlog: 0, agents: 0 }),
   revision: 0,
   loaded: false,
+  summaryLoaded: false,
   error: null,
   agents: false,
   // The session the Tasks view is narrowed to (opened from its status line),
@@ -61,6 +62,9 @@ export const TASKS_INITIAL = Object.freeze({
   projects: [],
   bySession: {},
   details: {},
+  // Lightweight id -> title cache for chat rows before the full task list is
+  // loaded (populated on demand via GET /api/tasks/titles?ids=...).
+  titles: {},
   // A task's thread (GET /api/tasks/{id}/comments) while its detail shows:
   // { [id]: { comments, loaded } }.
   threads: {},

@@ -5,7 +5,7 @@ import { ownersSlice } from "../../data/owners.js";
 import { hasBlockingOverlay } from "../../data/overlays.js";
 import { addToast } from "../../data/notifications.js";
 import {
-  endListVisit, listMark, loadTaskProjects, markListSeen, patchTask, rawMark, selectSessionDirectory, setTasksAgents, setTasksSession, tasksSlice, watchSessionTasks,
+  endListVisit, ensureTasksLoaded, listMark, loadTaskProjects, markListSeen, patchTask, rawMark, selectSessionDirectory, setTasksAgents, setTasksSession, tasksSlice, watchSessionTasks,
 } from "../../data/tasks.js";
 import {
   errorText, flatRows, groupTasks, isTypingTarget, movePatch, nextSelection, openOwnCount, projectOptions, sessionGroups, sessionName,
@@ -33,7 +33,7 @@ export function TasksScreen() {
   const listRef = useRef(null);
   const lookup = useTaskLookup();
 
-  useEffect(() => { loadTaskProjects(); }, []);
+  useEffect(() => { ensureTasksLoaded(); loadTaskProjects(); }, []);
   // Narrowed to a session: its own tasks, read (and kept fresh) per session.
   const only = slice.session;
   // Each list keeps its own "last looked": opening a session's list leaves the

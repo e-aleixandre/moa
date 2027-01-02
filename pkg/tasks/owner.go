@@ -529,7 +529,11 @@ func (r *Repo) List(ctx context.Context, f Filter) (ListResult, error) {
 	if recs != nil {
 		res.Tasks = recs
 	}
-	states, err := latestNoticeStates(ctx, tx)
+	ids := make([]int64, len(res.Tasks))
+	for i := range res.Tasks {
+		ids[i] = res.Tasks[i].ID
+	}
+	states, err := latestNoticeStatesFor(ctx, tx, ids)
 	if err != nil {
 		return res, err
 	}
@@ -564,6 +568,120 @@ func (r *Repo) List(ctx context.Context, f Filter) (ListResult, error) {
 	}
 	res.Counts.Attention = res.Counts.OpenRequests + res.Counts.LateOccurrences
 	return res, nil
+}
+
+// SummaryResult is the lightweight count + revision snapshot used at cold
+// start before the full task list is opened.
+type SummaryResult struct {
+	Counts   Counts `json:"counts"`
+	Revision int64  `json:"revision"`
+}
+
+// Summary returns Counts and Revision matching List(ctx, f) without loading
+// task bodies, subtasks, comments, schedules, or notice histories.
+func (r *Repo) Summary(ctx context.Context, f Filter) (SummaryResult, error) {
+	var res SummaryResult
+	rd, err := r.reader()
+	if err != nil || rd == nil {
+		return res, err
+	}
+	tx, err := rd.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := tx.QueryRowContext(ctx, "SELECT revision FROM tasks_meta WHERE id = 1").Scan(&res.Revision); err != nil {
+		return res, err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_occurrences WHERE state = 'late'").Scan(&res.Counts.LateOccurrences); err != nil {
+		return res, err
+	}
+	// Archived and done tasks are never counted, regardless of IncludeArchived.
+	where := []string{"tasks.archived_at IS NULL", "tasks.status <> 'done'"}
+	var args []any
+	if !f.IncludeAgents {
+		if len(f.AgentSessions) == 0 {
+			where = append(where, "tasks.place <> 'agent'")
+		} else {
+			where = append(where, "(tasks.place <> 'agent' OR tasks.assignee_session_id IN ("+placeholders(len(f.AgentSessions))+"))")
+			for _, id := range f.AgentSessions {
+				args = append(args, id)
+			}
+		}
+	}
+	if f.ProjectKey != "" {
+		where = append(where, "(tasks.place = 'you' OR tasks.project_key = ?)")
+		args = append(args, f.ProjectKey)
+	}
+	q := `SELECT
+		COALESCE(SUM(CASE WHEN tasks.place = 'you' AND s.task_id IS NULL THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN tasks.place = 'you' AND COALESCE(NULLIF(h.from_session_id, ''), tasks.requester_session_id, '') <> '' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN tasks.place = 'backlog' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN tasks.place = 'agent' THEN 1 ELSE 0 END), 0)
+		FROM tasks
+		LEFT JOIN task_schedules s ON s.task_id = tasks.id
+		LEFT JOIN task_handoffs h ON h.task_id = tasks.id
+		WHERE ` + strings.Join(where, " AND ")
+	if err := tx.QueryRowContext(ctx, q, args...).Scan(
+		&res.Counts.You,
+		&res.Counts.OpenRequests,
+		&res.Counts.Backlog,
+		&res.Counts.Agents,
+	); err != nil {
+		return res, err
+	}
+	res.Counts.Attention = res.Counts.OpenRequests + res.Counts.LateOccurrences
+	return res, nil
+}
+
+// Titles returns the current titles for the given task IDs (including archived
+// tasks) via primary-key lookups, so chat rows can name referenced tasks
+// without downloading the full task list.
+func (r *Repo) Titles(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := map[int64]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	uniq := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniq = append(uniq, id)
+	}
+	if len(uniq) == 0 {
+		return out, nil
+	}
+	rd, err := r.reader()
+	if err != nil || rd == nil {
+		return out, err
+	}
+	err = inChunks(uniq, func(chunk []int64) error {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := rd.QueryContext(ctx, `SELECT id, title FROM tasks WHERE id IN (`+placeholders(len(chunk))+`)`, args...)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id int64
+			var title string
+			if err := rows.Scan(&id, &title); err != nil {
+				return err
+			}
+			out[id] = title
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // OpenTaskRequests returns the open requests sessions have filed in You

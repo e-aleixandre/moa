@@ -5,7 +5,7 @@ import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.js";
 import { addToast } from "../../data/notifications.js";
 import { ownersSlice } from "../../data/owners.js";
 import {
-  loadTask, endListVisit, listMark, loadTaskProjects, markListSeen, patchTask, rawMark, peekDraft, selectSessionDirectory, setDraftDest, setTasksAgents, setTasksSession, tasksSlice, watchSessionTasks,
+  loadTask, endListVisit, ensureTasksLoaded, listMark, loadTaskProjects, markListSeen, patchTask, rawMark, peekDraft, selectSessionDirectory, setDraftDest, setTasksAgents, setTasksSession, tasksSlice, watchSessionTasks,
 } from "../../data/tasks.js";
 import { errorText, groupTasks, movePatch, projectOptions, sessionGroups, sessionName } from "../../data/tasks-model.js";
 import { projectLabels } from "../../data/tasks-move.js";
@@ -30,7 +30,7 @@ export function MobileTasksView({ onBack }) {
   const [doneOpen, setDoneOpen] = useState({});
   const checks = useRowChecks(completesInline);
   const lookup = useTaskLookup();
-  useEffect(() => { loadTaskProjects(); }, []);
+  useEffect(() => { ensureTasksLoaded(); loadTaskProjects(); }, []);
 
   const top = stack[stack.length - 1] || null;
   useEffect(() => { if (top?.kind === "move") loadTaskProjects(); }, [top?.kind]);

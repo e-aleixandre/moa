@@ -166,6 +166,15 @@ func handleListTasks(m *Manager) http.HandlerFunc {
 		if includeOwners && !f.IncludeAgents {
 			f.AgentSessions = m.ownerSessionIDs()
 		}
+		if boolQuery(r, "summary") {
+			res, err := m.tasks.Summary(r.Context(), f)
+			if err != nil {
+				writeTaskError(w, err)
+				return
+			}
+			writeJSONConditional(w, r, res)
+			return
+		}
 		if f.ProjectKey != "" {
 			res, err := m.listTasks(r.Context(), f)
 			if err != nil {
@@ -206,6 +215,37 @@ func handleListTasks(m *Manager) http.HandlerFunc {
 			return
 		}
 		writeJSONConditional(w, r, res)
+	}
+}
+
+const maxTaskTitleIDs = 200
+
+func handleTaskTitles(m *Manager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		raw := strings.TrimSpace(r.URL.Query().Get("ids"))
+		var ids []int64
+		if raw != "" {
+			for _, part := range strings.Split(raw, ",") {
+				id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+				if err != nil || id <= 0 {
+					continue
+				}
+				ids = append(ids, id)
+				if len(ids) >= maxTaskTitleIDs {
+					break
+				}
+			}
+		}
+		titles, err := m.tasks.Titles(r.Context(), ids)
+		if err != nil {
+			writeTaskError(w, err)
+			return
+		}
+		out := make(map[string]string, len(titles))
+		for id, title := range titles {
+			out[strconv.FormatInt(id, 10)] = title
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"titles": out})
 	}
 }
 

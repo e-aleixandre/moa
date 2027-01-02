@@ -234,6 +234,7 @@ func NewServer(manager *Manager, opts ...ServerOption) http.Handler {
 	mux.HandleFunc("GET /api/tasks", withGzip(handleListTasks(manager)))
 	mux.HandleFunc("POST /api/tasks", handleCreateTask(manager))
 	mux.HandleFunc("GET /api/tasks/projects", handleTaskProjects(manager))
+	mux.HandleFunc("GET /api/tasks/titles", handleTaskTitles(manager))
 	mux.HandleFunc("GET /api/tasks/ws", handleTasksWebSocket(manager))
 	mux.HandleFunc("GET /api/tasks/{id}", handleGetTask(manager))
 	mux.HandleFunc("PATCH /api/tasks/{id}", handlePatchTask(manager))

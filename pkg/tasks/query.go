@@ -20,16 +20,16 @@ type querier interface {
 // belongs to; the last three say whether it is a task between owners, how
 // long its thread is and what its latest comment says. Every read of a task knows what it is, so no path can treat a
 // template or a scheduled child as an ordinary task by forgetting a join.
-const taskCols = `id, title, description, status, place, project_key, project_cwd,
-	requester_session_id, assignee_session_id, completion_note,
-	created_at, updated_at, completed_at, archived_at, revision,
-	EXISTS(SELECT 1 FROM task_schedules s WHERE s.task_id = tasks.id),
-	(SELECT s.created_by_session_id FROM task_schedules s WHERE s.task_id = tasks.id),
-	(SELECT o.id FROM task_occurrences o WHERE o.child_task_id = tasks.id),
-	(SELECT o.schedule_task_id FROM task_occurrences o WHERE o.child_task_id = tasks.id),
-	EXISTS(SELECT 1 FROM task_handoffs h WHERE h.task_id = tasks.id),
-	(SELECT COUNT(*) FROM task_comments c WHERE c.task_id = tasks.id),
-	(SELECT c.body FROM task_comments c WHERE c.task_id = tasks.id ORDER BY c.id DESC LIMIT 1)`
+const taskCols = `t.id, t.title, t.description, t.status, t.place, t.project_key, t.project_cwd,
+	t.requester_session_id, t.assignee_session_id, t.completion_note,
+	t.created_at, t.updated_at, t.completed_at, t.archived_at, t.revision,
+	s.task_id IS NOT NULL,
+	s.created_by_session_id,
+	o.id,
+	o.schedule_task_id,
+	h.task_id IS NOT NULL,
+	(SELECT COUNT(*) FROM task_comments c WHERE c.task_id = t.id),
+	(SELECT c.body FROM task_comments c WHERE c.task_id = t.id ORDER BY c.id DESC LIMIT 1)`
 
 func scanRecord(sc interface{ Scan(...any) error }) (Record, error) {
 	var (
@@ -62,7 +62,12 @@ func scanRecord(sc interface{ Scan(...any) error }) (Record, error) {
 
 // loadBare reads tasks without their relations.
 func loadBare(ctx context.Context, q querier, where string, args ...any) ([]Record, error) {
-	rows, err := q.QueryContext(ctx, "SELECT "+taskCols+" FROM tasks WHERE "+where+" ORDER BY id", args...)
+	rows, err := q.QueryContext(ctx, "SELECT "+taskCols+`
+		FROM (SELECT * FROM tasks WHERE `+where+`) t
+		LEFT JOIN task_schedules s ON s.task_id = t.id
+		LEFT JOIN task_occurrences o ON o.child_task_id = t.id
+		LEFT JOIN task_handoffs h ON h.task_id = t.id
+		ORDER BY t.id`, args...)
 	if err != nil {
 		return nil, err
 	}
