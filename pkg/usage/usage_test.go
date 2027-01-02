@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -372,4 +373,51 @@ func TestOnDemandPollerForceGetAndSignedOutClearsStale(t *testing.T) {
 	if !errors.Is(p.lastErr, ErrSignedOut) {
 		t.Errorf("lastErr = %v, want ErrSignedOut", p.lastErr)
 	}
+}
+
+func TestPollerGetConcurrentWithFailingForceGet(t *testing.T) {
+	ctx := context.Background()
+	var fail atomic.Bool
+	p := NewProviderPollerWithInterval(
+		func(context.Context) (string, bool, error) { return "tok", true, nil },
+		func(context.Context, *http.Client, string) (*Snapshot, error) {
+			if fail.Load() {
+				return nil, errors.New("transient failure")
+			}
+			return &Snapshot{Provider: "antigravity", AuthKind: "oauth", Quotas: []Quota{{ID: "five_hour"}}}, nil
+		}, 2*time.Minute)
+	if _, err := p.Get(ctx); err != nil {
+		t.Fatalf("seed Get: %v", err)
+	}
+	fail.Store(true)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				snap, err := p.Get(ctx)
+				if err != nil || snap == nil {
+					t.Errorf("Get = (%v, %v)", snap, err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for j := 0; j < 50; j++ {
+			p.mu.Lock()
+			p.fetchedAt = time.Now().Add(-6 * time.Second)
+			p.mu.Unlock()
+			snap, err := p.ForceGet(ctx)
+			if err != nil || snap == nil {
+				t.Errorf("ForceGet = (%v, %v)", snap, err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
 }

@@ -128,8 +128,20 @@ func quotaParts(s *usage.Snapshot, withReset func(usage.Quota) bool) []string {
 }
 
 // quotasLine is the compact one-liner list and new append. It is empty when
-// no provider has a reading.
+// no provider has a reading. For on-demand Antigravity it triggers a
+// non-blocking bounded refresh (respecting minInterval) so subsequent reads
+// stay fresh without delaying list/new.
 func (m *Manager) quotasLine() string {
+	if m.usagePoller != nil {
+		if p := m.usagePoller.OnDemand["antigravity"]; p != nil {
+			timeout := quotasRefreshTimeout
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
+				defer cancel()
+				_, _ = p.Get(ctx)
+			}()
+		}
+	}
 	var items []string
 	for _, e := range m.quotaEntries(false) {
 		if e.snap == nil {

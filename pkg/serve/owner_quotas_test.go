@@ -349,11 +349,65 @@ func TestOwnerQuotasRefreshesAntigravityOnDemand(t *testing.T) {
 		}
 	})
 
+	t.Run("quotasLine triggers non-blocking refresh when stale", func(t *testing.T) {
+		var calls atomic.Int32
+		started := make(chan struct{})
+		allow := make(chan struct{})
+		done := make(chan struct{})
+		p := usage.NewProviderPollerWithInterval(
+			func(context.Context) (string, bool, error) { return "", true, nil },
+			func(context.Context, *http.Client, string) (*usage.Snapshot, error) {
+				if calls.Add(1) == 1 {
+					return quotaSnap("antigravity", time.Now(),
+						usage.Quota{ID: "five_hour", PeriodKind: "five_hour", Utilization: f64(100)}), nil
+				}
+				close(started)
+				<-allow
+				defer close(done)
+				return quotaSnap("antigravity", time.Now(),
+					usage.Quota{ID: "five_hour", PeriodKind: "five_hour", Utilization: f64(15)}), nil
+			}, 20*time.Millisecond)
+		if _, err := p.Get(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(30 * time.Millisecond)
+
+		mgr := &Manager{usagePoller: &usage.MultiPoller{
+			OnDemand: map[string]*usage.Poller{"antigravity": p},
+		}}
+		// Must return immediately with the cached value without waiting for allow.
+		if line := mgr.quotasLine(); line != "Quotas: antigravity 5h 100%" {
+			t.Fatalf("first quotasLine = %q, want cached 100%%", line)
+		}
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("quotasLine did not trigger background refresh")
+		}
+		close(allow)
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("background refresh did not finish")
+		}
+		// Give Poller.getWithin a moment to store p.latest after doFetch returns.
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if line := mgr.quotasLine(); line == "Quotas: antigravity 5h 15%" {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("subsequent quotasLine = %q, want refreshed 15%%", mgr.quotasLine())
+	})
+
 	t.Run("refresh timeout returns at deadline with last reading", func(t *testing.T) {
 		old := quotasRefreshTimeout
 		quotasRefreshTimeout = 80 * time.Millisecond
 		t.Cleanup(func() { quotasRefreshTimeout = old })
+		started := make(chan struct{})
 		release := make(chan struct{})
+		finished := make(chan struct{})
 		t.Cleanup(func() { close(release) })
 
 		var calls atomic.Int32
@@ -364,7 +418,9 @@ func TestOwnerQuotasRefreshesAntigravityOnDemand(t *testing.T) {
 					return quotaSnap("antigravity", time.Now(),
 						usage.Quota{ID: "five_hour", PeriodKind: "five_hour", Utilization: f64(55)}), nil
 				}
+				close(started)
 				<-release
+				close(finished)
 				return nil, nil
 			}, 20*time.Millisecond)
 		if _, err := p.Get(context.Background()); err != nil {
@@ -377,8 +433,19 @@ func TestOwnerQuotasRefreshesAntigravityOnDemand(t *testing.T) {
 		}}
 		start := time.Now()
 		res := mgr.ownerQuotas(context.Background())
-		if d := time.Since(start); d > time.Second {
-			t.Fatalf("ownerQuotas took %v with stuck antigravity poller", d)
+		d := time.Since(start)
+		select {
+		case <-started:
+		default:
+			t.Fatal("second fetch did not start")
+		}
+		select {
+		case <-finished:
+			t.Fatal("second fetch should still be blocked when ownerQuotas returned")
+		default:
+		}
+		if d < 60*time.Millisecond || d > time.Second {
+			t.Fatalf("ownerQuotas took %v, expected ~%v deadline", d, quotasRefreshTimeout)
 		}
 		if res.IsError {
 			t.Fatalf("ownerQuotas returned error: %s", toolText(res))

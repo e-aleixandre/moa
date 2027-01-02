@@ -186,8 +186,9 @@ func (p *Poller) ForceGet(ctx context.Context) (*Snapshot, error) {
 func (p *Poller) getWithin(ctx context.Context, maxAge time.Duration) (*Snapshot, error) {
 	p.mu.Lock()
 	if snap, err, ok := p.cachedWithinLocked(maxAge); ok {
+		cloned := cloneSnapshot(snap)
 		p.mu.Unlock()
-		return cloneSnapshot(snap), err
+		return cloned, err
 	}
 	p.mu.Unlock()
 
@@ -197,8 +198,9 @@ func (p *Poller) getWithin(ctx context.Context, maxAge time.Duration) (*Snapshot
 	// Another caller may have refreshed while we waited for the fetch lock.
 	p.mu.Lock()
 	if snap, err, ok := p.cachedWithinLocked(maxAge); ok {
+		cloned := cloneSnapshot(snap)
 		p.mu.Unlock()
-		return cloneSnapshot(snap), err
+		return cloned, err
 	}
 	p.mu.Unlock()
 
