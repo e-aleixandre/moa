@@ -72,6 +72,13 @@ func completionAvailable(store *auth.Store, provider string) bool {
 	return err == nil && (snap.Token != "" || snap.CustomProvider != nil)
 }
 
+// completionConfigured reports whether provider has a configured completion
+// credential without triggering any network OAuth refresh.
+func completionConfigured(store *auth.Store, provider string) bool {
+	snap, err := store.PeekSnapshot(provider)
+	return err == nil && (snap.Token != "" || snap.CustomProvider != nil)
+}
+
 // auxiliaryModelResolver uses only a provider's normal completion credential.
 // In particular, the dedicated openai-transcribe credential does not make Luna
 // available for titles or briefs.

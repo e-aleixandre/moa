@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -120,9 +122,19 @@ func TestSubagentStepDown_NoStringHeuristicsForCustomOrACP(t *testing.T) {
 
 func TestSubagentStepDown_ExplicitModelRespected(t *testing.T) {
 	var gotModel core.Model
+	defaultLookups := 0
+	credChecks := 0
 	provider := newMockProvider(textResponse("done"))
 	sub, _, _ := newSubagentTools(t, Config{
 		DefaultModel: core.Model{ID: "gpt-6.3-astra", Provider: "openai"},
+		LoadDefaultSubagentModel: func() string {
+			defaultLookups++
+			return "claude-sonnet-5-6"
+		},
+		ProviderCredentialAvailable: func(string) bool {
+			credChecks++
+			return true
+		},
 		ProviderFactory: func(m core.Model) (core.Provider, error) {
 			gotModel = m
 			return provider, nil
@@ -141,6 +153,9 @@ func TestSubagentStepDown_ExplicitModelRespected(t *testing.T) {
 	}
 	if gotModel.ID != "gpt-6.3-astra" {
 		t.Fatalf("explicit flagship model was stepped down to %q", gotModel.ID)
+	}
+	if defaultLookups != 0 || credChecks != 0 {
+		t.Fatalf("explicit model should skip implicit default resolution: defaultLookups=%d credChecks=%d", defaultLookups, credChecks)
 	}
 }
 
@@ -319,11 +334,15 @@ func TestSubagentDefaultModel_ConfigAndFallbacks(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				var gotReq core.Request
+				catalogReads := 0
 				sub, _, _ := newSubagentTools(t, Config{
 					DefaultModel:         core.Model{ID: "claude-opus-5-6", Provider: "anthropic"},
 					DefaultSubagentModel: "daybreak",
 					AllowedModels:        []string{"daybreak"},
-					DaybreakCatalog:      func() core.DaybreakAvailability { return tc.catalog },
+					DaybreakCatalog: func() core.DaybreakAvailability {
+						catalogReads++
+						return tc.catalog
+					},
 					ProviderFactory: func(m core.Model) (core.Provider, error) {
 						return newMockProvider(func(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
 							gotReq = req
@@ -343,7 +362,46 @@ func TestSubagentDefaultModel_ConfigAndFallbacks(t *testing.T) {
 					t.Fatalf("request = (%s, program=%q), want (%s, program=%q)",
 						gotReq.Model.ID, gotReq.Options.AccessProgram, tc.wantModel, tc.wantProgram)
 				}
+				if catalogReads != 1 {
+					t.Fatalf("DaybreakCatalog called %d times, want 1", catalogReads)
+				}
 			})
+		}
+	})
+
+	t.Run("daybreak default rejected by catalog keeps note when standard sol is allowed", func(t *testing.T) {
+		var gotReq core.Request
+		catalogReads := 0
+		sub, _, _ := newSubagentTools(t, Config{
+			DefaultModel:         core.Model{ID: "claude-opus-5-6", Provider: "anthropic"},
+			DefaultSubagentModel: "daybreak",
+			DaybreakCatalog: func() core.DaybreakAvailability {
+				catalogReads++
+				return core.DaybreakAvailability{Transport: true, Known: true, Models: map[string]bool{"gpt-6-sol": false}}
+			},
+			ProviderFactory: func(m core.Model) (core.Provider, error) {
+				return newMockProvider(func(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
+					gotReq = req
+					return textResponse("done")(ctx, req)
+				}), nil
+			},
+		})
+
+		res, err := sub.Execute(context.Background(), map[string]any{"task": "check"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsError {
+			t.Fatalf("unexpected error: %s", textOf(res))
+		}
+		if gotReq.Model.ID != "gpt-6-sol" || gotReq.Options.AccessProgram != "" {
+			t.Fatalf("request = (%s, program=%q), want standard gpt-6-sol", gotReq.Model.ID, gotReq.Options.AccessProgram)
+		}
+		if !strings.Contains(textOf(res), "Daybreak not applied:") {
+			t.Fatalf("result %q missing Daybreak not applied note", textOf(res))
+		}
+		if catalogReads != 1 {
+			t.Fatalf("DaybreakCatalog called %d times, want 1", catalogReads)
 		}
 	})
 
@@ -463,6 +521,46 @@ func TestSubagentStepDown_ThinkingCompatibility(t *testing.T) {
 	}
 	if gotReq.Options.ThinkingLevel != "low" {
 		t.Fatalf("child request thinking = %q, want low", gotReq.Options.ThinkingLevel)
+	}
+
+	// Custom child model with thinking=["off","high"] and parent on "low" must
+	// step down to "off" instead of silently rounding up to "high".
+	cfgDir := t.TempDir()
+	t.Setenv("MOA_CONFIG_DIR", cfgDir)
+	writeCfg := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		core.LoadGlobalConfig()
+	}
+	writeCfg(`{"custom_models":[{"id":"custom-off-high","provider":"openai","thinking":["off","high"]}]}`)
+	t.Cleanup(func() { writeCfg(`{}`) })
+
+	var customReq core.Request
+	customSub, _, _ := newSubagentTools(t, Config{
+		DefaultModel:         core.Model{ID: "claude-opus-5-6", Provider: "anthropic"},
+		CurrentThinkingLevel: func() string { return "low" },
+		DefaultSubagentModel: "openai/custom-off-high",
+		ProviderFactory: func(m core.Model) (core.Provider, error) {
+			return newMockProvider(func(ctx context.Context, req core.Request) (<-chan core.AssistantEvent, error) {
+				customReq = req
+				return textResponse("done")(ctx, req)
+			}), nil
+		},
+	})
+	res, err = customSub.Execute(context.Background(), map[string]any{"task": "check"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("custom thinking model launch failed: %s", textOf(res))
+	}
+	if customReq.Model.ID != "custom-off-high" {
+		t.Fatalf("custom child model = %q, want custom-off-high", customReq.Model.ID)
+	}
+	if customReq.Options.ThinkingLevel != "off" {
+		t.Fatalf("custom child thinking = %q, want off (must not round up to high)", customReq.Options.ThinkingLevel)
 	}
 }
 

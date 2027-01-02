@@ -450,24 +450,34 @@ func newSubagent(cfg Config, jobs *jobStore) core.Tool {
 			allowedModels := currentAllowedModels(cfg)
 			isResume := resumedFrom != ""
 			modelSpec, _ := params["model"].(string)
+			modelSpec = strings.TrimSpace(modelSpec)
 			var (
-				model            core.Model
-				explicitDaybreak bool
-				provider         core.Provider
+				model        core.Model
+				daybreak     bool
+				daybreakNote string
+				provider     core.Provider
 			)
-			if strings.TrimSpace(modelSpec) == "" && !isResume {
-				model, explicitDaybreak, provider, errResult = resolveImplicitNewModel(cfg, allowedModels)
+			if modelSpec != "" {
+				var explicitDaybreak bool
+				model, explicitDaybreak, errResult = resolveModel(core.Model{}, false, params, allowedModels)
 				if errResult != nil {
 					return *errResult, nil
 				}
-			} else {
-				fallback, fallbackDaybreak := defaultModel(cfg, resumed, isResume, allowedModels)
+				daybreak, daybreakNote = childDaybreak(cfg, model, explicitDaybreak)
+			} else if isResume {
+				fallback, fallbackDaybreak := defaultModel(cfg, resumed, true, allowedModels)
+				var explicitDaybreak bool
 				model, explicitDaybreak, errResult = resolveModel(fallback, fallbackDaybreak, params, allowedModels)
 				if errResult != nil {
 					return *errResult, nil
 				}
+				daybreak, daybreakNote = childDaybreak(cfg, model, explicitDaybreak)
+			} else {
+				model, daybreak, daybreakNote, provider, errResult = resolveImplicitNewModel(cfg, allowedModels)
+				if errResult != nil {
+					return *errResult, nil
+				}
 			}
-			daybreak, daybreakNote := childDaybreak(cfg, model, explicitDaybreak)
 			thinkingLevel, errResult := resolveThinking(model, defaultThinking(cfg, resumed, model), params)
 			if errResult != nil {
 				return *errResult, nil
@@ -1755,13 +1765,17 @@ func resolveModel(defaultModel core.Model, defaultDaybreak bool, params map[stri
 // An OpenAI model the known catalog rules out runs standard as asked, and the
 // returned note says so to the agent that launched it.
 func childDaybreak(cfg Config, model core.Model, explicit bool) (bool, string) {
-	want := explicit || (cfg.CurrentDaybreak != nil && cfg.CurrentDaybreak())
-	if !want || model.Provider != "openai" {
-		return false, ""
-	}
 	var availability core.DaybreakAvailability
 	if cfg.DaybreakCatalog != nil {
 		availability = cfg.DaybreakCatalog()
+	}
+	return childDaybreakFrom(cfg, availability, model, explicit)
+}
+
+func childDaybreakFrom(cfg Config, availability core.DaybreakAvailability, model core.Model, explicit bool) (bool, string) {
+	want := explicit || (cfg.CurrentDaybreak != nil && cfg.CurrentDaybreak())
+	if !want || model.Provider != "openai" {
+		return false, ""
 	}
 	if availability.Rejects(model) {
 		name := model.Name
@@ -1856,8 +1870,9 @@ func resolveMaxDuration(params map[string]any) (time.Duration, *core.Result) {
 }
 
 type modelCandidate struct {
-	model    core.Model
-	daybreak bool
+	model        core.Model
+	daybreak     bool
+	daybreakNote string
 }
 
 // implicitNewModelCandidates returns the ordered fallback chain for a NEW
@@ -1869,31 +1884,38 @@ type modelCandidate struct {
 //  3. the parent model itself
 func implicitNewModelCandidates(cfg Config, allowedModels []string) []modelCandidate {
 	parent := currentModel(cfg)
+	var availability core.DaybreakAvailability
+	hasCatalog := cfg.DaybreakCatalog != nil
+	if hasCatalog {
+		availability = cfg.DaybreakCatalog()
+	}
 	var out []modelCandidate
-	add := func(m core.Model, daybreak bool) {
+	add := func(m core.Model, daybreak bool, note string) {
 		for _, existing := range out {
 			if existing.model.Provider == m.Provider && existing.model.ID == m.ID && existing.daybreak == daybreak {
 				return
 			}
 		}
-		out = append(out, modelCandidate{model: m, daybreak: daybreak})
+		out = append(out, modelCandidate{model: m, daybreak: daybreak, daybreakNote: note})
 	}
 	if spec := currentDefaultSubagentModel(cfg); spec != "" {
-		if m, daybreak, ok := core.ResolveModelDaybreak(spec); ok && !core.IsAgentProvider(m.Provider) {
-			effectiveDaybreak := daybreak
-			if effectiveDaybreak && cfg.DaybreakCatalog != nil && !cfg.DaybreakCatalog().Sendable(m) {
+		if m, explicitDaybreak, ok := core.ResolveModelDaybreak(spec); ok && !core.IsAgentProvider(m.Provider) {
+			effectiveDaybreak, note := childDaybreakFrom(cfg, availability, m, explicitDaybreak)
+			if effectiveDaybreak && hasCatalog && !availability.Sendable(m) {
 				effectiveDaybreak = false
 			}
 			if core.IsModelAllowedFor(m, effectiveDaybreak, allowedModels) &&
 				(cfg.ProviderCredentialAvailable == nil || m.Provider == parent.Provider || cfg.ProviderCredentialAvailable(m.Provider)) {
-				add(m, effectiveDaybreak)
+				add(m, effectiveDaybreak, note)
 			}
 		}
 	}
 	if stepped, ok := core.SubagentStepDown(parent); ok && core.IsModelAllowedFor(stepped, false, allowedModels) {
-		add(stepped, false)
+		db, note := childDaybreakFrom(cfg, availability, stepped, false)
+		add(stepped, db, note)
 	}
-	add(parent, false)
+	db, note := childDaybreakFrom(cfg, availability, parent, false)
+	add(parent, db, note)
 	return out
 }
 
@@ -1901,12 +1923,12 @@ func implicitNewModelCandidates(cfg Config, allowedModels []string) []modelCandi
 // that omitted "model". When ProviderFactory is configured, a candidate whose
 // provider is unavailable/unauthenticated falls through cleanly to the next
 // candidate instead of failing the launch.
-func resolveImplicitNewModel(cfg Config, allowedModels []string) (core.Model, bool, core.Provider, *core.Result) {
+func resolveImplicitNewModel(cfg Config, allowedModels []string) (core.Model, bool, string, core.Provider, *core.Result) {
 	candidates := implicitNewModelCandidates(cfg, allowedModels)
 	if cfg.ProviderFactory == nil {
 		c := candidates[0]
-		m, daybreak, errRes := resolveModel(c.model, c.daybreak, nil, allowedModels)
-		return m, daybreak, nil, errRes
+		m, _, errRes := resolveModel(c.model, c.daybreak, nil, allowedModels)
+		return m, c.daybreak, c.daybreakNote, nil, errRes
 	}
 	for i, c := range candidates {
 		last := i == len(candidates)-1
@@ -1914,20 +1936,20 @@ func resolveImplicitNewModel(cfg Config, allowedModels []string) (core.Model, bo
 			if !last {
 				continue
 			}
-			m, daybreak, errRes := resolveModel(c.model, c.daybreak, nil, allowedModels)
-			return m, daybreak, nil, errRes
+			m, _, errRes := resolveModel(c.model, c.daybreak, nil, allowedModels)
+			return m, c.daybreak, c.daybreakNote, nil, errRes
 		}
 		p, err := cfg.ProviderFactory(c.model)
 		if err == nil {
-			return c.model, c.daybreak, p, nil
+			return c.model, c.daybreak, c.daybreakNote, p, nil
 		}
 		if last {
 			res := core.ErrorResult(err.Error())
-			return core.Model{}, false, nil, &res
+			return core.Model{}, false, "", nil, &res
 		}
 	}
 	res := core.ErrorResult("no subagent model available")
-	return core.Model{}, false, nil, &res
+	return core.Model{}, false, "", nil, &res
 }
 
 // defaultModel is the model a subagent gets when the call carries no explicit
@@ -1983,9 +2005,6 @@ func defaultThinking(cfg Config, resumed ResumedTranscript, model core.Model) st
 // supported position if none below is valid) so inheriting a parent's thinking
 // level onto another model never silently raises effort.
 func fallbackThinkingPosition(model core.Model, level string) string {
-	if _, err := core.EffectiveThinkingLevel(model, level); err == nil {
-		return level
-	}
 	ordered := []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 	norm := strings.ToLower(strings.TrimSpace(level))
 	idx := -1
@@ -1994,6 +2013,24 @@ func fallbackThinkingPosition(model core.Model, level string) string {
 			idx = i
 			break
 		}
+	}
+	if levels := core.CustomThinking(model); levels != nil {
+		if len(levels) == 0 {
+			return "off"
+		}
+		if idx >= 0 {
+			for i := idx; i >= 0; i-- {
+				for _, supported := range levels {
+					if supported == ordered[i] {
+						return supported
+					}
+				}
+			}
+		}
+		return levels[0]
+	}
+	if _, err := core.EffectiveThinkingLevel(model, level); err == nil {
+		return level
 	}
 	if idx > 0 {
 		for i := idx - 1; i >= 0; i-- {
