@@ -128,6 +128,7 @@ global config and a project's jargon in its `.moa/config.json`:
 | `subagent_max_turns` | int | `100` | Max agent turns per subagent run (0 = package default) |
 | `subagent_max_run_duration` | string | `"10m"` | Max subagent wall-clock duration, Go duration (empty = package default) |
 | `subagent_max_concurrent_async` | int | `5` | Max concurrent async subagents (0 = package default) |
+| `subagent_default_model` | string | `""` | Optional default model spec or alias for new subagents when the `model` parameter is omitted (does not affect `resume`). Must resolve in the catalog and satisfy `subagent_allowed_models`; otherwise falls back to flagship step-down / parent inheritance. Applies live to sessions already open, without a restart. **Global-only.** |
 | `subagent_allowed_models` | []string | `[]` | Model IDs a subagent may run under. Empty = no restriction. Excluded models are hidden from the agent and refused if requested; a change applies to sessions already open, without a restart. The list governs the model a delegation explicitly asks for: a child that inherits the parent's model still runs when that model is not listed. Editable from the web Settings sheet. **Global-only.** |
 
 ### Models

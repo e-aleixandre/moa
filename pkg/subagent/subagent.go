@@ -254,6 +254,16 @@ type Config struct {
 	// behaves as a catalog that was never loaded.
 	DaybreakCatalog func() core.DaybreakAvailability
 
+	// DefaultSubagentModel is the optional global default model spec/alias for
+	// new subagents when the "model" parameter is omitted. Empty = step-down
+	// from flagship or inherit parent.
+	DefaultSubagentModel string
+
+	// LoadDefaultSubagentModel reads the current global default subagent model
+	// live (mirroring LoadAllowedModels), so config edits apply to already-open
+	// sessions without a restart.
+	LoadDefaultSubagentModel func() string
+
 	// LoadAllowedModels reads the current global delegation policy. It keeps
 	// already-open sessions subject to policy changes without recreating them.
 	LoadAllowedModels func() []string
@@ -370,15 +380,16 @@ func modelParamDescription(allowedModels []string) string {
 		// used: under an allowlist they are rejected, and advertising them
 		// would invite a call that always fails.
 		desc += " Use unique model words or \"provider/model-id\"."
+		desc += " Pick the smallest model that fits the task (e.g. haiku/luna/terra for search and reading, sonnet/sol for scoped edits; opus/astra/fable only when truly needed)."
 	} else {
-		desc += " No other model is available."
+		desc += " No other model is available. Pick the smallest available model that fits the task."
 	}
-	desc += " Defaults to the current model, or to the resumed subagent's own model when 'resume' is set."
+	desc += " When omitted on a new subagent, flagship models step down automatically to their mid-tier sibling (or subagent_default_model if configured); 'resume' keeps the resumed subagent's own model."
 	encoded, err := json.Marshal(desc)
 	if err != nil {
 		// Marshalling a plain string cannot fail; fall back to the static
 		// description rather than emitting a schema that won't parse.
-		return `"Model to use. Defaults to the current model, or to the resumed subagent's own model when 'resume' is set."`
+		return `"Model to use. Pick the smallest model that fits the task. When omitted on a new subagent, flagship models step down automatically to their mid-tier sibling (or subagent_default_model if configured); 'resume' keeps the resumed subagent's own model."`
 	}
 	return string(encoded)
 }
@@ -432,22 +443,40 @@ func newSubagent(cfg Config, jobs *jobStore) core.Tool {
 			seedMsgs := resumed.Messages
 			resumedFrom, _ := params["resume"].(string)
 			resumedFrom = strings.TrimSpace(resumedFrom)
-			fallback, fallbackDaybreak := defaultModel(cfg, resumed)
-			model, explicitDaybreak, errResult := resolveModel(fallback, fallbackDaybreak, params, currentAllowedModels(cfg))
-			if errResult != nil {
-				return *errResult, nil
+			allowedModels := currentAllowedModels(cfg)
+			isResume := resumedFrom != ""
+			modelSpec, _ := params["model"].(string)
+			var (
+				model            core.Model
+				explicitDaybreak bool
+				provider         core.Provider
+			)
+			if strings.TrimSpace(modelSpec) == "" && !isResume {
+				model, explicitDaybreak, provider, errResult = resolveImplicitNewModel(cfg, allowedModels)
+				if errResult != nil {
+					return *errResult, nil
+				}
+			} else {
+				fallback, fallbackDaybreak := defaultModel(cfg, resumed, isResume, allowedModels)
+				model, explicitDaybreak, errResult = resolveModel(fallback, fallbackDaybreak, params, allowedModels)
+				if errResult != nil {
+					return *errResult, nil
+				}
 			}
 			daybreak, daybreakNote := childDaybreak(cfg, model, explicitDaybreak)
 			thinkingLevel, errResult := resolveThinking(model, defaultThinking(cfg, resumed, model), params)
 			if errResult != nil {
 				return *errResult, nil
 			}
-			if cfg.ProviderFactory == nil {
-				return core.ErrorResult("subagent provider factory is not configured"), nil
-			}
-			provider, err := cfg.ProviderFactory(model)
-			if err != nil {
-				return core.ErrorResult(err.Error()), nil
+			if provider == nil {
+				if cfg.ProviderFactory == nil {
+					return core.ErrorResult("subagent provider factory is not configured"), nil
+				}
+				var err error
+				provider, err = cfg.ProviderFactory(model)
+				if err != nil {
+					return core.ErrorResult(err.Error()), nil
+				}
 			}
 
 			promptBuilder := cfg.PromptBuilder
@@ -571,6 +600,13 @@ func currentAllowedModels(cfg Config) []string {
 		return cfg.LoadAllowedModels()
 	}
 	return cfg.AllowedModels
+}
+
+func currentDefaultSubagentModel(cfg Config) string {
+	if cfg.LoadDefaultSubagentModel != nil {
+		return strings.TrimSpace(cfg.LoadDefaultSubagentModel())
+	}
+	return strings.TrimSpace(cfg.DefaultSubagentModel)
 }
 
 func generateTitle(cfg Config, jobs *jobStore, jobID, task string) {
@@ -1815,25 +1851,149 @@ func resolveMaxDuration(params map[string]any) (time.Duration, *core.Result) {
 	return d, nil
 }
 
+type modelCandidate struct {
+	model    core.Model
+	daybreak bool
+}
+
+// stepDownModel maps a flagship parent model one tier down within the same
+// provider so new subagents that omit "model" do not silently inherit flagship
+// pricing. Returns ok=false for mid/fast models or when the stepped-down target
+// is not registered in the catalog.
+func stepDownModel(parent core.Model) (core.Model, bool) {
+	id := strings.ToLower(strings.TrimSpace(parent.ID))
+	if id == "" {
+		return core.Model{}, false
+	}
+	switch {
+	case strings.Contains(id, "claude-opus-"):
+		sibling := strings.Replace(id, "claude-opus-", "claude-sonnet-", 1)
+		if m, ok := resolveSameProvider(parent.Provider, sibling); ok {
+			return m, true
+		}
+		if parent.Provider == "" || parent.Provider == "anthropic" {
+			return resolveSameProvider(parent.Provider, "sonnet")
+		}
+	case strings.Contains(id, "claude-fable-"):
+		if parent.Provider == "" || parent.Provider == "anthropic" {
+			return resolveSameProvider(parent.Provider, "sonnet")
+		}
+	case strings.Contains(id, "astra"):
+		if m, ok := resolveSameProvider(parent.Provider, "sol"); ok {
+			return m, true
+		}
+		sibling := strings.Replace(id, "astra", "sol", 1)
+		return resolveSameProvider(parent.Provider, sibling)
+	case strings.Contains(id, "carbon"):
+		sibling := strings.Replace(id, "carbon", "neon", 1)
+		if m, ok := resolveSameProvider(parent.Provider, sibling); ok {
+			return m, true
+		}
+		if parent.Provider == "" || parent.Provider == "antigravity" {
+			return resolveSameProvider(parent.Provider, "neon")
+		}
+	}
+	return core.Model{}, false
+}
+
+func resolveSameProvider(provider, spec string) (core.Model, bool) {
+	if provider != "" {
+		if m, ok := core.ResolveModel(provider + "/" + spec); ok && m.Provider == provider {
+			return m, true
+		}
+	}
+	if m, ok := core.ResolveModel(spec); ok && (provider == "" || m.Provider == provider) {
+		return m, true
+	}
+	return core.Model{}, false
+}
+
+// implicitNewModelCandidates returns the ordered fallback chain for a NEW
+// subagent whose call omitted "model":
+//  1. configured subagent_default_model (if it resolves in the catalog and
+//     passes allowedModels)
+//  2. flagship step-down of the parent model (if it resolves in the catalog
+//     and passes allowedModels)
+//  3. the parent model itself
+func implicitNewModelCandidates(cfg Config, allowedModels []string) []modelCandidate {
+	parent := currentModel(cfg)
+	var out []modelCandidate
+	add := func(m core.Model, daybreak bool) {
+		for _, existing := range out {
+			if existing.model.Provider == m.Provider && existing.model.ID == m.ID && existing.daybreak == daybreak {
+				return
+			}
+		}
+		out = append(out, modelCandidate{model: m, daybreak: daybreak})
+	}
+	if spec := currentDefaultSubagentModel(cfg); spec != "" {
+		if m, daybreak, ok := core.ResolveModelDaybreak(spec); ok && !core.IsAgentProvider(m.Provider) && core.IsModelAllowedFor(m, daybreak, allowedModels) {
+			add(m, daybreak)
+		}
+	}
+	if stepped, ok := stepDownModel(parent); ok && core.IsModelAllowedFor(stepped, false, allowedModels) {
+		add(stepped, false)
+	}
+	add(parent, false)
+	return out
+}
+
+// resolveImplicitNewModel picks the first usable candidate for a new subagent
+// that omitted "model". When ProviderFactory is configured, a candidate whose
+// provider is unavailable/unauthenticated falls through cleanly to the next
+// candidate instead of failing the launch.
+func resolveImplicitNewModel(cfg Config, allowedModels []string) (core.Model, bool, core.Provider, *core.Result) {
+	candidates := implicitNewModelCandidates(cfg, allowedModels)
+	if cfg.ProviderFactory == nil {
+		c := candidates[0]
+		m, daybreak, errRes := resolveModel(c.model, c.daybreak, nil, allowedModels)
+		return m, daybreak, nil, errRes
+	}
+	for i, c := range candidates {
+		last := i == len(candidates)-1
+		if core.IsAgentProvider(c.model.Provider) {
+			if !last {
+				continue
+			}
+			m, daybreak, errRes := resolveModel(c.model, c.daybreak, nil, allowedModels)
+			return m, daybreak, nil, errRes
+		}
+		p, err := cfg.ProviderFactory(c.model)
+		if err == nil {
+			return c.model, c.daybreak, p, nil
+		}
+		if last {
+			res := core.ErrorResult(err.Error())
+			return core.Model{}, false, nil, &res
+		}
+	}
+	res := core.ErrorResult("no subagent model available")
+	return core.Model{}, false, nil, &res
+}
+
 // defaultModel is the model a subagent gets when the call carries no explicit
 // "model". A resumed subagent continues with the model recorded in its
-// transcript; anything else (a new subagent, an old transcript without the
-// field, or a recorded model that no longer resolves — renamed/retired)
-// inherits the parent's current model, which is the historical behaviour.
+// transcript (falling back to the parent model if absent/unresolvable, never
+// stepping down). A new subagent prefers subagent_default_model, then a
+// flagship step-down, then the parent's current model.
 //
 // A resumed child that ran with Daybreak, or was recorded under the retired
 // Daybreak alias, continues with it, which the returned bool reports.
-func defaultModel(cfg Config, resumed ResumedTranscript) (core.Model, bool) {
+func defaultModel(cfg Config, resumed ResumedTranscript, isResume bool, allowedModels []string) (core.Model, bool) {
 	parent := currentModel(cfg)
-	spec := strings.TrimSpace(resumed.Model)
-	if spec == "" {
+	if isResume {
+		spec := strings.TrimSpace(resumed.Model)
+		if spec == "" {
+			return parent, false
+		}
+		model, daybreak, ok := core.ResolveModelDaybreak(spec)
+		if ok || model.Provider != "" {
+			return model, daybreak || resumed.Daybreak
+		}
 		return parent, false
 	}
-	model, daybreak, ok := core.ResolveModelDaybreak(spec)
-	if ok || model.Provider != "" {
-		return model, daybreak || resumed.Daybreak
-	}
-	return parent, false
+	c := implicitNewModelCandidates(cfg, allowedModels)[0]
+	return c.model, c.daybreak
 }
 
 // defaultThinking mirrors defaultModel for the thinking level: the resumed
@@ -1844,6 +2004,9 @@ func defaultModel(cfg Config, resumed ResumedTranscript) (core.Model, bool) {
 // maps it onto the child's model.
 func defaultThinking(cfg Config, resumed ResumedTranscript, model core.Model) string {
 	parent := core.ThinkingPosition(currentModel(cfg), currentThinkingLevel(cfg))
+	if _, err := core.EffectiveThinkingLevel(model, parent); err != nil {
+		parent = "medium"
+	}
 	level := strings.TrimSpace(resumed.Thinking)
 	if level == "" {
 		return parent

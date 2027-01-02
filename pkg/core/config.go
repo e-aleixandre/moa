@@ -198,6 +198,7 @@ type MoaConfig struct {
 	SubagentMaxTurns       int                   `json:"subagent_max_turns,omitempty"`            // Max turns per subagent run. 0 = use package default.
 	SubagentMaxRunDuration string                `json:"subagent_max_run_duration,omitempty"`     // Max subagent run duration as Go duration string. Empty = use package default.
 	SubagentMaxConcurrent  int                   `json:"subagent_max_concurrent_async,omitempty"` // Max concurrent async subagents. 0 = use package default.
+	SubagentDefaultModel   string                `json:"subagent_default_model,omitempty"`        // Default model spec/alias for new subagents when model is omitted. Empty = step-down from flagship or inherit parent. Global-only.
 	SubagentAllowedModels  []string              `json:"subagent_allowed_models,omitempty"`       // Model IDs a subagent may run under. Empty/absent = no restriction (opt-in).
 	CompactAt              int                   `json:"compact_at,omitempty"`                    // Default soft compaction threshold in tokens for sessions with none of their own. 0 = compact at the model window.
 	CompactModel           string                `json:"compact_model,omitempty"`                 // Model that writes compaction summaries. Empty/"session" = the session's own model. See GetCompactModel.
@@ -850,8 +851,9 @@ func mergeConfigs(base, override MoaConfig) MoaConfig {
 		AllowedPaths:    append(base.AllowedPaths, override.AllowedPaths...),
 		PathScope:       mergeScalar(base.PathScope, override.PathScope),
 		PinnedModels:    base.PinnedModels, // global-only preference; project level ignored
-		// Global-only like PinnedModels: a delegation allowlist is the owner's
-		// policy, so a project config must not be able to widen (or narrow) it.
+		// Global-only like PinnedModels: a delegation policy (default model and
+		// allowlist) belongs to the owner, so a project config must not override it.
+		SubagentDefaultModel:  base.SubagentDefaultModel,
 		SubagentAllowedModels: base.SubagentAllowedModels,
 		MCPServers:            MergeMCPServers(base.MCPServers, override.MCPServers),
 		// disabled is a veto that accumulates across levels: a project can add

@@ -233,6 +233,20 @@ func TestMergeConfigs_SubagentAllowedModelsFromGlobalOnly(t *testing.T) {
 	}
 }
 
+func TestMergeConfigs_SubagentDefaultModelFromGlobalOnly(t *testing.T) {
+	global := MoaConfig{SubagentDefaultModel: "gpt-6.2-sol"}
+	project := MoaConfig{SubagentDefaultModel: "claude-opus-5-6"} // should be ignored
+	merged := mergeConfigs(global, project)
+	if merged.SubagentDefaultModel != "gpt-6.2-sol" {
+		t.Fatalf("SubagentDefaultModel = %q, want %q (project level should be ignored)", merged.SubagentDefaultModel, "gpt-6.2-sol")
+	}
+
+	merged = mergeConfigs(MoaConfig{}, project)
+	if merged.SubagentDefaultModel != "" {
+		t.Fatalf("SubagentDefaultModel = %q, want empty (a project cannot impose a default model)", merged.SubagentDefaultModel)
+	}
+}
+
 func TestMergeConfigs_GuardrailsCanOnlyTighten(t *testing.T) {
 	base := MoaConfig{MaxTurns: 10, MaxToolCallsPerTurn: 20, MaxRunDurationStr: "30m"}
 	tighter := MoaConfig{MaxTurns: 5, MaxToolCallsPerTurn: 10, MaxRunDurationStr: "10m"}

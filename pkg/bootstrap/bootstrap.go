@@ -856,7 +856,10 @@ func BuildSession(cfg SessionConfig) (*Session, error) {
 		OnAsyncComplete:     cfg.OnAsyncComplete,
 		ChildMaxTurns:       moaCfg.SubagentMaxTurns,
 		ChildMaxRunDuration: core.GetSubagentMaxRunDuration(moaCfg),
-		MaxConcurrentAsync:  moaCfg.SubagentMaxConcurrent,
+		MaxConcurrentAsync: moaCfg.SubagentMaxConcurrent,
+		LoadDefaultSubagentModel: func() string {
+			return core.LoadGlobalConfig().SubagentDefaultModel
+		},
 		LoadAllowedModels: func() []string {
 			return core.LoadGlobalConfig().SubagentAllowedModels
 		},
