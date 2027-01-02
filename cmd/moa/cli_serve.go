@@ -398,7 +398,12 @@ func newAnthropicUsagePoller(authStore *auth.Store, client *http.Client) *usage.
 			return "", false, errUsageTokenExpired
 		}
 		return token, true, nil
-	}, usage.FetchXAI)
+	}, func(ctx context.Context, httpClient *http.Client, token string) (*usage.Snapshot, error) {
+		if snap, err := authStore.PeekSnapshot("xai"); err == nil && snap.Credential.IsXAIUnified() {
+			return usage.FetchXAIUnified(ctx, httpClient, token, snap.Credential.TeamID)
+		}
+		return usage.FetchXAI(ctx, httpClient, token)
+	})
 	multi := &usage.MultiPoller{Pollers: map[string]*usage.Poller{"anthropic": anthropic, "xai": xaiPoller}}
 	// Gemini's quota comes from `agy usage --json`, read on demand when the
 	// user opens Usage or Settings → Providers and cached for 2 minutes. A

@@ -167,12 +167,18 @@ func (p *snapshotProvider) config(snap auth.CredentialSnapshot, secrets *secretS
 	if kind == "" {
 		kind = "api_key" // no usable credential: build the default transport
 	}
+	backend := snap.Credential.Backend
+	if snap.Provider == "xai" && snap.Credential.IsXAIUnified() {
+		backend = auth.BackendXAIUnified
+	}
 	cfg := provider.Config{
 		APIKey:     snap.Token,
 		Custom:     snap.CustomProvider,
 		IsOAuth:    kind == "oauth",
 		AccountID:  snap.AccountID,
 		AuthKind:   provider.AuthKind(kind),
+		Backend:    backend,
+		TeamID:     snap.Credential.TeamID,
 		HTTPClient: p.httpClient,
 	}
 	// Only a stored login can be refreshed. The hook is bound to this
@@ -274,6 +280,9 @@ func (s *secretSet) add(snap auth.CredentialSnapshot) {
 		if v != "" {
 			s.values = append(s.values, v)
 		}
+	}
+	if snap.Credential.DPoPKey != nil && snap.Credential.DPoPKey.D != "" {
+		s.values = append(s.values, snap.Credential.DPoPKey.D)
 	}
 }
 

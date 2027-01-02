@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	xaiunified "github.com/e-aleixandre/moa/pkg/provider/xai/unified"
 )
 
 const sampleResponse = `{
@@ -163,6 +165,71 @@ func TestFetchXAIMapsConsumerPlanAndMoney(t *testing.T) {
 	}
 	if len(s.Money) != 2 || s.Money[0].Used == nil || *s.Money[0].Used != 0 || s.Money[1].Remaining == nil {
 		t.Fatalf("money = %#v", s.Money)
+	}
+}
+
+func TestFetchXAIUnifiedMapsWeeklyUltraAndOnDemand(t *testing.T) {
+	startMs := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	resetsMs := time.Date(2027, 1, 8, 0, 0, 0, 0, time.UTC).UnixMilli()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer unified-jwt" {
+			t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("DPoP") != "" {
+			t.Errorf("unexpected DPoP header on DashboardService")
+		}
+		if r.Header.Get("Content-Type") != "application/proto" || r.Header.Get("Connect-Protocol-Version") != "1" {
+			t.Errorf("unexpected Connect unary headers: ct=%q ver=%q", r.Header.Get("Content-Type"), r.Header.Get("Connect-Protocol-Version"))
+		}
+		switch r.URL.Path {
+		case "/aiserver.v1.DashboardService/GetCurrentPeriodUsage":
+			var pu []byte
+			pu = xaiunified.AppendInt32(pu, 2, 250)
+			pu = xaiunified.AppendInt32(pu, 5, 2000)
+			pu = xaiunified.AppendFloat64(pu, 14, 12.5)
+			var slu []byte
+			slu = xaiunified.AppendInt32(slu, 5, 5000)
+			slu = xaiunified.AppendInt32(slu, 6, 300)
+			var resp []byte
+			resp = xaiunified.AppendUint64(resp, 1, uint64(startMs))
+			resp = xaiunified.AppendUint64(resp, 2, uint64(resetsMs))
+			resp = xaiunified.AppendMessage(resp, 3, pu)
+			resp = xaiunified.AppendMessage(resp, 4, slu)
+			resp = xaiunified.AppendBool(resp, 6, true)
+			w.Header().Set("Content-Type", "application/proto")
+			_, _ = w.Write(resp)
+		case "/aiserver.v1.DashboardService/GetPlanInfo":
+			var pi []byte
+			pi = xaiunified.AppendString(pi, 1, "Ultra")
+			pi = xaiunified.AppendInt32(pi, 6, xaiunified.IncludedUsagePeriodWeekly)
+			pi = xaiunified.AppendUint64(pi, 7, uint64(resetsMs))
+			resp := xaiunified.AppendMessage(nil, 1, pi)
+			w.Header().Set("Content-Type", "application/proto")
+			_, _ = w.Write(resp)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	s, err := FetchXAIUnified(context.Background(), &http.Client{Transport: rewriteHost(srv.URL)}, "unified-jwt", 7)
+	if err != nil {
+		t.Fatalf("FetchXAIUnified: %v", err)
+	}
+	if s.Plan.Tier != "Ultra" {
+		t.Fatalf("Plan.Tier = %q, want Ultra", s.Plan.Tier)
+	}
+	if len(s.Quotas) != 1 || s.Quotas[0].PeriodKind != "weekly" || s.Quotas[0].Utilization == nil || *s.Quotas[0].Utilization != 12.5 {
+		t.Fatalf("unexpected quotas: %#v", s.Quotas)
+	}
+	if s.Quotas[0].PeriodEnd == nil || s.Quotas[0].PeriodEnd.UnixMilli() != resetsMs {
+		t.Fatalf("PeriodEnd = %v, want %d", s.Quotas[0].PeriodEnd, resetsMs)
+	}
+	if len(s.Money) != 1 || s.Money[0].Used == nil || *s.Money[0].Used != 300 || s.Money[0].Limit == nil || *s.Money[0].Limit != 5000 || *s.Money[0].Remaining != 4700 {
+		t.Fatalf("unexpected money: %#v", s.Money)
 	}
 }
 

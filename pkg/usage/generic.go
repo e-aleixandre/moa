@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/e-aleixandre/moa/pkg/core"
 	"github.com/e-aleixandre/moa/pkg/provider/xai"
+	xaiunified "github.com/e-aleixandre/moa/pkg/provider/xai/unified"
 )
 
 // Quota is a provider-neutral plan meter. Utilization is nil when the provider
@@ -198,6 +200,105 @@ func FetchXAI(ctx context.Context, client *http.Client, token string) (*Snapshot
 	}
 	if c.PrepaidBalance != nil {
 		s.Money = append(s.Money, MoneyBucket{ID: "prepaid", Label: "Credits", Remaining: toMinor(c.PrepaidBalance), Currency: "USD", Decimals: intp(2)})
+	}
+	return s, nil
+}
+
+// FetchXAIUnified retrieves best-effort consumer plan usage from Grok Build's
+// unified backend (api2.cursor.sh DashboardService/GetCurrentPeriodUsage and
+// GetPlanInfo). Callers must invoke it only for xai-unified OAuth credentials.
+func FetchXAIUnified(ctx context.Context, client *http.Client, token string, teamID int64) (*Snapshot, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	callUnary := func(path string, reqPayload []byte) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, xaiunified.DefaultBaseURL+path, bytes.NewReader(reqPayload))
+		if err != nil {
+			return nil, err
+		}
+		xaiunified.SetHeaders(req.Header, token, teamID, false)
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close() //nolint:errcheck
+		if resp.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 2048))
+			return nil, fmt.Errorf("xai unified usage HTTP %d", resp.StatusCode)
+		}
+		return io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	}
+
+	usageRaw, err := callUnary("/aiserver.v1.DashboardService/GetCurrentPeriodUsage", xaiunified.EncodeGetCurrentPeriodUsageRequest(teamID))
+	if err != nil {
+		return nil, err
+	}
+	cur, err := xaiunified.DecodeGetCurrentPeriodUsageResponse(usageRaw)
+	if err != nil {
+		return nil, fmt.Errorf("decoding GetCurrentPeriodUsage: %w", err)
+	}
+
+	var plan xaiunified.PlanInfo
+	if planRaw, err := callUnary("/aiserver.v1.DashboardService/GetPlanInfo", nil); err == nil {
+		plan, _ = xaiunified.DecodeGetPlanInfoResponse(planRaw)
+	}
+
+	s := &Snapshot{
+		Provider:  "xai",
+		AuthKind:  "oauth",
+		Stability: "private_best_effort",
+		FetchedAt: time.Now(),
+		Plan:      Plan{Tier: plan.PlanName},
+	}
+
+	var pct *float64
+	if cur.HasTotalPercentUsed {
+		pct = floatp(cur.TotalPercentUsed)
+	} else if cur.LimitCents > 0 {
+		pct = floatp(float64(cur.IncludedSpendCents) * 100 / float64(cur.LimitCents))
+	}
+
+	periodKind := "monthly"
+	if plan.IncludedUsagePeriod == xaiunified.IncludedUsagePeriodWeekly {
+		periodKind = "weekly"
+	}
+	var start, end *time.Time
+	if cur.BillingCycleStartMs > 0 {
+		start = timep(time.UnixMilli(cur.BillingCycleStartMs).UTC())
+	}
+	switch {
+	case plan.IncludedUsageResetsMs > 0:
+		end = timep(time.UnixMilli(plan.IncludedUsageResetsMs).UTC())
+	case cur.BillingCycleEndMs > 0:
+		end = timep(time.UnixMilli(cur.BillingCycleEndMs).UTC())
+	case plan.BillingCycleEndMs > 0:
+		end = timep(time.UnixMilli(plan.BillingCycleEndMs).UTC())
+	}
+
+	if pct != nil || end != nil {
+		s.Quotas = []Quota{{
+			ID:          "plan",
+			Label:       periodKind,
+			Utilization: pct,
+			PeriodKind:  periodKind,
+			PeriodStart: start,
+			PeriodEnd:   end,
+		}}
+	}
+
+	if cur.OnDemandUsedCents > 0 || cur.HasOnDemandLimit {
+		b := MoneyBucket{
+			ID:       "payg",
+			Label:    "PAYG",
+			Used:     int64p(int64(cur.OnDemandUsedCents)),
+			Currency: "USD",
+			Decimals: intp(2),
+		}
+		if cur.HasOnDemandLimit {
+			b.Limit = int64p(int64(cur.OnDemandLimitCents))
+			b.Remaining = int64p(int64(cur.OnDemandLimitCents - cur.OnDemandUsedCents))
+		}
+		s.Money = append(s.Money, b)
 	}
 	return s, nil
 }

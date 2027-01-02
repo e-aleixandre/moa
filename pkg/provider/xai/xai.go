@@ -16,6 +16,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/provider/responses"
 	"github.com/e-aleixandre/moa/pkg/provider/retry"
 	"github.com/e-aleixandre/moa/pkg/provider/sseutil"
+	"github.com/e-aleixandre/moa/pkg/provider/xai/unified"
 )
 
 const (
@@ -54,6 +55,12 @@ func New(apiKey string) *XAI {
 // pinned to the Grok CLI proxy; it must never fall back to api.x.ai.
 func NewOAuth(accessToken string, refresh func(ctx context.Context, rejectedToken string) (string, error)) *XAI {
 	return &XAI{apiKey: accessToken, baseURL: consumerBaseURL, endpoint: consumerEndpoint, consumer: true, refreshOAuth: refresh, client: &http.Client{Timeout: 10 * time.Minute}}
+}
+
+// NewUnifiedOAuth creates an xAI consumer provider backed by the Grok Build
+// unified Connect-RPC HTTP/2 endpoint (https://api2.cursor.sh).
+func NewUnifiedOAuth(accessToken string, teamID int64, refresh func(ctx context.Context, rejectedToken string) (string, error)) *unified.Unified {
+	return unified.New(accessToken, teamID, refresh)
 }
 
 // WithHTTPClient replaces the HTTP client while keeping the pinned endpoint.

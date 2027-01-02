@@ -65,6 +65,12 @@ func (c *Credential) UnmarshalJSON(data []byte) error {
 			err = decodeField(raw, &out.Generation)
 		case "email":
 			err = decodeField(raw, &out.Email)
+		case "backend":
+			err = decodeField(raw, &out.Backend)
+		case "dpop_key":
+			err = decodeDPoPKey(raw, &out.DPoPKey)
+		case "team_id":
+			err = decodeField(raw, &out.TeamID)
 		default:
 			if out.extra == nil {
 				out.extra = make(map[string]json.RawMessage)
@@ -85,6 +91,36 @@ func decodeField[T string | int64](raw json.RawMessage, dst *T) error {
 		return errNullValue
 	}
 	return json.Unmarshal(raw, dst)
+}
+
+func decodeDPoPKey(raw json.RawMessage, dst **DPoPKey) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return errNullValue
+	}
+	var k DPoPKey
+	if err := json.Unmarshal(raw, &k); err != nil {
+		return err
+	}
+	*dst = &k
+	return nil
+}
+
+func sameDPoPKey(a, b *DPoPKey) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func cloneDPoPKey(k *DPoPKey) *DPoPKey {
+	if k == nil {
+		return nil
+	}
+	cp := *k
+	return &cp
 }
 
 // MarshalJSON writes the known fields plus any unknown ones read from disk.
@@ -110,12 +146,14 @@ func (c Credential) MarshalJSON() ([]byte, error) {
 // Unknown fields are ignored: rewriting may reformat them.
 func sameCredential(a, b Credential) bool {
 	return a.Type == b.Type && a.Key == b.Key && a.Access == b.Access && a.Refresh == b.Refresh &&
-		a.Expires == b.Expires && a.AccountID == b.AccountID && a.Generation == b.Generation
+		a.Expires == b.Expires && a.AccountID == b.AccountID && a.Generation == b.Generation &&
+		a.Backend == b.Backend && a.TeamID == b.TeamID && sameDPoPKey(a.DPoPKey, b.DPoPKey)
 }
 
 func cloneCredentials(m map[string]Credential) map[string]Credential {
 	out := make(map[string]Credential, len(m))
 	for k, v := range m {
+		v.DPoPKey = cloneDPoPKey(v.DPoPKey)
 		out[k] = v
 	}
 	return out

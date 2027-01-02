@@ -40,7 +40,10 @@ type OAuthCredentials struct {
 	APIKey string `json:"api_key,omitempty"`
 	// Email is the account address Anthropic's code exchange reports, when it
 	// does. It only labels the sign-in in Providers.
-	Email string `json:"email,omitempty"`
+	Email   string   `json:"email,omitempty"`
+	Backend string   `json:"backend,omitempty"`
+	DPoPKey *DPoPKey `json:"dpop_key,omitempty"`
+	TeamID  int64    `json:"team_id,omitempty"`
 }
 
 // LoginAnthropic runs the Anthropic OAuth PKCE sign-in for the CLI: it opens

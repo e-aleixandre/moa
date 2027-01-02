@@ -283,6 +283,13 @@ var knownModels = map[string]Model{
 	},
 
 	// --- xAI ---
+	// Grok 5 Beta runs on the unified Grok Build backend (256K default context,
+	// 576K when xhigh/max reasoning effort enables max_mode).
+	"grok-5-beta": {
+		ID: "grok-5-beta", Provider: "xai", API: "xai-unified",
+		Name: "Grok 5 Beta", MaxInput: 256_000, MaxOutput: 128_000,
+		Pricing: &Pricing{},
+	},
 	// Grok 4.5 charges its long-context rate to the whole request once the
 	// prompt reaches 200K tokens, including cached input.
 	"grok-4.5": {
@@ -379,6 +386,9 @@ func ReasoningEffortsForModel(model Model) []string {
 	if usesShiftedGPT6Efforts(model) {
 		return gpt6AstraReasoningEfforts
 	}
+	if strings.EqualFold(model.ID, "grok-5-beta") {
+		return []string{"low", "medium", "high", "xhigh"}
+	}
 	return nil
 }
 
@@ -458,7 +468,8 @@ var modelAliases = map[string]string{
 	"terra": "gpt-6.1-terra",
 	"luna":  "gpt-6-luna",
 	// xAI
-	"grok": "grok-4.7",
+	"grok-5": "grok-5-beta",
+	"grok":   "grok-4.7",
 	// The subscription backend names the same models "-build"; the API backend
 	// omits the suffix. Same model, same pricing, so both spellings resolve to
 	// one entry and cost/identity work whichever backend answered.
@@ -720,6 +731,7 @@ var modelDisplayOrder = []string{
 	DaybreakModelID, // GPT-6 Sol, not the newer model behind "sol"
 	"gpt-6-luna",
 	// xAI
+	"grok-5-beta",
 	"grok-4.7",
 }
 

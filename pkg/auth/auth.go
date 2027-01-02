@@ -21,6 +21,20 @@ import (
 	"github.com/e-aleixandre/moa/pkg/core"
 )
 
+// BackendXAIUnified identifies an xAI OAuth credential bound to the unified
+// Grok Build backend (api2.cursor.sh, DPoP ES256).
+const BackendXAIUnified = "xai-unified"
+
+// DPoPKey is a software ECDSA P-256 JWK persisted alongside a DPoP-bound
+// OAuth credential in auth.json (mode 0600).
+type DPoPKey struct {
+	Kty string `json:"kty"`
+	Crv string `json:"crv"`
+	X   string `json:"x"`
+	Y   string `json:"y"`
+	D   string `json:"d"`
+}
+
 // Credential represents a stored credential for a provider.
 type Credential struct {
 	Type      string `json:"type"`                 // "api_key" or "oauth"
@@ -35,10 +49,23 @@ type Credential struct {
 	// Email labels an Anthropic plan sign-in in Providers when the token
 	// exchange reported one. It identifies nothing: the generation does.
 	Email string `json:"email,omitempty"`
+	// Backend distinguishes alternate OAuth backends for a provider (e.g.
+	// "xai-unified" for Grok Build on api2.cursor.sh vs legacy auth.x.ai).
+	Backend string `json:"backend,omitempty"`
+	// DPoPKey holds the software P-256 JWK bound to a DPoP OAuth session.
+	DPoPKey *DPoPKey `json:"dpop_key,omitempty"`
+	// TeamID holds an optional selected team ID for unified sessions.
+	TeamID int64 `json:"team_id,omitempty"`
 
 	// extra keeps fields this binary does not know, so rewriting the shared
 	// file never drops what a newer binary stored.
 	extra map[string]json.RawMessage
+}
+
+// IsXAIUnified reports whether c is an OAuth credential for the unified Grok
+// Build backend (api2.cursor.sh).
+func (c Credential) IsXAIUnified() bool {
+	return c.Type == "oauth" && (c.Backend == BackendXAIUnified || strings.HasPrefix(c.Refresh, "session_rt_"))
 }
 
 // derivedToken returns the credential value a provider API actually accepts.
@@ -95,7 +122,8 @@ type Store struct {
 
 	// refresh performs the network token refresh. It defaults to the pinned
 	// production endpoints; same-package tests point it at httptest servers.
-	refresh func(ctx context.Context, provider, refreshToken string) (*OAuthCredentials, error)
+	refresh           func(ctx context.Context, provider, refreshToken string) (*OAuthCredentials, error)
+	refreshXAIUnified func(ctx context.Context, cur Credential) (*OAuthCredentials, error)
 	// writeFile is writeCredentialFile; tests wrap it to report a failure
 	// after the real rename, which permissions cannot produce.
 	writeFile func(path string, data []byte) error
@@ -164,11 +192,12 @@ func NewStore(path string) *Store {
 		path = DefaultStorePath()
 	}
 	s := &Store{
-		path:      path,
-		data:      make(map[string]Credential),
-		pending:   make(map[string]pendingRotation),
-		refresh:   tokenEndpoints{}.refresh,
-		writeFile: writeCredentialFile,
+		path:              path,
+		data:              make(map[string]Credential),
+		pending:           make(map[string]pendingRotation),
+		refresh:           tokenEndpoints{}.refresh,
+		refreshXAIUnified: tokenEndpoints{}.refreshXAIUnified,
+		writeFile:         writeCredentialFile,
 	}
 	_, _ = s.reload()
 	return s
@@ -179,7 +208,9 @@ func NewStore(path string) *Store {
 // for tests that route those origins to a local server, never configuration.
 func NewStoreWithHTTPClient(path string, client *http.Client) *Store {
 	s := NewStore(path)
-	s.refresh = tokenEndpoints{client: client}.refresh
+	ep := tokenEndpoints{client: client}
+	s.refresh = ep.refresh
+	s.refreshXAIUnified = ep.refreshXAIUnified
 	return s
 }
 
@@ -390,9 +421,22 @@ func oauthCredential(provider string, previous Credential, refreshed *OAuthCrede
 			key = previous.Key
 		}
 	}
+	backend := refreshed.Backend
+	if backend == "" {
+		backend = previous.Backend
+	}
+	dpopKey := refreshed.DPoPKey
+	if dpopKey == nil {
+		dpopKey = previous.DPoPKey
+	}
+	teamID := refreshed.TeamID
+	if teamID == 0 {
+		teamID = previous.TeamID
+	}
 	return Credential{
 		Type: "oauth", Access: refreshed.Access, Refresh: refresh, Expires: refreshed.Expires,
-		AccountID: account, Key: key, Generation: previous.Generation, Email: previous.Email, extra: previous.extra,
+		AccountID: account, Key: key, Generation: previous.Generation, Email: previous.Email,
+		Backend: backend, DPoPKey: cloneDPoPKey(dpopKey), TeamID: teamID, extra: previous.extra,
 	}, nil
 }
 
@@ -681,11 +725,16 @@ func (s *Store) GetAccountID(provider string) string {
 // environment or file override on purpose. Same-package tests fill it with
 // httptest URLs.
 type tokenEndpoints struct {
-	client    *http.Client
-	anthropic string
-	openai    string
-	xai       XAIEndpoints
-	meta      metaEndpoints
+	client     *http.Client
+	anthropic  string
+	openai     string
+	xai        XAIEndpoints
+	xaiUnified XAIUnifiedEndpoints
+	meta       metaEndpoints
+}
+
+func (e tokenEndpoints) refreshXAIUnified(ctx context.Context, cur Credential) (*OAuthCredentials, error) {
+	return refreshXAIUnifiedToken(ctx, e.client, e.xaiUnified, cur.Refresh, cur.DPoPKey)
 }
 
 // refresh dispatches to the correct provider's refresh function.

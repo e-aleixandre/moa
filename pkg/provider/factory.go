@@ -11,6 +11,7 @@ import (
 	"github.com/e-aleixandre/moa/pkg/provider/meta"
 	"github.com/e-aleixandre/moa/pkg/provider/openai"
 	"github.com/e-aleixandre/moa/pkg/provider/xai"
+	xaiunified "github.com/e-aleixandre/moa/pkg/provider/xai/unified"
 )
 
 // Config holds credentials needed to create a provider.
@@ -19,6 +20,10 @@ type Config struct {
 	IsOAuth   bool   // Whether APIKey is an OAuth token
 	AccountID string // OpenAI OAuth account ID (required when IsOAuth=true for OpenAI)
 	AuthKind  AuthKind
+	// Backend selects an alternate OAuth backend for a provider (e.g. "xai-unified").
+	Backend string
+	// TeamID is an optional team ID for unified xAI sessions.
+	TeamID int64
 	// RefreshOAuth is called only by consumer transports after a rejected OAuth
 	// access token. API-key transports never invoke it.
 	RefreshOAuth func(ctx context.Context, rejectedToken string) (string, error)
@@ -58,6 +63,8 @@ func New(model core.Model, cfg Config) (core.Provider, error) {
 		c.WithHTTPClient(cfg.HTTPClient)
 	case *xai.XAI:
 		c.WithHTTPClient(cfg.HTTPClient)
+	case *xaiunified.Unified:
+		c.WithHTTPClient(cfg.HTTPClient)
 	case *meta.Meta:
 		c.WithHTTPClient(cfg.HTTPClient)
 	case *compat.Provider:
@@ -78,6 +85,9 @@ func newProvider(model core.Model, cfg Config) (core.Provider, error) {
 	case "xai":
 		switch cfg.AuthKind {
 		case AuthKindOAuth:
+			if cfg.Backend == "xai-unified" {
+				return xai.NewUnifiedOAuth(cfg.APIKey, cfg.TeamID, cfg.RefreshOAuth), nil
+			}
 			return xai.NewOAuth(cfg.APIKey, cfg.RefreshOAuth), nil
 		case AuthKindAPIKey:
 			return xai.New(cfg.APIKey), nil
